@@ -9,22 +9,23 @@ antidetect browser. Built on top of
 
 ## What it is
 
-A patched Chromium 155 that composes a complete, consistent machine from a
+A patched Chromium 159 that composes a complete, consistent machine from a
 fingerprint seed: platform, GPU and WebGL, screen, CPU and memory, fonts,
 media devices, locale and timezone. The same seed gives the same machine on
 every launch, and pages read that machine from every context with no
 automation trace. Web-facing identity is Chrome's.
 
-The AliasMode desktop app uses it for the **Chromium 155 beta** option when
+The AliasMode desktop app uses it for the **AliasMode Chromium** option when
 you create a Chrome profile.
 
 ## Status
 
 | Platform | Build |
 | --- | --- |
-| Windows x64 | [`v155.0.8059.85-aliasmode.5`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v155.0.8059.85-aliasmode.5), built by AliasMode from this repository |
-| macOS arm64 | [`v155.0.8059.85-aliasmode.5`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v155.0.8059.85-aliasmode.5), built by AliasMode from this repository (ad-hoc signed) |
-| Linux x64 | [`v155.0.8059.85-aliasmode.5`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v155.0.8059.85-aliasmode.5), built by AliasMode from this repository |
+| Windows x64 | [`v159.0.8154.34-aliasmode.1`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v159.0.8154.34-aliasmode.1), built by AliasMode from this repository |
+| macOS arm64 | [`v159.0.8154.34-aliasmode.1`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v159.0.8154.34-aliasmode.1), built by AliasMode from this repository (ad-hoc signed) |
+| macOS x64 (Intel) | [`v159.0.8154.34-aliasmode.1`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v159.0.8154.34-aliasmode.1), built by AliasMode from this repository (ad-hoc signed) |
+| Linux x64 | [`v159.0.8154.34-aliasmode.1`](https://github.com/aliasmode/aliasmode-chromium/releases/tag/v159.0.8154.34-aliasmode.1), built by AliasMode from this repository |
 
 Each release names its source revision, and
 [`build/MANIFEST.lock`](build/MANIFEST.lock) records the Chromium commit,
