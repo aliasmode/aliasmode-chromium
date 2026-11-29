@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import base64
 import binascii
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -411,6 +412,10 @@ def binary_version(binary: str) -> str:
     return found.group(0)
 
 
+def _sha256(path: str) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--old", required=True, help="the released browser binary")
@@ -473,8 +478,8 @@ def main() -> int:
     failed = [r for r in results if r["failed"]]
     groups = sorted({g for r in results for g in r.get("groups", [])})
     summary = {
-        "old": {"binary": args.old, "version": old_version},
-        "new": {"binary": args.new, "version": new_version},
+        "old": {"binary": args.old, "version": old_version, "sha256": _sha256(args.old)},
+        "new": {"binary": args.new, "version": new_version, "sha256": _sha256(args.new)},
         "host": sys.platform, "cpu_count": os.cpu_count(),
         "cases": len(results), "seeds_per_persona": args.seeds, "personas": args.personas.split(","),
         "variants": args.variants.split(","), "profile_personas": args.profile_personas.split(","),
