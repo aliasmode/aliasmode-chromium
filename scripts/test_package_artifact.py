@@ -97,6 +97,11 @@ class LinuxPackageTests(unittest.TestCase):
             staged = workspace / f"apostate-{version}-linux-x64/chrome"
             self.assertNotIn(b"apostate_marker", staged.read_bytes())
             self.assertIn(b"apostate_marker", (output / "chrome").read_bytes())
+            import hashlib
+            self.assertIn(
+                f'"chrome.stripped" = "{hashlib.sha256(staged.read_bytes()).hexdigest()}"',
+                (staged.parent / "build/MANIFEST.lock").read_text(),
+            )
 
 
 if __name__ == "__main__":

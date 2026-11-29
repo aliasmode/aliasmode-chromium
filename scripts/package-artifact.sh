@@ -205,6 +205,14 @@ mkdir -p "$stage/build"
 # Keeps the repository path. Flattened to build-MANIFEST.lock it reads like a
 # mangled path rather than a file, and a reader cannot tell which it is.
 cp "$REPO_ROOT/build/MANIFEST.lock" "$stage/build/MANIFEST.lock"
+# The packaged lock records the stripped Linux binary under chrome.stripped, so
+# the archive can be checked against it: [outputs] chrome is the unstripped
+# hash of out/. build_manifest_sha256 still hashes the repository copy.
+case "$TARGET" in
+  linux-x64|linux-arm64)
+    printf '"chrome.stripped" = "%s"\n' "$(sha256sum "$stage/chrome" | cut -d' ' -f1)" >> "$stage/build/MANIFEST.lock"
+    ;;
+esac
 mkdir -p "$stage/resources/profiles"
 cp -R "$REPO_ROOT/resources/profiles/." "$stage/resources/profiles/"
 

@@ -160,6 +160,17 @@ for platform in ("windows-x64", "linux-x64", "linux-arm64", "macos-arm64", "maco
         die(f"{name}: executable hash changed in staging ({before} -> {after})")
     lock, outputs = lock_outputs(source)
     checked = ["input archive"]
+    if ext == ".tar.zst":
+        # A stripped Linux archive carries its own lock; [outputs] chrome beside the input is the unstripped hash.
+        packaged = subprocess.run(f"zstd -dc '{target}' | tar -xO '{root}/build/MANIFEST.lock'", shell=True,
+                                  capture_output=True, text=True).stdout
+        stripped = [l.split("=", 1)[1].strip().strip('"') for l in packaged.splitlines()
+                    if l.startswith('"chrome.stripped"')]
+        if stripped:
+            if stripped[0] != after:
+                die(f"{name}: {exe} is {after}, the packaged lock records chrome.stripped {stripped[0]}")
+            checked.append("packaged MANIFEST.lock (stripped)")
+            outputs = {}
     if LOCK_KEY.get(platform) in outputs:
         if outputs[LOCK_KEY[platform]] != after:
             die(f"{name}: {exe} is {after}, {lock} records {outputs[LOCK_KEY[platform]]}")
