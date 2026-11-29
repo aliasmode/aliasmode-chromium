@@ -7,11 +7,15 @@ Each release publishes browser archives for Linux x64, Linux arm64, macOS arm64 
 
 ## AliasMode Chromium 159.0.8154.34 build 1
 
-Not released yet. Planned as `v159.0.8154.34-aliasmode.1` with Windows x64, Linux x64, macOS arm64 and, for the first time, macOS x64 (Intel) archives. A seed presents the same machine as in 155.0.8059.85 build 5: for 200 seeds per persona, with and without the app's launch switches, the composed profile and the `--fingerprint-explain` report were identical on a Windows and on a Linux host, except for the browser version.
+Not released yet. Planned as `v159.0.8154.34-aliasmode.1` with Windows x64, Linux x64, macOS arm64 and, for the first time, macOS x64 (Intel) archives. On Windows and Linux a seed presents the same machine as in 155.0.8059.85 build 5: for 200 seeds per persona, with and without the app's launch switches, the composed profile and the `--fingerprint-explain` report were identical on a Windows and on a Linux host, except for the browser version. The macOS archives are not gated for this yet, and they do not contain the three changes marked below as not on macOS.
 
 - **Chromium 159.** Built on Chromium 159.0.8154.34. The User-Agent reads `Chrome/159.0.0.0`, and the brand lists and full version are 159's.
 - **Host GPU.** [`--fingerprint-gpu-host`](/reference/switches#fingerprint-gpu-host) presents the host's own GPU: WebGL strings, limits, extensions and precisions, the WebGPU adapter and hardware video decoders. Every other surface is composed as without it. It is for hosts whose GPU has no family in the table, such as an AMD GPU on Windows, an Intel or AMD GPU on Linux, and Intel Macs. It applies only to a persona of the host's own OS; for any other persona the browser ignores it and says so on stderr. A launch without the switch is unchanged.
 - **Intel Macs.** A macOS x64 build. With `--fingerprint-gpu-host`, a macOS persona on an Intel Mac claims `x86` and the Mac's own GPU, as stock Chrome there does. Without the switch it composes as on Apple silicon: `arm` and an Apple GPU.
+- **Geolocation (not on macOS).** `--fingerprint-geolocation` makes `navigator.geolocation` answer with the profile's position once the page holds the permission, and starts no OS or network location provider.
+- **Closed loopback ports (not on macOS).** `--aliasmode-closed-loopback-ports` makes listed ports on `127.0.0.0/8`, `[::1]` and `localhost` answer a web page as a closed port does, so a page cannot find the launcher's open ports.
+- **Media devices (not on macOS).** The persona's microphones, cameras and speakers are all that `enumerateDevices()` lists; the host's devices no longer show. A new device table is chosen with `--fingerprint-media-catalogue=2`; a seed without it keeps its old devices.
+- **Linux archive.** The `chrome` binary is stripped of its symbol table, as Google Chrome's is. The archive's `build/MANIFEST.lock` records the stripped hash as `chrome.stripped`.
 
 ## AliasMode Chromium 155.0.8059.85 build 5
 
