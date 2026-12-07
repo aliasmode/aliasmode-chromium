@@ -1,0 +1,145 @@
+Subject: [PATCH] window: profile label in the toolbar and a taskbar badge
+
+Several profiles open at once look the same: every window has the same
+toolbar and every taskbar button the same icon (aliasmode/aliasmode#260).
+
+The label of --aliasmode-window-label, without the " —" that separates
+it from the page title in the window title, is now shown in a pill next to
+the address bar of every normal browser window. It is browser UI drawn by
+views: pages cannot read it, and the DOM is unchanged.
+
+--aliasmode-window-badge=<text> draws <text> as the overlay icon on the
+Windows taskbar button of every window of the browser, with the routine
+Chrome already uses for web app badges. Chrome badges the taskbar button
+only when one browser holds several profiles; AliasMode runs each profile
+as its own browser, so that never happened. Guest windows keep Chrome's
+behaviour. On macOS and Linux the switch does nothing.
+
+The taskbar decoration of a new window was never drawn: the browser view
+is already in its widget when WindowsTaskbarIconUpdater is created, so
+OnViewAddedToWidget() never came and the widget was never observed. The
+updater now observes the widget right away when there is one. This also
+brings back Chrome's own avatar badge for several profiles in one
+browser.
+
+diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
+index 75904415b2..0020e865d0 100644
+--- a/chrome/browser/taskbar/taskbar_decorator_win.cc
++++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
+@@ -13,6 +13,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -194,6 +195,18 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
+ }
+ 
+ void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
++  // AliasMode: --aliasmode-window-badge=<text> draws <text> as the overlay on
++  // the taskbar button of every window of this browser, so the windows of
++  // different profiles, each its own browser, can be told apart in the
++  // taskbar. Chrome otherwise badges only when one browser has several
++  // profiles.
++  const std::string badge =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueUTF8(
++          "aliasmode-window-badge");
++  if (!badge.empty() && !profile->IsGuestSession()) {
++    taskbar::DrawTaskbarDecorationString(window, badge, badge);
++    return;
++  }
+   if (profile->IsGuestSession() ||
+       // Browser process and profile manager may be null in tests.
+       (g_browser_process && g_browser_process->profile_manager() &&
+diff --git a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
+index 5d7b326d3d..74e5e4fc4b 100644
+--- a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
++++ b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
+@@ -9,6 +9,7 @@
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/taskbar/taskbar_decorator_win.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "ui/views/widget/widget.h"
+ 
+ WindowsTaskbarIconUpdater::WindowsTaskbarIconUpdater(BrowserView& browser_view)
+     : browser_view_(browser_view) {
+@@ -20,7 +21,17 @@ WindowsTaskbarIconUpdater::WindowsTaskbarIconUpdater(BrowserView& browser_view)
+     CHECK_IS_TEST();
+   }
+ 
+-  browser_view_observer_.Observe(&*browser_view_);
++  // AliasMode: the browser view can already be in its widget here, and then
++  // OnViewAddedToWidget() never comes, the widget is never observed and the
++  // taskbar decoration is never drawn. Observe the widget right away then.
++  if (views::Widget* widget = browser_view_->GetWidget()) {
++    browser_widget_observer_.Observe(widget);
++    if (widget->IsVisible()) {
++      UpdateIcon();
++    }
++  } else {
++    browser_view_observer_.Observe(&*browser_view_);
++  }
+ }
+ 
+ WindowsTaskbarIconUpdater::~WindowsTaskbarIconUpdater() = default;
+diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+index e100adfcc8..94a8d47a01 100644
+--- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
++++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
+@@ -18,6 +18,7 @@
+ #include "base/metrics/user_metrics.h"
+ #include "base/metrics/user_metrics_action.h"
+ #include "base/notimplemented.h"
++#include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/trace_event/trace_event.h"
+ #include "build/build_config.h"
+@@ -160,8 +161,10 @@
+ #include "ui/views/accessibility/view_accessibility.h"
+ #include "ui/views/actions/action_view_controller.h"
+ #include "ui/views/background.h"
++#include "ui/views/border.h"
+ #include "ui/views/cascading_property.h"
+ #include "ui/views/controls/button/label_button.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/controls/separator.h"
+ #include "ui/views/layout/fill_layout.h"
+ #include "ui/views/layout/flex_layout.h"
+@@ -493,6 +496,35 @@ void ToolbarView::Init() {
+     location_bar_ = toolbar_webview_->GetLocationBar();
+   }
+ 
++  // AliasMode: the profile label of --aliasmode-window-label, without the
++  // " —" that separates it from the page title in the window title, is shown
++  // next to the address bar of a normal browser window, so windows of
++  // different profiles can be told apart at a glance. It is browser UI:
++  // pages cannot read it.
++  if (location_bar_view_ &&
++      browser_->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
++    std::u16string label(base::TrimWhitespace(
++        base::UTF8ToUTF16(base::CommandLine::ForCurrentProcess()
++                              ->GetSwitchValueUTF8("aliasmode-window-label")),
++        base::TRIM_ALL));
++    if (base::EndsWith(label, u"\u2014")) {
++      label = std::u16string(base::TrimWhitespace(
++          label.substr(0, label.size() - 1), base::TRIM_TRAILING));
++    }
++    if (!label.empty()) {
++      auto profile_label = std::make_unique<views::Label>(label);
++      profile_label->SetEnabledColor(ui::kColorSysOnTonalContainer);
++      profile_label->SetBackground(
++          views::CreateRoundedRectBackground(ui::kColorSysTonalContainer, 8));
++      profile_label->SetBorder(
++          views::CreateEmptyBorder(gfx::Insets::VH(4, 10)));
++      profile_label->SetMaximumWidthSingleLine(240);
++      profile_label->SetElideBehavior(gfx::ELIDE_TAIL);
++      profile_label->SetCustomTooltipText(label);
++      AddChildView(std::move(profile_label));
++    }
++  }
++
+   bool is_glic_left_of_profile =
+       features::kGlicToolbarButtonLocationParam.Get() ==
+           features::GlicToolbarButtonLocation::kLeftOfProfileChip ||

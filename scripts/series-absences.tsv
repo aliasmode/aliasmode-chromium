@@ -95,3 +95,5 @@ third_party/ffmpeg/libavcodec/hevc/autorename_libavcodec_hevc_parser.c	macos-*	p
 ui/ozone/platform/headless/headless_screen.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:12 asserts use_ozone, which build/config/ozone.gni:11 sets to `is_chromeos || is_fuchsia || is_linux`
 ui/ozone/platform/headless/headless_window.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:12 asserts use_ozone, which build/config/ozone.gni:11 sets to `is_chromeos || is_fuchsia || is_linux`
 ui/ozone/platform/headless/headless_window_unittest.cc	windows-*,macos-*	platform	ui/ozone/platform/headless/BUILD.gn:65 declares headless_unittests under `if (enable_vulkan && (is_linux || is_fuchsia))`
+chrome/browser/taskbar/taskbar_decorator_win.cc	linux-*,macos-*	platform	chrome/browser/taskbar/BUILD.gn:8 adds it under `if (is_win)` (line 5)
+chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1860 adds it under `if (is_win)` (line 1715)
