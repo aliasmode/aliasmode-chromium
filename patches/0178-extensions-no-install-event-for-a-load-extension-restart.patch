@@ -1,0 +1,85 @@
+Subject: [PATCH] extensions: no install event for a --load-extension restart
+
+AliasMode loads the extensions assigned to a profile with
+--load-extension. Chromium installs such an extension again on every
+launch, and the version runtime.onInstalled compares with comes from the
+registry, which is empty at startup, so the extension got reason
+"install" on every launch. Extensions that open a welcome tab on install
+opened it on every launch (aliasmode/aliasmode#258).
+
+The prefs keep no manifest, so no version, for unpacked locations. The
+registrar now records the version each launch installs for a
+command-line extension and hands the one from the previous launch to the
+pending onInstalled info: the same version is a restart and gets no
+onInstalled event, as an installed extension gets none when Chrome
+restarts; another version gets reason "update" with that previous
+version. The first launch with a new extension still gets "install".
+Extensions from any other location are unchanged.
+
+diff --git a/extensions/browser/events/lazy_event_dispatch_util.cc b/extensions/browser/events/lazy_event_dispatch_util.cc
+index 4f62815a67..7e9451cf3f 100644
+--- a/extensions/browser/events/lazy_event_dispatch_util.cc
++++ b/extensions/browser/events/lazy_event_dispatch_util.cc
+@@ -112,6 +112,25 @@ void LazyEventDispatchUtil::StorePendingOnInstallInfoToPref(
+   base::DictValue pending_on_install_info;
+   base::Version previous_version = ExtensionRegistry::Get(browser_context_)
+                                        ->GetStoredVersion(extension->id());
++  // AliasMode: a --load-extension extension is installed again on every
++  // launch and is not in the registry yet, so it would always see "install".
++  // Compare with the version it had on the previous launch instead: the same
++  // version is a restart, which gets no onInstalled event, as an installed
++  // extension gets none when Chrome restarts; another version is an update.
++  std::string previous_launch_version;
++  if (!previous_version.IsValid() &&
++      prefs->ReadPrefAsString(extension->id(),
++                              "aliasmode_previous_launch_version",
++                              &previous_launch_version)) {
++    prefs->UpdateExtensionPref(extension->id(),
++                               "aliasmode_previous_launch_version",
++                               std::nullopt);
++    previous_version = base::Version(previous_launch_version);
++    if (previous_version.IsValid() &&
++        previous_version == extension->version()) {
++      return;
++    }
++  }
+   pending_on_install_info.Set(kPrefPreviousVersion,
+                               previous_version.IsValid()
+                                   ? previous_version.GetString()
+diff --git a/extensions/browser/extension_registrar.cc b/extensions/browser/extension_registrar.cc
+index 49fa880c1f..a22051e633 100644
+--- a/extensions/browser/extension_registrar.cc
++++ b/extensions/browser/extension_registrar.cc
+@@ -276,9 +276,32 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
+   DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
+   base::flat_set<int> disable_reasons =
+       delegate_->GetDisableReasonsOnInstalled(extension, install_flags);
++  // AliasMode: an extension loaded with --load-extension is installed again
++  // on every launch, and the prefs keep no manifest (so no version) for
++  // unpacked locations. Record the version each launch installs, and hand the
++  // one from the previous launch to the runtime.onInstalled event so it can
++  // tell a restart from an install (see lazy_event_dispatch_util).
++  const bool command_line =
++      extension->location() == ManifestLocation::kCommandLine;
++  std::string previous_launch_version;
++  if (command_line && !registry_->GetInstalledExtension(extension->id())) {
++    extension_prefs_->ReadPrefAsString(extension->id(),
++                                       "aliasmode_launch_version",
++                                       &previous_launch_version);
++  }
+   extension_prefs_->OnExtensionInstalled(
+       extension, disable_reasons, page_ordinal, install_flags,
+       install_parameter, std::move(ruleset_install_prefs));
++  if (command_line) {
++    extension_prefs_->UpdateExtensionPref(
++        extension->id(), "aliasmode_launch_version",
++        base::Value(extension->version().GetString()));
++  }
++  if (!previous_launch_version.empty()) {
++    extension_prefs_->UpdateExtensionPref(
++        extension->id(), "aliasmode_previous_launch_version",
++        base::Value(previous_launch_version));
++  }
+ 
+   delayed_install_manager_->Remove(extension->id());
+ 
