@@ -310,15 +310,17 @@ Puts the text in front of the title the operating system shows for every browser
 - Only the native window title changes. `document.title`, the tab strip and the saved session stay as they were, so a page cannot read the label.
 - The browser puts one space between the label and the title, and drops whitespace at the end of the label, which Windows removes from every switch value anyway. A window named with "Name window" shows the label in front of its name.
 - App and DevTools windows keep their own titles.
-- The label, without a trailing `—`, also shows in a pill next to the address bar of every normal browser window. It is browser UI: pages cannot read it.
+- The label, without a trailing `—`, also shows in a pill just left of the address bar of every normal browser window. It is browser UI: pages cannot read it. The pill is lower than the address bar, so the toolbar and the page keep their heights. In a narrow window the pill shrinks first, to an ellipsis and then away.
 
 ### `--aliasmode-window-badge`
 
-Draws the text on the Windows taskbar button of every browser window, as a small round badge over the icon, so the taskbar buttons of different profiles can be told apart. With `--aliasmode-window-badge=3` each window of the browser shows `3` on its taskbar button.
+Draws the text, usually the profile number, in white on a dark band at the bottom of the browser's icon, so the icons of different profiles can be told apart. With `--aliasmode-window-badge=3` every window of the browser shows `3`.
 
-- **Default.** No badge; Chrome's own avatar badge when one browser holds several profiles.
-- Keep it to one to three characters: the badge is 16 pixels and the text shrinks to fit.
-- Windows only. On macOS and Linux the browser ignores the switch.
+- **Windows.** The band is the overlay of the taskbar button of every window, which Windows draws over the bottom right of the icon. Each profile has its own taskbar button, because the window's AppUserModelID ends with the name of its `--user-data-dir`.
+- **macOS.** The band sits at the bottom of the browser's Dock icon from launch on.
+- **Linux.** The band sits at the bottom of the window icon: `_NET_WM_ICON` on X11, and on Wayland the toplevel icon where the compositor supports it. Docks and taskbars that show window icons show it.
+- **Default.** No band; on Windows, Chrome's own avatar badge when one browser holds several profiles.
+- The text is cut to 8 characters and shrinks to fit. The Windows overlay is 16 pixels at 100% scaling, so one to four characters read best.
 
 ## Keep alive
 
