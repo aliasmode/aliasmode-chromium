@@ -31,6 +31,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--fingerprint-geolocation`](#fingerprint-geolocation) | latitude, longitude and accuracy | stock geolocation |
 | [`--apostate-profile`](#apostate-profile) | base64-encoded profile JSON | none |
 | [`--aliasmode-window-label`](#aliasmode-window-label) | text | none |
+| [`--aliasmode-window-badge`](#aliasmode-window-badge) | short text | none |
 | [`--aliasmode-keep-alive`](#aliasmode-keep-alive) | none | off |
 | [`--aliasmode-closed-loopback-ports`](#aliasmode-closed-loopback-ports) | ports and port ranges | none |
 
@@ -309,6 +310,15 @@ Puts the text in front of the title the operating system shows for every browser
 - Only the native window title changes. `document.title`, the tab strip and the saved session stay as they were, so a page cannot read the label.
 - The browser puts one space between the label and the title, and drops whitespace at the end of the label, which Windows removes from every switch value anyway. A window named with "Name window" shows the label in front of its name.
 - App and DevTools windows keep their own titles.
+- The label, without a trailing `—`, also shows in a pill next to the address bar of every normal browser window. It is browser UI: pages cannot read it.
+
+### `--aliasmode-window-badge`
+
+Draws the text on the Windows taskbar button of every browser window, as a small round badge over the icon, so the taskbar buttons of different profiles can be told apart. With `--aliasmode-window-badge=3` each window of the browser shows `3` on its taskbar button.
+
+- **Default.** No badge; Chrome's own avatar badge when one browser holds several profiles.
+- Keep it to one to three characters: the badge is 16 pixels and the text shrinks to fit.
+- Windows only. On macOS and Linux the browser ignores the switch.
 
 ## Keep alive
 
