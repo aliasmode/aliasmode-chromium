@@ -9,18 +9,24 @@ opened it on every launch (aliasmode/aliasmode#258).
 
 The prefs keep no manifest, so no version, for unpacked locations. The
 registrar now records the version each launch installs for a
-command-line extension and hands the one from the previous launch to the
-pending onInstalled info: the same version is a restart and gets no
-onInstalled event, as an installed extension gets none when Chrome
-restarts; another version gets reason "update" with that previous
-version. The first launch with a new extension still gets "install".
-Extensions from any other location are unchanged.
+command-line extension and keeps the one from the previous launch beside
+it. The same version is a restart: the extension gets no onInstalled
+event, as an installed extension gets none when Chrome restarts.
+Another version gets reason "update" with that previous version. The
+first launch with a new extension still gets "install". Extensions from
+any other location are unchanged.
+
+Every install also empties the extension's state store: its context
+menus, alarms and registered scripts. Chrome can do that because the
+install event follows and the extension makes them again. A restart has
+no such event, so on a restart the state store keeps them, as it does
+for an installed extension when Chrome restarts.
 
 diff --git a/extensions/browser/events/lazy_event_dispatch_util.cc b/extensions/browser/events/lazy_event_dispatch_util.cc
-index 4f62815a67..7e9451cf3f 100644
+index 4f62815..80aa48e 100644
 --- a/extensions/browser/events/lazy_event_dispatch_util.cc
 +++ b/extensions/browser/events/lazy_event_dispatch_util.cc
-@@ -112,6 +112,25 @@ void LazyEventDispatchUtil::StorePendingOnInstallInfoToPref(
+@@ -112,6 +112,22 @@ void LazyEventDispatchUtil::StorePendingOnInstallInfoToPref(
    base::DictValue pending_on_install_info;
    base::Version previous_version = ExtensionRegistry::Get(browser_context_)
                                         ->GetStoredVersion(extension->id());
@@ -34,9 +40,6 @@ index 4f62815a67..7e9451cf3f 100644
 +      prefs->ReadPrefAsString(extension->id(),
 +                              "aliasmode_previous_launch_version",
 +                              &previous_launch_version)) {
-+    prefs->UpdateExtensionPref(extension->id(),
-+                               "aliasmode_previous_launch_version",
-+                               std::nullopt);
 +    previous_version = base::Version(previous_launch_version);
 +    if (previous_version.IsValid() &&
 +        previous_version == extension->version()) {
@@ -47,18 +50,18 @@ index 4f62815a67..7e9451cf3f 100644
                                previous_version.IsValid()
                                    ? previous_version.GetString()
 diff --git a/extensions/browser/extension_registrar.cc b/extensions/browser/extension_registrar.cc
-index 49fa880c1f..a22051e633 100644
+index 49fa880..884dae3 100644
 --- a/extensions/browser/extension_registrar.cc
 +++ b/extensions/browser/extension_registrar.cc
-@@ -276,9 +276,32 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
+@@ -276,9 +276,34 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
    base::flat_set<int> disable_reasons =
        delegate_->GetDisableReasonsOnInstalled(extension, install_flags);
 +  // AliasMode: an extension loaded with --load-extension is installed again
 +  // on every launch, and the prefs keep no manifest (so no version) for
-+  // unpacked locations. Record the version each launch installs, and hand the
-+  // one from the previous launch to the runtime.onInstalled event so it can
-+  // tell a restart from an install (see lazy_event_dispatch_util).
++  // unpacked locations. Record the version each launch installs, and keep the
++  // one from the previous launch beside it, so the install observers can tell
++  // a restart from an install (lazy_event_dispatch_util, state_store).
 +  const bool command_line =
 +      extension->location() == ManifestLocation::kCommandLine;
 +  std::string previous_launch_version;
@@ -74,12 +77,65 @@ index 49fa880c1f..a22051e633 100644
 +    extension_prefs_->UpdateExtensionPref(
 +        extension->id(), "aliasmode_launch_version",
 +        base::Value(extension->version().GetString()));
-+  }
-+  if (!previous_launch_version.empty()) {
++    // Written or removed on every install, so a reload later in the session
++    // is an update, as it is in Chrome.
 +    extension_prefs_->UpdateExtensionPref(
 +        extension->id(), "aliasmode_previous_launch_version",
-+        base::Value(previous_launch_version));
++        previous_launch_version.empty()
++            ? std::optional<base::Value>()
++            : std::optional<base::Value>(previous_launch_version));
 +  }
  
    delayed_install_manager_->Remove(extension->id());
+ 
+diff --git a/extensions/browser/state_store.cc b/extensions/browser/state_store.cc
+index 88937a4..8f682b6 100644
+--- a/extensions/browser/state_store.cc
++++ b/extensions/browser/state_store.cc
+@@ -6,19 +6,23 @@
+ 
+ #include <stddef.h>
+ 
++#include <string>
+ #include <utility>
+ 
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+ #include "base/observer_list.h"
++#include "base/version.h"
+ #include "components/value_store/value_store_factory.h"
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "extensions/browser/extension_file_task_runner.h"
++#include "extensions/browser/extension_prefs.h"
+ #include "extensions/common/constants.h"
+ #include "extensions/common/extension.h"
+ #include "extensions/common/extension_id.h"
++#include "extensions/common/mojom/manifest.mojom-shared.h"
+ 
+ namespace {
+ 
+@@ -169,6 +173,22 @@ void StateStore::OnExtensionWillBeInstalled(
+     const Extension* extension,
+     bool is_update,
+     const std::string& old_name) {
++  // AliasMode: a --load-extension extension installed again at launch with
++  // the version of the previous launch is a restart (extension_registrar
++  // records both). It gets no onInstalled event, so it keeps what it stored:
++  // context menus, alarms and registered scripts, as an installed extension
++  // keeps them when Chrome restarts.
++  std::string previous_launch_version;
++  if (extension->location() == mojom::ManifestLocation::kCommandLine &&
++      ExtensionPrefs::Get(browser_context)
++          ->ReadPrefAsString(extension->id(),
++                             "aliasmode_previous_launch_version",
++                             &previous_launch_version)) {
++    const base::Version previous(previous_launch_version);
++    if (previous.IsValid() && previous == extension->version()) {
++      return;
++    }
++  }
+   RemoveKeysForExtension(extension->id());
+ }
  
