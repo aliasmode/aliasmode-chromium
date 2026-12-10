@@ -9,10 +9,10 @@ destination. Nothing uses the socket until patch 0080 wires it into
 QUIC.
 
 diff --git a/net/BUILD.gn b/net/BUILD.gn
-index 54a40951c0..ada05fea42 100644
+index c31b734..b1b3b6d 100644
 --- a/net/BUILD.gn
 +++ b/net/BUILD.gn
-@@ -983,6 +983,7 @@ component("net") {
+@@ -1090,6 +1090,7 @@ component("net") {
      "socket/connect_job_params_factory.cc",
      "socket/connect_job_params_factory.h",
      "socket/connection_attempts.h",
@@ -20,7 +20,7 @@ index 54a40951c0..ada05fea42 100644
      "socket/datagram_client_socket.h",
      "socket/datagram_server_socket.h",
      "socket/datagram_socket.h",
-@@ -1018,6 +1019,8 @@ component("net") {
+@@ -1127,6 +1128,8 @@ component("net") {
      "socket/socket_tag.h",
      "socket/socks5_client_socket.cc",
      "socket/socks5_client_socket.h",
@@ -29,7 +29,7 @@ index 54a40951c0..ada05fea42 100644
      "socket/socks_client_socket.cc",
      "socket/socks_client_socket.h",
      "socket/socks_connect_job.cc",
-@@ -3147,6 +3150,7 @@ target(_test_target_type, "net_unittests") {
+@@ -3299,6 +3302,7 @@ target(_test_target_type, "net_unittests") {
      "socket/socket_pool_additional_capacity_unittest.cc",
      "socket/socket_tag_unittest.cc",
      "socket/socks5_client_socket_unittest.cc",
@@ -39,7 +39,7 @@ index 54a40951c0..ada05fea42 100644
      "socket/ssl_client_socket_unittest.cc",
 diff --git a/net/socket/datagram_client_socket.cc b/net/socket/datagram_client_socket.cc
 new file mode 100644
-index 0000000000..0491981578
+index 0000000..0491981
 --- /dev/null
 +++ b/net/socket/datagram_client_socket.cc
 @@ -0,0 +1,16 @@
@@ -60,10 +60,10 @@ index 0000000000..0491981578
 +
 +}  // namespace net
 diff --git a/net/socket/datagram_client_socket.h b/net/socket/datagram_client_socket.h
-index edb15050b4..4fdabc16d6 100644
+index 7cd2a2d..aa9ceec 100644
 --- a/net/socket/datagram_client_socket.h
 +++ b/net/socket/datagram_client_socket.h
-@@ -36,6 +36,19 @@ struct NET_EXPORT_PRIVATE DatagramMetadata {
+@@ -30,6 +30,19 @@ struct NET_EXPORT_PRIVATE DatagramMetadata {
  
  using DatagramsMetadata = std::vector<DatagramMetadata>;
  
@@ -83,10 +83,10 @@ index edb15050b4..4fdabc16d6 100644
  class IPEndPoint;
  class SocketTag;
  
-@@ -148,6 +161,11 @@ class NET_EXPORT_PRIVATE DatagramClientSocket : public DatagramSocket,
-   // Unregister the underlying socket and its associated UDP payload that were
-   // previously registered by RegisterQuicConnectionClosePayload
-   virtual void UnregisterQuicConnectionClosePayload() {}
+@@ -151,6 +164,11 @@ class NET_EXPORT_PRIVATE DatagramClientSocket : public DatagramSocket,
+   // Must be called before Connect(), ConnectUsingNetwork() or
+   // ConnectUsingDefaultNetwork().
+   virtual void AllowEmulatedConnect(bool allow) {}
 +
 +  // Describes any per-datagram encapsulation this socket applies. The default
 +  // reports none, so an implementation that writes the payload unmodified need
@@ -97,7 +97,7 @@ index edb15050b4..4fdabc16d6 100644
  }  // namespace net
 diff --git a/net/socket/socks5_datagram_client_socket.cc b/net/socket/socks5_datagram_client_socket.cc
 new file mode 100644
-index 0000000000..065419fe53
+index 0000000..6d3d3d0
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket.cc
 @@ -0,0 +1,1135 @@
@@ -939,7 +939,7 @@ index 0000000000..065419fe53
 +  const size_t slots = std::max(size_t{1}, buf_len / max_message_size);
 +  read_multiple_message_size_ = max_message_size + kMaxSocks5InboundHeaderSize;
 +  read_multiple_frame_len_ = std::max(slots * read_multiple_message_size_,
-+                                      kMinimumReadMultipleBufferSize);
++                                      kSocks5MinimumReadMultipleBufferSize);
 +  if (!read_multiple_frame_buffer_ ||
 +      static_cast<size_t>(read_multiple_frame_buffer_->size()) <
 +          read_multiple_frame_len_) {
@@ -1238,10 +1238,10 @@ index 0000000000..065419fe53
 +}  // namespace net
 diff --git a/net/socket/socks5_datagram_client_socket.h b/net/socket/socks5_datagram_client_socket.h
 new file mode 100644
-index 0000000000..21e139f5e5
+index 0000000..ee8021e
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket.h
-@@ -0,0 +1,343 @@
+@@ -0,0 +1,348 @@
 +// Copyright 2026 The Apostate Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -1294,6 +1294,11 @@ index 0000000000..21e139f5e5
 +// The largest header this socket will accept on a datagram it receives:
 +// 2 (RSV) + 1 (FRAG) + 1 (ATYP) + 1 (name length) + 255 (name) + 2 (port).
 +inline constexpr size_t kMaxSocks5InboundHeaderSize = 262;
++
++// The floor of the buffer this socket hands to the inner ReadMultiple().
++// Chromium 159 declared it as kMinimumReadMultipleBufferSize in
++// datagram_client_socket.h; 160 removed that constant.
++inline constexpr size_t kSocks5MinimumReadMultipleBufferSize = 64 * 1024;
 +
 +// True when `chain` can carry QUIC using RFC 1928 UDP ASSOCIATE: exactly one
 +// proxy, and that proxy is SOCKS5.
@@ -1587,7 +1592,7 @@ index 0000000000..21e139f5e5
 +#endif  // NET_SOCKET_SOCKS5_DATAGRAM_CLIENT_SOCKET_H_
 diff --git a/net/socket/socks5_datagram_client_socket_unittest.cc b/net/socket/socks5_datagram_client_socket_unittest.cc
 new file mode 100644
-index 0000000000..5f809ab983
+index 0000000..9a7112b
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket_unittest.cc
 @@ -0,0 +1,567 @@
@@ -2031,9 +2036,9 @@ index 0000000000..5f809ab983
 +                {});
 +
 +  auto buf =
-+      base::MakeRefCounted<IOBufferWithSize>(kMinimumReadMultipleBufferSize);
++      base::MakeRefCounted<IOBufferWithSize>(kSocks5MinimumReadMultipleBufferSize);
 +  base::expected<DatagramsMetadata, Error> result = socket->ReadMultiple(
-+      buf.get(), kMinimumReadMultipleBufferSize, 1024u,
++      buf.get(), kSocks5MinimumReadMultipleBufferSize, 1024u,
 +      base::BindOnce([](base::expected<DatagramsMetadata, Error>) {
 +        ADD_FAILURE() << "the callback ran for a synchronous read";
 +      }));

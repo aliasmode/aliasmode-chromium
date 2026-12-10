@@ -11,7 +11,7 @@ The profile fields theme.highlight_argb and theme.highlight_text_argb
 are parsed and ignored.
 
 diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index e654330dcd..02d98f6f61 100644
+index 02c64ee..2d4888a 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme.cc
 @@ -21,6 +21,9 @@
@@ -62,7 +62,7 @@ index e654330dcd..02d98f6f61 100644
  }  // namespace
  
  LayoutTheme& LayoutTheme::GetTheme() {
-@@ -832,6 +866,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
+@@ -833,6 +867,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
            color_provider->GetColor(ui::kColorCssSystemGrayText);
        break;
      case CSSValueID::kHighlight:
@@ -70,10 +70,10 @@ index e654330dcd..02d98f6f61 100644
 +              PersonaSystemHighlight(color_scheme, color_provider)) {
 +        return *highlight;
 +      }
-       return SystemHighlightFromColorProvider(color_scheme, color_provider);
-     case CSSValueID::kHighlighttext:
-       system_theme_color =
-@@ -881,26 +919,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
+       if (theme_info.in_forced_colors) {
+         // Preserve the forced palette instead of applying selection opacity.
+         system_theme_color =
+@@ -888,26 +926,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
  Color LayoutTheme::SystemHighlightFromColorProvider(
      mojom::blink::ColorScheme color_scheme,
      const ui::ColorProvider* color_provider) const {
@@ -101,7 +101,7 @@ index e654330dcd..02d98f6f61 100644
        color_provider->GetColor(ui::kColorCssSystemHighlight);
    return Color::FromSkColor(system_highlight_color).BlendWithWhite();
 diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
-index 3ddbe856a8..631c52d9be 100644
+index 3ddbe85..631c52d 100644
 --- a/ui/color/css_system_color_mixer.cc
 +++ b/ui/color/css_system_color_mixer.cc
 @@ -4,6 +4,8 @@

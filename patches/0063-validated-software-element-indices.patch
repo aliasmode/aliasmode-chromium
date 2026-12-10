@@ -9,10 +9,10 @@ vertex range scan, so a large index is not truncated. Adds a test
 program for large indexed draws.
 
 diff --git a/third_party/angle/src/libANGLE/Caps.h b/third_party/angle/src/libANGLE/Caps.h
-index 6181274f77..05617ed92d 100644
+index cf2a8a8..04ede0f 100644
 --- a/third_party/angle/src/libANGLE/Caps.h
 +++ b/third_party/angle/src/libANGLE/Caps.h
-@@ -218,6 +218,9 @@ struct Caps
+@@ -221,6 +221,9 @@ struct Caps
  
      // ES 3.1 (April 29, 2015) 20.39: implementation dependent values
      GLint64 maxElementIndex       = 0;
@@ -23,12 +23,12 @@ index 6181274f77..05617ed92d 100644
      GLint max2DTextureSize        = 0;
      GLint maxRectangleTextureSize = 0;
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index bcd285cd41..05fbbbe8da 100644
+index 60c73e5..b12c232 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -5038,6 +5038,20 @@ void Context::updateCaps()
-     mBufferAccessValidationEnabled =
-         !mSupportedExtensions.robustBufferAccessBehaviorKHR && mRequiresRobustBehavior;
+@@ -5023,6 +5023,20 @@ void Context::updateCaps()
+         mSupportedExtensions.robustBufferAccessBehaviorKHR && mState.hasRobustAccess();
+     mBufferAccessValidationEnabled = mRequiresRobustBehavior && !contextSupportsRobustAccess;
  
 +    if (caps->maxValidatedElementIndex > 0)
 +    {
@@ -48,10 +48,10 @@ index bcd285cd41..05fbbbe8da 100644
      // Note: vertex array objects are private to context and so the map doesn't need locking
      for (auto vaoIter : UnsafeResourceMapIter(getPrivateState().getVertexArrayMap()))
 diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
-index 1a238ebcdc..722dd05504 100644
+index 95bfebc..ad05cc8 100644
 --- a/third_party/angle/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/vulkan/VertexArrayVk.cpp
-@@ -1445,14 +1445,33 @@ angle::Result VertexArrayVk::updateStreamedAttribs(
+@@ -1479,14 +1479,33 @@ angle::Result VertexArrayVk::updateStreamedAttribs(
      ContextVk *contextVk   = vk::GetImpl(context);
      vk::Renderer *renderer = contextVk->getRenderer();
  
@@ -92,10 +92,10 @@ index 1a238ebcdc..722dd05504 100644
      std::array<size_t, gl::MAX_VERTEX_ATTRIBS> mergedIndexes;
      std::array<AttributeRange, gl::MAX_VERTEX_ATTRIBS> mergedRanges;
 diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
-index 0d4ec1392f..110043fbcf 100644
+index 6a95b0c..ab16584 100644
 --- a/third_party/angle/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/vulkan/vk_caps_utils.cpp
-@@ -645,6 +645,18 @@ void Renderer::ensureCapsInitialized() const
+@@ -642,6 +642,18 @@ void Renderer::ensureCapsInitialized() const
      // 2^30-1 is chosen as an arbitrary value larger than the minimum requirement, but
      // avoiding integer limits and overflows in math.
      mNativeCaps.maxElementIndex = (1 << 30) - 1;
@@ -115,10 +115,10 @@ index 0d4ec1392f..110043fbcf 100644
      mNativeCaps.max3DTextureSize = rx::LimitToInt(limitsVk.maxImageDimension3D);
      mNativeCaps.max2DTextureSize =
 diff --git a/third_party/angle/src/tests/BUILD.gn b/third_party/angle/src/tests/BUILD.gn
-index 1aa017b79a..07a402312e 100644
+index c47f86b..dff09f3 100644
 --- a/third_party/angle/src/tests/BUILD.gn
 +++ b/third_party/angle/src/tests/BUILD.gn
-@@ -2270,3 +2270,30 @@ group("angle_tests") {
+@@ -2293,3 +2293,30 @@ group("angle_tests") {
      }
    }
  }
@@ -151,7 +151,7 @@ index 1aa017b79a..07a402312e 100644
 +}
 diff --git a/third_party/angle/src/tests/apostate_large_index_tests_main.cpp b/third_party/angle/src/tests/apostate_large_index_tests_main.cpp
 new file mode 100644
-index 0000000000..8a9bff6c56
+index 0000000..8a9bff6
 --- /dev/null
 +++ b/third_party/angle/src/tests/apostate_large_index_tests_main.cpp
 @@ -0,0 +1,29 @@
@@ -186,7 +186,7 @@ index 0000000000..8a9bff6c56
 +}
 diff --git a/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp b/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp
 new file mode 100644
-index 0000000000..fa2817242f
+index 0000000..fce7733
 --- /dev/null
 +++ b/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp
 @@ -0,0 +1,314 @@

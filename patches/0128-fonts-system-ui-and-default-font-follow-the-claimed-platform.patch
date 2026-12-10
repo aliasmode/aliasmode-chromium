@@ -10,10 +10,10 @@ profile keeps the build's own system-ui, because macOS resolves it to a
 face no family name reaches.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index f727755b84..25a21a2e23 100644
+index 8352a34..6d7e3cb 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -4631,6 +4631,18 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+@@ -4921,6 +4921,18 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
          map = &web_prefs->math_font_family_map;
        (*map)[blink::web_pref::kCommonScript] = base::UTF8ToUTF16(family);
      }
@@ -33,18 +33,10 @@ index f727755b84..25a21a2e23 100644
  
    web_prefs->default_font_size =
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index e57c1725e8..b13043f083 100644
+index 677e7a4..469183e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
-@@ -72,6 +72,7 @@
- #include "third_party/blink/renderer/platform/json/json_parser.h"
- #include "third_party/blink/renderer/platform/json/json_values.h"
- #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
-+#include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
- #include "third_party/blink/renderer/platform/wtf/text/atomic_string_hash.h"
- #include "third_party/blink/renderer/platform/wtf/text/code_point_iterator.h"
- #include "third_party/blink/renderer/platform/wtf/text/string_hash.h"
-@@ -119,6 +120,31 @@ bool StripOneSuffix(std::string_view& name,
+@@ -120,6 +120,31 @@ bool StripOneSuffix(std::string_view& name,
    return false;
  }
  
@@ -68,15 +60,15 @@ index e57c1725e8..b13043f083 100644
 +}
 +
 +const AtomicString& PersonaSystemUiFamily() {
-+  DEFINE_THREAD_SAFE_STATIC_LOCAL(const AtomicString, family,
-+                                  (PersonaSystemUiFamilyName()));
-+  return family;
++  static const base::NoDestructor<AtomicString> family(
++      PersonaSystemUiFamilyName());
++  return *family;
 +}
 +
  }  // namespace
  
  // static
-@@ -247,12 +273,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -248,12 +273,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
      AlternateFontName alternate_font_name) {
    TRACE_EVENT0("fonts", "FontCache::GetFontPlatformData");
  

@@ -9,7 +9,7 @@ without a 407 round trip. The credentials stay out of the profile
 schema, diagnostics and anything written to disk.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index d8473af809..09c6157e9c 100644
+index d8473af..09c6157 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -129,7 +129,31 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -45,7 +45,7 @@ index d8473af809..09c6157e9c 100644
    if (const std::string* id = dict->FindString("id")) {
      profile->source_id_ = *id;
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index d2604a9548..8c8c90329b 100644
+index d2604a9..8c8c903 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -16,6 +16,18 @@
@@ -88,10 +88,10 @@ index d2604a9548..8c8c90329b 100644
  
  }  // namespace base::apostate
 diff --git a/net/http/http_network_transaction.cc b/net/http/http_network_transaction.cc
-index 1788baf807..461192ccbd 100644
+index fc09b8d..10f027a 100644
 --- a/net/http/http_network_transaction.cc
 +++ b/net/http/http_network_transaction.cc
-@@ -11,6 +11,8 @@
+@@ -12,6 +12,8 @@
  #include <utility>
  #include <vector>
  
@@ -100,7 +100,7 @@ index 1788baf807..461192ccbd 100644
  #include "base/base64url.h"
  #include "base/byte_size.h"
  #include "base/compiler_specific.h"
-@@ -2417,6 +2419,30 @@ int HttpNetworkTransaction::HandleAuthChallenge() {
+@@ -2656,6 +2658,30 @@ int HttpNetworkTransaction::HandleAuthChallenge() {
    if (auth_controllers_[target]->HaveAuthHandler())
      pending_auth_target_ = target;
  
@@ -132,10 +132,10 @@ index 1788baf807..461192ccbd 100644
  
    return rv;
 diff --git a/net/http/http_network_transaction.h b/net/http/http_network_transaction.h
-index 831fcf140e..456c1a27c3 100644
+index 8331304..e4682e5 100644
 --- a/net/http/http_network_transaction.h
 +++ b/net/http/http_network_transaction.h
-@@ -380,6 +380,8 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
+@@ -434,6 +434,8 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
    // cleared by RestartWithAuth().
    HttpAuth::Target pending_auth_target_ = HttpAuth::AUTH_NONE;
  
@@ -145,7 +145,7 @@ index 831fcf140e..456c1a27c3 100644
    CompletionOnceCallback callback_;
  
 diff --git a/net/http/http_proxy_connect_job.cc b/net/http/http_proxy_connect_job.cc
-index 691dc686cf..006434d076 100644
+index d38d2c1..e06d3d1 100644
 --- a/net/http/http_proxy_connect_job.cc
 +++ b/net/http/http_proxy_connect_job.cc
 @@ -10,6 +10,8 @@
@@ -155,9 +155,9 @@ index 691dc686cf..006434d076 100644
 +#include "base/apostate/profile.h"
 +#include "base/strings/utf_string_conversions.h"
  #include "base/containers/flat_set.h"
+ #include "base/feature_list.h"
  #include "base/functional/bind.h"
- #include "base/functional/callback.h"
-@@ -158,7 +160,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -161,7 +163,8 @@ HttpProxySocketParams::HttpProxySocketParams(
      const NetworkTrafficAnnotationTag traffic_annotation,
      const NetworkAnonymizationKey& network_anonymization_key,
      SecureDnsPolicy secure_dns_policy,
@@ -167,7 +167,7 @@ index 691dc686cf..006434d076 100644
      : HttpProxySocketParams(std::move(nested_params),
                              std::nullopt,
                              endpoint,
-@@ -168,7 +171,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -171,7 +174,8 @@ HttpProxySocketParams::HttpProxySocketParams(
                              std::move(traffic_annotation),
                              network_anonymization_key,
                              secure_dns_policy,
@@ -177,7 +177,7 @@ index 691dc686cf..006434d076 100644
  
  HttpProxySocketParams::HttpProxySocketParams(
      SSLConfig quic_ssl_config,
-@@ -179,7 +183,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -182,7 +186,8 @@ HttpProxySocketParams::HttpProxySocketParams(
      const NetworkTrafficAnnotationTag traffic_annotation,
      const NetworkAnonymizationKey& network_anonymization_key,
      SecureDnsPolicy secure_dns_policy,
@@ -187,7 +187,7 @@ index 691dc686cf..006434d076 100644
      : HttpProxySocketParams(std::nullopt,
                              std::move(quic_ssl_config),
                              endpoint,
-@@ -189,7 +194,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -192,7 +197,8 @@ HttpProxySocketParams::HttpProxySocketParams(
                              std::move(traffic_annotation),
                              network_anonymization_key,
                              secure_dns_policy,
@@ -197,7 +197,7 @@ index 691dc686cf..006434d076 100644
  
  HttpProxySocketParams::HttpProxySocketParams(
      std::optional<ConnectJobParams> nested_params,
-@@ -201,7 +207,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -204,7 +210,8 @@ HttpProxySocketParams::HttpProxySocketParams(
      const NetworkTrafficAnnotationTag traffic_annotation,
      const NetworkAnonymizationKey& network_anonymization_key,
      SecureDnsPolicy secure_dns_policy,
@@ -207,7 +207,7 @@ index 691dc686cf..006434d076 100644
      : nested_params_(std::move(nested_params)),
        quic_ssl_config_(std::move(quic_ssl_config)),
        endpoint_(endpoint),
-@@ -211,7 +218,8 @@ HttpProxySocketParams::HttpProxySocketParams(
+@@ -214,7 +221,8 @@ HttpProxySocketParams::HttpProxySocketParams(
        network_anonymization_key_(network_anonymization_key),
        traffic_annotation_(traffic_annotation),
        secure_dns_policy_(secure_dns_policy),
@@ -217,7 +217,7 @@ index 691dc686cf..006434d076 100644
    DCHECK(!proxy_chain_.is_direct());
    DCHECK(proxy_chain_.IsValid());
    CHECK(proxy_chain_index_ < proxy_chain_.length());
-@@ -907,6 +915,24 @@ void HttpProxyConnectJob::OnAuthChallenge() {
+@@ -921,6 +929,24 @@ void HttpProxyConnectJob::OnAuthChallenge() {
    // Stop timer while potentially waiting for user input.
    ResetTimer(base::TimeDelta());
  
@@ -243,18 +243,18 @@ index 691dc686cf..006434d076 100644
        *transport_socket_->GetConnectResponseInfo(),
        transport_socket_->GetAuthController().get(),
 diff --git a/net/http/http_proxy_connect_job.h b/net/http/http_proxy_connect_job.h
-index ef8e49c4d2..d47f1d9dcf 100644
+index f058329..51007fb 100644
 --- a/net/http/http_proxy_connect_job.h
 +++ b/net/http/http_proxy_connect_job.h
-@@ -12,6 +12,7 @@
- #include "base/functional/callback_forward.h"
+@@ -13,6 +13,7 @@
+ #include "base/gtest_prod_util.h"
  #include "base/memory/ref_counted.h"
  #include "base/time/time.h"
 +#include "base/apostate/profile.h"
  #include "net/base/host_port_pair.h"
  #include "net/base/net_error_details.h"
  #include "net/base/net_export.h"
-@@ -66,7 +67,9 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
+@@ -67,7 +68,9 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
        const NetworkTrafficAnnotationTag traffic_annotation,
        const NetworkAnonymizationKey& network_anonymization_key,
        SecureDnsPolicy secure_dns_policy,
@@ -265,7 +265,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
  
    // Construct an `HttpProxyConnectJob` over a QUIC connection using the given
    // SSL config.
-@@ -84,7 +87,9 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
+@@ -85,7 +88,9 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
        const NetworkTrafficAnnotationTag traffic_annotation,
        const NetworkAnonymizationKey& network_anonymization_key,
        SecureDnsPolicy secure_dns_policy,
@@ -276,7 +276,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
  
    HttpProxySocketParams(const HttpProxySocketParams&) = delete;
    HttpProxySocketParams& operator=(const HttpProxySocketParams&) = delete;
-@@ -127,6 +132,10 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
+@@ -128,6 +133,10 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
    }
    SecureDnsPolicy secure_dns_policy() { return secure_dns_policy_; }
    handles::NetworkHandle target_network() const { return target_network_; }
@@ -287,7 +287,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
  
   private:
    friend class base::RefCounted<HttpProxySocketParams>;
-@@ -140,7 +149,8 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
+@@ -141,7 +150,8 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
        const NetworkTrafficAnnotationTag traffic_annotation,
        const NetworkAnonymizationKey& network_anonymization_key,
        SecureDnsPolicy secure_dns_policy,
@@ -297,7 +297,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
    ~HttpProxySocketParams();
  
    const std::optional<ConnectJobParams> nested_params_;
-@@ -153,6 +163,7 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
+@@ -154,6 +164,7 @@ class NET_EXPORT_PRIVATE HttpProxySocketParams
    const NetworkTrafficAnnotationTag traffic_annotation_;
    const SecureDnsPolicy secure_dns_policy_;
    const handles::NetworkHandle target_network_ = handles::kInvalidNetworkHandle;
@@ -305,7 +305,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
  };
  
  // HttpProxyConnectJob optionally establishes a tunnel through the proxy
-@@ -311,6 +322,7 @@ class NET_EXPORT_PRIVATE HttpProxyConnectJob : public ConnectJob,
+@@ -315,6 +326,7 @@ class NET_EXPORT_PRIVATE HttpProxyConnectJob : public ConnectJob,
    State next_state_ = STATE_NONE;
  
    bool has_restarted_ = false;
@@ -314,7 +314,7 @@ index ef8e49c4d2..d47f1d9dcf 100644
    // Set to true once a connection has been successfully established. Remains
    // true even if a new socket is being connected to retry with auth.
 diff --git a/net/socket/connect_job_params_factory.cc b/net/socket/connect_job_params_factory.cc
-index 83ba68d5f9..b5ecbbfe2f 100644
+index 83ba68d..b5ecbbf 100644
 --- a/net/socket/connect_job_params_factory.cc
 +++ b/net/socket/connect_job_params_factory.cc
 @@ -8,6 +8,7 @@
@@ -394,7 +394,7 @@ index 83ba68d5f9..b5ecbbfe2f 100644
  
    if (UsingSsl(endpoint)) {
 diff --git a/net/socket/socks_client_socket.cc b/net/socket/socks_client_socket.cc
-index 1cf53c6b58..1c8e777674 100644
+index 1cf53c6..1c8e777 100644
 --- a/net/socket/socks_client_socket.cc
 +++ b/net/socket/socks_client_socket.cc
 @@ -65,8 +65,10 @@ SOCKSClientSocket::SOCKSClientSocket(
@@ -422,7 +422,7 @@ index 1cf53c6b58..1c8e777674 100644
  
    return handshake_data;
 diff --git a/net/socket/socks_client_socket.h b/net/socket/socks_client_socket.h
-index 6804792ac3..97a0d8bcc4 100644
+index 6804792..97a0d8b 100644
 --- a/net/socket/socks_client_socket.h
 +++ b/net/socket/socks_client_socket.h
 @@ -9,6 +9,8 @@
@@ -454,10 +454,10 @@ index 6804792ac3..97a0d8bcc4 100644
  
    // Stores the callbacks to the layer above, called on completing Connect().
 diff --git a/net/socket/socks_connect_job.cc b/net/socket/socks_connect_job.cc
-index a7af8f25be..53910161ab 100644
+index 53b088a..d770ebe 100644
 --- a/net/socket/socks_connect_job.cc
 +++ b/net/socket/socks_connect_job.cc
-@@ -28,12 +28,14 @@ SOCKSSocketParams::SOCKSSocketParams(
+@@ -30,12 +30,14 @@ SOCKSSocketParams::SOCKSSocketParams(
      bool socks_v5,
      const HostPortPair& host_port_pair,
      const NetworkAnonymizationKey& network_anonymization_key,
@@ -474,7 +474,7 @@ index a7af8f25be..53910161ab 100644
  
  SOCKSSocketParams::~SOCKSSocketParams() = default;
  
-@@ -176,15 +178,26 @@ int SOCKSConnectJob::DoSOCKSConnect() {
+@@ -186,15 +188,26 @@ int SOCKSConnectJob::DoSOCKSConnect() {
  
    // Add a SOCKS connection on top of the tcp socket.
    if (socks_params_->is_socks_v5()) {
@@ -504,7 +504,7 @@ index a7af8f25be..53910161ab 100644
      socket_ = std::move(socks_socket);
    }
 diff --git a/net/socket/socks_connect_job.h b/net/socket/socks_connect_job.h
-index 3fc7dc02d6..f483e113de 100644
+index 3fc7dc0..f483e11 100644
 --- a/net/socket/socks_connect_job.h
 +++ b/net/socket/socks_connect_job.h
 @@ -6,6 +6,9 @@

@@ -9,7 +9,7 @@ cannot be made to render. Generic families, character fallback and web
 fonts are left as is, because filtering them would break ordinary pages.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 2733708491..db0663ce5a 100644
+index 2733708..db0663c 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -8,6 +8,7 @@
@@ -72,7 +72,7 @@ index 2733708491..db0663ce5a 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index a4ef2af8bb..0dccb32222 100644
+index a4ef2af..0dccb32 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -10,6 +10,7 @@
@@ -120,7 +120,7 @@ index a4ef2af8bb..0dccb32222 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/content/browser/font_access/font_enumeration_cache.cc b/content/browser/font_access/font_enumeration_cache.cc
-index 4a8cc7caec..32d1874d6e 100644
+index 4a8cc7c..32d1874 100644
 --- a/content/browser/font_access/font_enumeration_cache.cc
 +++ b/content/browser/font_access/font_enumeration_cache.cc
 @@ -10,6 +10,7 @@
@@ -160,7 +160,7 @@ index 4a8cc7caec..32d1874d6e 100644
    // of ASCII. See:
    // https://docs.microsoft.com/en-us/typography/opentype/spec/name This is why
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
-index 65b35128ff..d6d2e1c7ac 100644
+index a3a4a03..1aaf1d6 100644
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 @@ -4,6 +4,7 @@
@@ -171,7 +171,7 @@ index 65b35128ff..d6d2e1c7ac 100644
  #include "build/build_config.h"
  #include "third_party/blink/renderer/core/css/css_segmented_font_face.h"
  #include "third_party/blink/renderer/core/frame/web_feature.h"
-@@ -26,6 +27,23 @@ AtomicString CSSFontSelectorBase::FamilyNameFromSettings(
+@@ -25,6 +26,23 @@ AtomicString CSSFontSelectorBase::FamilyNameFromSettings(
  bool CSSFontSelectorBase::IsPlatformFamilyMatchAvailable(
      const FontDescription& font_description,
      const FontFamily& passed_family) {
@@ -196,7 +196,7 @@ index 65b35128ff..d6d2e1c7ac 100644
    if (family.empty()) {
      family = passed_family.FamilyName();
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index ab4e6a9bed..f6d8125dd1 100644
+index 5cb31e2..e6452b4 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -4,6 +4,9 @@
@@ -286,7 +286,7 @@ index ab4e6a9bed..f6d8125dd1 100644
  
    // From the SkTypeface, here we're reusing the FontCustomPlatformData code
 diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
-index a35f4d61b2..af894f2bbd 100644
+index d778a7b..16f91b9 100644
 --- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 @@ -28,6 +28,7 @@
@@ -294,10 +294,10 @@ index a35f4d61b2..af894f2bbd 100644
  #include "third_party/blink/renderer/platform/fonts/font_fallback_list.h"
  
 +#include "base/apostate/profile.h"
+ #include "base/logging.h"
  #include "base/timer/elapsed_timer.h"
  #include "third_party/blink/renderer/platform/font_family_names.h"
- #include "third_party/blink/renderer/platform/fonts/alternate_font_family.h"
-@@ -45,6 +46,35 @@
+@@ -47,6 +48,35 @@
  
  namespace blink {
  
@@ -333,7 +333,7 @@ index a35f4d61b2..af894f2bbd 100644
  FontFallbackList::FontFallbackList(FontSelector* font_selector)
      : font_selector_(font_selector) {}
  
-@@ -154,9 +184,15 @@ const FontData* FontFallbackList::GetFontData(
+@@ -188,9 +218,15 @@ FontFallbackList::FontDataEntry FontFallbackList::GetFontData(
  
    for (; curr_family; curr_family = curr_family->Next()) {
      family_index_++;
@@ -349,8 +349,8 @@ index a35f4d61b2..af894f2bbd 100644
 +          !ProfileHidesPageNamedFamily(*curr_family)) {
          if (auto* result = FontCache::Get().GetFontData(
                  font_description, curr_family->FamilyName())) {
-           return result;
-@@ -165,10 +201,14 @@ const FontData* FontFallbackList::GetFontData(
+           return FontDataEntry{result, curr_family->FamilyIsGeneric()};
+@@ -199,10 +235,14 @@ FontFallbackList::FontDataEntry FontFallbackList::GetFontData(
        continue;
      }
  

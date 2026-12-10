@@ -23,7 +23,7 @@ brings back Chrome's own avatar badge for several profiles in one
 browser.
 
 diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
-index 75904415b2..0020e865d0 100644
+index 8a26389..6a4e4e0 100644
 --- a/chrome/browser/taskbar/taskbar_decorator_win.cc
 +++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
 @@ -13,6 +13,7 @@
@@ -34,7 +34,7 @@ index 75904415b2..0020e865d0 100644
  #include "base/functional/bind.h"
  #include "base/location.h"
  #include "base/numerics/safe_conversions.h"
-@@ -194,6 +195,18 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
+@@ -190,6 +191,18 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
  }
  
  void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
@@ -54,7 +54,7 @@ index 75904415b2..0020e865d0 100644
        // Browser process and profile manager may be null in tests.
        (g_browser_process && g_browser_process->profile_manager() &&
 diff --git a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
-index 5d7b326d3d..74e5e4fc4b 100644
+index 5d7b326..74e5e4f 100644
 --- a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
 +++ b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
 @@ -9,6 +9,7 @@
@@ -85,7 +85,7 @@ index 5d7b326d3d..74e5e4fc4b 100644
  
  WindowsTaskbarIconUpdater::~WindowsTaskbarIconUpdater() = default;
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index e100adfcc8..94a8d47a01 100644
+index 6c8c3d3..de18062 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -18,6 +18,7 @@
@@ -96,7 +96,7 @@ index e100adfcc8..94a8d47a01 100644
  #include "base/strings/utf_string_conversions.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
-@@ -160,8 +161,10 @@
+@@ -156,8 +157,10 @@
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/actions/action_view_controller.h"
  #include "ui/views/background.h"
@@ -107,8 +107,8 @@ index e100adfcc8..94a8d47a01 100644
  #include "ui/views/controls/separator.h"
  #include "ui/views/layout/fill_layout.h"
  #include "ui/views/layout/flex_layout.h"
-@@ -493,6 +496,35 @@ void ToolbarView::Init() {
-     location_bar_ = toolbar_webview_->GetLocationBar();
+@@ -482,6 +485,35 @@ void ToolbarView::Init() {
+     glic_secondary_button_ = toolbar_webview_->GetGlicActorTaskIconControl();
    }
  
 +  // AliasMode: the profile label of --aliasmode-window-label, without the

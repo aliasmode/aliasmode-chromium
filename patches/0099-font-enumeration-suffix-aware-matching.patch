@@ -11,7 +11,7 @@ FontCache function serves text rendering, document.fonts.check() and CSS
 local(), so they agree.
 
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
-index d6d2e1c7ac..6c21e4d93f 100644
+index 1aaf1d6..b812ba9 100644
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 @@ -4,7 +4,6 @@
@@ -22,7 +22,7 @@ index d6d2e1c7ac..6c21e4d93f 100644
  #include "build/build_config.h"
  #include "third_party/blink/renderer/core/css/css_segmented_font_face.h"
  #include "third_party/blink/renderer/core/frame/web_feature.h"
-@@ -36,12 +35,9 @@ bool CSSFontSelectorBase::IsPlatformFamilyMatchAvailable(
+@@ -35,12 +34,9 @@ bool CSSFontSelectorBase::IsPlatformFamilyMatchAvailable(
    //
    // The page's own spelling is what is tested, not the settings-resolved name:
    // a probe asks about the family it named.
@@ -39,7 +39,7 @@ index d6d2e1c7ac..6c21e4d93f 100644
  
    AtomicString family = FamilyNameFromSettings(font_description, passed_family);
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index f6d8125dd1..df122249d3 100644
+index e6452b4..eaeaed2 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -6,7 +6,6 @@
@@ -75,10 +75,10 @@ index f6d8125dd1..df122249d3 100644
  
  }  // namespace
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 372b10936b..2f2ba62b54 100644
+index 9085577..677e7a4 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
-@@ -33,13 +33,18 @@
+@@ -33,14 +33,19 @@
  
  #include <limits>
  #include <memory>
@@ -90,6 +90,7 @@ index 372b10936b..2f2ba62b54 100644
 +#include "base/containers/span.h"
  #include "base/debug/alias.h"
  #include "base/feature_list.h"
+ #include "base/no_destructor.h"
  #include "base/notreached.h"
  #include "base/numerics/safe_conversions.h"
  #include "base/strings/escape.h"
@@ -97,7 +98,7 @@ index 372b10936b..2f2ba62b54 100644
  #include "base/system/sys_info.h"
  #include "base/timer/elapsed_timer.h"
  #include "base/trace_event/process_memory_dump.h"
-@@ -82,6 +87,89 @@ namespace blink {
+@@ -84,6 +89,89 @@ namespace blink {
  const char kColorEmojiLocale[] = "und-Zsye";
  const char kMonoEmojiLocale[] = "und-Zsym";
  
@@ -188,10 +189,10 @@ index 372b10936b..2f2ba62b54 100644
  extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index cdeca583f0..2b3c1593c6 100644
+index 3d9d8cc..359ef85 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -130,6 +130,21 @@ class PLATFORM_EXPORT FontCache final {
+@@ -131,6 +131,21 @@ class PLATFORM_EXPORT FontCache final {
        const FontDescription&,
        const AtomicString& unique_font_name);
  
@@ -214,7 +215,7 @@ index cdeca583f0..2b3c1593c6 100644
  
    void AddClient(FontCacheClient*);
 diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
-index af894f2bbd..7dbc18b956 100644
+index 16f91b9..1836368 100644
 --- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 @@ -28,7 +28,6 @@
@@ -222,10 +223,10 @@ index af894f2bbd..7dbc18b956 100644
  #include "third_party/blink/renderer/platform/fonts/font_fallback_list.h"
  
 -#include "base/apostate/profile.h"
+ #include "base/logging.h"
  #include "base/timer/elapsed_timer.h"
  #include "third_party/blink/renderer/platform/font_family_names.h"
- #include "third_party/blink/renderer/platform/fonts/alternate_font_family.h"
-@@ -66,11 +65,7 @@ bool ProfileHidesPageNamedFamily(const FontFamily& family) {
+@@ -68,11 +67,7 @@ bool ProfileHidesPageNamedFamily(const FontFamily& family) {
    if (family.FamilyIsGeneric()) {
      return false;
    }

@@ -9,7 +9,7 @@ and Linux report for all six. A Windows build gives a macOS or Linux
 profile the same Arial answer instead of its own shell fonts.
 
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-index 493b41d4b2..bbd90e39a9 100644
+index 26eaf04..c530855 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
 @@ -37,7 +37,7 @@ namespace blink {
@@ -43,7 +43,7 @@ index 493b41d4b2..bbd90e39a9 100644
  const char* ApostateFontKey(CSSValueID id) {
    switch (id) {
 @@ -99,6 +98,21 @@ const ApostateFontTable& GetApostateFontTable() {
-   return table;
+   return *table;
  }
  
 +constexpr char kWindowsNonClientFamily[] = "Segoe UI";
@@ -69,9 +69,9 @@ index 493b41d4b2..bbd90e39a9 100644
        return it->value;
      }
 +    if (IsWindowsNonClientFont(system_font_id)) {
-+      DEFINE_THREAD_SAFE_STATIC_LOCAL(const AtomicString, family,
-+                                      (kWindowsNonClientFamily));
-+      return family;
++      static const base::NoDestructor<AtomicString> family(
++          kWindowsNonClientFamily);
++      return *family;
 +    }
    }
    return DefaultGUIFont();
@@ -87,7 +87,7 @@ index 493b41d4b2..bbd90e39a9 100644
    switch (system_font_id) {
      case CSSValueID::kWebkitMiniControl:
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-index 89c4266c4b..94cd87277b 100644
+index 89c4266..94cd872 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
 @@ -25,6 +25,7 @@

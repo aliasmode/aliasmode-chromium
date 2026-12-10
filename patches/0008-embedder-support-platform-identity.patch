@@ -9,7 +9,7 @@ the "Google Chrome" entry, which real Chrome sends and a stock Chromium
 build leaves out.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index ada6cd1340..3c2d1ca4e7 100644
+index ada6cd1..3c2d1ca 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -116,6 +116,27 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -41,7 +41,7 @@ index ada6cd1340..3c2d1ca4e7 100644
  }
  
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 0776033183..575a00e917 100644
+index 0776033..575a00e 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -86,6 +86,23 @@ class BASE_EXPORT Profile {
@@ -82,18 +82,18 @@ index 0776033183..575a00e917 100644
  };
  
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 21219ade6f..b3c982649f 100644
+index 6fd6953..0c97c88 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
 @@ -14,6 +14,7 @@
  #include <vector>
  
- #include "base/android/device_info.h"
-+#include "base/apostate/profile.h"
  #include "base/command_line.h"
++#include "base/apostate/profile.h"
  #include "base/feature_list.h"
  #include "base/logging.h"
-@@ -158,10 +159,12 @@ const blink::UserAgentBrandList GetUserAgentBrandList(
+ #include "base/no_destructor.h"
+@@ -161,10 +162,12 @@ const blink::UserAgentBrandList GetUserAgentBrandList(
    int major_version_number;
    bool parse_result = base::StringToInt(major_version, &major_version_number);
    DCHECK(parse_result);
@@ -110,7 +110,7 @@ index 21219ade6f..b3c982649f 100644
  
    std::string brand_version =
        output_version_type == blink::UserAgentBrandVersionType::kFullVersion
-@@ -644,6 +647,27 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -647,6 +650,27 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    metadata.mobile = GetMobileBitForUAMetadata();
    metadata.platform = GetPlatformForUAMetadata();
  
@@ -138,7 +138,7 @@ index 21219ade6f..b3c982649f 100644
    // For users providing a valid user-agent override via the command line:
    // If kUACHOverrideBlank is enabled, set user-agent metadata with the
    // default blank values, otherwise return the default UserAgentMetadata values
-@@ -671,6 +695,27 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -674,6 +698,27 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    metadata.bitness = GetCpuBitness();
    metadata.wow64 = IsWoW64();
    metadata.platform_version = GetPlatformVersion();

@@ -10,7 +10,7 @@ profile verbatim, and subgroup sizes take the minimum with a
 power-of-two check so a bad profile value cannot trip Dawn's validation.
 
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index ca08bd3711..d7184117b9 100644
+index e33c440..ca6c8bf 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
 @@ -6,8 +6,10 @@
@@ -49,7 +49,7 @@ index ca08bd3711..d7184117b9 100644
  
  wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
      wgpu::PowerPreference power_preference,
-@@ -1944,6 +1964,8 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
+@@ -1920,6 +1940,8 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
          continue;
        }
  
@@ -58,7 +58,7 @@ index ca08bd3711..d7184117b9 100644
        return wgpu::Adapter(native_adapter.Get());
      }
    }
-@@ -1963,6 +1985,8 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
+@@ -1939,6 +1961,8 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
        continue;
      }
  
@@ -68,7 +68,7 @@ index ca08bd3711..d7184117b9 100644
    }
  
 diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
-index 27d956632c..4eca7d431f 100644
+index e0699c9..0685655 100644
 --- a/third_party/dawn/include/dawn/native/DawnNative.h
 +++ b/third_party/dawn/include/dawn/native/DawnNative.h
 @@ -31,6 +31,9 @@
@@ -81,7 +81,7 @@ index 27d956632c..4eca7d431f 100644
  #include <string_view>
  #include <vector>
  
-@@ -90,6 +93,23 @@ class DAWN_NATIVE_EXPORT Adapter {
+@@ -99,6 +102,23 @@ class DAWN_NATIVE_EXPORT Adapter {
  
      void SetUseTieredLimits(bool useTieredLimits);
  
@@ -106,7 +106,7 @@ index 27d956632c..4eca7d431f 100644
      // to implement the swapchain and interop APIs in Chromium.
      bool SupportsExternalImages() const;
 diff --git a/third_party/dawn/src/dawn/native/Adapter.cpp b/third_party/dawn/src/dawn/native/Adapter.cpp
-index 01019907af..061fc9b727 100644
+index 3aa9503..adde263 100644
 --- a/third_party/dawn/src/dawn/native/Adapter.cpp
 +++ b/third_party/dawn/src/dawn/native/Adapter.cpp
 @@ -28,6 +28,7 @@
@@ -249,9 +249,9 @@ index 01019907af..061fc9b727 100644
  AdapterBase::~AdapterBase() = default;
  
  void AdapterBase::SetUseTieredLimits(bool useTieredLimits) {
-@@ -104,6 +216,11 @@ void AdapterBase::UpdateLimits() {
-     if (mUseTieredLimits) {
-         ApplyLimitTiers(&mLimits);
+@@ -109,6 +221,11 @@ void AdapterBase::UpdateLimits() {
+     if (mTogglesState.IsEnabled(Toggle::GLLimitTextureImageUnitsTo13)) {
+         LimitGLTextureImageUnits(&mLimits);
      }
 +
 +    // Limits claimed by the profile were intersected at selection time, but
@@ -261,7 +261,7 @@ index 01019907af..061fc9b727 100644
  }
  
  const CombinedLimits& AdapterBase::GetLimits() const {
-@@ -166,8 +283,11 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
+@@ -143,8 +260,11 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
          return {copy.data(), copy.size()};
      };
  
@@ -275,7 +275,7 @@ index 01019907af..061fc9b727 100644
      info->device = AllocateStringView(mPhysicalDevice->GetName());
      info->description = AllocateStringView(mPhysicalDevice->GetDriverDescription());
      info->backendType = mPhysicalDevice->GetBackendType();
-@@ -176,6 +296,18 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
+@@ -153,6 +273,18 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
      info->deviceID = mPhysicalDevice->GetDeviceId();
      info->subgroupMinSize = mPhysicalDevice->GetSubgroupMinSize();
      info->subgroupMaxSize = mPhysicalDevice->GetSubgroupMaxSize();
@@ -295,7 +295,7 @@ index 01019907af..061fc9b727 100644
      if (mPhysicalDevice->GetBackendType() == wgpu::BackendType::D3D12 &&
          mTogglesState.IsEnabled(Toggle::D3D12RelaxMinSubgroupSizeTo8)) {
 diff --git a/third_party/dawn/src/dawn/native/Adapter.h b/third_party/dawn/src/dawn/native/Adapter.h
-index 022871dcb2..2267a193fd 100644
+index 684b10c..b9a0623 100644
 --- a/third_party/dawn/src/dawn/native/Adapter.h
 +++ b/third_party/dawn/src/dawn/native/Adapter.h
 @@ -76,6 +76,11 @@ class AdapterBase : public RefCounted, public WeakRefSupport<AdapterBase> {
@@ -310,7 +310,7 @@ index 022871dcb2..2267a193fd 100644
      // Return the underlying PhysicalDevice.
      PhysicalDeviceBase* GetPhysicalDevice();
      const PhysicalDeviceBase* GetPhysicalDevice() const;
-@@ -121,6 +126,13 @@ class AdapterBase : public RefCounted, public WeakRefSupport<AdapterBase> {
+@@ -132,6 +137,13 @@ class AdapterBase : public RefCounted, public WeakRefSupport<AdapterBase> {
      // The adapter becomes "consumed" once it has successfully been used to
      // create a device.
      bool mAdapterIsConsumed = false;
@@ -325,10 +325,10 @@ index 022871dcb2..2267a193fd 100644
  
  std::vector<Ref<AdapterBase>> SortAdapters(std::vector<Ref<AdapterBase>> adapters,
 diff --git a/third_party/dawn/src/dawn/native/DawnNative.cpp b/third_party/dawn/src/dawn/native/DawnNative.cpp
-index dcd804fb46..997392a4f3 100644
+index 47f5ab5..c8333aa 100644
 --- a/third_party/dawn/src/dawn/native/DawnNative.cpp
 +++ b/third_party/dawn/src/dawn/native/DawnNative.cpp
-@@ -102,6 +102,10 @@ void Adapter::SetUseTieredLimits(bool useTieredLimits) {
+@@ -114,6 +114,10 @@ void Adapter::SetUseTieredLimits(bool useTieredLimits) {
      mImpl->SetUseTieredLimits(useTieredLimits);
  }
  

@@ -9,10 +9,10 @@ page console gets no deprecation warning about the fallback, and
 --disable-features=AllowSwiftShaderFallback turns it off.
 
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
-index 806df82713..3c5d785443 100644
+index cf844a4..c1b9e1e 100644
 --- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 +++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
-@@ -36,6 +36,7 @@
+@@ -49,6 +49,7 @@
  #include "gpu/config/gpu_finch_features.h"
  #include "gpu/config/gpu_switches.h"
  #include "third_party/perfetto/include/perfetto/tracing/track.h"
@@ -20,9 +20,9 @@ index 806df82713..3c5d785443 100644
  #include "ui/gl/gl_implementation.h"
  #include "ui/gl/gl_utils.h"
  #include "ui/gl/gl_version_info.h"
-@@ -1191,11 +1192,22 @@ gpu::ContextResult GLES2DecoderPassthroughImpl::Initialize(
-     CheckErrorCallbackState();
-   }
+@@ -1489,11 +1490,22 @@ gpu::ContextResult GLES2DecoderPassthroughImpl::Initialize(
+     api()->glDisableFn(GL_TEXTURE_RECTANGLE_ANGLE);
+ #endif
  
 -  // Deprecation warning for SwiftShader WebGL fallback
 +  // Deprecation warning for SwiftShader WebGL fallback.
@@ -47,10 +47,10 @@ index 806df82713..3c5d785443 100644
          "Automatic fallback to software WebGL has been deprecated. Please use "
          "the --enable-unsafe-swiftshader "
 diff --git a/ui/gl/gl_features.cc b/ui/gl/gl_features.cc
-index d35e3fcf5f..1ecf2a7c2f 100644
+index b1067d2..cad0c3c 100644
 --- a/ui/gl/gl_features.cc
 +++ b/ui/gl/gl_features.cc
-@@ -283,6 +283,41 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -287,6 +287,41 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    return true;
  }
  #else
@@ -92,7 +92,7 @@ index d35e3fcf5f..1ecf2a7c2f 100644
  bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    // If the switch to opt-into unsafe SwiftShader is present, always allow
    // SwiftShader.
-@@ -299,7 +334,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -303,7 +338,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
      return true;
    }
  

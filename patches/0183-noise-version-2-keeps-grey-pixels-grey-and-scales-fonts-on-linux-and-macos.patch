@@ -157,10 +157,10 @@ index 3782862..c8138f6 100644
            moved = std::min(value, alpha);
          }
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-index bfeaad7..7aee32c 100644
+index 6a82cf2..931cbc3 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-@@ -36,6 +36,7 @@
+@@ -37,6 +37,7 @@
  
  #include <memory>
  
@@ -168,7 +168,7 @@ index bfeaad7..7aee32c 100644
  #include "base/apple/bridging.h"
  #include "base/apple/foundation_util.h"
  #include "base/apple/scoped_cftyperef.h"
-@@ -460,6 +461,15 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -513,6 +514,15 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
      return nullptr;
    }
  
@@ -185,7 +185,7 @@ index bfeaad7..7aee32c 100644
    if (alternate_name == AlternateFontName::kLocalUniqueFace) {
      matched_font = MatchUniqueFont(creation_params.Family(), size);
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index b2e3410..4e8f6e2 100644
+index bc2ecdb..c66c75a 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 @@ -31,9 +31,11 @@
@@ -199,8 +199,8 @@ index b2e3410..4e8f6e2 100644
 +#include "base/apostate/profile_noise.h"
  #include "base/check_op.h"
  #include "base/metrics/histogram_functions.h"
- #include "base/notreached.h"
-@@ -60,6 +62,7 @@
+ #include "base/no_destructor.h"
+@@ -61,6 +63,7 @@
  #include "third_party/blink/renderer/platform/wtf/wtf.h"
  #include "third_party/skia/include/core/SkFontMgr.h"
  #include "third_party/skia/include/core/SkStream.h"
@@ -208,7 +208,7 @@ index b2e3410..4e8f6e2 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  #if BUILDFLAG(IS_MAC)
-@@ -505,6 +508,17 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -498,6 +501,17 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
                            font_description.GetFontSynthesisStyle() ==
                                FontDescription::kAutoFontSynthesisStyle;
  

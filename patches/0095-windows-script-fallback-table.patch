@@ -10,7 +10,7 @@ uncovered character then follows a Windows machine's fallback choice
 wherever the host has that font.
 
 diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
-index c9f34ea2c7..315f15eb20 100644
+index 255994f..45b9e06 100644
 --- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 +++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 @@ -27,6 +27,7 @@
@@ -19,17 +19,17 @@ index c9f34ea2c7..315f15eb20 100644
  #include "base/apostate/profile.h"
 +#include "base/containers/span.h"
  #include "base/strings/string_util.h"
+ #include "base/no_destructor.h"
  #include "build/build_config.h"
- #include "third_party/blink/public/platform/linux/web_sandbox_support.h"
-@@ -34,6 +35,7 @@
+@@ -36,6 +37,7 @@
  #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
  #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
  #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
 +#include "third_party/blink/renderer/platform/text/character.h"
  #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
  #include "third_party/blink/renderer/platform/text/character.h"
- #include "third_party/blink/renderer/platform/text/layout_locale.h"
-@@ -44,22 +46,266 @@ namespace blink {
+ #include "third_party/skia/include/core/SkFontStyle.h"
+@@ -49,22 +51,266 @@ namespace blink {
  
  namespace {
  
@@ -305,7 +305,7 @@ index c9f34ea2c7..315f15eb20 100644
  }
  
  bool TypefaceHasFamily(SkTypeface* face, const char* family) {
-@@ -155,25 +401,25 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+@@ -159,25 +405,25 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
      }
    }
  

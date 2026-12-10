@@ -11,7 +11,7 @@ usual, and a profile without a network section leaves the host's link in
 place.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index df1ad45dac..c3a12cd5a3 100644
+index df1ad45..c3a12cd 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -648,6 +648,34 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -50,7 +50,7 @@ index df1ad45dac..c3a12cd5a3 100644
  }
  
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 8c8c90329b..47798bddcc 100644
+index 8c8c903..47798bd 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -396,6 +396,38 @@ class BASE_EXPORT Profile {
@@ -104,7 +104,7 @@ index 8c8c90329b..47798bddcc 100644
    std::optional<bool> has_hover_;
    std::optional<uint32_t> css_highlight_argb_;
 diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.cc b/third_party/blink/renderer/platform/network/network_state_notifier.cc
-index f1e2d12922..ee85681f17 100644
+index 76ecb3b..894dd4f 100644
 --- a/third_party/blink/renderer/platform/network/network_state_notifier.cc
 +++ b/third_party/blink/renderer/platform/network/network_state_notifier.cc
 @@ -25,9 +25,13 @@
@@ -118,9 +118,9 @@ index f1e2d12922..ee85681f17 100644
 +#include <utility>
  
 +#include "base/apostate/profile.h"
+ #include "base/no_destructor.h"
  #include "base/synchronization/lock.h"
  #include "base/task/single_thread_task_runner.h"
- #include "net/nqe/effective_connection_type.h"
 @@ -69,6 +73,82 @@ constexpr std::array<double, kNumEffectiveConnectionTypes>
      kTypicalDownlinkMbpsEffectiveConnectionType = {0,     0,     0.040,
                                                     0.075, 0.400, 1.600};
@@ -204,7 +204,7 @@ index f1e2d12922..ee85681f17 100644
  }  // namespace
  
  NetworkStateNotifier& GetNetworkStateNotifier() {
-@@ -166,6 +246,8 @@ void NetworkStateNotifier::SetNetworkQuality(WebEffectiveConnectionType type,
+@@ -161,6 +241,8 @@ void NetworkStateNotifier::SetNetworkQuality(WebEffectiveConnectionType type,
        state_.downlink_throughput_mbps =
            static_cast<double>(downlink_throughput_kbps) / 1000;
      }
@@ -213,7 +213,7 @@ index f1e2d12922..ee85681f17 100644
    }
  }
  
-@@ -197,6 +279,7 @@ void NetworkStateNotifier::SetSaveDataEnabled(bool enabled) {
+@@ -192,6 +274,7 @@ void NetworkStateNotifier::SetSaveDataEnabled(bool enabled) {
    {
      base::AutoLock locker(lock_);
      state_.save_data = enabled;
@@ -221,7 +221,7 @@ index f1e2d12922..ee85681f17 100644
    }
  }
  
-@@ -367,6 +450,76 @@ String NetworkStateNotifier::EffectiveConnectionTypeToString(
+@@ -376,6 +459,76 @@ String NetworkStateNotifier::EffectiveConnectionTypeToString(
        static_cast<size_t>(type));
  }
  
@@ -299,10 +299,10 @@ index f1e2d12922..ee85681f17 100644
    // The random number should be a function of the hostname to reduce
    // cross-origin fingerprinting. The random number should also be a function
 diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.h b/third_party/blink/renderer/platform/network/network_state_notifier.h
-index 931199134e..32434a3d13 100644
+index 290b4ec..8d946af 100644
 --- a/third_party/blink/renderer/platform/network/network_state_notifier.h
 +++ b/third_party/blink/renderer/platform/network/network_state_notifier.h
-@@ -124,7 +124,9 @@ class PLATFORM_EXPORT NetworkStateNotifier {
+@@ -125,7 +125,9 @@ class PLATFORM_EXPORT NetworkStateNotifier {
      const ObserverListUniqueId id_;
    };
  
@@ -313,7 +313,7 @@ index 931199134e..32434a3d13 100644
    NetworkStateNotifier(const NetworkStateNotifier&) = delete;
    NetworkStateNotifier& operator=(const NetworkStateNotifier&) = delete;
  
-@@ -368,6 +370,18 @@ class PLATFORM_EXPORT NetworkStateNotifier {
+@@ -370,6 +372,18 @@ class PLATFORM_EXPORT NetworkStateNotifier {
    // Adding this noise reduces the chances of cross-origin fingerprinting.
    double GetRandomMultiplier(const String& host) const;
  

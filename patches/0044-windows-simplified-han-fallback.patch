@@ -8,7 +8,7 @@ Each candidate must be installed and cover the glyph. Other scripts,
 other profiles and runs without a profile keep the Linux path.
 
 diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
-index 3913c7391f..c9f34ea2c7 100644
+index 968af2f..255994f 100644
 --- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 +++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 @@ -24,6 +24,10 @@
@@ -19,13 +19,13 @@ index 3913c7391f..c9f34ea2c7 100644
 +
 +#include "base/apostate/profile.h"
 +#include "base/strings/string_util.h"
+ #include "base/no_destructor.h"
  #include "build/build_config.h"
  #include "third_party/blink/public/platform/linux/web_sandbox_support.h"
- #include "third_party/blink/public/platform/platform.h"
-@@ -32,10 +36,55 @@
- #include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
- #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
- #include "third_party/blink/renderer/platform/text/character.h"
+@@ -37,10 +41,55 @@
+ #include "third_party/skia/include/core/SkFontStyle.h"
+ #include "third_party/skia/include/core/SkString.h"
+ #include "third_party/skia/include/core/SkTypeface.h"
 +#include "third_party/blink/renderer/platform/text/layout_locale.h"
 +#include "third_party/skia/include/core/SkTypeface.h"
  #include "ui/gfx/font_fallback_linux.h"
@@ -76,9 +76,9 @@ index 3913c7391f..c9f34ea2c7 100644
 +}  // namespace
 +
  static AtomicString& MutableSystemFontFamily() {
-   DEFINE_THREAD_SAFE_STATIC_LOCAL(AtomicString, system_font_family, ());
-   return system_font_family;
-@@ -106,6 +155,27 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+   static base::NoDestructor<AtomicString> system_font_family;
+   return *system_font_family;
+@@ -110,6 +159,27 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
      }
    }
  

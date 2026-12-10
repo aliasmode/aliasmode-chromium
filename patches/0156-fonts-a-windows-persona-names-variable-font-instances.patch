@@ -19,11 +19,11 @@ base family. The filter still decides by the name the page wrote, and
 the persona's font list names the instances rather than the bases.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 5494547ac3..2ccb72ed7e 100644
+index e9c8abb..9f82639 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -155,6 +155,48 @@ const AtomicString& PersonaSystemUiFamily() {
-   return family;
+   return *family;
  }
  
 +// Apostate: the font a Windows persona finds under a family name Windows gives

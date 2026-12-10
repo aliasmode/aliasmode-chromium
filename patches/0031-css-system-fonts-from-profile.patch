@@ -9,7 +9,7 @@ small-caption and status-bar, as a real Windows machine does. A keyword
 changes only when the profile gives both its family and its size.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 4b6d541f2f..b5155fcefd 100644
+index 4b6d541..b5155fc 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -270,6 +270,37 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -51,7 +51,7 @@ index 4b6d541f2f..b5155fcefd 100644
      if (const DictValue* map = keyboard->FindDict("layout_map")) {
        for (const auto [code, value] : *map) {
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 35ee2658d2..7760755352 100644
+index 35ee265..7760755 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -243,6 +243,26 @@ class BASE_EXPORT Profile {
@@ -90,19 +90,19 @@ index 35ee2658d2..7760755352 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-index 383ae4ec2d..493b41d4b2 100644
+index 3b9ff52..26eaf04 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-@@ -25,23 +25,107 @@
+@@ -25,22 +25,107 @@
  
  #include "third_party/blink/renderer/core/layout/layout_theme_font_provider.h"
  
 +#include "base/apostate/profile.h"
++#include "base/no_destructor.h"
  #include "third_party/blink/renderer/core/css_value_keywords.h"
  #include "third_party/blink/renderer/platform/fonts/font_cache.h"
  #include "third_party/blink/renderer/platform/fonts/font_description.h"
 +#include "third_party/blink/renderer/platform/wtf/hash_map.h"
- #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
  #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  
  namespace blink {
@@ -166,9 +166,9 @@ index 383ae4ec2d..493b41d4b2 100644
 +}
 +
 +const ApostateFontTable& GetApostateFontTable() {
-+  DEFINE_THREAD_SAFE_STATIC_LOCAL(ApostateFontTable, table,
-+                                  (BuildApostateFontTable()));
-+  return table;
++  static const base::NoDestructor<ApostateFontTable> table(
++      BuildApostateFontTable());
++  return *table;
 +}
 +
 +}  // namespace

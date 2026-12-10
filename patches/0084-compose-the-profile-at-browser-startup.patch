@@ -10,7 +10,7 @@ and its renderers in agreement, for example the Device-Memory header and
 navigator.deviceMemory. Nothing is written to disk.
 
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index c027a43eb3..232a716333 100644
+index ca52815..9e86cb1 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
 @@ -9,6 +9,7 @@
@@ -21,8 +21,8 @@ index c027a43eb3..232a716333 100644
  #include "base/base_paths.h"
  #include "base/check.h"
  #include "base/command_line.h"
-@@ -1491,6 +1492,39 @@ void ChromeMainDelegate::PreSandboxStartup() {
-     InitializeUserDataDir(base::CommandLine::ForCurrentProcess());
+@@ -1641,6 +1642,39 @@ void ChromeMainDelegate::PreSandboxStartup() {
+     }
    }
  
 +  // Apostate: decide this launch's device profile here, in the browser, and

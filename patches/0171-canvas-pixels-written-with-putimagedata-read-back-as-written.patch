@@ -15,7 +15,7 @@ opaque fillRect keeps it, as it keeps the canvas undrawn. Structured
 clones of an ImageBitmap cut from the canvas keep the old rule.
 
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-index 6361ac0..3782862 100644
+index f380d4d..c06647e 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 @@ -28,6 +28,7 @@
@@ -94,10 +94,10 @@ index 6361ac0..3782862 100644
 -                       bool drawn) {
 +                       bool drawn,
 +                       const SkRegion* kept) {
-   const auto plain = [&] {
-     return image.readPixels(dst.info(), dst.writable_addr(), dst.rowBytes(),
-                             src_x, src_y);
-@@ -980,7 +1002,10 @@ bool ReadPixelsForPage(const cc::PaintImage& image,
+   const auto plain = [&] { return image.readPixels(dst, src_x, src_y); };
+   const SkImageInfo source_info = image.GetSkImageInfo();
+   if (!Enabled() || !drawn || !dst.writable_addr() || dst.width() <= 0 ||
+@@ -976,7 +998,10 @@ bool ReadPixelsForPage(const cc::PaintImage& image,
                    Region{.left = covered.x() - padded.x(),
                           .top = covered.y() - padded.y(),
                           .right = covered.right() - padded.x(),
@@ -149,10 +149,10 @@ index 9fb0fd2..51ab8ce 100644
  }  // namespace apostate_readback_noise
  
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
-index bd30221..9dded9a 100644
+index 89886cb..e3d29b4 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
-@@ -50,6 +50,8 @@
+@@ -52,6 +52,8 @@
  #include "ui/gfx/geometry/rect.h"
  #include "ui/gfx/geometry/size.h"
  
@@ -161,7 +161,7 @@ index bd30221..9dded9a 100644
  namespace base {
  struct PendingTask;
  }  // namespace base
-@@ -192,6 +194,10 @@ class CORE_EXPORT CanvasRenderingContext
+@@ -198,6 +200,10 @@ class CORE_EXPORT CanvasRenderingContext
    // renderer rasterised was drawn; pixels the page wrote itself read back
    // exactly.
    virtual bool ApostateReadbackNoised() const { return true; }
@@ -173,10 +173,10 @@ index bd30221..9dded9a 100644
      const CanvasRenderingContextHost* const host = Host();
      return DidDraw(host ? gfx::Rect(host->Size()) : gfx::Rect(), draw_type);
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 485cb4e..e17ff09 100644
+index 41274f4..8ab75b1 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-@@ -1430,7 +1430,8 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1483,7 +1483,8 @@ String HTMLCanvasElement::ToDataURLInternal(
      image_bitmap =
          apostate_readback_noise::ApplyToSnapshot(
              std::move(image_bitmap),
@@ -186,7 +186,7 @@ index 485cb4e..e17ff09 100644
      std::unique_ptr<ImageDataBuffer> data_buffer =
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
-@@ -1538,7 +1539,8 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
+@@ -1590,7 +1591,8 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
      image_bitmap =
          apostate_readback_noise::ApplyToSnapshot(
              std::move(image_bitmap),
@@ -197,10 +197,10 @@ index 485cb4e..e17ff09 100644
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
      async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-index 0f5ffbf..501d8de 100644
+index a3cd09a..7643749 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-@@ -580,7 +580,8 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
+@@ -616,7 +616,8 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
      // goes to the encoder and the canvas keeps its own pixels.
      image_bitmap =
          apostate_readback_noise::ApplyToSnapshot(
@@ -211,10 +211,10 @@ index 0f5ffbf..501d8de 100644
          script_state, exception_state.GetContext());
      CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 13a599a..03f3506 100644
+index aafa46f..2ac9d2a 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -519,7 +519,7 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1691,7 +1691,7 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
      const bool read_pixels_successful =
          apostate_readback_noise::ReadPixelsForPage(
              snapshot->PaintImageForCurrentFrame(), image_data_pixmap, sx, sy,
@@ -223,7 +223,7 @@ index 13a599a..03f3506 100644
      if (!read_pixels_successful) {
        SkIRect bounds =
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
-@@ -598,9 +598,15 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
+@@ -1770,9 +1770,15 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
    gfx::Rect source_rect = dest_rect;
    source_rect.Offset(-dest_offset);
    // Apostate: the page's own pixels over the whole canvas leave nothing the
@@ -241,10 +241,10 @@ index 13a599a..03f3506 100644
  
    SkPixmap data_pixmap = data->GetSkPixmap();
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index f142739e6f..af3c39934d 100644
+index 46b17ee..b89fbc6 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-@@ -840,6 +840,7 @@ void Canvas2DRecorderContext::ResetState() {
+@@ -834,6 +834,7 @@ void Canvas2DRecorderContext::ResetState() {
    state_stack_.front() = MakeGarbageCollected<CanvasRenderingContext2DState>();
    layer_count_ = 0;
    apostate_drawn_ = false;
@@ -252,7 +252,7 @@ index f142739e6f..af3c39934d 100644
    SetIsTransformInvertible(true);
  
    CanvasPath::Clear();
-@@ -1775,6 +1776,7 @@ void Canvas2DRecorderContext::fillRect(double x,
+@@ -1784,6 +1785,7 @@ void Canvas2DRecorderContext::fillRect(double x,
    // shadowed, filtered or clipped, comes out the same on every machine, so it
    // does not count as drawn (ApostateDrawn()).
    const bool drawn_before = apostate_drawn_;
@@ -260,7 +260,7 @@ index f142739e6f..af3c39934d 100644
    const AffineTransform& transform = GetTransform();
    const cc::PaintFlags* fill_flags = state.GetFlags(
        CanvasRenderingContext2DState::kFillPaintType, kDrawForegroundOnly,
-@@ -1804,6 +1806,7 @@ void Canvas2DRecorderContext::fillRect(double x,
+@@ -1813,6 +1815,7 @@ void Canvas2DRecorderContext::fillRect(double x,
        CanvasPerformanceMonitor::DrawType::kRectangle, /*resolve_filter=*/true);
    if (exact) {
      apostate_drawn_ = drawn_before;
@@ -268,7 +268,7 @@ index f142739e6f..af3c39934d 100644
    }
  }
  
-@@ -2031,6 +2034,7 @@ void Canvas2DRecorderContext::clearRect(double x,
+@@ -2045,6 +2048,7 @@ void Canvas2DRecorderContext::clearRect(double x,
    if (!GetState().HasClip() && GetTransform().MapRect(rect).Contains(
                                     gfx::RectF(0, 0, Width(), Height()))) {
      apostate_drawn_ = false;
@@ -277,10 +277,10 @@ index f142739e6f..af3c39934d 100644
    if (RectContainsTransformedRect(rect, clip_bounds)) {
      CheckOverdraw(&clear_flags, CanvasRenderingContext2DState::kNoImage,
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-index 9a7303f..aeed3be 100644
+index c755aeb..ad367bc 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-@@ -55,6 +55,7 @@
+@@ -54,6 +54,7 @@
  #include "third_party/skia/include/core/SkPathTypes.h"
  #include "third_party/skia/include/core/SkRect.h"
  #include "third_party/skia/include/core/SkRefCnt.h"
@@ -288,7 +288,7 @@ index 9a7303f..aeed3be 100644
  #include "ui/gfx/geometry/rect_f.h"
  #include "ui/gfx/geometry/skia_conversions.h"
  
-@@ -183,6 +184,11 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
+@@ -182,6 +183,11 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
    // since the canvas was last reset. A canvas holding only what the page
    // wrote itself reads back exactly under --fingerprint-noise.
    bool ApostateDrawn() const { return apostate_drawn_; }
@@ -300,7 +300,7 @@ index 9a7303f..aeed3be 100644
    virtual void reset();          // Called by the javascript interface
    virtual void ResetInternal();  // Called from within blink
    void ClearCanvas(gfx::Size size);
-@@ -450,6 +456,8 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
+@@ -448,6 +454,8 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
    int layer_count_ = 0;
    // See ApostateDrawn().
    bool apostate_drawn_ = false;
@@ -309,35 +309,35 @@ index 9a7303f..aeed3be 100644
    AntiAliasingMode clip_antialiasing_ = kNotAntiAliased;
    // The paint worklet canvas operates on CSS pixels, and that's different than
    // the HTML canvas which operates on physical pixels. In other words, the
-@@ -816,6 +824,7 @@ void Canvas2DRecorderContext::Draw(
+@@ -821,6 +829,7 @@ void Canvas2DRecorderContext::Draw(
      return;
    }
    apostate_drawn_ = true;
 +  apostate_kept_.setEmpty();
  
-   const CanvasRenderingContext2DState& state = GetState();
-   SkBlendMode global_composite = state.GlobalComposite();
+   DCHECK(!origin_tainted_by_content_ || !GetCanvasRenderingContextHost() ||
+          !OriginClean());
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
-index cfa0ac9..980888a 100644
+index f519b22..5428d1e 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
-@@ -227,6 +227,7 @@ class MODULES_EXPORT CanvasRenderingContext2D final
+@@ -200,6 +200,7 @@ class MODULES_EXPORT CanvasRenderingContext2D final
+   void FinalizeFrame(FlushReason) override;
  
-   bool IsPaintable() const final;
    bool ApostateReadbackNoised() const override { return ApostateDrawn(); }
 +  const SkRegion* ApostateKeptPixels() const override { return ApostateKept(); }
    bool IsHibernating() const final;
  
    void WillDrawImage(CanvasImageSource*, bool image_is_texture_backed) final;
 diff --git a/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h b/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
-index 89b0c3c..1bb1cf1 100644
+index 67a8856..eea1db2 100644
 --- a/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
 +++ b/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
-@@ -130,6 +130,7 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
+@@ -100,6 +100,7 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
   private:
    void FinalizeFrame(FlushReason) final;
    bool ApostateReadbackNoised() const override { return ApostateDrawn(); }
 +  const SkRegion* ApostateKeptPixels() const override { return ApostateKept(); }
+   void ScheduleContextLostEvent() final;
  
    scoped_refptr<ExportedCanvasResource> ProduceCanvasResource(FlushReason);
- 
