@@ -314,11 +314,11 @@ Puts the text in front of the title the operating system shows for every browser
 
 ### `--aliasmode-window-badge`
 
-Draws the text, usually the profile number, in white on a dark band at the bottom of the browser's icon, so the icons of different profiles can be told apart. With `--aliasmode-window-badge=3` every window of the browser shows `3`.
+Draws the text, usually the profile number, in white on a dark band at the bottom of the browser's icon, so the icons of different profiles can be told apart. With `--aliasmode-window-badge=3` the browser shows `3`.
 
 - **Windows.** The band is the overlay of the taskbar button of every window, which Windows draws over the bottom right of the icon. Each profile has its own taskbar button, because the window's AppUserModelID ends with the name of its `--user-data-dir`.
 - **macOS.** The band sits at the bottom of the browser's Dock icon from launch on.
-- **Linux.** The band sits at the bottom of the window icon: `_NET_WM_ICON` on X11, and on Wayland the toplevel icon where the compositor supports it. Docks and taskbars that show window icons show it.
+- **Linux.** The band sits at the bottom of the window icon: `_NET_WM_ICON` on X11, and on Wayland the toplevel icon where the compositor supports it. Docks and taskbars that show window icons show it. Pop-up windows keep the page's icon.
 - **Default.** No band; on Windows, Chrome's own avatar badge when one browser holds several profiles.
 - The text is cut to 8 characters and shrinks to fit. The Windows overlay is 16 pixels at 100% scaling, so one to four characters read best.
 
