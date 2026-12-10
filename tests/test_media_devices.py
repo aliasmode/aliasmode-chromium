@@ -12,14 +12,12 @@ from __future__ import annotations
 import secrets
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from collections import Counter
 
 import pytest
 
-import gaps
 import harness
 
 KINDS = ("audioinput", "audiooutput", "videoinput")
@@ -76,14 +74,7 @@ def _run(server, binary, persona, seed, catalogue="1", timeout=90):
 
 
 def _persona_run(record, server, binary, persona, seed, catalogue="1"):
-    """_run for a persona, reporting the documented macOS-on-Windows gap instead of failing on it."""
-    try:
-        return _run(server, binary, persona, seed, catalogue)
-    except BrowserExited as error:
-        if persona == "macos" and sys.platform == "win32":
-            record["error"] = str(error)
-            gaps.expect(record, "macos-persona-on-windows")
-        raise
+    return _run(server, binary, persona, seed, catalogue)
 
 
 def _chrome_label(label):

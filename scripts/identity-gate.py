@@ -62,6 +62,7 @@ import tempfile
 import threading
 import time
 from typing import Any
+import zlib
 
 PERSONAS = ("windows", "macos", "linux")
 # Screens the app stores for new profiles, so the "app" variant passes the
@@ -127,6 +128,18 @@ def _children(pid: int) -> list[str]:
     return harness._descendants(harness._processes(), pid)
 
 
+def _payload_json(value: str) -> bytes:
+    # Base64 of the JSON, or the packed form a Windows child carries:
+    # z1.<JSON byte count>.<base64 of the zlib-compressed JSON>.
+    if value.startswith("z1."):
+        size, _, packed = value[3:].partition(".")
+        data = zlib.decompress(base64.b64decode(packed, validate=True))
+        if len(data) != int(size):
+            raise ValueError("packed profile has the wrong length")
+        return data
+    return base64.b64decode(value, validate=True)
+
+
 def _profile_from(commands: list[str], user_data_dir: str) -> dict[str, Any] | None:
     # Only this launch's children: Windows reuses process ids at once, so a
     # child of an earlier, dying browser can name the same parent id.
@@ -136,8 +149,8 @@ def _profile_from(commands: list[str], user_data_dir: str) -> dict[str, Any] | N
         for token in command.split():
             if token.startswith("--apostate-profile="):
                 try:
-                    payload = json.loads(base64.b64decode(token.split("=", 1)[1], validate=True))
-                except (ValueError, binascii.Error):
+                    payload = json.loads(_payload_json(token.split("=", 1)[1]))
+                except (ValueError, binascii.Error, zlib.error):
                     continue
                 return payload.get("device_profile", payload)
     return None

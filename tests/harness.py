@@ -26,6 +26,7 @@ import sys
 import tempfile
 import threading
 import time
+import zlib
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -240,6 +241,21 @@ def _descendants(rows: list[tuple[int, int, str]], root: int) -> list[str]:
     return found
 
 
+def decode_profile_payload(value: str) -> bytes:
+    """The profile JSON a --apostate-profile value carries.
+
+    The value is base64 of the JSON, or, on a Windows child's command line, the
+    packed form ``z1.<JSON byte count>.<base64 of the zlib-compressed JSON>``.
+    """
+    if value.startswith("z1."):
+        size, _, packed = value[3:].partition(".")
+        data = zlib.decompress(base64.b64decode(packed, validate=True))
+        if len(data) != int(size):
+            raise ValueError("packed profile has the wrong length")
+        return data
+    return base64.b64decode(value, validate=True)
+
+
 def composed_profile(browser_pid: int) -> dict[str, Any] | None:
     """The profile a browser composed, from a child's --apostate-profile.
 
@@ -251,8 +267,8 @@ def composed_profile(browser_pid: int) -> dict[str, Any] | None:
         for token in command.split():
             if token.startswith("--apostate-profile="):
                 try:
-                    payload = json.loads(base64.b64decode(token.split("=", 1)[1], validate=True))
-                except (ValueError, binascii.Error):
+                    payload = json.loads(decode_profile_payload(token.split("=", 1)[1]))
+                except (ValueError, binascii.Error, zlib.error):
                     continue
                 return payload.get("device_profile", payload)
     return None

@@ -5,6 +5,14 @@ description: "What changed in each Apostate release, newest first."
 
 Each release publishes browser archives for Linux x64, Linux arm64, macOS arm64 and Windows x64 on [GitHub Releases](https://github.com/heretic-tech/apostate/releases). 0.5.1 is built on Chromium 155.0.8059.31. Releases up to 0.4.4 are built on Chromium 152.0.7977.83. The Python package (`apostate` on PyPI) and the Node package (`@heretic-tech/apostate` on npm) are released with the same version number when their code changes.
 
+## Not released yet
+
+Source changes on top of AliasMode Chromium 159.0.8154.34 build 1. No archive carries them yet.
+
+- **A macOS persona starts on a Windows host.** The browser stopped with `GPU process isn't usable` (`error_code=18`), because the profile it passes to each child process was longer than the 32,767 characters a Windows command line holds ([#1](https://github.com/aliasmode/aliasmode-chromium/issues/1)). On Windows a child's command line now carries the profile compressed. The profile itself, the browser's own command line, and Linux and macOS are unchanged.
+- **Extensions loaded at launch.** An extension loaded with `--load-extension` no longer gets `runtime.onInstalled` with reason `install` on every launch, so one that opens a welcome page on install no longer opens it each time ([aliasmode#258](https://github.com/aliasmode/aliasmode/issues/258)). A new version of the extension gets reason `update`; the first launch with it still gets `install`.
+- **Profile label in the toolbar, taskbar badge (badge only on Windows).** The [`--aliasmode-window-label`](/reference/switches#aliasmode-window-label) label also shows in a pill next to the address bar of every browser window, and [`--aliasmode-window-badge`](/reference/switches#aliasmode-window-badge) draws a short text on the Windows taskbar button of every window, so windows of different profiles can be told apart ([aliasmode#260](https://github.com/aliasmode/aliasmode/issues/260)). Chrome 159 never drew a taskbar badge for a new window, its own avatar badge included; it now does.
+
 ## AliasMode Chromium 159.0.8154.34 build 1
 
 Not released yet. Planned as `v159.0.8154.34-aliasmode.1` with Windows x64, Linux x64, macOS arm64 and, for the first time, macOS x64 (Intel) archives. On Windows and Linux a seed presents the same machine as in 155.0.8059.85 build 5: for 200 seeds per persona, with and without the app's launch switches, the composed profile and the `--fingerprint-explain` report were identical on a Windows and on a Linux host, except for the browser version. The macOS archives are not gated for this yet, and they do not contain the three changes marked below as not on macOS.
@@ -15,8 +23,6 @@ Not released yet. Planned as `v159.0.8154.34-aliasmode.1` with Windows x64, Linu
 - **Geolocation (not on macOS).** `--fingerprint-geolocation` makes `navigator.geolocation` answer with the profile's position once the page holds the permission, and starts no OS or network location provider.
 - **Closed loopback ports (not on macOS).** `--aliasmode-closed-loopback-ports` makes listed ports on `127.0.0.0/8`, `[::1]` and `localhost` answer a web page as a closed port does, so a page cannot find the launcher's open ports.
 - **Media devices (not on macOS).** The persona's microphones, cameras and speakers are all that `enumerateDevices()` lists; the host's devices no longer show. A new device table is chosen with `--fingerprint-media-catalogue=2`; a seed without it keeps its old devices.
-- **Extensions loaded at launch.** An extension loaded with `--load-extension` no longer gets `runtime.onInstalled` with reason `install` on every launch, so one that opens a welcome page on install no longer opens it each time ([aliasmode#258](https://github.com/aliasmode/aliasmode/issues/258)). A new version of the extension gets reason `update`; the first launch with it still gets `install`.
-- **Profile label in the toolbar, taskbar badge (badge only on Windows).** The [`--aliasmode-window-label`](/reference/switches#aliasmode-window-label) label also shows in a pill next to the address bar of every browser window, and [`--aliasmode-window-badge`](/reference/switches#aliasmode-window-badge) draws a short text on the Windows taskbar button of every window, so windows of different profiles can be told apart ([aliasmode#260](https://github.com/aliasmode/aliasmode/issues/260)). Chrome 159 never drew a taskbar badge for a new window, its own avatar badge included; it now does.
 - **Linux archive.** The `chrome` binary is stripped of its symbol table, as Google Chrome's is. The archive's `build/MANIFEST.lock` records the stripped hash as `chrome.stripped`.
 
 ## AliasMode Chromium 155.0.8059.85 build 5

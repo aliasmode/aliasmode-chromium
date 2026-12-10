@@ -1,0 +1,314 @@
+Subject: [PATCH] profile: a long profile reaches child processes on Windows
+
+The browser passes the composed profile to every child process on its
+command line, as base64 of the JSON. A Windows command line holds 32,767
+characters. A macOS persona's profile, with its 180 voices, is about
+35,500 characters, so on a Windows host no child process could start and
+the browser stopped with "GPU process isn't usable" (error_code=18,
+aliasmode/aliasmode-chromium#1). Windows and Linux personas are shorter
+and started.
+
+On Windows a child's command line now carries a packed form of the same
+payload: "z1.<JSON byte count>.<base64 of the zlib-compressed JSON>",
+a few thousand characters. Every reader of a payload decodes both forms,
+so the profile a child parses is byte for byte the JSON the browser
+holds. The browser's own command line, what an operator passes, and the
+child command lines on Linux and macOS are unchanged. A page cannot read
+a command line.
+
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index c396a95..1bf35bb 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -8,8 +8,10 @@
+ #include <cmath>
+ #include <memory>
+ #include <optional>
++#include <string>
+ #include <string_view>
+ #include <utility>
++#include <vector>
+ 
+ #include "base/apostate/compose.h"
+ #include "base/apostate/explain.h"
+@@ -21,8 +23,12 @@
+ #include "base/json/json_writer.h"
+ #include "base/logging.h"
+ #include "base/no_destructor.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/values.h"
++#include "third_party/zlib/zlib.h"
+ 
+ namespace base::apostate {
+ 
+@@ -100,6 +106,43 @@ constexpr std::string_view kAuthenticableSchemes[] = {
+     "", "http", "https", "socks", "socks4", "socks5",
+ };
+ 
++// AliasMode: the mark of a payload packed for a child's command line, and the
++// largest profile a packed payload may claim to hold. A real profile is tens
++// of kilobytes.
++constexpr std::string_view kPackedPrefix = "z1.";
++constexpr size_t kMaxPackedJsonBytes = 16 * 1024 * 1024;
++
++// The JSON a payload carries. A payload is base64 of the JSON, which is what
++// an operator passes and what the browser keeps, or the packed form
++// Profile::PackPayloadForChild makes: "z1.<JSON byte count>.<base64 of the
++// zlib-compressed JSON>". '.' is not a base64 character, so the two forms
++// cannot be confused.
++bool DecodePayload(std::string_view encoded, std::string* json) {
++  if (!encoded.starts_with(kPackedPrefix)) {
++    return Base64Decode(encoded, json);
++  }
++  const std::vector<std::string_view> parts = SplitStringPiece(
++      encoded.substr(kPackedPrefix.size()), ".", KEEP_WHITESPACE,
++      SPLIT_WANT_ALL);
++  size_t json_bytes = 0;
++  std::string compressed;
++  if (parts.size() != 2 || !StringToSizeT(parts[0], &json_bytes) ||
++      json_bytes > kMaxPackedJsonBytes ||
++      !Base64Decode(parts[1], &compressed)) {
++    return false;
++  }
++  std::string out(json_bytes, '\0');
++  uLongf out_bytes = static_cast<uLongf>(json_bytes);
++  if (uncompress(reinterpret_cast<Bytef*>(out.data()), &out_bytes,
++                 reinterpret_cast<const Bytef*>(compressed.data()),
++                 static_cast<uLong>(compressed.size())) != Z_OK ||
++      out_bytes != json_bytes) {
++    return false;
++  }
++  *json = std::move(out);
++  return true;
++}
++
+ // The mutable side of AdoptedProxyCredentials().
+ //
+ // Written once, in the browser, from the startup hook -- before any child
+@@ -309,7 +352,7 @@ void Profile::SetForTesting(const Profile* profile) {
+ // static
+ bool Profile::PayloadDescribesDevice(const std::string& encoded) {
+   std::string json;
+-  if (!Base64Decode(encoded, &json)) {
++  if (!DecodePayload(encoded, &json)) {
+     return true;
+   }
+   std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
+@@ -336,7 +379,7 @@ bool Profile::PayloadDescribesDevice(const std::string& encoded) {
+ // static
+ std::string Profile::LocaleInPayload(const std::string& encoded) {
+   std::string json;
+-  if (!Base64Decode(encoded, &json)) {
++  if (!DecodePayload(encoded, &json)) {
+     return std::string();
+   }
+   std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
+@@ -372,8 +415,8 @@ std::optional<std::string> Profile::PayloadWithSuppliedCredentials(
+     const std::string& composed) {
+   std::string supplied_json;
+   std::string composed_json;
+-  if (!Base64Decode(supplied, &supplied_json) ||
+-      !Base64Decode(composed, &composed_json)) {
++  if (!DecodePayload(supplied, &supplied_json) ||
++      !DecodePayload(composed, &composed_json)) {
+     return std::nullopt;
+   }
+   std::optional<DictValue> dict =
+@@ -591,7 +634,7 @@ std::optional<std::string> Profile::PayloadWithoutCredentials(
+   credentials->reset();
+ 
+   std::string json;
+-  if (!Base64Decode(encoded, &json)) {
++  if (!DecodePayload(encoded, &json)) {
+     return std::nullopt;
+   }
+   std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
+@@ -631,7 +674,7 @@ std::optional<std::string> Profile::PayloadWithCredentials(
+     payload.Set("device_profile", DictValue());
+   } else {
+     std::string json;
+-    if (!Base64Decode(encoded, &json)) {
++    if (!DecodePayload(encoded, &json)) {
+       return std::nullopt;
+     }
+     std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
+@@ -750,10 +793,47 @@ void Profile::AppendLaunchProxyCredentials(CommandLine* command_line) {
+   command_line->AppendSwitchASCII(::switches::kApostateProfile, *payload);
+ }
+ 
++// static
++std::string Profile::PackPayloadForChild(const std::string& encoded) {
++  std::string json;
++  if (encoded.empty() || encoded.starts_with(kPackedPrefix) ||
++      !Base64Decode(encoded, &json) || json.empty() ||
++      json.size() > kMaxPackedJsonBytes) {
++    return encoded;
++  }
++  uLongf compressed_bytes = compressBound(static_cast<uLong>(json.size()));
++  std::string compressed(compressed_bytes, '\0');
++  if (compress2(reinterpret_cast<Bytef*>(compressed.data()), &compressed_bytes,
++                reinterpret_cast<const Bytef*>(json.data()),
++                static_cast<uLong>(json.size()), Z_BEST_COMPRESSION) != Z_OK) {
++    return encoded;
++  }
++  compressed.resize(compressed_bytes);
++  std::string packed =
++      StrCat({kPackedPrefix, NumberToString(json.size()), ".",
++              Base64EncodeEarlyStartup(as_byte_span(compressed))});
++  return packed.size() < encoded.size() ? packed : encoded;
++}
++
++// static
++void Profile::PackProfileForChild(CommandLine* command_line) {
++  if (!command_line->HasSwitch(::switches::kApostateProfile)) {
++    return;
++  }
++  const std::string encoded =
++      command_line->GetSwitchValueASCII(::switches::kApostateProfile);
++  const std::string packed = PackPayloadForChild(encoded);
++  if (packed == encoded) {
++    return;
++  }
++  command_line->RemoveSwitch(::switches::kApostateProfile);
++  command_line->AppendSwitchASCII(::switches::kApostateProfile, packed);
++}
++
+ // static
+ Profile* Profile::ParseOrNull(const std::string& encoded) {
+   std::string json;
+-  if (!Base64Decode(encoded, &json)) {
++  if (!DecodePayload(encoded, &json)) {
+     LOG(ERROR) << "apostate: profile switch is not valid base64; ignoring";
+     return nullptr;
+   }
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index 94b17ab..3c67b0f 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -252,6 +252,22 @@ class BASE_EXPORT Profile {
+   // command line byte-identical to before.
+   static void AppendLaunchProxyCredentials(CommandLine* command_line);
+ 
++  // AliasMode: `encoded` in the short form a child's command line carries.
++  //
++  // A Windows command line holds 32,767 characters, and the browser passes
++  // the profile to every child on it. A macOS persona's profile, with its 180
++  // voices, is about 35,500 characters as base64, so no child could start and
++  // the browser stopped with "GPU process isn't usable". The packed form is
++  // "z1.<JSON byte count>.<base64 of the zlib-compressed JSON>", a few
++  // thousand characters, and every reader of a payload in this file takes
++  // both forms. Returns `encoded` unchanged when it is empty, is already
++  // packed, is not base64, or would not get shorter.
++  static std::string PackPayloadForChild(const std::string& encoded);
++
++  // Replaces `command_line`'s profile switch with its packed form. For a
++  // child's command line, after AppendLaunchProxyCredentials.
++  static void PackProfileForChild(CommandLine* command_line);
++
+   Profile();
+   ~Profile();
+ 
+diff --git a/base/apostate/profile_unittest.cc b/base/apostate/profile_unittest.cc
+index 7d00db4..b45db48 100644
+--- a/base/apostate/profile_unittest.cc
++++ b/base/apostate/profile_unittest.cc
+@@ -14,6 +14,7 @@
+ #include "base/base64.h"
+ #include "base/base_switches.h"
+ #include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/test/scoped_command_line.h"
+@@ -365,6 +366,71 @@ TEST(ApostateProxyCredentialsTest, CarriesCredentialsToAChildPayload) {
+       Profile::PayloadWithCredentials("not base64", credentials).has_value());
+ }
+ 
++// A child's command line carries the packed form, and every reader takes it.
++TEST(ApostateProxyCredentialsTest, APackedPayloadReadsAsThePayloadItPacks) {
++  // Long and repetitive, as a profile with 180 voices is.
++  std::string voices;
++  for (int i = 0; i < 180; ++i) {
++    voices += R"({"name":"Voice )" + NumberToString(i) +
++              R"(","lang":"en-US","local_service":true},)";
++  }
++  voices.pop_back();
++  const std::string json =
++      R"({"device_profile":{"cpu":{"logical_cores":8},"voices":[)" + voices +
++      R"(]},"proxy_credentials":{"username":"u","password":"p"}})";
++  const std::string encoded = Base64Encode(as_byte_span(json));
++  const std::string packed = Profile::PackPayloadForChild(encoded);
++  EXPECT_TRUE(packed.starts_with("z1."));
++  EXPECT_LT(packed.size(), encoded.size() / 3);
++  // Packing again changes nothing.
++  EXPECT_EQ(packed, Profile::PackPayloadForChild(packed));
++
++  EXPECT_TRUE(Profile::PayloadDescribesDevice(packed));
++  std::optional<ProxyCredentials> from_packed;
++  std::optional<ProxyCredentials> from_plain;
++  const std::optional<std::string> stripped_packed =
++      Profile::PayloadWithoutCredentials(packed, &from_packed);
++  const std::optional<std::string> stripped_plain =
++      Profile::PayloadWithoutCredentials(encoded, &from_plain);
++  ASSERT_TRUE(stripped_packed.has_value());
++  ASSERT_TRUE(stripped_plain.has_value());
++  EXPECT_EQ(*stripped_packed, *stripped_plain);
++  ASSERT_TRUE(from_packed.has_value());
++  EXPECT_EQ(from_packed->username, "u");
++  EXPECT_EQ(from_packed->password, "p");
++
++  // What is not a payload stays as it is, and a damaged packed payload does
++  // not decode.
++  EXPECT_EQ(Profile::PackPayloadForChild(""), "");
++  EXPECT_EQ(Profile::PackPayloadForChild("not base64"), "not base64");
++  std::optional<ProxyCredentials> none;
++  EXPECT_FALSE(
++      Profile::PayloadWithoutCredentials("z1.12.AAAA", &none).has_value());
++  EXPECT_FALSE(Profile::PayloadWithoutCredentials(
++                   packed.substr(0, packed.size() - 8), &none)
++                   .has_value());
++}
++
++// The child's command line gets the packed switch, once.
++TEST(ApostateProxyCredentialsTest, PackProfileForChildReplacesTheSwitch) {
++  std::string cores;
++  for (int i = 0; i < 400; ++i) {
++    cores += R"("k)" + NumberToString(i) + R"(":"the same value",)";
++  }
++  const std::string encoded = Base64Encode(as_byte_span(
++      R"({"device_profile":{)" + cores + R"("cpu":{"logical_cores":8}}})"));
++  CommandLine command_line(CommandLine::NO_PROGRAM);
++  Profile::PackProfileForChild(&command_line);
++  EXPECT_FALSE(command_line.HasSwitch(switches::kApostateProfile));
++  command_line.AppendSwitchASCII(switches::kApostateProfile, encoded);
++  Profile::PackProfileForChild(&command_line);
++  const std::string carried =
++      command_line.GetSwitchValueASCII(switches::kApostateProfile);
++  EXPECT_TRUE(carried.starts_with("z1."));
++  EXPECT_TRUE(Profile::PayloadDescribesDevice(carried));
++  EXPECT_EQ(ShownCommandLine(command_line).find(encoded), std::string::npos);
++}
++
+ // The acceptance criterion, asserted on the object every leak path reads.
+ //
+ // chrome://version, chrome://gpu, a net-export capture's clientInfo block,
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index f408fa5..dd3446f 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3165,6 +3165,12 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+   // socket factory, all runs in the network service. A no-op for a launch
+   // without credentials, so an ordinary child command line is unchanged.
+   base::apostate::Profile::AppendLaunchProxyCredentials(command_line);
++#if BUILDFLAG(IS_WIN)
++  // AliasMode: a Windows command line holds 32,767 characters and a macOS
++  // persona's profile is longer than that, so the child gets the packed form.
++  // Last, so that it packs the credentials too.
++  base::apostate::Profile::PackProfileForChild(command_line);
++#endif
+ 
+   static const char* const kDinosaurEasterEggSwitches[] = {
+       error_page::switches::kDisableDinosaurEasterEgg,
