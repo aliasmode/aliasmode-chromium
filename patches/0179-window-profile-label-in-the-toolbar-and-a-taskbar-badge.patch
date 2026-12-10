@@ -429,10 +429,10 @@ index 4813226a96..babb6c1a71 100644
      return;
    }
 diff --git a/chrome/browser/ui/views/chrome_views_delegate_linux.cc b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-index 4835c7c9dd..7e42fb415f 100644
+index 4835c7c9dd..6020e0886e 100644
 --- a/chrome/browser/ui/views/chrome_views_delegate_linux.cc
 +++ b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-@@ -4,16 +4,29 @@
+@@ -4,16 +4,30 @@
  
  #include "chrome/browser/ui/views/chrome_views_delegate.h"
  
@@ -453,6 +453,7 @@ index 4835c7c9dd..7e42fb415f 100644
 +#include "third_party/skia/include/core/SkBitmap.h"
 +#include "third_party/skia/include/core/SkCanvas.h"
 +#include "third_party/skia/include/core/SkFont.h"
++#include "third_party/skia/include/core/SkImage.h"
 +#include "third_party/skia/include/core/SkPaint.h"
 +#include "third_party/skia/include/core/SkRRect.h"
  #include "ui/base/resource/resource_bundle.h"
@@ -462,16 +463,17 @@ index 4835c7c9dd..7e42fb415f 100644
  #include "ui/linux/linux_ui.h"
  #include "ui/ozone/public/ozone_platform.h"
  #include "ui/views/widget/widget_delegate.h"
-@@ -58,6 +71,66 @@ int GetWindowIconResourceId() {
+@@ -58,6 +72,67 @@ int GetWindowIconResourceId() {
  #endif
    return IDR_PRODUCT_LOGO_128;
  }
 +
 +// AliasMode: `icon` with the text of --aliasmode-window-badge, the profile
 +// number, in white bold on a dark band at its bottom. The window manager gets
-+// it as the _NET_WM_ICON of every window of this browser, and docks and
-+// taskbars that show window icons show it, so the windows of different
-+// profiles can be told apart. Each profile is its own browser with its own
++// it as the _NET_WM_ICON of every normal window of this browser, and docks
++// and taskbars that show window icons show it, so the windows of different
++// profiles can be told apart. Pop-ups keep the page's icon
++// (BrowserView::GetWindowIcon()). Each profile is its own browser with its own
 +// window class (GetProgramClassName() adds the --user-data-dir). A null image
 +// without the switch.
 +gfx::ImageSkia BadgeWindowIcon(const gfx::ImageSkia* icon) {
@@ -529,14 +531,14 @@ index 4835c7c9dd..7e42fb415f 100644
  #endif  // BUILDFLAG(IS_LINUX)
  
  NativeWidgetType GetNativeWidgetTypeForInitParams(
-@@ -105,7 +178,11 @@ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
+@@ -105,7 +180,11 @@ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
  #if BUILDFLAG(IS_LINUX)
  gfx::ImageSkia* ChromeViewsDelegate::GetDefaultWindowIcon() const {
    ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
 -  return rb.GetImageSkiaNamed(GetWindowIconResourceId());
 +  gfx::ImageSkia* icon = rb.GetImageSkiaNamed(GetWindowIconResourceId());
-+  // AliasMode: with --aliasmode-window-badge, every window of this browser
-+  // gets the icon with the profile number (BadgeWindowIcon()).
++  // AliasMode: with --aliasmode-window-badge, the windows of this browser get
++  // the icon with the profile number (BadgeWindowIcon()).
 +  static base::NoDestructor<gfx::ImageSkia> badged_icon(BadgeWindowIcon(icon));
 +  return badged_icon->isNull() ? icon : badged_icon.get();
  }
