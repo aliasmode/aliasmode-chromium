@@ -1,0 +1,58 @@
+Subject: [PATCH] media: a Linux persona does not claim HEVC
+
+The built-in HEVC decoder (0061, 0109) answered canPlayType,
+MediaSource.isTypeSupported and the media capabilities for every
+profile and in host mode. Chrome decodes HEVC only in hardware. On
+Windows and macOS every GPU a persona names has such a decoder, so the
+claim is the claimed machine's. On Linux Chrome needs VA-API, which the
+NVIDIA machines a Linux persona names do not offer: stock Chrome and our
+own Linux capture answer "" for hvc1 and hev1, and a Linux persona
+answered "probably".
+
+A Linux persona now answers no. A Windows or macOS persona answers as
+before, and the built-in decoder still plays what it claims. Without a
+profile (--fingerprint=host) the built-in decoder is no longer claimed
+and the answer is the host's own hardware, as in Chrome.
+
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+index bba3d92..3c28a43 100644
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "media/base/supported_types.h"
+ 
++#include <string>
++
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/logging.h"
+@@ -241,10 +244,23 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
+   }
+ 
+ #if BUILDFLAG(ENABLE_PLATFORM_HEVC)
+-  if ((type.profile == HEVCPROFILE_MAIN ||
+-       type.profile == HEVCPROFILE_MAIN10) &&
+-      IsDecoderBuiltInVideoCodec(VideoCodec::kHEVC)) {
+-    return true;
++  // AliasMode: the built-in decoder stands in for the hardware decoder of the
++  // machine the profile claims, so only a profile claims it. Chrome on Windows
++  // and macOS decodes HEVC in hardware on every GPU a persona names. Chrome on
++  // Linux decodes it only through VA-API, which the NVIDIA machines a Linux
++  // persona names do not offer, and answers no there. Without a profile the
++  // answer is the host's own, below, as in Chrome.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform()) {
++    const std::string& platform = *profile->ua_platform();
++    if (platform != "Windows" && platform != "macOS") {
++      return false;
++    }
++    if ((type.profile == HEVCPROFILE_MAIN ||
++         type.profile == HEVCPROFILE_MAIN10) &&
++        IsDecoderBuiltInVideoCodec(VideoCodec::kHEVC)) {
++      return true;
++    }
+   }
+ #if BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
+ #if BUILDFLAG(IS_CHROMEOS)

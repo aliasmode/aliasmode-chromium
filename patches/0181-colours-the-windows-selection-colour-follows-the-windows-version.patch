@@ -1,0 +1,91 @@
+Subject: [PATCH] colours: the Windows selection colour follows the Windows version
+
+A light Windows persona answered the CSS Highlight colour with
+rgb(0, 120, 215) on every host. That is the Windows 10 value. Windows 11
+made it rgb(0, 120, 212): three captures and a Windows 11 machine running
+stock Chrome read 212, and Chrome reads the host's value. Under a
+Windows 11 platform version on a Windows 11 host, a page read a colour
+stock Chrome does not show there.
+
+On a Windows host whose own selection colour is one of the two, the
+persona now answers with the host's, which is what Chrome answers on that
+machine. On any other host, or a Windows host with a custom or contrast
+theme, the claimed platform version decides: 13 or more is Windows 11
+and reads 212, anything else reads 215.
+
+diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
+index 631c52d..2b9e8d6 100644
+--- a/ui/color/css_system_color_mixer.cc
++++ b/ui/color/css_system_color_mixer.cc
+@@ -4,11 +4,14 @@
+ 
+ #include "ui/color/css_system_color_mixer.h"
+ 
++#include <optional>
+ #include <string>
++#include <string_view>
+ 
+ #include "base/apostate/profile.h"
+-
++#include "base/strings/string_number_conversions.h"
+ #include "build/build_config.h"
++#include "third_party/skia/include/core/SkColor.h"
+ #include "ui/color/color_id.h"
+ #include "ui/color/color_mixer.h"
+ #include "ui/color/color_provider.h"
+@@ -16,6 +19,12 @@
+ #include "ui/color/color_provider_utils.h"
+ #include "ui/color/color_recipe.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include <windows.h>
++
++#include "skia/ext/skia_utils_win.h"
++#endif
++
+ namespace ui {
+ 
+ #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_MAC)
+@@ -25,6 +34,33 @@ void MapNativeColorsToCssSystemColors(ColorMixer& mixer, ColorProviderKey key) {
+ 
+ namespace {
+ 
++// AliasMode: the selection colour of a light Windows theme. Windows 11 made
++// it rgb(0, 120, 212); Windows 10 has rgb(0, 120, 215), and a machine upgraded
++// from Windows 10 keeps that. Chrome reads the host's value, so on a Windows
++// host with either of the two the host's own is the answer Chrome gives there.
++// On any other host, or a Windows host with a custom or contrast theme, the
++// Windows version the profile claims decides: a platform version of 13 or
++// more is Windows 11.
++SkColor WindowsPersonaHighlight(const base::apostate::Profile& profile) {
++  constexpr SkColor kWindows10 = SkColorSetRGB(0x00, 0x78, 0xD7);
++  constexpr SkColor kWindows11 = SkColorSetRGB(0x00, 0x78, 0xD4);
++#if BUILDFLAG(IS_WIN)
++  const SkColor host = skia::COLORREFToSkColor(GetSysColor(COLOR_HIGHLIGHT));
++  if (host == kWindows10 || host == kWindows11) {
++    return host;
++  }
++#endif
++  int major = 0;
++  if (const std::optional<std::string>& version = profile.ua_platform_version();
++      version &&
++      base::StringToInt(
++          std::string_view(*version).substr(0, version->find('.')), &major) &&
++      major >= 13) {
++    return kWindows11;
++  }
++  return kWindows10;
++}
++
+ // Apostate: the CSS system colours of the platform the profile claims, in
+ // place of the build's native mapping. Returns false when no platform is
+ // claimed, so the native mapping stays in effect.
+@@ -45,7 +81,7 @@ bool MapPersonaColorsToCssSystemColors(ColorMixer& mixer,
+     if (key.color_mode == ColorProviderKey::ColorMode::kLight) {
+       mixer[kColorCssSystemBtnFace] = {SkColorSetRGB(0xF0, 0xF0, 0xF0)};
+       mixer[kColorCssSystemGrayText] = {SkColorSetRGB(0x6D, 0x6D, 0x6D)};
+-      mixer[kColorCssSystemHighlight] = {SkColorSetRGB(0x00, 0x78, 0xD7)};
++      mixer[kColorCssSystemHighlight] = {WindowsPersonaHighlight(*profile)};
+       mixer[kColorCssSystemHighlightText] = {SK_ColorWHITE};
+       mixer[kColorCssSystemHotlight] = {SkColorSetRGB(0x00, 0x66, 0xCC)};
+       mixer[kColorCssSystemActiveText] = {kColorCssSystemHotlight};

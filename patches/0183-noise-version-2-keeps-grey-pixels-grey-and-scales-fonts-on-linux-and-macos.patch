@@ -1,0 +1,228 @@
+Subject: [PATCH] noise: version 2 keeps grey pixels grey and scales fonts on Linux and macOS
+
+--fingerprint-noise=2 selects noise version 2. The switch with no value,
+or any other value, is version 1 and reads exactly as before, so a
+profile made with it keeps what its pages read.
+
+Version 2 adds two rules.
+
+A grey pixel stays grey in canvas and WebGL readback. Version 1 picked a
+value per colour channel, so an anti-aliased black shape on white read
+back with unequal channels: 1137 of 1185 edge pixels in a test page, 0
+in stock Chrome. No rasteriser draws that, and under a macOS persona,
+whose text is grey, a page counted the tinted pixels of drawn text. A
+pixel whose three colours share a band now moves them together with one
+pick. The rule is decided on bands, so noise applied twice is still
+noise applied once.
+
+Installed font families scale per profile on Linux and macOS hosts. Only
+the Windows font cache did it (0166), so two profiles on one Linux or
+Mac host shared their text metrics and font width hashes. The draw is
+the one Windows uses.
+
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index 0c5ff9a..2e0b4e5 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -12,6 +12,7 @@
+ #include "base/hash/hash.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
+ 
+ namespace base::apostate {
+ 
+@@ -42,6 +43,28 @@ bool ProfileNoiseEnabled() {
+   return !Identity().empty();
+ }
+ 
++int ProfileNoiseVersion() {
++  if (!ProfileNoiseEnabled()) {
++    return 0;
++  }
++  static const int version =
++      CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          switches::kFingerprintNoise) == "2"
++          ? 2
++          : 1;
++  return version;
++}
++
++float ProfileFontSizeScale(std::string_view family) {
++  if (!ProfileNoiseEnabled()) {
++    return 1.0f;
++  }
++  const uint64_t bits =
++      ProfileNoiseBits(StrCat({"font-size/v1/", ToLowerASCII(family)}));
++  const float magnitude = 0.001f + static_cast<float>(bits % 3001u) * 1e-6f;
++  return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
++}
++
+ uint64_t ProfileNoiseBits(std::string_view domain) {
+   const std::string& identity = Identity();
+   if (identity.empty()) {
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index c65ce30..a0a76fe 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -16,11 +16,25 @@ namespace base::apostate {
+ // identity to derive values from. Constant for the process.
+ BASE_EXPORT bool ProfileNoiseEnabled();
+ 
++// The noise version of this process: 0 when ProfileNoiseEnabled() is false,
++// 2 for --fingerprint-noise=2, and 1 for the switch with no value or any
++// other value. A version only adds rules, and a profile keeps the version it
++// was made with, so what its pages read does not change under it. Version 2:
++// a grey pixel stays grey in canvas and WebGL readback, and installed font
++// families scale per profile on Linux and macOS hosts as they do on Windows.
++BASE_EXPORT int ProfileNoiseVersion();
++
+ // 64 bits derived from the profile identity and `domain`, the same in every
+ // process and on every launch of one profile. Zero when ProfileNoiseEnabled()
+ // is false.
+ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
+ 
++// The size factor of an installed font family for this profile: 1 to 4 parts
++// per thousand above or below 1, fixed per profile and family, any letter
++// case. 1 when ProfileNoiseEnabled() is false. The same draw as
++// ProfileFontSizeScale in blink's font_cache_skia_win.cc.
++BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
++
+ // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
+ // one ProfileNoiseBits() value.
+ BASE_EXPORT uint64_t MixProfileNoise(uint64_t bits, uint64_t value);
+diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
+index 3782862..c8138f6 100644
+--- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
++++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
+@@ -43,6 +43,8 @@ constexpr uint64_t kFnvPrime = 0x00000100000001b3ull;
+ // Profile::Get() is installed before the first page loads.
+ struct Policy {
+   bool enabled = false;
++  // --fingerprint-noise=2: a grey pixel stays grey (ApplyBands).
++  bool grey_stays_grey = false;
+   uint64_t seed = 0;
+ };
+ 
+@@ -71,6 +73,9 @@ Policy ResolvePolicy() {
+       (static_cast<uint64_t>(base::PersistentHash(material)) << 32) |
+       base::PersistentHash(base::StrCat({material, "/2"}));
+   policy.enabled = true;
++  policy.grey_stays_grey =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          switches::kFingerprintNoise) == "2";
+   return policy;
+ }
+ 
+@@ -724,6 +729,7 @@ void ApplyBands(const Surface& surface, const Region& region) {
+   const uint32_t offset = BandOffset();
+   const uint32_t half_opaque_band = BandOf(128, offset);
+   const uint64_t seed = Seed();
++  const bool grey_stays_grey = GetPolicy().grey_stays_grey;
+ 
+   // The coarse values of three rows, one pixel wider on each side.
+   const wtf_size_t span = base::checked_cast<wtf_size_t>(surface.width) + 2;
+@@ -815,6 +821,16 @@ void ApplyBands(const Surface& surface, const Region& region) {
+       // that varies around it. A zero channel stays zero and a full one stays
+       // full, so a pure colour keeps its exact hue.
+       const bool colour_moves = BandOf(rgba[3], offset) >= half_opaque_band;
++      // Noise version 2: a pixel whose three colours share a band is a shade
++      // of grey. Its colours move together and take one pick, so it reads
++      // back a shade of grey: every rasteriser draws anti-aliased black on
++      // white with equal channels, and a pick per channel tinted it. Decided
++      // on bands like everything else here, so noise applied twice is still
++      // noise applied once.
++      const bool grey = grey_stays_grey &&
++                        (centre & 0xFF) == ((centre >> 8) & 0xFF) &&
++                        (centre & 0xFF) == ((centre >> 16) & 0xFF);
++      const bool grey_varies = (differs & 0xFFFFFF) != 0;
+       for (size_t c = 0; c < 3; ++c) {
+         if (channels.logical[c] == Channels::kAbsent) {
+           continue;
+@@ -827,10 +843,12 @@ void ApplyBands(const Surface& surface, const Region& region) {
+           moved = alpha;
+         } else if (!premultiplied && value == 255) {
+           continue;
+-        } else if (colour_moves && ((differs >> (8 * c)) & 0xFF) != 0) {
+-          moved = PickInBand(value, offset, premultiplied ? alpha : 255,
+-                             static_cast<uint32_t>(bits >> (8 * (c + 1))) &
+-                                 0xFF);
++        } else if (colour_moves &&
++                   (grey ? grey_varies
++                         : ((differs >> (8 * c)) & 0xFF) != 0)) {
++          moved = PickInBand(
++              value, offset, premultiplied ? alpha : 255,
++              static_cast<uint32_t>(bits >> (grey ? 8 : 8 * (c + 1))) & 0xFF);
+         } else if (premultiplied) {
+           moved = std::min(value, alpha);
+         }
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+index bfeaad7..7aee32c 100644
+--- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+@@ -36,6 +36,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/profile_noise.h"
+ #include "base/apple/bridging.h"
+ #include "base/apple/foundation_util.h"
+ #include "base/apple/scoped_cftyperef.h"
+@@ -460,6 +461,15 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+     return nullptr;
+   }
+ 
++  // AliasMode: with noise version 2 an installed family draws and measures a
++  // little larger or smaller per profile, as on a Windows host
++  // (font_cache_skia_win.cc), so two profiles on one Mac no longer share
++  // their text metrics. Web fonts do not come through here.
++  if (base::apostate::ProfileNoiseVersion() >= 2) {
++    size *= base::apostate::ProfileFontSizeScale(
++        creation_params.Family().Utf8());
++  }
++
+   ScopedCFTypeRef<CTFontRef> matched_font;
+   if (alternate_name == AlternateFontName::kLocalUniqueFace) {
+     matched_font = MatchUniqueFont(creation_params.Family(), size);
+diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+index b2e3410..4e8f6e2 100644
+--- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -31,9 +31,11 @@
+ #include <unicode/locid.h>
+ 
+ #include <memory>
++#include <string_view>
+ #include <utility>
+ 
+ #include "base/apostate/profile.h"
++#include "base/apostate/profile_noise.h"
+ #include "base/check_op.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notreached.h"
+@@ -60,6 +62,7 @@
+ #include "third_party/blink/renderer/platform/wtf/wtf.h"
+ #include "third_party/skia/include/core/SkFontMgr.h"
+ #include "third_party/skia/include/core/SkStream.h"
++#include "third_party/skia/include/core/SkString.h"
+ #include "third_party/skia/include/core/SkTypeface.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -505,6 +508,17 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+                           font_description.GetFontSynthesisStyle() ==
+                               FontDescription::kAutoFontSynthesisStyle;
+ 
++  // AliasMode: with noise version 2 an installed family draws and measures a
++  // little larger or smaller per profile, as on a Windows host
++  // (font_cache_skia_win.cc), so two profiles on one Linux host no longer
++  // share their text metrics. Web fonts do not come through here.
++  if (base::apostate::ProfileNoiseVersion() >= 2) {
++    SkString family;
++    typeface->getFamilyName(&family);
++    font_size *= base::apostate::ProfileFontSizeScale(
++        std::string_view(family.c_str(), family.size()));
++  }
++
+   FontPlatformData* font_platform_data = MakeGarbageCollected<FontPlatformData>(
+       typeface, name, font_size, synthetic_bold, synthetic_italic,
+       font_description.TextRendering(), font_description.ResolveFontFeatures(),

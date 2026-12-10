@@ -172,3 +172,6 @@
 0178-extensions-no-install-event-for-a-load-extension-restart.patch
 0179-window-profile-label-in-the-toolbar-and-a-taskbar-badge.patch
 0180-profile-a-long-profile-reaches-child-processes-on-windows.patch
+0181-colours-the-windows-selection-colour-follows-the-windows-version.patch
+0182-media-a-linux-persona-does-not-claim-hevc.patch
+0183-noise-version-2-keeps-grey-pixels-grey-and-scales-fonts-on-linux-and-macos.patch
