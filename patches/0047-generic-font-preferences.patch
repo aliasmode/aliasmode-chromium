@@ -8,8 +8,16 @@ maps them to Times New Roman, Arial, Consolas, Comic Sans MS and Impact,
 as on a real Windows machine. Named families and per-script maps the
 profile does not set keep their defaults.
 
+Stock Windows Chrome uses Consolas for monospace only when the host
+smooths fonts with ClearType, and Courier New otherwise. On a Windows
+host a profile's Consolas or Courier New follows the same rule, so a
+host with standard (grayscale) smoothing shows Courier New, as stock
+Chrome does there. Other hosts have no Windows smoothing type and keep
+the profile's face.
+
+
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 5d18a93a94..571e5f6933 100644
+index 5d18a93..571e5f6 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -318,6 +318,28 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -42,7 +50,7 @@ index 5d18a93a94..571e5f6933 100644
      if (const ListValue* voices = speech->FindList("voices")) {
        profile->has_speech_voice_filter_ = true;
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 0d2f2244a9..082931e1a3 100644
+index 0d2f224..082931e 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -311,6 +311,10 @@ class BASE_EXPORT Profile {
@@ -65,7 +73,7 @@ index 0d2f2244a9..082931e1a3 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index f738abd97b..bdf44e44ac 100644
+index b8734f0..00fed9c 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -15,6 +15,7 @@
@@ -76,7 +84,7 @@ index f738abd97b..bdf44e44ac 100644
  #include "base/base_switches.h"
  #include "base/byte_size.h"
  #include "base/check.h"
-@@ -4780,6 +4781,26 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+@@ -4884,6 +4885,52 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
                                         &web_prefs->math_font_family_map);
    }
  
@@ -84,18 +92,44 @@ index f738abd97b..bdf44e44ac 100644
 +  // existing WebPreferences delivery to every renderer and preserve unmeasured
 +  // script-specific maps. The profile loader is the sole source of this input.
 +  if (const auto* device = base::apostate::Profile::Get()) {
-+    for (const auto& [generic, family] : device->generic_font_family_map()) {
++    for (const auto& [generic, profile_family] :
++         device->generic_font_family_map()) {
++      std::string family = profile_family;
++#if BUILDFLAG(IS_WIN)
++      // Stock Windows Chrome's default monospace font is Courier New, and it
++      // takes Consolas instead when the host smooths fonts with ClearType
++      // (ShouldUseAlternateDefaultFixedFont in prefs_tab_helper.cc), which it
++      // registers as the default of kWebKitFixedFontFamily. A profile's
++      // Consolas or Courier New is that choice as made on the machine it was
++      // captured from, so on a Windows host it follows this host's default.
++      // On other hosts there is no Windows smoothing type, and the profile's
++      // face stays.
++      if (generic == "monospace" &&
++          (base::EqualsCaseInsensitiveASCII(family, "Consolas") ||
++           base::EqualsCaseInsensitiveASCII(family, "Courier New"))) {
++        const base::Value* host_default =
++            prefs->GetDefaultPrefValue(prefs::kWebKitFixedFontFamily);
++        if (host_default && host_default->is_string() &&
++            (base::EqualsCaseInsensitiveASCII(host_default->GetString(),
++                                              "Consolas") ||
++             base::EqualsCaseInsensitiveASCII(host_default->GetString(),
++                                              "Courier New"))) {
++          family = host_default->GetString();
++        }
++      }
++#endif
 +      auto* map = &web_prefs->serif_font_family_map;
-+      if (generic == "sans-serif")
++      if (generic == "sans-serif") {
 +        map = &web_prefs->sans_serif_font_family_map;
-+      else if (generic == "monospace")
++      } else if (generic == "monospace") {
 +        map = &web_prefs->fixed_font_family_map;
-+      else if (generic == "cursive")
++      } else if (generic == "cursive") {
 +        map = &web_prefs->cursive_font_family_map;
-+      else if (generic == "fantasy")
++      } else if (generic == "fantasy") {
 +        map = &web_prefs->fantasy_font_family_map;
-+      else if (generic == "math")
++      } else if (generic == "math") {
 +        map = &web_prefs->math_font_family_map;
++      }
 +      (*map)[blink::web_pref::kCommonScript] = base::UTF8ToUTF16(family);
 +    }
 +  }

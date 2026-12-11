@@ -10,6 +10,14 @@ Arial Narrow, which every real Windows machine with Arial reports. One
 FontCache function serves text rendering, document.fonts.check() and CSS
 local(), so they agree.
 
+Some names that a page can quote reach no installed family of that
+name, so no allowlist lists them. Stock Chrome draws "system-ui" in the
+system UI font on every platform, and on Linux fontconfig answers
+"sans", "serif" and "monospace" with its own default faces. These names
+now pass: "system-ui" always, and the three fontconfig names for a
+Linux profile on a Linux host. Before, they were hidden and drew in the
+fallback font, unlike stock Chrome.
+
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 index 1aaf1d6..b812ba9 100644
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
@@ -75,7 +83,7 @@ index e6452b4..eaeaed2 100644
  
  }  // namespace
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 9085577..677e7a4 100644
+index 9085577..255c9a4 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -33,14 +33,19 @@
@@ -98,7 +106,7 @@ index 9085577..677e7a4 100644
  #include "base/system/sys_info.h"
  #include "base/timer/elapsed_timer.h"
  #include "base/trace_event/process_memory_dump.h"
-@@ -84,6 +89,89 @@ namespace blink {
+@@ -84,6 +89,107 @@ namespace blink {
  const char kColorEmojiLocale[] = "und-Zsye";
  const char kMonoEmojiLocale[] = "und-Zsym";
  
@@ -182,6 +190,24 @@ index 9085577..677e7a4 100644
 +  if (strip_stretch && StripOneSuffix(name, kStretchSuffixes)) {
 +    return !profile->FontFamilyEnumerable(name);
 +  }
++
++  // A few names reach no installed family of that name, so no list names
++  // them, and stock Chrome answers them even when a page quotes them.
++  // "system-ui" is the system UI font on every platform, because
++  // GetFontPlatformData answers the name itself. On Linux, fontconfig answers
++  // "sans", "serif" and "monospace" with its own default faces
++  // (IsFallbackFontAllowed in Skia's SkFontConfigInterface_direct.cpp), so a
++  // Linux persona on a Linux host shows them. Other personas keep them hidden,
++  // as stock Windows Chrome draws them in the fallback font.
++  if (family == font_family_names::kSystemUi) {
++    return false;
++  }
++#if BUILDFLAG(IS_LINUX)
++  if (profile->ua_platform() && *profile->ua_platform() == "Linux" &&
++      (name == "sans" || name == "serif" || name == "monospace")) {
++    return false;
++  }
++#endif
 +  return true;
 +}
 +

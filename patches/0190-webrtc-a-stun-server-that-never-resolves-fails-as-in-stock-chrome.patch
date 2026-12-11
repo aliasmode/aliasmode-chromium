@@ -1,0 +1,84 @@
+Subject: [PATCH] webrtc: a STUN server that never resolves fails as in stock Chrome
+
+stealthpilot.app hands RTCPeerConnection STUN servers under the .invalid
+top-level domain. Stock Chrome looks them up, the lookups fail, and the
+page gets an icecandidateerror for each and no server-reflexive
+candidate. Behind a proxy with --fingerprint-webrtc-ip, 0164 answered
+every STUN server itself without a lookup, so those servers "answered"
+with the proxy's address: a candidate no real browser can gather. That
+was the value that turned "No change" into "Modified browser" only behind
+a proxy, where the launcher sets the switch.
+
+A STUN server named under a top-level domain that never resolves
+(RFC 6761: invalid, test, example) now stays unresolved, so the port
+looks it up as stock Chrome does and reports the same error. Such a
+query reaches no server a page controls. Every other STUN server is
+answered as before, with no packet and no lookup leaving the machine.
+
+diff --git a/third_party/webrtc/p2p/BUILD.gn b/third_party/webrtc/p2p/BUILD.gn
+index 87d5774..1541f5f 100644
+--- a/third_party/webrtc/p2p/BUILD.gn
++++ b/third_party/webrtc/p2p/BUILD.gn
+@@ -161,6 +161,7 @@ rtc_library("basic_port_allocator") {
+     "//third_party/abseil-cpp/absl/algorithm:container",
+     "//third_party/abseil-cpp/absl/base:nullability",
+     "//third_party/abseil-cpp/absl/memory",
++    "//third_party/abseil-cpp/absl/strings",
+     "//third_party/abseil-cpp/absl/strings:string_view",
+   ]
+   if (build_with_chromium) {
+diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+index ae98e18..ab7e99e 100644
+--- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
++++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+@@ -24,6 +24,7 @@
+ #include "absl/algorithm/container.h"
+ #include "absl/base/nullability.h"
+ #include "absl/memory/memory.h"
++#include "absl/strings/match.h"
+ #include "absl/strings/string_view.h"
+ #include "api/candidate.h"
+ #include "api/environment/environment.h"
+@@ -296,6 +297,25 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+   ScopedTaskSafety safety_;
+ };
+ 
++// Whether `hostname` is under a top-level domain that never resolves
++// (RFC 6761: invalid, test, example). Stock Chrome looks such a STUN server up,
++// the lookup fails, and the page gets an icecandidateerror instead of a
++// server-reflexive candidate. The query reaches no server a page controls.
++bool NeverResolves(absl::string_view hostname) {
++  if (absl::EndsWith(hostname, ".")) {
++    hostname.remove_suffix(1);
++  }
++  for (absl::string_view tld : {"invalid", "test", "example"}) {
++    if (absl::EqualsIgnoreCase(hostname, tld) ||
++        (hostname.size() > tld.size() &&
++         hostname[hostname.size() - tld.size() - 1] == '.' &&
++         absl::EndsWithIgnoreCase(hostname, tld))) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ // A local port in the allocator's range, or in the ephemeral range Windows
+ // and macOS bind in when it sets none.
+ int SyntheticLocalPort(int min_port, int max_port) {
+@@ -1602,11 +1622,14 @@ void AllocationSequence::CreateUDPPorts() {
+     // A STUN server named by host name keeps the name, which the candidate's
+     // url carries, and gets an address that is never contacted, so no name is
+     // looked up. The given address is public, so no local network access
+-    // permission is asked for it.
++    // permission is asked for it. A name that never resolves stays unresolved
++    // (0190): the port looks it up as stock Chrome does, the lookup fails and
++    // the page gets the same icecandidateerror, where an answer from such a
++    // server would name this browser.
+     ServerAddresses servers;
+     if (config_) {
+       for (SocketAddress server : config_->StunServers()) {
+-        if (server.IsUnresolvedIP()) {
++        if (server.IsUnresolvedIP() && !NeverResolves(server.hostname())) {
+           server.SetResolvedIP(*reflexive);
+         }
+         servers.insert(server);

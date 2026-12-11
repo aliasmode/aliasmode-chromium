@@ -234,6 +234,33 @@ async function readbackChecks() {
   return out;
 }
 
+// Values stock Google Chrome answers that this build answered differently on
+// stealthpilot.app and in the real-variation runs (0189, 0047, 0099):
+// Widevine key system access by robustness, and quoted generic family names.
+async function stockParityChecks() {
+  const out = { widevine: {}, fonts: {} };
+  for (const robustness of ["SW_SECURE_CRYPTO", "SW_SECURE_DECODE", "HW_SECURE_ALL"]) {
+    try {
+      await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{
+        initDataTypes: ["cenc"],
+        videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness }],
+      }]);
+      out.widevine[robustness] = true;
+    } catch (error) {
+      out.widevine[robustness] = false;
+    }
+  }
+  const context = document.createElement("canvas").getContext("2d");
+  const width = (font) => {
+    context.font = font;
+    return context.measureText("Cwm fjordbank gly 0123").width;
+  };
+  for (const generic of ["serif", "sans-serif", "monospace", "system-ui"]) {
+    out.fonts[generic] = [width(`16px ${generic}`), width(`16px "${generic}"`)];
+  }
+  return out;
+}
+
 async function audioHash() {
   const context = new OfflineAudioContext(1, 44100, 44100);
   const oscillator = context.createOscillator();
@@ -359,6 +386,7 @@ async function collectWindow(fonts) {
     canvas: [await canvasHash(), await canvasHash()],
     canvasPalette: canvasPalette(),
     readback: await attempt(readbackChecks),
+    stockParity: await attempt(stockParityChecks),
     audioHash: [await attempt(audioHash), await attempt(audioHash)],
   };
 }
