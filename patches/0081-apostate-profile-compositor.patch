@@ -46,7 +46,7 @@ index ab7103a8f8..7b7f024743 100644
 +    "$target_gen_dir/apostate/dispersion_tables.cc",
 +    "$target_gen_dir/apostate/dispersion_tables.h",
 +  ]
-+  deps += [ ":apostate_dispersion_tables" ]
++  public_deps += [ ":apostate_dispersion_tables" ]
 +
    sources += [
      "base_paths.cc",
