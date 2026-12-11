@@ -21,11 +21,19 @@ tests keep the host's rules. Callers still test the input's shape
 first, so ordinary URLs never read the flag. Windows builds keep
 upstream behaviour.
 
+net::FilePathToFileURL writes three slashes on POSIX hosts. Upstream
+writes four ("file:////tmp/x") and lets the POSIX parser fold them; under
+Windows rules four slashes are a UNC URL with the host "tmp", so under a
+Windows profile on Linux or macOS every file-backed extension resource
+and every path on the command line failed with ERR_INVALID_URL, and an
+extension from --load-extension never started. The POSIX parser returns
+the same URL as before.
+
 diff --git a/chrome/app/chrome_main_delegate.cc b/chrome/app/chrome_main_delegate.cc
-index ed9f3cf4c7..bed5138cf0 100644
+index 73ea7c0..78c8c2d 100644
 --- a/chrome/app/chrome_main_delegate.cc
 +++ b/chrome/app/chrome_main_delegate.cc
-@@ -92,6 +92,7 @@
+@@ -91,6 +91,7 @@
  #include "third_party/blink/public/common/features.h"
  #include "ui/base/l10n/l10n_util.h"
  #include "ui/base/resource/resource_bundle.h"
@@ -33,7 +41,7 @@ index ed9f3cf4c7..bed5138cf0 100644
  #include "ui/base/resource/scoped_startup_resource_bundle.h"
  #include "ui/base/ui_base_switches.h"
  #include "ui/webui/buildflags.h"
-@@ -1664,6 +1665,16 @@ void ChromeMainDelegate::PreSandboxStartup() {
+@@ -1709,6 +1710,16 @@ void ChromeMainDelegate::PreSandboxStartup() {
      base::apostate::InstallComposedProfile(user_data_dir);
    }
  
@@ -50,8 +58,29 @@ index ed9f3cf4c7..bed5138cf0 100644
    // Register component_updater PathProvider after DIR_USER_DATA overridden by
    // command line flags. Maybe move the chrome PathProvider down here also?
    component_updater::RegisterPathProvider(chrome::DIR_COMPONENTS,
+diff --git a/net/base/filename_util.cc b/net/base/filename_util.cc
+index e367c06..80f9893 100644
+--- a/net/base/filename_util.cc
++++ b/net/base/filename_util.cc
+@@ -35,6 +35,16 @@ GURL FilePathToFileURL(const base::FilePath& path) {
+   // in file paths. It also interprets chars such as `%;#?` and maybe `\`, so we
+   // must percent encode these first. Reserve max possible length up front.
+   std::string utf8_path = path.AsUTF8Unsafe();
++#if BUILDFLAG(IS_POSIX) || BUILDFLAG(IS_FUCHSIA)
++  // The prefix already ends in the root slash, so the path's own leading
++  // slashes are dropped. Upstream writes "file:////tmp/x" and lets the POSIX
++  // parser fold the four slashes. Under Windows file semantics four slashes
++  // are a UNC URL with the host "tmp", which FileURLToFilePath() refuses:
++  // every file-backed extension resource and every path on the command line
++  // failed with ERR_INVALID_URL. Three slashes are a local path under both
++  // rule sets, and the POSIX parser returns the same URL as before.
++  utf8_path.erase(0, utf8_path.find_first_not_of('/'));
++#endif
+   url_string.reserve(url_string.size() + (3 * utf8_path.size()));
+ 
+   for (auto c : utf8_path) {
 diff --git a/url/BUILD.gn b/url/BUILD.gn
-index f39d8aaa3d..1fb11bbd62 100644
+index dd9d725..18063ec 100644
 --- a/url/BUILD.gn
 +++ b/url/BUILD.gn
 @@ -56,6 +56,7 @@ component("url") {
@@ -63,7 +92,7 @@ index f39d8aaa3d..1fb11bbd62 100644
      "url_parse_internal.h",
      "url_util.cc",
 diff --git a/url/url_canon_fileurl.cc b/url/url_canon_fileurl.cc
-index 574f7e2e16..3b65263c5b 100644
+index 574f7e2..3b65263 100644
 --- a/url/url_canon_fileurl.cc
 +++ b/url/url_canon_fileurl.cc
 @@ -55,8 +55,7 @@ size_t DoFindWindowsDriveLetter(
@@ -108,7 +137,7 @@ index 574f7e2e16..3b65263c5b 100644
    // Copies the rest of the path, starting from the slash following the
    // drive colon (if any, Windows only), or the first slash of the path.
 diff --git a/url/url_canon_relative.cc b/url/url_canon_relative.cc
-index b98870ca01..d6dbc872af 100644
+index d3c2eb0..df9d4ce 100644
 --- a/url/url_canon_relative.cc
 +++ b/url/url_canon_relative.cc
 @@ -47,7 +47,8 @@ bool AreSchemesEqual(std::string_view base, std::basic_string_view<CHAR> cmp) {
@@ -181,7 +210,7 @@ index b98870ca01..d6dbc872af 100644
  // A subroutine of DoResolveRelativeUrl, this resolves the URL knowing that
  // the input is a relative path or less (query or ref).
  template <typename CHAR>
-@@ -373,7 +368,6 @@ bool DoResolveRelativePath(std::string_view base_url,
+@@ -380,7 +375,6 @@ bool DoResolveRelativePath(std::string_view base_url,
      // incoming URL does not provide a drive spec. We save the true path
      // beginning so we can fix it up after we are done.
      int base_path_begin = base_parsed.path.begin;
@@ -189,7 +218,7 @@ index b98870ca01..d6dbc872af 100644
      if (base_is_file) {
        base_path_begin = CopyBaseDriveSpecIfNecessary(
            base_url, base_parsed.path.begin, base_parsed.path.end(),
-@@ -382,7 +376,6 @@ bool DoResolveRelativePath(std::string_view base_url,
+@@ -389,7 +383,6 @@ bool DoResolveRelativePath(std::string_view base_url,
        // and we can start appending the rest of the path. |base_path_begin|
        // points to the character in the base that comes next.
      }
@@ -197,7 +226,7 @@ index b98870ca01..d6dbc872af 100644
  
      if (IsSlashOrBackslash(relative_url[path.begin])) {
        // Easy case: the path is an absolute path on the server, so we can
-@@ -575,7 +568,6 @@ bool DoResolveRelativeUrl(std::string_view base_url,
+@@ -582,7 +575,6 @@ bool DoResolveRelativeUrl(std::string_view base_url,
    size_t num_slashes =
        CountConsecutiveSlashesOrBackslashes(relative_url_view, 0);
  
@@ -205,7 +234,7 @@ index b98870ca01..d6dbc872af 100644
    // On Windows, two slashes for a file path (regardless of which direction
    // they are) means that it's UNC. Two backslashes on any base scheme mean
    // that it's an absolute UNC path (we use the base_is_file flag to control
-@@ -589,27 +581,29 @@ bool DoResolveRelativeUrl(std::string_view base_url,
+@@ -596,27 +588,29 @@ bool DoResolveRelativeUrl(std::string_view base_url,
    //
    // This assumes the absolute path resolver handles absolute URLs like this
    // properly. DoCanonicalize does this.
@@ -248,7 +277,7 @@ index b98870ca01..d6dbc872af 100644
    // Any other double-slashes mean that this is relative to the scheme.
    if (num_slashes >= 2) {
 diff --git a/url/url_file.h b/url/url_file.h
-index 232590280d..2fefaac725 100644
+index 2325902..2fefaac 100644
 --- a/url/url_file.h
 +++ b/url/url_file.h
 @@ -9,6 +9,7 @@
@@ -282,7 +311,7 @@ index 232590280d..2fefaac725 100644
  #endif  // URL_URL_FILE_H_
 diff --git a/url/url_file_semantics.h b/url/url_file_semantics.h
 new file mode 100644
-index 0000000000..68d7f2a557
+index 0000000..68d7f2a
 --- /dev/null
 +++ b/url/url_file_semantics.h
 @@ -0,0 +1,27 @@
@@ -314,7 +343,7 @@ index 0000000000..68d7f2a557
 +
 +#endif  // URL_URL_FILE_SEMANTICS_H_
 diff --git a/url/url_parse_file.cc b/url/url_parse_file.cc
-index 9b00bc9e72..7001ce728b 100644
+index 9b00bc9..7001ce7 100644
 --- a/url/url_parse_file.cc
 +++ b/url/url_parse_file.cc
 @@ -115,22 +115,21 @@ Parsed DoParseFileUrl(std::basic_string_view<CharT> url) {
@@ -384,7 +413,7 @@ index 9b00bc9e72..7001ce728b 100644
    // Easy and common case, the full path immediately follows the scheme
    // (modulo slashes), as in "file://c:/foo". Just treat everything from
 diff --git a/url/url_util.cc b/url/url_util.cc
-index cedfbaf417..348983e2ca 100644
+index cedfbaf..348983e 100644
 --- a/url/url_util.cc
 +++ b/url/url_util.cc
 @@ -144,6 +144,9 @@ bool scheme_registries_locked = false;
