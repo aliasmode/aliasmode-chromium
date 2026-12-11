@@ -97,7 +97,7 @@ Presents the host's own GPU. A page reads the host's WebGL vendor and renderer s
 - Use it where the host's GPU family has no family in the table above: an AMD GPU on Windows, an Intel or AMD GPU on Linux, and any Intel Mac.
 - It applies only to a persona of the host's own OS. For any other persona the browser ignores it, prints `apostate: --fingerprint-gpu-host is ignored: the persona's OS '<persona>' is not the host's OS '<host>'` on stderr, does not exit, and composes as without it.
 - With it, a macOS persona on an Intel Mac also claims the `x86` architecture, as stock Chrome there does. The Apple silicon Web Audio math then stays off, because it applies only to a persona that claims `arm`. Without it, a macOS persona on an Intel Mac composes as before: the stored identity wins.
-- With `--fingerprint-noise`, readback noise still applies to the host GPU's output.
+- With `--fingerprint-noise`, curves, gradients and WebGL geometry still vary per profile on the host GPU.
 - `--fingerprint=host` refuses it, like the other persona switches.
 
 ### `--fingerprint-media-catalogue`
@@ -252,19 +252,21 @@ Where WebRTC's UDP traffic goes.
 
 Any other value is logged and treated as `block`.
 
-## Readback noise
+## Profile variation
 
 ### `--fingerprint-noise`
 
 Makes profiles on one host differ where they would otherwise be identical. Every change depends only on the profile, so the same seed gives the same values on every launch, in every tab and in workers.
 
-- **Canvas and WebGL readback.** Anti-aliased pixels, such as the edges of text and curves and gradients, move by up to three steps in colour and alpha. Each value moves inside a band of values of its own profile, so a read written back reads back unchanged, a `toDataURL` image decoded and read again equals a direct read, and `getImageData` (whole canvas or part of it), `toDataURL`, `toBlob`, `convertToBlob`, ImageBitmap copies and WebGL `readPixels` agree with each other. Solid areas, hard edges, clears, canvases under 16 pixels on a side and 2D canvases that hold only what the page wrote (`putImageData`, pixel-aligned opaque rectangles) read back exactly, and so do pixels written with `putImageData` until the next drawing call. Alpha never moves off 0 or 255, and a zero or full colour channel stays as it is.
+- **Canvas.** Curves and gradients rasterise a fraction of a pixel differently, as on another GPU or driver. Each curved segment of a filled, stroked or clipped path bends by 1/256 to 1/32 of a device pixel; lines, corners and on-curve points do not move. Linear and radial gradients spread 1 to 8 parts in 10,000 longer or shorter, and a conic gradient turns by 0.005 to 0.04 degrees.
+- **WebGL.** A WebGL context's viewport origin moves by 1/256 to 1/64 of a pixel and its width and height change by 1/256 to 1/32, so rasterised edges and interpolated colours differ per profile. Clears, scissors, uploads, copies, `gl_FragCoord`, shader results and the `VIEWPORT` a page reads are unchanged.
+- **Readback.** Nothing a page reads back is changed. `getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, ImageBitmap copies and WebGL `readPixels` return what was drawn, so `putImageData` and encoded round trips, flat fills and clears read back exactly, as in stock Chrome.
 - **Text.** Each installed font family draws and measures 1 to 4 parts per thousand larger or smaller. On Linux and macOS hosts this needs noise version 2. `measureText`, element and range rects, layout, SVG text and canvas text agree with each other. Web fonts are unchanged.
 - **Audio.** Oscillator wave tables and the compressor's makeup gain move by a few units in the last place, so `OfflineAudioContext` output and `AnalyserNode` data differ per profile. An `AudioBuffer` a page writes reads back unchanged.
 
 - **Default.** Off. It does nothing in host mode.
-- **Value.** None, or `2`. With no value the browser applies noise version 1. `--fingerprint-noise=2` applies version 2: a grey pixel stays grey in canvas and WebGL readback (version 1 tints the anti-aliased edges of black shapes and of grey text, which no rasteriser does), and installed font families also scale per profile on Linux and macOS hosts. A profile reads differently under the two versions, so keep the version a profile was made with. Any other value is version 1, so `--fingerprint-noise=false` turns noise on. The Python and Node packages refuse `false`, `0`, `no`, `off`, `disable` and `disabled` as its value.
-- A page can detect the change, for example by drawing one image at two scales and comparing them. Leave it off unless canvas hashes must differ between personas on one host.
+- **Value.** None, or `2`. With no value the browser applies noise version 1. `--fingerprint-noise=2` applies version 2: installed font families also scale per profile on Linux and macOS hosts. A profile reads differently under the two versions, so keep the version a profile was made with. Any other value is version 1, so `--fingerprint-noise=false` turns noise on. The Python and Node packages refuse `false`, `0`, `no`, `off`, `disable` and `disabled` as its value.
+- Turn it on when canvas, WebGL, text and audio hashes must differ between personas on one host.
 
 ## Geolocation
 

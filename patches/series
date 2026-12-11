@@ -175,3 +175,8 @@
 0181-colours-the-windows-selection-colour-follows-the-windows-version.patch
 0182-media-a-linux-persona-does-not-claim-hevc.patch
 0183-noise-version-2-keeps-grey-pixels-grey-and-scales-fonts-on-linux-and-macos.patch
+0184-canvas-readback-returns-what-was-drawn.patch
+0185-canvas-curves-and-gradients-rasterise-per-profile.patch
+0186-webgl-geometry-lands-a-fraction-of-a-pixel-off-per-profile.patch
+0187-gl-webgl-is-served-only-limits-the-backend-honours.patch
+0188-text-native-line-endings-follow-the-claimed-platform.patch

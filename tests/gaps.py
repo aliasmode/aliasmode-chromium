@@ -19,6 +19,12 @@ GAPS = {
         "WebGL MAX_UNIFORM_BLOCK_SIZE and for some WebGPU adapter limits and features.",
         f"{DOCS}#webgl-and-webgpu-limits-on-apple-silicon",
     ),
+    "host-gl-limits": (
+        "The host's GPU backend accepts less than the persona's GPU claims for some WebGL limits, "
+        "so the page reads the host's lower value, which the backend honours, next to the "
+        "persona's renderer string.",
+        f"{DOCS}#webgl-limits-above-the-hosts",
+    ),
     "font-filter-iphey": (
         "iphey.com flags every composed persona, the macOS persona on a Mac included, as "
         "'inconsistent browser fingerprint (roadmap)', and the Windows persona also as "
