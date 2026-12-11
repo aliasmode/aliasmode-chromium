@@ -8,8 +8,37 @@ does. In both cases ICE gathering completes, so iceGatheringState
 reaches complete and end-of-candidates fires. A port left gathering
 forever is a state no stock Chrome configuration reaches.
 
+diff --git a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
+index b00ee09..951ac98 100644
+--- a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
++++ b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
+@@ -29,7 +29,8 @@ void NoOpP2PSocketManager::StartNetworkNotifications(
+   // Report an empty network list so nothing is waiting on network changes.
+   network_notification_client_->NetworkListChanged(
+       /*networks=*/{}, /*default_ipv4_local_address=*/net::IPAddress(),
+-      /*default_ipv6_local_address=*/net::IPAddress());
++      /*default_ipv6_local_address=*/net::IPAddress(),
++      /*udp_egress_ipv4=*/false, /*udp_egress_ipv6=*/false);
+ }
+ 
+ void NoOpP2PSocketManager::GetHostAddress(
+diff --git a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager_unittest.cc b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager_unittest.cc
+index c83b26e..ad973ee 100644
+--- a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager_unittest.cc
++++ b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager_unittest.cc
+@@ -56,7 +56,9 @@ class FakeNetworkNotificationClient
+   void NetworkListChanged(
+       const std::vector<net::NetworkInterface>& networks,
+       const net::IPAddress& default_ipv4_local_address,
+-      const net::IPAddress& default_ipv6_local_address) override {
++      const net::IPAddress& default_ipv6_local_address,
++      bool udp_egress_ipv4,
++      bool udp_egress_ipv6) override {
+     network_list_future_.SetValue(networks, default_ipv4_local_address,
+                                   default_ipv6_local_address);
+   }
 diff --git a/net/socket/socks5_datagram_server_socket.cc b/net/socket/socks5_datagram_server_socket.cc
-index e4b2ac410a..ba7446a307 100644
+index e4b2ac4..ba7446a 100644
 --- a/net/socket/socks5_datagram_server_socket.cc
 +++ b/net/socket/socks5_datagram_server_socket.cc
 @@ -224,24 +224,75 @@ int SOCKS5DatagramServerSocket::DoResolveProxyComplete(int result) {
@@ -109,7 +138,7 @@ index e4b2ac410a..ba7446a307 100644
  }
  
 diff --git a/net/socket/socks5_datagram_server_socket.h b/net/socket/socks5_datagram_server_socket.h
-index b776b78705..20979e2227 100644
+index b776b78..20979e2 100644
 --- a/net/socket/socks5_datagram_server_socket.h
 +++ b/net/socket/socks5_datagram_server_socket.h
 @@ -62,7 +62,11 @@ class StreamSocket;
@@ -157,10 +186,10 @@ index b776b78705..20979e2227 100644
    IPEndPoint proxy_endpoint_;
    IPEndPoint relay_endpoint_;
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index 8f0b649770..88387c1eaf 100644
+index 34ae80c..d3ec60c 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
-@@ -79,12 +79,10 @@ constexpr char kWebRtcUdpDirectValue[] = "direct";
+@@ -80,12 +80,10 @@ constexpr char kWebRtcUdpDirectValue[] = "direct";
  // Never create a WebRTC UDP socket, with or without a proxy.
  constexpr char kWebRtcUdpBlockValue[] = "block";
  
@@ -177,7 +206,7 @@ index 8f0b649770..88387c1eaf 100644
  
  // Annotates the SOCKS5 control connection of a relayed WebRTC UDP socket: the
  // greeting, the optional RFC 1929 sub-negotiation and the UDP ASSOCIATE
-@@ -462,6 +460,24 @@ net::NetworkInterfaceList P2PSocketManager::DoGetNetworkList() {
+@@ -476,6 +474,24 @@ net::NetworkInterfaceList P2PSocketManager::DoGetNetworkList() {
  
  void P2PSocketManager::DoGetDefaultLocalAddresses(
      net::NetworkInterfaceList list) {
@@ -202,7 +231,7 @@ index 8f0b649770..88387c1eaf 100644
    DefaultLocalAddresses* default_local_addresses = new DefaultLocalAddresses();
    GetDefaultLocalAddress(
        AF_INET,
-@@ -553,8 +569,95 @@ void P2PSocketManager::SendNetworkList(
+@@ -567,8 +583,95 @@ void P2PSocketManager::SendNetworkList(
      const net::NetworkInterfaceList& list,
      net::IPAddress default_ipv4_local_address,
      net::IPAddress default_ipv6_local_address) {
@@ -299,7 +328,7 @@ index 8f0b649770..88387c1eaf 100644
  }
  
  void P2PSocketManager::StartNetworkNotifications(
-@@ -632,7 +735,7 @@ void P2PSocketManager::CreateSocket(
+@@ -651,7 +754,7 @@ void P2PSocketManager::CreateSocket(
        udp_socket_factory;
    if (type == P2P_SOCKET_UDP) {
      net::HostPortPair proxy;
@@ -309,10 +338,10 @@ index 8f0b649770..88387c1eaf 100644
          udp_socket_factory =
              base::BindRepeating(&P2PSocketUdp::CreateDefaultSocket);
 diff --git a/services/network/p2p/socket_manager.h b/services/network/p2p/socket_manager.h
-index 5505f0bb01..78186d1a0d 100644
+index c852699..d479086 100644
 --- a/services/network/p2p/socket_manager.h
 +++ b/services/network/p2p/socket_manager.h
-@@ -25,10 +25,12 @@
+@@ -26,10 +26,12 @@
  #include "mojo/public/cpp/bindings/pending_remote.h"
  #include "mojo/public/cpp/bindings/receiver.h"
  #include "mojo/public/cpp/bindings/remote.h"
@@ -325,7 +354,7 @@ index 5505f0bb01..78186d1a0d 100644
  #include "net/socket/client_socket_factory.h"
  #include "net/socket/datagram_client_socket.h"
  #include "services/network/p2p/socket.h"
-@@ -66,6 +68,25 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager
+@@ -69,6 +71,25 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager final
    using DeleteCallback =
        base::OnceCallback<void(P2PSocketManager* socket_manager)>;
  
@@ -351,7 +380,7 @@ index 5505f0bb01..78186d1a0d 100644
    // |delete_callback| tells the P2PSocketManager's owner to destroy the
    // P2PSocketManager. The P2PSocketManager must be destroyed before the
    // |url_request_context|.
-@@ -98,6 +119,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager
+@@ -101,6 +122,7 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager final
  
    using GetDefaultCallback = base::OnceCallback<void(net::IPAddress)>;
    void DoGetDefaultLocalAddresses(net::NetworkInterfaceList list);
@@ -359,7 +388,7 @@ index 5505f0bb01..78186d1a0d 100644
    void MaybeFinishDoGetDefaultLocalAddresses(
        DefaultLocalAddresses* default_local_addresses,
        net::NetworkInterfaceList list,
-@@ -115,6 +137,18 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager
+@@ -118,6 +140,18 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager final
                         net::IPAddress default_ipv4_local_address,
                         net::IPAddress default_ipv6_local_address);
  
@@ -378,7 +407,7 @@ index 5505f0bb01..78186d1a0d 100644
    // P2PSocket::Delegate.
    void DestroySocket(P2PSocket* socket) override;
    void DumpPacket(base::span<const uint8_t> data, bool incoming) override;
-@@ -169,6 +203,13 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager
+@@ -172,6 +206,13 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketManager final
    bool notifications_paused_ = false;
    bool pending_network_change_notification_ = false;
  
@@ -393,10 +422,10 @@ index 5505f0bb01..78186d1a0d 100644
    // default local address involves creating a dummy socket.
    const scoped_refptr<base::SequencedTaskRunner> network_list_task_runner_;
 diff --git a/services/network/p2p/socket_test_utils.cc b/services/network/p2p/socket_test_utils.cc
-index 5b15b104e6..82f882e991 100644
+index b0d99af..2c5a652 100644
 --- a/services/network/p2p/socket_test_utils.cc
 +++ b/services/network/p2p/socket_test_utils.cc
-@@ -227,7 +227,9 @@ FakeNetworkNotificationClient::~FakeNetworkNotificationClient() = default;
+@@ -228,7 +228,9 @@ FakeNetworkNotificationClient::~FakeNetworkNotificationClient() = default;
  void FakeNetworkNotificationClient::NetworkListChanged(
      const std::vector<::net::NetworkInterface>& networks,
      const ::net::IPAddress& default_ipv4_local_address,
@@ -408,7 +437,7 @@ index 5b15b104e6..82f882e991 100644
    std::move(closure_).Run();
  }
 diff --git a/services/network/p2p/socket_test_utils.h b/services/network/p2p/socket_test_utils.h
-index 7c709d72e4..2d25b3fff2 100644
+index 7c709d7..2d25b3f 100644
 --- a/services/network/p2p/socket_test_utils.h
 +++ b/services/network/p2p/socket_test_utils.h
 @@ -155,7 +155,9 @@ class FakeNetworkNotificationClient
@@ -423,7 +452,7 @@ index 7c709d72e4..2d25b3fff2 100644
    bool get_network_list_changed() { return network_list_changed_; }
  
 diff --git a/services/network/p2p/socket_udp.cc b/services/network/p2p/socket_udp.cc
-index 77373a1bfd..e16db90e97 100644
+index fda366d..0fb5f9e 100644
 --- a/services/network/p2p/socket_udp.cc
 +++ b/services/network/p2p/socket_udp.cc
 @@ -287,10 +287,15 @@ void P2PSocketUdp::OnEgressReady(net::IPEndPoint remote_address, int result) {
@@ -447,7 +476,7 @@ index 77373a1bfd..e16db90e97 100644
                      "egress, so no packet leaves outside the proxy (net error "
                   << result << ")";
 diff --git a/services/network/public/mojom/p2p.mojom b/services/network/public/mojom/p2p.mojom
-index 036f96f2b2..03eda42f82 100644
+index 036f96f..03eda42 100644
 --- a/services/network/public/mojom/p2p.mojom
 +++ b/services/network/public/mojom/p2p.mojom
 @@ -54,9 +54,19 @@ struct P2PSendPacket {
@@ -472,10 +501,10 @@ index 036f96f2b2..03eda42f82 100644
  
  interface P2PSocketManager {
 diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-index c3b91715dc..921fac28f0 100644
+index 8e4c529..a3bacd0 100644
 --- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 +++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-@@ -1089,6 +1089,25 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+@@ -1124,6 +1124,25 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
      }
    }
  
@@ -502,7 +531,7 @@ index c3b91715dc..921fac28f0 100644
    if (port_config.enable_multiple_routes) {
      network_manager = std::make_unique<FilteringNetworkManager>(
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
-index ab727b214a..6c8cb358c9 100644
+index ab727b2..6c8cb35 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 @@ -104,6 +104,24 @@ void IpcNetworkManager::OnNetworkListChanged(
@@ -542,7 +571,7 @@ index ab727b214a..6c8cb358c9 100644
      webrtc::IPAddress prefix =
          webrtc::TruncateIP(ip_address, it->prefix_length);
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc b/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
-index a04f4f6109..5de4ec1fd2 100644
+index a04f4f6..5de4ec1 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
 @@ -29,6 +29,8 @@ class MockP2PSocketDispatcher
@@ -555,10 +584,10 @@ index a04f4f6109..5de4ec1fd2 100644
      NetworkListManager::Trace(visitor);
    }
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
-index ec7c526f55..bd51beae58 100644
+index 13aa40f..17774f7 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
-@@ -809,6 +809,23 @@ IpcPacketSocketFactory::CreateUdpSocket(
+@@ -810,6 +810,23 @@ IpcPacketSocketFactory::CreateUdpSocket(
      uint16_t max_port) {
    auto socket_dispatcher = socket_dispatcher_.Lock();
    DCHECK(socket_dispatcher);
@@ -583,7 +612,7 @@ index ec7c526f55..bd51beae58 100644
        std::make_unique<P2PSocketClientImpl>(batch_udp_packets_);
    auto socket = std::make_unique<IpcPacketSocket>();
 diff --git a/third_party/blink/renderer/platform/p2p/network_list_manager.h b/third_party/blink/renderer/platform/p2p/network_list_manager.h
-index c7b510f8d6..c4baae8cf1 100644
+index c7b510f..c4baae8 100644
 --- a/third_party/blink/renderer/platform/p2p/network_list_manager.h
 +++ b/third_party/blink/renderer/platform/p2p/network_list_manager.h
 @@ -31,6 +31,17 @@ class PLATFORM_EXPORT NetworkListManager : public GarbageCollectedMixin {
@@ -605,7 +634,7 @@ index c7b510f8d6..c4baae8cf1 100644
  
  }  // namespace blink
 diff --git a/third_party/blink/renderer/platform/p2p/socket_dispatcher.cc b/third_party/blink/renderer/platform/p2p/socket_dispatcher.cc
-index 401575e71d..089b4714aa 100644
+index 401575e..089b471 100644
 --- a/third_party/blink/renderer/platform/p2p/socket_dispatcher.cc
 +++ b/third_party/blink/renderer/platform/p2p/socket_dispatcher.cc
 @@ -7,6 +7,7 @@
@@ -649,7 +678,7 @@ index 401575e71d..089b4714aa 100644
    // TODO(crbug.com/787254): Remove this helper when network_list_observer.h
    // gets moved from blink/public to blink/renderer, and operate over
 diff --git a/third_party/blink/renderer/platform/p2p/socket_dispatcher.h b/third_party/blink/renderer/platform/p2p/socket_dispatcher.h
-index 9ee9a24d24..27b3b3af5f 100644
+index 9ee9a24..27b3b3a 100644
 --- a/third_party/blink/renderer/platform/p2p/socket_dispatcher.h
 +++ b/third_party/blink/renderer/platform/p2p/socket_dispatcher.h
 @@ -23,6 +23,8 @@
@@ -698,7 +727,7 @@ index 9ee9a24d24..27b3b3af5f 100644
                     P2PSocketDispatcher>
        network_notification_client_receiver_;
 diff --git a/third_party/webrtc/p2p/base/stun_port.cc b/third_party/webrtc/p2p/base/stun_port.cc
-index 843c2121b6..1b661e3841 100644
+index 843c212..1b661e3 100644
 --- a/third_party/webrtc/p2p/base/stun_port.cc
 +++ b/third_party/webrtc/p2p/base/stun_port.cc
 @@ -240,6 +240,10 @@ bool UDPPort::Init() {
@@ -760,10 +789,10 @@ index 843c2121b6..1b661e3841 100644
    MaybeSetPortCompleteOrError();
  }
 diff --git a/third_party/webrtc/p2p/base/stun_port.h b/third_party/webrtc/p2p/base/stun_port.h
-index 3baaf138f7..9bf455f2e6 100644
+index 2cf5c82..59b0fc1 100644
 --- a/third_party/webrtc/p2p/base/stun_port.h
 +++ b/third_party/webrtc/p2p/base/stun_port.h
-@@ -139,6 +139,13 @@ class RTC_EXPORT UDPPort : public Port {
+@@ -141,6 +141,13 @@ class RTC_EXPORT UDPPort : public Port {
    void OnLocalAddressReady(AsyncPacketSocket* socket,
                             const SocketAddress& address);
  
@@ -777,17 +806,3 @@ index 3baaf138f7..9bf455f2e6 100644
    void PostAddAddress(bool is_final) override;
  
    void OnReadPacket(AsyncPacketSocket* socket, const ReceivedIpPacket& packet);
-diff --git a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
-index b00ee09..951ac98 100644
---- a/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
-+++ b/content/browser/renderer_host/p2p/no_op_p2p_socket_manager.cc
-@@ -29,7 +29,8 @@ void NoOpP2PSocketManager::StartNetworkNotifications(
-   // Report an empty network list so nothing is waiting on network changes.
-   network_notification_client_->NetworkListChanged(
-       /*networks=*/{}, /*default_ipv4_local_address=*/net::IPAddress(),
--      /*default_ipv6_local_address=*/net::IPAddress());
-+      /*default_ipv6_local_address=*/net::IPAddress(),
-+      /*udp_egress_ipv4=*/false, /*udp_egress_ipv6=*/false);
- }
- 
- void NoOpP2PSocketManager::GetHostAddress(

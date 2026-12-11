@@ -58,7 +58,7 @@ index c2b4c20..6ee72c4 100644
              [](const ProxyServer& s) { return !s.is_quic(); })) {
        return ERR_NO_SUPPORTED_PROXIES;
 diff --git a/net/quic/quic_chromium_client_session.cc b/net/quic/quic_chromium_client_session.cc
-index 553ca92..9ba5eae 100644
+index 553ca92..517ac38 100644
 --- a/net/quic/quic_chromium_client_session.cc
 +++ b/net/quic/quic_chromium_client_session.cc
 @@ -3685,8 +3685,11 @@ void QuicChromiumClientSession::CreateContextForMultiPortPath(
@@ -89,6 +89,20 @@ index 553ca92..9ba5eae 100644
    DatagramClientSocket* socket_ptr = socket.get();
    RecordUnusedConnectionIdsAtMigrationAttempt();
    return std::make_unique<QuicMigrationAttemptContext>(
+@@ -4550,8 +4558,12 @@ QuicChromiumClientSession::CreateV6ToV4FallbackContext(
+   // `ConnectAndConfigureSocket`, bind the socket via this `CreateSocket` call,
+   // by passing in `ipv6_context->target_network()` instead of
+   // `handles::kInvalidNetworkHandle`.
++  // The session key decides the transport, as for the probe and migration
++  // sockets above: the fallback socket of a proxied session is relayed
++  // through the proxy too.
+   std::unique_ptr<DatagramClientSocket> socket = session_pool_->CreateSocket(
+-      handles::kInvalidNetworkHandle, net_log_.net_log(), net_log_.source());
++      session_key_, handles::kInvalidNetworkHandle, net_log_.net_log(),
++      net_log_.source());
+   DatagramClientSocket* socket_ptr = socket.get();
+   return QuicMigrationAttemptContext::CreateV6ToV4Fallback(
+       std::move(ipv6_context), fallback_ipv4_peer_address,
 diff --git a/net/quic/quic_chromium_packet_writer.cc b/net/quic/quic_chromium_packet_writer.cc
 index 8d105e5..b3c8b68 100644
 --- a/net/quic/quic_chromium_packet_writer.cc
