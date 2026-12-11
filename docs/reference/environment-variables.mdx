@@ -55,6 +55,7 @@ The build scripts in `scripts/` read these. [Build](/contributing/build) explain
 | `APOSTATE_WORKSPACE` | `.workspace` in the repository | Where the Chromium checkout, `depot_tools` and the build output go. |
 | `APOSTATE_JOBS` | 75% of the host's cores in `build.sh` | Parallel jobs for `build.sh` and `checkseries.sh`. |
 | `APOSTATE_FRESH_BUILD` | unset | `1` deletes `out/<target>` before `configure.sh` and `build.sh`, so the build starts from nothing. |
+| `APOSTATE_KEEP_GOING` | unset | `1` makes `build.sh` pass `-k 0` to ninja: the build goes on after a failed edge and lists every compile error. A build with no error is unchanged. |
 | `APOSTATE_DATA_ROOT` | the repository | Where build actions read Apostate's tables from, when the workspace is outside the repository. |
 | `APOSTATE_SIGNED_ROOT` | `$APOSTATE_WORKSPACE/signed` | Where `sign-macos.sh` writes the signed macOS bundle and `package-artifact.sh` picks it up. |
 | `APOSTATE_NOTARY_TIMEOUT` | `30m` | How long `sign-macos.sh` waits for Apple's notary service. |

@@ -99,6 +99,7 @@ The archive holds the browser, `LICENSE`, `build/MANIFEST.lock` and `resources/p
 | `APOSTATE_WORKSPACE` | `.workspace` in the repository | Where the checkout, depot_tools and output live |
 | `APOSTATE_JOBS` | 75% of the CPUs | ninja's job count |
 | `APOSTATE_FRESH_BUILD` | unset | `1` makes `configure.sh` delete `out/<target>` first, and `build.sh` records a fresh build |
+| `APOSTATE_KEEP_GOING` | unset | `1` makes ninja go on after a failed edge (`-k 0`), so one run lists every compile error |
 | `GOOGLE_API_KEY`, `GOOGLE_DEFAULT_CLIENT_ID`, `GOOGLE_DEFAULT_CLIENT_SECRET` | unset | Google API keys, read by GN when `configure.sh` runs |
 
 A build with `GOOGLE_API_KEY` lists Google's network speech voices and speaks through them. The key is compiled into the binary, and anyone who downloads the binary can extract it. On the Linux targets, `configure.sh` runs in the container, which does not receive these variables, so a Linux build has no keys.

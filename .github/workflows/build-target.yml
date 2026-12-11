@@ -33,6 +33,11 @@ on:
         description: "Uploaded artifact name prefix, e.g. nightly or release"
         required: true
         type: string
+      keep_going:
+        description: "ninja goes on after a failed edge (-k 0), so a failed run lists every compile error; a clean run is unchanged"
+        required: false
+        type: boolean
+        default: false
       retention_days:
         description: "Artifact retention in days"
         required: false
@@ -90,6 +95,7 @@ jobs:
       # The 0.75 default leaves headroom on a workstation someone is using; a
       # hosted runner is doing nothing else. Lower if linking OOMs.
       APOSTATE_JOBS: ${{ startsWith(inputs.target, 'macos-') && '12' || '' }}
+      APOSTATE_KEEP_GOING: ${{ inputs.keep_going && '1' || '' }}
     steps:
       - name: Initialize job workspace
         shell: bash

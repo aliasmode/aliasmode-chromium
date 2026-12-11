@@ -130,5 +130,6 @@ env_args=(--env DEPOT_TOOLS_UPDATE=0 --env DEPOT_TOOLS_METRICS=0 --env HOME=/tmp
           --env "APOSTATE_WORKSPACE=$workspace" --env "APOSTATE_BUILD_IMAGE_ID=$image_id")
 if [[ -n "${APOSTATE_JOBS:-}" ]]; then env_args+=(--env "APOSTATE_JOBS=$APOSTATE_JOBS"); fi
 if [[ -n "${APOSTATE_FRESH_BUILD:-}" ]]; then env_args+=(--env "APOSTATE_FRESH_BUILD=$APOSTATE_FRESH_BUILD"); fi
+if [[ -n "${APOSTATE_KEEP_GOING:-}" ]]; then env_args+=(--env "APOSTATE_KEEP_GOING=$APOSTATE_KEEP_GOING"); fi
 docker run --rm --init --user "$run_user" --workdir "$REPO_ROOT" \
   "${mounts[@]}" "${env_args[@]}" --entrypoint /bin/bash "$image_id" "$command_path" "$@"

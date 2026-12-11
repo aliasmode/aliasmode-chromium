@@ -36,8 +36,15 @@ if [[ "$TARGET" == macos-* ]]; then
   ninja_targets+=(chrome/installer/mac)
 fi
 
-say "building $TARGET with $JOBS jobs"
-( cd "$SRC" && nice -n 10 "$NINJA" -j "$JOBS" -C "out/$TARGET" "${ninja_targets[@]}" )
+# APOSTATE_KEEP_GOING=1 passes -k 0: ninja goes on after a failed edge, so one
+# run lists every compile error instead of only the first. It changes no
+# output: a build with no failed edge runs the same edges either way.
+keep_going=""
+if [ "${APOSTATE_KEEP_GOING:-}" = "1" ]; then keep_going="-k 0"; fi
+
+say "building $TARGET with $JOBS jobs${keep_going:+ (keeps going after errors)}"
+# shellcheck disable=SC2086  # $keep_going is two words on purpose
+( cd "$SRC" && nice -n 10 "$NINJA" $keep_going -j "$JOBS" -C "out/$TARGET" "${ninja_targets[@]}" )
 
 manifest="$REPO_ROOT/build/MANIFEST.lock"
 lineage="$WORKSPACE/.apostate-build-lineage.jsonl"

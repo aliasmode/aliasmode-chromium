@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: ""
+      keep_going:
+        description: "List every compile error in one run: ninja goes on after a failed edge (-k 0). A clean run is unchanged"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -70,6 +75,7 @@ jobs:
       also_targets: ${{ matrix.also_targets }}
       runner_labels: ${{ matrix.runner_labels }}
       attest: false
+      keep_going: ${{ inputs.keep_going }}
       artifact_prefix: nightly
       retention_days: 14
     # Same six as the release caller, so a nightly macOS archive is signed
