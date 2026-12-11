@@ -1,0 +1,470 @@
+Subject: [PATCH] gl: WebGL is served only limits the backend honours
+
+stealthpilot.app's checker reads MAX_TEXTURE_SIZE and calls texImage2D
+at exactly that size; it also calls renderbufferStorage at
+MAX_RENDERBUFFER_SIZE and compares MAX_SAMPLES with the largest count
+getInternalformatParameter(RENDERBUFFER, RGBA8, SAMPLES) lists. Stock
+Chrome accepts every operation up to the limits it reports. Ours served
+an RTX 4070 Ti persona's 32768 and 8 to WebGL (0119) on a host backend
+that refused 32768 with GL_INVALID_VALUE and listed 4 samples, so each
+probe named the browser.
+
+WebGL contexts are now intersected with the driver like every other
+context: a ceiling takes the lower of claim and driver, a floor the
+higher. UNIFORM_BUFFER_OFFSET_ALIGNMENT counts as a floor, because an
+offset aligned to the larger value is aligned to the smaller. Where the
+host is less capable than the claimed GPU a page reads the host's lower
+value; with the GPU-family rule that is rare.
+
+MAX_VIEWPORT_DIMS keeps the claim. No driver refuses a viewport, it
+clamps one, and the lower value beside an ANGLE Direct3D11 renderer is
+the pair a live detector caught (SM5 mandates 32767).
+
+MAX_SAMPLES is lowered inside ANGLE (0039's ApplyProfileIntegerCaps),
+and Context::updateCaps drops each format's sample counts above the
+claim. ANGLE's validation, getInternalformatParameter(SAMPLES) and
+MAX_SAMPLES then agree: with a claim of 4 on an 8-sample host,
+renderbufferStorageMultisample(8) is refused with INVALID_OPERATION, as
+on a 4-sample device, and Skia never asks for more than the claim.
+
+Profiles whose anchor claims more than the host backend reports read
+the lower value from the next launch.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 3c09a77..71d8f78 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -1227,10 +1227,11 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+       composition.limitations.push_back(
+           "anchor " + std::string(anchor->id) + " serves " +
+           NumberToString(served) +
+-          " numeric GL capability limits, composed rather than this host's, "
+-          "to every WebGL context on every backend; the backend underneath "
+-          "may still clamp or refuse an operation taken to one of them, and "
+-          "docs/KNOWN_GAPS.md says which");
++          " numeric GL capability limits; each context, WebGL included, is "
++          "served the lower of the claim and this host's backend (the higher "
++          "for a floor), so a limit above what the host does reads as the "
++          "host's value; MAX_VIEWPORT_DIMS is served as claimed, and a "
++          "viewport above the host's maximum is clamped");
+     }
+     composition.surfaces.push_back({
+         .surface = "anchor",
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+index dd067d5..7b34744 100644
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -128,6 +128,15 @@ void ApplyProfileIntegerCaps(Caps *caps)
+             static_cast<GLint>(std::min<int64_t>(caps->maxViewportHeight, height));
+     }
+ 
++    // AliasMode (0187): Context::updateCaps also drops each format's sample
++    // counts above the claim, so validation, the SAMPLES list and MAX_SAMPLES
++    // agree, as on the claimed device.
++    int64_t samples = 0;
++    if (GetProfileIntegerCap("MAX_SAMPLES", &samples))
++    {
++        caps->maxSamples = static_cast<GLint>(std::min<int64_t>(caps->maxSamples, samples));
++    }
++
+     int64_t blockSize = 0;
+     if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
+     {
+@@ -4862,6 +4871,10 @@ void Context::updateCaps()
+     caps->compressedTextureFormats.clear();
+     textureCaps->clear();
+ 
++    // AliasMode (0187): the MAX_SAMPLES the profile claims, if it claims one.
++    int64_t profileMaxSamples       = 0;
++    const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
++
+     for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
+     {
+         TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
+@@ -4897,6 +4910,22 @@ void Context::updateCaps()
+         }
+         else
+         {
++            // AliasMode (0187): no format supports a count above the claimed
++            // MAX_SAMPLES, so a renderbuffer above it is refused as on the
++            // claimed device.
++            if (profileLimitsSamples)
++            {
++                SupportedSampleSet kept;
++                for (GLint count : formatCaps.sampleCounts.sampleCounts())
++                {
++                    if (count <= profileMaxSamples)
++                    {
++                        kept.insert(static_cast<GLuint>(count));
++                    }
++                }
++                formatCaps.sampleCounts = kept;
++            }
++
+             // We may have limited the max samples for some required renderbuffer formats due to
+             // non-conformant formats. In this case MAX_SAMPLES needs to be lowered accordingly.
+             GLuint formatMaxSamples = formatCaps.sampleCounts.getMaxSamples();
+diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
+index 7b01ea3..9519557 100644
+--- a/ui/gl/gl_gl_api_implementation.cc
++++ b/ui/gl/gl_gl_api_implementation.cc
+@@ -314,7 +314,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     // 256 and the anchors measure 256, where a software rasteriser reports 16.
+     // A page reads it in one call beside an ANGLE Direct3D11 renderer string
+     // and needs no GL work at all to call the pair impossible.
+-    {GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, "UNIFORM_BUFFER_OFFSET_ALIGNMENT"},
++    //
++    // An alignment is a floor in the sense that matters here: an offset that
++    // is a multiple of the larger alignment is a multiple of the smaller, so
++    // the higher of claim and driver is always one the driver honours.
++    {GL_UNIFORM_BUFFER_OFFSET_ALIGNMENT, "UNIFORM_BUFFER_OFFSET_ALIGNMENT",
++     /*is_minimum=*/true},
+     {GL_MAX_PROGRAM_TEXEL_OFFSET, "MAX_PROGRAM_TEXEL_OFFSET"},
+     {GL_MIN_PROGRAM_TEXEL_OFFSET, "MIN_PROGRAM_TEXEL_OFFSET",
+      /*is_minimum=*/true},
+@@ -344,23 +349,26 @@ struct ApostateGlRange {
+   // is two independent ceilings -- MAX_VIEWPORT_DIMS is a width and a height,
+   // not a range, and taking the higher of two widths would over-claim.
+   bool is_interval;
++  // True when the claim is served whole, above the driver's value too.
++  bool serve_claim = false;
+ };
+ 
+ // MAX_VIEWPORT_DIMS is the value the live detector actually caught: an ANGLE
+ // Direct3D11 renderer string beside a 16384x16384 viewport, where shader
+ // model 5 mandates 32767.
+ //
+-// It is served here rather than through ANGLE, and that is deliberate.
+-// Patch 0039 already consumes MAX_VIEWPORT_DIMS_WIDTH/_HEIGHT in
+-// ApplyProfileIntegerCaps, which looks like the natural home, but that
+-// function only ever does min(caps, claim) -- it can lower ANGLE's number
+-// and never raise it. On every host whose driver reports 16384, including
+-// Metal, it would clamp the anchor's 32767 straight back to 16384 and
+-// change nothing. The enforcement test below is what makes the claim
+-// servable, and it lives on this path.
++// It is the one limit served as claimed, above the driver's value too
++// (0187). A driver never refuses a viewport: one above its maximum is
++// clamped, so no call fails, and the residual is a viewport set above the
++// host's maximum reading back clamped. The lower value would instead be a
++// pair a page names in one lookup. Nothing in the GPU process sizes a
++// buffer from it: Skia does not read it, and the decoder and ANGLE clamp.
++// ANGLE keeps the lower value (0039's ApplyProfileIntegerCaps only lowers),
++// so it clamps to what the driver does.
+ constexpr ApostateGlRange kApostateGlIntegerRanges[] = {
+     {GL_MAX_VIEWPORT_DIMS, "MAX_VIEWPORT_DIMS_WIDTH",
+-     "MAX_VIEWPORT_DIMS_HEIGHT", /*is_interval=*/false},
++     "MAX_VIEWPORT_DIMS_HEIGHT", /*is_interval=*/false,
++     /*serve_claim=*/true},
+ };
+ 
+ // Both are GLfloat ranges, so only the glGetFloatv hook sees them. The line
+@@ -373,16 +381,11 @@ constexpr ApostateGlRange kApostateGlFloatRanges[] = {
+      "ALIASED_POINT_SIZE_RANGE_MAX", /*is_interval=*/true},
+ };
+ 
+-// Combine a claim with what the driver reports. In a WebGL-compatibility
+-// context the claim is served whole. Everywhere else it is intersected with
+-// the driver's own value, so a ceiling takes the lower of the two and a floor
+-// the higher, and the number Skia and the command decoder are handed is
+-// always one this driver can honour.
++// Combine a claim with what the driver reports, in every context: a ceiling
++// takes the lower of the two and a floor the higher, so every number a page,
++// Skia or the command decoder is handed is one this driver honours.
+ template <typename T>
+-T ApostateServedLimit(T claimed, T real, bool serve_composed, bool is_minimum) {
+-  if (serve_composed) {
+-    return claimed;
+-  }
++T ApostateServedLimit(T claimed, T real, bool is_minimum) {
+   return is_minimum ? std::max(claimed, real) : std::min(claimed, real);
+ }
+ 
+@@ -413,7 +416,6 @@ std::optional<double> ApostateClaimedLimit(
+ template <typename T>
+ bool ApostateServeRange(const base::apostate::Profile* profile,
+                         const ApostateGlRange& range,
+-                        bool serve_composed,
+                         T* params) {
+   const std::optional<double> low = ApostateClaimedLimit(profile, range.low);
+   const std::optional<double> high = ApostateClaimedLimit(profile, range.high);
+@@ -428,13 +430,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
+   // range and there is no reason to be the first to break it.
+   std::array<T, 2> real = {};
+   std::copy_n(params, real.size(), real.begin());
++  if (range.serve_claim) {
++    const std::array<T, 2> claimed = {static_cast<T>(*low),
++                                      static_cast<T>(*high)};
++    std::copy_n(claimed.begin(), claimed.size(), params);
++    return true;
++  }
+ 
+   // Intersecting an interval takes the higher floor and the lower ceiling.
+   // A pair of independent ceilings takes the lower of each.
+   const std::array<T, 2> served = {
+-      ApostateServedLimit(static_cast<T>(*low), real[0], serve_composed,
++      ApostateServedLimit(static_cast<T>(*low), real[0],
+                           /*is_minimum=*/range.is_interval),
+-      ApostateServedLimit(static_cast<T>(*high), real[1], serve_composed,
++      ApostateServedLimit(static_cast<T>(*high), real[1],
+                           /*is_minimum=*/false)};
+   std::copy_n(served.begin(), served.size(), params);
+   return true;
+@@ -469,72 +477,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
+ 
+ // Serve one query in place, whichever entry point asked.
+ //
+-// `serve_composed` chooses between the claimed device's limit and the host's,
+-// and it is a property of the CONTEXT, not of the backend. That is the whole
+-// of this change. 0103 clamped every claim to what the driver could honour,
+-// because a limit is the one class of value a page falsifies by *using* it;
+-// 0112 then exempted the backends that measurably honour nothing. Both were
+-// reasoning about the wrong axis, and the cost was that on ANGLE/Metal --
+-// which honours everything it reports -- the whole anchor was discarded and a
+-// Windows persona on a Mac served Apple's capability table under an NVIDIA
+-// renderer string, readable in one lookup with no GL work at all.
+-//
+-// The axis that matters is who is asking. These six entry points are the GPU
+-// process's only numeric GL query path, and three unrelated consumers come
+-// through them:
+-//
+-//   a WebGL-compatibility context   the numbers reach a page verbatim and
+-//                                   nothing else depends on them
+-//   the compositor and raster       Chromium sizes tiles and resources from
+-//                                   them
+-//   Skia Ganesh                     GrGLCaps reads MAX_TEXTURE_SIZE,
+-//                                   MAX_RENDERBUFFER_SIZE and MAX_SAMPLES
+-//                                   through this same function pointer, which
+-//                                   ui/gl/init/create_gr_gl_interface.cc
+-//                                   binds straight to gl::GLApi
+-//
+-// Only the first is a fingerprint. Serving a claim to the other two is not a
+-// trade of coherence for unlinkability, it is a straight defect: telling Skia
+-// the device does 8 samples on a 4-sample Metal device breaks canvas2D and
+-// raster multisampling for every page, fingerprinted or not, and no page ever
+-// reads the number that did it.
+-//
+-// So the claim goes to WebGL on every backend, and the other two keep the
+-// intersection they have always had -- which on every host measured so far is
+-// the host's own value, because an anchor's limits sit at or above Apple's.
+-// The intersection can only lower a cap below the host's, never raise it, so
+-// Skia cannot be told this machine does more than it does.
+-//
+-// What that buys on a backend that enforces is a per-limit residual a page can
+-// read back without allocating: a point drawn above the real maximum has a
+-// clamped footprint, a viewport set to the claim reads back clamped, a shader
+-// declared at the claimed uniform count fails to link, an 8x multisample
+-// renderbuffer fails on a 4-sample device. Each one is measured and written
+-// down in docs/KNOWN_GAPS.md rather than assumed away. They are all probes;
+-// the contradiction they replace was a lookup.
+-//
+-// Which backends that residual exists on is a measurement, and it is the one
+-// the deleted gate was carrying, kept here because it is now what sizes the
+-// cost rather than what decides the branch. Taken through the shipped
+-// 152.0.7977.83 artifacts with texStorage2D / texStorage3D /
+-// renderbufferStorageMultisample followed by a framebuffer-completeness check
+-// and a clear-and-readback. ANGLE/Metal enforces everything it reports: at
+-// the reported MAX_TEXTURE_SIZE the texture allocates, is complete and reads
+-// back the colour it was cleared to, twice that returns GL_INVALID_VALUE, a
+-// 3D texture at twice MAX_3D_TEXTURE_SIZE returns GL_INVALID_VALUE and 8x
+-// multisample returns GL_INVALID_OPERATION. ANGLE/SwiftShader and Mesa
+-// llvmpipe enforce nothing: none of the three errors at any size, a 3D
+-// texture at eight times the reported maximum is accepted, and
+-// renderbufferStorageMultisample at four times MAX_SAMPLES returns glError 0.
+-// So the residual below is real on Metal and empty on a software rasteriser,
+-// which is the opposite way round from where the old gate served the claim.
++// AliasMode (0187): WebGL contexts are intersected like every other. 0119
++// served WebGL the claim whole, on the reasoning that a lookup is cheaper
++// for a detector than a probe. A checker does run the probe: it read
++// MAX_TEXTURE_SIZE 32768, called texImage2D at exactly that size and got
++// GL_INVALID_VALUE from the host backend, renderbufferStorage at
++// MAX_RENDERBUFFER_SIZE failed the same way, and MAX_SAMPLES 8 sat beside a
++// getInternalformatParameter(SAMPLES) list topping out at 4. Stock Chrome
++// accepts every operation up to the limits it reports, so each refusal named
++// the browser. Now every served limit is one the backend honours, except
++// MAX_VIEWPORT_DIMS (see kApostateGlIntegerRanges). Where the host is less
++// capable than the claimed device, a page reads the host's lower value; with
++// a GPU in the host's family that is rare. Where the host is more capable,
++// the claim is served, as before. MAX_SAMPLES and each format's sample
++// counts are lowered inside ANGLE (Context.cpp), so its validation, the
++// SAMPLES list and MAX_SAMPLES agree.
+ //
+ // `available` is how many elements the caller's buffer holds, or -1 when the
+ // entry point does not say and the GL contract guarantees enough. The robust
+ // entry points do say, and a range needs two.
+ template <typename T, size_t N>
+ void ApostateServeNumeric(const base::apostate::Profile* profile,
+-                          bool serve_composed,
+                           const ApostateGlRange (&ranges)[N],
+                           GLenum pname,
+                           T* params,
+@@ -549,7 +512,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+     if (available >= 0 && available < 2) {
+       return;
+     }
+-    ApostateServeRange(profile, range, serve_composed, params);
++    ApostateServeRange(profile, range, params);
+     return;
+   }
+   if (available == 0) {
+@@ -566,23 +529,17 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+     }
+     const T real = *params;
+     const T claimed = static_cast<T>(*value);
+-    *params =
+-        ApostateServedLimit(claimed, real, serve_composed, limit.is_minimum);
+-    // Logged once, not per query. The old warning fired on the clamp, so on a
+-    // Metal host it fired on every compositor and raster lookup of a served
+-    // pname -- a hot path, describing a page that was not there. The event
+-    // worth a line is the other one: a claim served to WebGL that this driver
+-    // will refuse if a page exercises it.
+-    if (serve_composed &&
+-        (limit.is_minimum ? claimed < real : claimed > real)) {
++    *params = ApostateServedLimit(claimed, real, limit.is_minimum);
++    // Logged once, not per query: this runs on every compositor and raster
++    // lookup of a served pname.
++    if (limit.is_minimum ? claimed < real : claimed > real) {
+       static bool warned = false;
+       if (!warned) {
+         warned = true;
+         LOG(WARNING) << "apostate: profile claims " << limit.name << " = "
+                      << claimed << " where this backend reports " << real
+-                     << ". WebGL is served the claim; an operation taken to it "
+-                        "will be refused by the driver. The per-limit residual "
+-                        "table is in docs/KNOWN_GAPS.md. Logged once.";
++                     << "; serving " << real
++                     << ", the value the backend honours. Logged once.";
+       }
+     }
+     return;
+@@ -591,39 +548,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+ 
+ }  // namespace
+ 
+-// True when the GL context this RealGLApi belongs to is a WebGL-compatibility
+-// context, which is the only kind whose numeric limits a page ever reads.
+-//
+-// GL_ANGLE_webgl_compatibility is ANGLE's own marker and ANGLE's own
+-// predicate, not an inference from one. Context::initializeCaps sets
+-// extensions->webglCompatibilityANGLE = mWebGLContext; mWebGLContext comes
+-// from the EGL_CONTEXT_WEBGL_COMPATIBILITY_ANGLE attribute gl_context_egl.cc
+-// passes when GLContextAttribs::webgl_compatibility_context is set; and
+-// State::isWebGL() is defined as exactly that extension bit.
+-// gpu/command_buffer/service/feature_info.cc asks the same question the same
+-// way. It is not a requestable extension, so the EGL_EXTENSIONS_ENABLED_ANGLE
+-// = false that Chromium passes for WebGL contexts cannot switch it off.
+-//
+-// Read through GLApiBase so the answer comes from the driver's list rather
+-// than the filtered one RealGLApi::glGetStringFn hands out, and cached per
+-// instance: GLContext::CreateGLApi constructs one RealGLApi per gl::GLContext
+-// and a context's WebGL-compatibility is fixed at creation. Only the
+-// passthrough decoder ever asks for one, in
+-// GenerateGLContextAttribsForDecoder, and the passthrough decoder cannot be
+-// combined with virtualised contexts -- SharedContextState::InitializeGL
+-// DCHECKs it -- so one real context never serves a WebGL client and a raster
+-// client at the same time.
+-bool RealGLApi::ApostateContextIsWebgl() {
+-  if (!apostate_context_is_webgl_.has_value()) {
+-    const char* extensions =
+-        reinterpret_cast<const char*>(GLApiBase::glGetStringFn(GL_EXTENSIONS));
+-    apostate_context_is_webgl_ =
+-        gfx::HasExtension(gfx::MakeExtensionSet(extensions ? extensions : ""),
+-                          "GL_ANGLE_webgl_compatibility");
+-  }
+-  return *apostate_context_is_webgl_;
+-}
+-
+ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+   if (disabled_exts_.size()) {
+     if (pname == GL_NUM_EXTENSIONS) {
+@@ -640,8 +564,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+ 
+   GLApiBase::glGetIntegervFn(pname, params);
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlIntegerRanges, pname, params,
++    ApostateServeNumeric(profile, kApostateGlIntegerRanges, pname, params,
+                          /*available=*/-1);
+   }
+ }
+@@ -656,8 +579,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
+   // the table is one, and rounding a float claim would invent a value the
+   // profile never carried.
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlFloatRanges, pname, params,
++    ApostateServeNumeric(profile, kApostateGlFloatRanges, pname, params,
+                          /*available=*/-1);
+   }
+ }
+@@ -673,8 +595,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
+   // added to the table and kept reporting the host's value, because nothing
+   // consulted the table for them.
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlIntegerRanges, pname, params,
++    ApostateServeNumeric(profile, kApostateGlIntegerRanges, pname, params,
+                          /*available=*/-1);
+   }
+ }
+@@ -700,8 +621,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
+                                            GLint* data) {
+   GLApiBase::glGetIntegervRobustANGLEFn(pname, bufSize, length, data);
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlIntegerRanges, pname, data, bufSize);
++    ApostateServeNumeric(profile, kApostateGlIntegerRanges, pname, data,
++                         bufSize);
+   }
+ }
+ 
+@@ -711,8 +632,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
+                                          GLfloat* data) {
+   GLApiBase::glGetFloatvRobustANGLEFn(pname, bufSize, length, data);
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlFloatRanges, pname, data, bufSize);
++    ApostateServeNumeric(profile, kApostateGlFloatRanges, pname, data, bufSize);
+   }
+ }
+ 
+@@ -722,8 +642,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
+                                              GLint64* data) {
+   GLApiBase::glGetInteger64vRobustANGLEFn(pname, bufSize, length, data);
+   if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
+-    ApostateServeNumeric(profile, ApostateContextIsWebgl(),
+-                         kApostateGlIntegerRanges, pname, data, bufSize);
++    ApostateServeNumeric(profile, kApostateGlIntegerRanges, pname, data,
++                         bufSize);
+   }
+ }
+ 
+diff --git a/ui/gl/gl_gl_api_implementation.h b/ui/gl/gl_gl_api_implementation.h
+index 379b81b..cad7dcc 100644
+--- a/ui/gl/gl_gl_api_implementation.h
++++ b/ui/gl/gl_gl_api_implementation.h
+@@ -174,13 +174,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+   // from |disabled_exts_|.
+   void InitializeFilteredRequestableExtensionsIfNeeded();
+ 
+-  // True when the GL context this RealGLApi belongs to is a WebGL-compatibility
+-  // context, which is the only kind whose numeric limits a page ever reads.
+-  // Answered from the driver's own extension string through GLApiBase and
+-  // cached, because GLContext::CreateGLApi constructs one RealGLApi per
+-  // gl::GLContext and WebGL-compatibility is fixed at context creation.
+-  bool ApostateContextIsWebgl();
+-
+   const bool logging_enabled_;
+   std::vector<std::string> disabled_exts_;
+   // Filtered GL_EXTENSIONS we return to glGetString(i) calls.
+@@ -191,11 +184,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+   std::string filtered_requestable_exts_str_;
+ 
+   std::unique_ptr<GLVersionInfo> version_;
+-
+-  // Memoised answer for ApostateContextIsWebgl(). Empty until the first
+-  // numeric limit query, because the extension string is only readable once
+-  // this api's context is current.
+-  std::optional<bool> apostate_context_is_webgl_;
+ };
+ 
+ // Inserts a TRACE for every GL call.

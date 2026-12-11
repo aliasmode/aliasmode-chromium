@@ -63,15 +63,23 @@ A persona never claims more cores or memory than the host has. On a small server
 
 Canvas, WebGL and WebGPU pixels, and rendering speed, come from the host's GPU, or from a software renderer when there is none. A page that times rendering or compares images with real hardware can see this. Personas of one platform on one host draw the same canvas image unless their fonts differ. WebGL extensions that add methods, such as `WEBGL_provoking_vertex`, are missing when the host GPU lacks them. A WebGPU compute shader runs at the host GPU's subgroup size, whatever sizes `adapter.info` reports for the persona.
 
-**What to do.** Run a persona on a host whose GPU matches its family where you can. When canvas hashes must differ between personas on one host, add `--fingerprint-noise`; a page can detect it, so leave it off otherwise. [GPU](/guides/gpu) covers both.
+**What to do.** Run a persona on a host whose GPU matches its family where you can. When canvas and WebGL hashes must differ between personas on one host, add `--fingerprint-noise`. [GPU](/guides/gpu) covers both.
 
 ### WebGL and WebGPU limits on Apple silicon
 
 On an Apple silicon host, a Windows or Linux persona reports the Apple GPU's own value for a few limits: WebGL `MAX_UNIFORM_BLOCK_SIZE` reads 16384 where the persona claims 65536, and the WebGPU adapter's `maxStorageBuffersPerShaderStage` and its fragment and vertex variants read 10 where it claims 16. A Linux persona's adapter also reads the Apple GPU's `maxComputeWorkgroupStorageSize` (32768 for 49152) and lists `shader-f16`, which its family lacks (2026-09-27, Apostate 0.4.3, [test suite](/testing/results)).
 
-Beyond what a page reads, a Windows or Linux persona claims more than Metal allows. On Apple silicon, 8x multisampling fails (the GPU has 4), a shader with more than 1024 vertex uniform vectors fails to link, points above 511 pixels and viewports above 16384 are clamped, and textures above 16384 pixels fail, although a Linux persona claims 32768. SwiftShader and llvmpipe, the software renderers on a server without a GPU, refused no size in testing.
+Where a Windows or Linux persona claims more than Metal allows, such as 8x multisampling or 32768-pixel textures (4 and 16384 on Apple silicon), the page reads Metal's value. [WebGL limits above the host's](#webgl-limits-above-the-hosts) explains why.
 
 **What to do.** Run Windows and Linux personas on an x86 Linux server or a Windows machine.
+
+### WebGL limits above the host's
+
+A WebGL limit a page reads is never above what the host's GPU backend accepts, so an operation taken to a reported limit succeeds, as on a real device. Where the persona's GPU claims more than the host's backend accepts, such as `MAX_TEXTURE_SIZE` 32768 on a host that stops at 16384, or `MAX_SAMPLES` 8 on a host with 4, the page reads the host's value next to the persona's renderer string. A page that looks the pair up in a table of real devices can see it.
+
+`MAX_VIEWPORT_DIMS` is the exception: the page reads the persona's value, because a GPU clamps a viewport instead of refusing it. A viewport set above the host's maximum reads back clamped, for example 16384 where a Windows persona claims 32767.
+
+**What to do.** Run a persona whose GPU family matches the host's GPU. [GPU](/guides/gpu) covers the families.
 
 ### WebGPU without a GPU
 

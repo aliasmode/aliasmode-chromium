@@ -1,6 +1,6 @@
 ---
 title: "GPU"
-description: "The measured GPU families, how a persona picks one, naming a model, what WebGL and WebGPU report, host rendering, and readback noise."
+description: "The measured GPU families, how a persona picks one, naming a model, what WebGL and WebGPU report, host rendering, and profile variation."
 ---
 
 A persona presents a GPU from a GPU family. A GPU family is a set of WebGL and WebGPU values measured on real hardware. The family gives the WebGL limits, extensions and shader precision and the WebGPU adapter. The model within the family gives the renderer string. [How it works](/concepts/how-it-works) explains how the families were measured.
@@ -244,18 +244,11 @@ The browser reports the persona's GPU, but the host draws. Canvas, WebGL and Web
 
 Personas of one platform on one host draw the same canvas image unless their fonts differ.
 
-## Readback noise
+## Profile variation
 
-`--fingerprint-noise` changes canvas and WebGL pixel readback by at most one step per colour channel, on pixels at colour edges. Solid areas and alpha stay as rendered. The change depends only on the seed and the pixels, so the same seed reads back the same bytes every time, and `getImageData()`, `toDataURL()`, `toBlob()` and WebGL `readPixels()` agree with each other.
+`--fingerprint-noise` makes personas on one host draw differently where real devices differ: curved edges and gradients in a 2D canvas, and the sub-pixel placement of WebGL geometry. The change depends only on the seed and the drawing, so the same seed draws the same pixels every time. Nothing a page reads back is changed: `getImageData()`, `toDataURL()`, `toBlob()` and WebGL `readPixels()` return what was drawn, and solid areas, clears and pixels written with `putImageData()` read back exactly.
 
-The first 8 bytes of the SHA-256 of one canvas's `toDataURL()`, for seeds 1 and 2 as Windows personas on one host:
-
-| Noise | Seed 1 | Seed 2 | Seed 1 again |
-| --- | --- | --- | --- |
-| Off | `2e078ffb1abc278d` | `2e078ffb1abc278d` | `2e078ffb1abc278d` |
-| On | `4bedb56c07f8acb6` | `fd789c87ad3277d1` | `4bedb56c07f8acb6` |
-
-Noise is off by default and does nothing in host mode. A page can detect it, for example by drawing one image at two scales and comparing them. Turn it on only when canvas hashes must differ between personas on one host.
+It is off by default and does nothing in host mode. Turn it on when canvas and WebGL hashes must differ between personas on one host.
 
 The switch takes no value. `--fingerprint-noise=false` turns noise on, so the packages refuse it and any other value that reads as off.
 
