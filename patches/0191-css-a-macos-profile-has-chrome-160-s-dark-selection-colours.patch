@@ -1,0 +1,35 @@
+Subject: [PATCH] css: a macOS profile has Chrome 160's dark selection colours
+
+From Chrome 160 the macOS build maps Highlight and HighlightText to their
+own pair in dark mode: #3f638b with white text, in place of the light
+pair #b3d7ff with black text (ui/color/mac/css_system_color_mixer_mac.mm).
+0126 gives a macOS profile the light pair in both modes, which was right
+up to Chrome 159. A page that set color-scheme: dark read
+rgba(179, 215, 255, 0.8) for Highlight and rgb(0, 0, 0) for HighlightText
+where stock Chrome 160 on a Mac reads rgba(63, 99, 139, 0.8) and
+rgb(255, 255, 255).
+
+A macOS profile now gets the dark pair in dark mode, on every host. The
+light pair, and the colours of Windows and Linux profiles, are unchanged.
+
+diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
+index 2b9e8d6..468a843 100644
+--- a/ui/color/css_system_color_mixer.cc
++++ b/ui/color/css_system_color_mixer.cc
+@@ -91,8 +91,14 @@ bool MapPersonaColorsToCssSystemColors(ColorMixer& mixer,
+     return true;
+   }
+   if (platform == "macOS") {
+-    mixer[kColorCssSystemHighlight] = {SkColorSetRGB(0xB3, 0xD7, 0xFF)};
+-    mixer[kColorCssSystemHighlightText] = {SK_ColorBLACK};
++    // AliasMode: from Chrome 160 the macOS mapping has its own pair in dark
++    // mode (ui/color/mac/css_system_color_mixer_mac.mm). This palette is the
++    // normal one, so the colour mode alone decides, as there.
++    const bool dark = key.color_mode == ColorProviderKey::ColorMode::kDark;
++    mixer[kColorCssSystemHighlight] = {dark ? SkColorSetRGB(0x3F, 0x63, 0x8B)
++                                            : SkColorSetRGB(0xB3, 0xD7, 0xFF)};
++    mixer[kColorCssSystemHighlightText] = {dark ? SK_ColorWHITE
++                                                : SK_ColorBLACK};
+     return true;
+   }
+   return platform == "Linux";

@@ -182,3 +182,4 @@
 0188-text-native-line-endings-follow-the-claimed-platform.patch
 0189-eme-widevine-answers-as-in-google-chrome-before-its-cdm-arrives.patch
 0190-webrtc-a-stun-server-that-never-resolves-fails-as-in-stock-chrome.patch
+0191-css-a-macos-profile-has-chrome-160-s-dark-selection-colours.patch
