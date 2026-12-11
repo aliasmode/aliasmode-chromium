@@ -44,7 +44,7 @@ import { SocksProxyAgent } from "socks-proxy-agent";
 import { HttpProxyAgent } from "http-proxy-agent";
 import { HttpsProxyAgent } from "https-proxy-agent";
 export const PACKAGE_VERSION = "0.5.1";
-export const CHROMIUM_VERSION = "159.0.8154.34";
+export const CHROMIUM_VERSION = "160.0.8195.19";
 export const CATALOGUE_VERSION = 2;
 const PROFILE_SCHEMA_VERSION = 3;
 const SUPPORTED_EVIDENCE = {

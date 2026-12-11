@@ -4,7 +4,7 @@ Name the native UI and company for AliasMode Chromium. Keep Chromium's
 executable, bundle and framework names so existing build and launch paths
 still work. Web-facing Chrome identity and fingerprint behavior are unchanged.
 
-Based on Chromium 159.0.8154.34 (4deb883708d3d25100c5aac2148aafc95dae95ac).
+Based on Chromium 160.0.8195.19 (5a8465c2f0d8a642643ed08b19b7070c354b5cad).
 
 diff --git a/chrome/app/theme/chromium/BRANDING b/chrome/app/theme/chromium/BRANDING
 --- a/chrome/app/theme/chromium/BRANDING

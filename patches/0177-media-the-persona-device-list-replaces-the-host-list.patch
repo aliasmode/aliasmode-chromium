@@ -840,7 +840,7 @@ index 5b50fa0..f7dc799 100644
    int current_trace_id_ GUARDED_BY(tracing_lock_) = 0;
    bool is_trace_started_ GUARDED_BY(tracing_lock_) = false;
 diff --git a/media/audio/audio_manager_base.cc b/media/audio/audio_manager_base.cc
-index 9ba4239..f50031c 100644
+index 9ba4239..ae6c86e 100644
 --- a/media/audio/audio_manager_base.cc
 +++ b/media/audio/audio_manager_base.cc
 @@ -311,68 +311,68 @@ void AudioManagerBase::LogAudioManagerStartup() {
@@ -1008,7 +1008,7 @@ index 9ba4239..f50031c 100644
  AudioInputStream* AudioManagerBase::MakeAudioInputStream(
      const AudioParameters& input_params,
      const std::string& device_id,
-@@ -573,15 +599,27 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
+@@ -573,15 +599,30 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
      params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
@@ -1031,7 +1031,10 @@ index 9ba4239..f50031c 100644
 +  // point at the persona's first microphone and open the host's default one.
 +  // The route is worked out from the host's devices now, not remembered from
 +  // an enumeration, so a microphone plugged in or out since then is followed.
-+  if (base::apostate::PersonaOwnsDevices(
++  // An empty id is refused below, as in stock Chromium, although
++  // IsDefaultDevice() counts it as the default.
++  if (!device_id.empty() &&
++      base::apostate::PersonaOwnsDevices(
 +          base::apostate::MediaDeviceKind::kAudioInput) &&
 +      (base::apostate::IsSyntheticAudioInputId(device_id) ||
 +       AudioDeviceDescription::IsDefaultDevice(device_id) ||
@@ -1045,7 +1048,7 @@ index 9ba4239..f50031c 100644
    }
  
    SendLogMessage(
-@@ -698,11 +736,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
+@@ -698,11 +739,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
      output_params.set_format(AudioParameters::AUDIO_FAKE);
    }
  

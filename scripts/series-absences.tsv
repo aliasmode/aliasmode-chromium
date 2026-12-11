@@ -48,8 +48,8 @@ third_party/angle/src/tests/apostate_parallel_shader_tests_main.cpp	windows-*,ma
 third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*,macos-*	platform	patches/0063-validated-software-element-indices.patch declares the angle_test under `if (is_linux && angle_enable_vulkan && angle_has_rapidjson)`
 
 # ------------------------------------------------------------- chrome, device
-chrome/browser/browser_process_platform_part_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1803 adds it under `if (is_mac)` (line 1800)
-chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browser/BUILD.gn:1710 adds it under `if (is_win)` (line 1708)
+chrome/browser/browser_process_platform_part_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1823 adds it under `if (is_mac)` (line 1820)
+chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browser/BUILD.gn:1729 adds it under `if (is_win)` (line 1727)
 services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc	linux-*	platform	patches/0175-geolocation-a-switch-serves-the-profile-location.patch adds it under `if (os_level_geolocation_permission_supported)` in services/device/public/cpp/geolocation/BUILD.gn, which buildflags.gni sets to `is_chromeos || is_apple || is_win`
 
 # ----------------------------------------------------------------------- blink
@@ -96,7 +96,9 @@ ui/ozone/platform/headless/headless_screen.cc	windows-*,macos-*	platform	ui/ozon
 ui/ozone/platform/headless/headless_window.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:12 asserts use_ozone, which build/config/ozone.gni:11 sets to `is_chromeos || is_fuchsia || is_linux`
 ui/ozone/platform/headless/headless_window_unittest.cc	windows-*,macos-*	platform	ui/ozone/platform/headless/BUILD.gn:65 declares headless_unittests under `if (enable_vulkan && (is_linux || is_fuchsia))`
 chrome/browser/taskbar/taskbar_decorator_win.cc	linux-*,macos-*	platform	chrome/browser/taskbar/BUILD.gn:8 adds it under `if (is_win)` (line 5)
-chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1860 adds it under `if (is_win)` (line 1715)
+chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1868 adds it under `if (is_win)` (line 1723)
 chrome/browser/app_controller_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1822 adds it under `if (is_mac)` (line 1820)
 chrome/browser/ui/cocoa/dock_icon.mm	windows-*,linux-*	platform	chrome/browser/ui/cocoa/BUILD.gn:79 lists it in a file that starts with `assert(is_mac)` (line 7)
 chrome/browser/ui/views/chrome_views_delegate_linux.cc	windows-*,macos-*	platform	chrome/browser/ui/views/BUILD.gn:1252 adds it under `if (is_linux)` (line 1251)
+third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp	linux-*,macos-*	platform	third_party/angle/src/libANGLE/renderer/d3d/d3d_backend.gni:64 defines d3d11_backend_sources (StateManager11.cpp at :110), built under `if (angle_enable_d3d11)`, and third_party/angle/gni/angle.gni:229 sets `angle_enable_d3d11 = is_win`
+third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm	windows-*,linux-*	platform	third_party/angle/src/libANGLE/renderer/metal/metal_backend.gni:13 lists it; third_party/angle/src/libANGLE/renderer/metal/BUILD.gn:14 asserts `is_mac || is_ios` and :150 builds it, and third_party/angle/gni/angle.gni:250 sets `angle_enable_metal = is_apple`

@@ -23,7 +23,7 @@
       "description": "Apostate package release version, the identity shared by the binary release and both launcher packages. The contract pins the shape, not the number: the number lives once, in .github/release/artifact-policy.json manifest_contract.package_version, and scripts/verify-release-inputs.sh requires every manifest to state it. A constant here was a second copy of that pin, and it failed the v0.2.0 publish job after every other version site had been bumped."
     },
     "chromium_version": {
-      "const": "159.0.8154.34",
+      "const": "160.0.8195.19",
       "description": "Chromium version embedded in the artifact."
     },
     "catalogue_version": {
@@ -45,7 +45,7 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 256,
-      "pattern": "^apostate-159\\.0\\.8154\\.34-(?:linux-x64|linux-arm64|macos-arm64|macos-x64|windows-x64)\\.(?:tar\\.zst|zip)$",
+      "pattern": "^apostate-160\\.0\\.8195\\.19-(?:linux-x64|linux-arm64|macos-arm64|macos-x64|windows-x64)\\.(?:tar\\.zst|zip)$",
       "description": "Immutable artifact filename. It is deliberately restricted to the release naming contract and cannot contain a path or credential-bearing URI."
     },
     "sha256": {
@@ -85,7 +85,7 @@
       "then": {
         "properties": {
           "artifact": {
-            "pattern": "^apostate-159\\.0\\.8154\\.34-(?:macos-arm64|macos-x64|windows-x64)\\.zip$"
+            "pattern": "^apostate-160\\.0\\.8195\\.19-(?:macos-arm64|macos-x64|windows-x64)\\.zip$"
           }
         }
       }
@@ -104,7 +104,7 @@
       "then": {
         "properties": {
           "artifact": {
-            "pattern": "^apostate-159\\.0\\.8154\\.34-(?:linux-x64|linux-arm64)\\.tar\\.zst$"
+            "pattern": "^apostate-160\\.0\\.8195\\.19-(?:linux-x64|linux-arm64)\\.tar\\.zst$"
           }
         }
       }

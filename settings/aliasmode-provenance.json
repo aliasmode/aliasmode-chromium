@@ -7,8 +7,8 @@
     "source_revision": "13c20998f1f0bdb257ea035bd4fadad37872ed2d"
   },
   "chromium": {
-    "version": "159.0.8154.34",
-    "source_revision": "4deb883708d3d25100c5aac2148aafc95dae95ac"
+    "version": "160.0.8195.19",
+    "source_revision": "5a8465c2f0d8a642643ed08b19b7070c354b5cad"
   },
   "license": "GPL-3.0"
 }
