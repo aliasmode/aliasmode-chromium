@@ -57,6 +57,7 @@ third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc	win
 third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/core/layout/build.gni:707 adds it under `if (is_win)` (line 705)
 third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1797 adds it under `if (is_win)` (line 1793)
 third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc	windows-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1769 adds it under `if (is_linux || is_chromeos)`
+third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1796 adds it under `if (is_mac)` (line 1789)
 third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc	macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1929 removes it with `sources -=` under `if (is_mac)`, which uses FontCacheMac instead
 
 # ---------------------------------------------------------------------- ffmpeg
