@@ -22,12 +22,18 @@ a camera offers the sizes of its persona class that the host camera
 has, at up to 30 fps, with no pan, tilt or zoom and the persona's
 photo state.
 
+On a Mac host, a microphone whose persona sample rate differs from the
+host microphone it opens reports the host's rate and buffer instead.
+AUAudioInputStream opens only at the hardware's rate and Chromium does
+not resample capture, so the persona's rate made getUserMedia fail
+there. Windows and Linux streams convert, and keep the persona's rate.
+
 --fingerprint-media-catalogue=2 draws the devices from a second table,
 media_topology_v2. Without it the compositor skips that table, and
 every seed draws the same devices as before.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 21c92e7..1d815cf 100644
+index cbee2f0..3c09a77 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -649,6 +649,7 @@ constexpr std::string_view kShapingSwitches[] = {
@@ -54,7 +60,7 @@ index 21c92e7..1d815cf 100644
      // The voices table is keyed on the application locale the launch named, so
      // the locale surface has to be settled before it. It is settled as late as
      // possible otherwise, because the §5 order puts locale last.
-@@ -1988,6 +1998,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -1998,6 +2008,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
    request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);
@@ -650,7 +656,7 @@ index fa36c44..94b17ab 100644
      return media_devices_;
    }
 diff --git a/base/apostate/profile_unittest.cc b/base/apostate/profile_unittest.cc
-index 4addbc2..f2f6a56 100644
+index 4addbc2..7d00db4 100644
 --- a/base/apostate/profile_unittest.cc
 +++ b/base/apostate/profile_unittest.cc
 @@ -5,10 +5,12 @@
@@ -800,8 +806,41 @@ index 4addbc2..f2f6a56 100644
 +
  }  // namespace
  }  // namespace base::apostate
+diff --git a/media/audio/audio_manager.cc b/media/audio/audio_manager.cc
+index 50131d8..cbda414 100644
+--- a/media/audio/audio_manager.cc
++++ b/media/audio/audio_manager.cc
+@@ -171,6 +171,11 @@ bool AudioManager::Shutdown() {
+   return true;
+ }
+ 
++std::string AudioManager::ApostateHostInputDeviceID(
++    const std::string& device_id) {
++  return std::string();
++}
++
+ void AudioManager::TraceAmplitudePeak(bool trace_start) {
+   base::AutoLock scoped_lock(tracing_lock_);
+ 
+diff --git a/media/audio/audio_manager.h b/media/audio/audio_manager.h
+index 5b50fa0..f7dc799 100644
+--- a/media/audio/audio_manager.h
++++ b/media/audio/audio_manager.h
+@@ -294,6 +294,12 @@ class MEDIA_EXPORT AudioManager {
+  private:
+   friend class AudioSystemHelper;
+ 
++  // AliasMode (0177): the host microphone that a microphone of the persona,
++  // or a virtual entry pointing at one, opens: a host device id or the
++  // default device id, or empty when no host microphone can serve it. Asked
++  // only for an id the persona's microphones decide.
++  virtual std::string ApostateHostInputDeviceID(const std::string& device_id);
++
+   base::Lock tracing_lock_;
+   int current_trace_id_ GUARDED_BY(tracing_lock_) = 0;
+   bool is_trace_started_ GUARDED_BY(tracing_lock_) = false;
 diff --git a/media/audio/audio_manager_base.cc b/media/audio/audio_manager_base.cc
-index 9ba4239..b306b51 100644
+index 9ba4239..f50031c 100644
 --- a/media/audio/audio_manager_base.cc
 +++ b/media/audio/audio_manager_base.cc
 @@ -311,68 +311,68 @@ void AudioManagerBase::LogAudioManagerStartup() {
@@ -936,7 +975,40 @@ index 9ba4239..b306b51 100644
    base::UmaHistogramEnumeration(
        "Media.Audio.OutputDeviceEnumerationOutcome",
        GetDeviceEnumerationOutcome(
-@@ -573,15 +573,45 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
+@@ -553,6 +553,32 @@ AudioOutputStream* AudioManagerBase::MakeBitstreamOutputStream(
+ }
+ #endif
+ 
++std::string AudioManagerBase::ApostateHostInputDeviceID(
++    const std::string& device_id) {
++  AudioDeviceNames names;
++  GetAudioInputDeviceNames(&names);
++  std::vector<std::string> host_ids;
++  for (const auto& name : names) {
++    if (!AudioDeviceDescription::IsDefaultDevice(name.unique_id) &&
++        !AudioDeviceDescription::IsCommunicationsDevice(name.unique_id)) {
++      host_ids.push_back(name.unique_id);
++    }
++  }
++  const std::optional<base::apostate::PersonaMediaDevice> persona =
++      base::apostate::ResolveRoute(device_id, host_ids.size());
++  if (host_ids.empty() ||
++      (base::apostate::IsSyntheticAudioInputId(device_id) && !persona)) {
++    return std::string();
++  }
++  if (persona &&
++      persona->route == base::apostate::MediaDeviceRoute::kHostDevice) {
++    return host_ids[persona->host_index];
++  }
++  // The virtual default and communications entries open the host's default
++  // microphone. Only a Windows host has a communications device of its own.
++  return std::string(AudioDeviceDescription::kDefaultDeviceId);
++}
++
+ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
+     const AudioParameters& input_params,
+     const std::string& device_id,
+@@ -573,15 +599,27 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
      params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
@@ -964,34 +1036,16 @@ index 9ba4239..b306b51 100644
 +      (base::apostate::IsSyntheticAudioInputId(device_id) ||
 +       AudioDeviceDescription::IsDefaultDevice(device_id) ||
 +       AudioDeviceDescription::IsCommunicationsDevice(device_id))) {
-+    AudioDeviceNames names;
-+    GetAudioInputDeviceNames(&names);
-+    std::vector<std::string> host_ids;
-+    for (const auto& name : names) {
-+      if (!AudioDeviceDescription::IsDefaultDevice(name.unique_id) &&
-+          !AudioDeviceDescription::IsCommunicationsDevice(name.unique_id)) {
-+        host_ids.push_back(name.unique_id);
-+      }
-+    }
-+    const std::optional<base::apostate::PersonaMediaDevice> persona =
-+        base::apostate::ResolveRoute(device_id, host_ids.size());
-+    const bool unknown_persona_id =
-+        base::apostate::IsSyntheticAudioInputId(device_id) && !persona;
-+    if (host_ids.empty() || unknown_persona_id) {
++    const std::string host_id = ApostateHostInputDeviceID(device_id);
++    if (host_id.empty()) {
 +      params.set_format(AudioParameters::AUDIO_FAKE);
-+    } else if (persona && persona->route ==
-+                              base::apostate::MediaDeviceRoute::kHostDevice) {
-+      return MakeAudioInputStream(params, host_ids[persona->host_index],
-+                                  log_callback);
-+    } else if (AudioDeviceDescription::IsCommunicationsDevice(device_id)) {
-+      // Only a Windows host has a communications device of its own.
-+      return MakeAudioInputStream(
-+          params, AudioDeviceDescription::kDefaultDeviceId, log_callback);
++    } else if (host_id != device_id) {
++      return MakeAudioInputStream(params, host_id, log_callback);
 +    }
    }
  
    SendLogMessage(
-@@ -698,11 +728,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
+@@ -698,11 +736,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
      output_params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
@@ -1011,19 +1065,32 @@ index 9ba4239..b306b51 100644
      output_params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
+diff --git a/media/audio/audio_manager_base.h b/media/audio/audio_manager_base.h
+index 5e842b5..0544baf 100644
+--- a/media/audio/audio_manager_base.h
++++ b/media/audio/audio_manager_base.h
+@@ -193,6 +193,7 @@ class MEDIA_EXPORT AudioManagerBase : public AudioManager {
+ 
+   // AudioManager:
+   void InitializeDebugRecording() final;
++  std::string ApostateHostInputDeviceID(const std::string& device_id) override;
+ 
+   void CloseAllIdleStreamsOnAudioThread();
+ 
 diff --git a/media/audio/audio_system_helper.cc b/media/audio/audio_system_helper.cc
-index e6769b6..932b562 100644
+index e6769b6..5d65d7e 100644
 --- a/media/audio/audio_system_helper.cc
 +++ b/media/audio/audio_system_helper.cc
-@@ -6,6 +6,7 @@
+@@ -6,6 +6,8 @@
  
  #include "base/apostate/media_devices.h"
  #include "base/task/single_thread_task_runner.h"
++#include "build/build_config.h"
 +#include "media/audio/audio_device_description.h"
  #include "media/audio/audio_manager.h"
  #include "media/base/limits.h"
  
-@@ -29,6 +30,34 @@ std::optional<AudioParameters> TryToFixChannels(const AudioParameters& params) {
+@@ -29,6 +31,34 @@ std::optional<AudioParameters> TryToFixChannels(const AudioParameters& params) {
    return params_copy.IsValid() ? params_copy : std::optional<AudioParameters>();
  }
  
@@ -1058,7 +1125,7 @@ index e6769b6..932b562 100644
  }  // namespace
  
  AudioSystemHelper::AudioSystemHelper(AudioManager* audio_manager)
-@@ -81,7 +110,7 @@ void AudioSystemHelper::GetAssociatedOutputDeviceID(
+@@ -81,7 +111,7 @@ void AudioSystemHelper::GetAssociatedOutputDeviceID(
      AudioSystem::OnDeviceIdCallback on_device_id_cb) {
    DCHECK(audio_manager_->GetTaskRunner()->BelongsToCurrentThread());
    const std::string associated_output_device_id =
@@ -1067,7 +1134,7 @@ index e6769b6..932b562 100644
    std::move(on_device_id_cb)
        .Run(associated_output_device_id.empty() ? std::optional<std::string>()
                                                 : associated_output_device_id);
-@@ -92,7 +121,7 @@ void AudioSystemHelper::GetInputDeviceInfo(
+@@ -92,7 +122,7 @@ void AudioSystemHelper::GetInputDeviceInfo(
      AudioSystem::OnInputDeviceInfoCallback on_input_device_info_cb) {
    DCHECK(audio_manager_->GetTaskRunner()->BelongsToCurrentThread());
    const std::string associated_output_device_id =
@@ -1076,7 +1143,7 @@ index e6769b6..932b562 100644
    std::move(on_input_device_info_cb)
        .Run(ComputeInputParameters(input_device_id),
             associated_output_device_id.empty() ? std::optional<std::string>()
-@@ -103,17 +132,19 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeInputParameters(
+@@ -103,17 +133,37 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeInputParameters(
      const std::string& device_id) {
    DCHECK(audio_manager_->GetTaskRunner()->BelongsToCurrentThread());
  
@@ -1097,16 +1164,34 @@ index e6769b6..932b562 100644
 +  // AudioManagerBase opens is asked for this format and converts to it.
 +  if (const std::optional<base::apostate::PersonaMediaDevice> persona =
 +          PersonaInput(device_id, audio_manager_->HasAudioInputDevices())) {
++    int sample_rate = persona->sample_rate;
++    int buffer_frames = persona->buffer_frames;
++#if BUILDFLAG(IS_MAC)
++    // A Mac microphone opens only at its hardware's sample rate
++    // (AUAudioInputStream refuses any other) and capture is not resampled.
++    // Where the persona's rate differs from that of the host microphone the
++    // device opens, the host's rate and buffer are reported, so it opens.
++    const std::string host_id =
++        audio_manager_->ApostateHostInputDeviceID(device_id);
++    if (!host_id.empty()) {
++      const AudioParameters host =
++          audio_manager_->GetInputStreamParameters(host_id);
++      if (host.IsValid() && host.sample_rate() != sample_rate) {
++        sample_rate = host.sample_rate();
++        buffer_frames = host.frames_per_buffer();
++      }
++    }
++#endif
      return AudioParameters(AudioParameters::AUDIO_PCM_LOW_LATENCY,
 -                           ChannelLayoutConfig::Mono(),
 -                           base::apostate::kSyntheticAudioInputSampleRate,
 -                           base::apostate::kSyntheticAudioInputBufferFrames);
 +                           ChannelLayoutConfig::Guess(persona->channels),
-+                           persona->sample_rate, persona->buffer_frames);
++                           sample_rate, buffer_frames);
    }
  
    // TODO(olka): remove this when AudioManager::GetInputStreamParameters()
-@@ -144,8 +175,11 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeOutputParameters(
+@@ -144,8 +194,11 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeOutputParameters(
    if (!audio_manager_->HasAudioOutputDevices())
      return std::optional<AudioParameters>();
  
@@ -1119,7 +1204,7 @@ index e6769b6..932b562 100644
            ? audio_manager_->GetDefaultOutputDeviceID()
            : device_id;
  
-@@ -158,4 +192,30 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeOutputParameters(
+@@ -158,4 +211,30 @@ std::optional<AudioParameters> AudioSystemHelper::ComputeOutputParameters(
    return TryToFixChannels(params);
  }
  

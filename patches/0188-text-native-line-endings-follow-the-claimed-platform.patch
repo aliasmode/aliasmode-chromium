@@ -14,10 +14,10 @@ CR LF. A profile whose claimed platform is the host's own reads exactly
 as before.
 
 diff --git a/third_party/blink/renderer/core/clipboard/data_transfer.cc b/third_party/blink/renderer/core/clipboard/data_transfer.cc
-index f5a0482..fac4e6a 100644
+index 09aaffb..240918d 100644
 --- a/third_party/blink/renderer/core/clipboard/data_transfer.cc
 +++ b/third_party/blink/renderer/core/clipboard/data_transfer.cc
-@@ -61,15 +61,12 @@
+@@ -63,15 +63,12 @@
  #include "third_party/blink/renderer/platform/network/http_names.h"
  #include "third_party/blink/renderer/platform/network/mime/mime_type_registry.h"
  #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
@@ -34,7 +34,7 @@ index f5a0482..fac4e6a 100644
  namespace blink {
  
  namespace {
-@@ -589,9 +586,10 @@ void DataTransfer::WriteSelection(const FrameSelection& selection) {
+@@ -699,9 +696,10 @@ void DataTransfer::WriteSelection(const FrameSelection& selection) {
    }
  
    String str = selection.SelectedTextForClipboard();
@@ -49,13 +49,13 @@ index f5a0482..fac4e6a 100644
    data_object_->SetData(ui::kMimeTypePlainText, str);
  }
 diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.cc b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
-index cbf0e32..55256d7 100644
+index b89a647..3bcfff2 100644
 --- a/third_party/blink/renderer/core/clipboard/system_clipboard.cc
 +++ b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
 @@ -25,14 +25,11 @@
  #include "third_party/blink/renderer/platform/graphics/image.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
  #include "third_party/blink/renderer/platform/weborigin/kurl.h"
- #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
 +#include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
  #include "third_party/skia/include/core/SkBitmap.h"
  #include "ui/base/clipboard/clipboard_constants.h"
