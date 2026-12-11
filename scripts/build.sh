@@ -191,7 +191,7 @@ trap 'rm -f "$manifest_tmp"' EXIT
   case "$TARGET" in
     macos-arm64|macos-x64) artifacts='Chromium.app chrome_crashpad_handler' ;;
     linux-x64|linux-arm64) artifacts='chrome chrome_crashpad_handler libEGL.so libGLESv2.so' ;;
-    windows-x64) artifacts='chrome.exe chrome.dll chrome_elf.dll libEGL.dll libGLESv2.dll' ;;
+    windows-x64) artifacts='chrome.exe chrome.dll chrome_renderer.dll chrome_elf.dll libEGL.dll libGLESv2.dll' ;;
     *) die "no output list for target: $TARGET" ;;
   esac
   hashed=0

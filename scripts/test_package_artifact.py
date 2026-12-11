@@ -20,7 +20,7 @@ class WindowsPackageTests(unittest.TestCase):
         output = self.workspace / "src/out/windows-x64"
         output.mkdir(parents=True)
         for name in [
-            "chrome.exe", "chrome.dll", "chrome_elf.dll", "icudtl.dat",
+            "chrome.exe", "chrome.dll", "chrome_renderer.dll", "chrome_elf.dll", "icudtl.dat",
             "resources.pak", "chrome_100_percent.pak", "chrome_200_percent.pak",
             "v8_context_snapshot.bin",
         ]:
@@ -62,6 +62,19 @@ class WindowsPackageTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(self.manifest.name, result.stderr)
         self.assertFalse(self.archive.exists())
+
+    def test_windows_package_requires_renderer_library(self):
+        (self.workspace / "src/out/windows-x64/chrome_renderer.dll").unlink()
+        result = self.package()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("chrome_renderer.dll", result.stderr)
+        self.assertFalse(self.archive.exists())
+
+    def test_windows_archive_includes_renderer_library(self):
+        result = self.package()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with zipfile.ZipFile(self.archive) as archive:
+            self.assertIn(f"{self.archive.stem}/chrome_renderer.dll", archive.namelist())
 
 
 @unittest.skipUnless(shutil.which("gcc") and shutil.which("strip") and shutil.which("zstd"), "requires gcc, strip and zstd")

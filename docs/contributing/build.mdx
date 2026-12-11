@@ -145,7 +145,7 @@ scripts/verify-reproducible.sh linux-x64 --against-manifest
 
 The first form builds twice from a clean `out/<target>`, running `apply-patches.sh`, `configure.sh` and `build.sh` each time, and compares the output hashes the two builds wrote to `build/MANIFEST.lock`. `--against-manifest` builds once and compares with the hashes already in `build/MANIFEST.lock`. The script prints `reproducible: both builds produced identical outputs` or `NOT REPRODUCIBLE` with the differing lines, and exits 1 on a difference.
 
-The hashed outputs per target are listed in `scripts/build.sh`: `Chromium.app` and `chrome_crashpad_handler` on macOS, `chrome`, `chrome_crashpad_handler`, `libEGL.so` and `libGLESv2.so` on Linux, and `chrome.exe`, `chrome.dll`, `chrome_elf.dll`, `libEGL.dll` and `libGLESv2.dll` on Windows. Google API keys change the binary, so give both builds the same key variables or none.
+The hashed outputs per target are listed in `scripts/build.sh`: `Chromium.app` and `chrome_crashpad_handler` on macOS, `chrome`, `chrome_crashpad_handler`, `libEGL.so` and `libGLESv2.so` on Linux, and `chrome.exe`, `chrome.dll`, `chrome_renderer.dll`, `chrome_elf.dll`, `libEGL.dll` and `libGLESv2.dll` on Windows. Google API keys change the binary, so give both builds the same key variables or none.
 
 Besides the hashes, `build/MANIFEST.lock` records the Chromium commit, the depot_tools revision, the build container image, digests of `patches/series`, of the patch contents and of `args.gn`, and whether the build was fresh or incremental. On Windows it also records the Visual Studio, MSVC toolset and Windows SDK versions the build resolved. Each build appends one line to `$APOSTATE_WORKSPACE/.apostate-build-lineage.jsonl`.
 

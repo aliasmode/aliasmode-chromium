@@ -61,8 +61,13 @@ headless_lib_data.pak
 MEIPreload'
     ;;
   windows-x64)
+    # chrome_renderer.dll: from Chromium 160 a Windows build puts the renderer
+    # in its own library (enable_separate_renderer_binary = is_win,
+    # content/public/common/features.gni). chrome.exe loads it for every
+    # renderer process; a package without it opens windows that never load a page.
     required="chrome.exe
 chrome.dll
+chrome_renderer.dll
 chrome_elf.dll
 $CHROMIUM_VERSION.manifest
 icudtl.dat
