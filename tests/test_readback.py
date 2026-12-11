@@ -1,7 +1,7 @@
 """What stealthpilot.app's checker read to name the browser, each against what stock Chrome gives.
 
-Readback round trips are exact with --fingerprint-noise (0184), a shader result reads the same
-through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), and native
+Readback round trips are exact with --fingerprint-noise (0184), a draw reaches every pixel and a
+shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), and native
 line endings are the persona's platform's (0188).
 """
 
@@ -26,11 +26,17 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
     persona, seed = persona_seed
     checks = _checks(probes(persona, seed, "bare", args=["--fingerprint-noise"]).values["page"])
     record.update(encoded=checks["encodedRoundTrip"], webgl_blocks=checks["webglFlatBlocks"],
-                  shader=checks["shaderReads"])
+                  webgl_gaps=checks["webglCoverGaps"], shader=checks["shaderReads"])
     assert checks["encodedRoundTrip"] == 0
+    shader = checks["shaderReads"]
+    if sys.platform == "win32":
+        # The harness starts WebGL on the software Direct3D 11 device when a Windows host has no
+        # GPU, so here the WebGL checks always run. Direct3D 11 clips to the viewport, and a
+        # viewport moved the wrong way lost a row or a column of every draw there.
+        assert checks["webglFlatBlocks"] is not None and shader is not None
     if checks["webglFlatBlocks"] is not None:
         assert checks["webglFlatBlocks"] == 0
-    shader = checks["shaderReads"]
+        assert checks["webglCoverGaps"] == 0
     if shader is not None:
         assert shader["integers"] == shader["expected"]
         assert all(read == shader["expected"] for read in shader["bytes"])

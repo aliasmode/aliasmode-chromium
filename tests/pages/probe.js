@@ -104,8 +104,8 @@ function canvasPalette() {
 
 // What stealthpilot.app's checker read to name the browser (0184, 0186,
 // 0187, 0188). Stock Chrome gives: 0 bytes changed by an encoded round trip,
-// 0 pixels changed in flat WebGL blocks, the same shader result through every
-// read path, every operation accepted up to a reported limit, and the
+// 0 pixels changed in flat WebGL blocks, every pixel of the viewport drawn, the
+// same shader result through every read path, every operation accepted up to a reported limit, and the
 // platform's own line ending.
 async function readbackChecks() {
   const out = {};
@@ -145,6 +145,7 @@ async function readbackChecks() {
   glCanvas.width = glCanvas.height = 64;
   const gl = glCanvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: false });
   out.webglFlatBlocks = null;
+  out.webglCoverGaps = null;
   if (gl) {
     const blocks = [[0, 0, 51, 102, 153], [32, 0, 201, 60, 90], [0, 32, 90, 201, 60], [32, 32, 17, 34, 68]];
     gl.enable(gl.SCISSOR_TEST);
@@ -165,6 +166,30 @@ async function readbackChecks() {
       }
     }
     out.webglFlatBlocks = off;
+
+    // One triangle over the whole viewport draws every pixel, to the last row and column.
+    const cover = gl.createProgram();
+    for (const [type, source] of [[gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"],
+                                  [gl.FRAGMENT_SHADER, "void main() { gl_FragColor = vec4(1.0); }"]]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      gl.attachShader(cover, s);
+    }
+    gl.bindAttribLocation(cover, 0, "p");
+    gl.linkProgram(cover);
+    gl.useProgram(cover);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let gaps = 0;
+    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) gaps++;
+    out.webglCoverGaps = gaps;
   }
 
   const gl2 = document.createElement("canvas").getContext("webgl2", { antialias: false });

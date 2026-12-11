@@ -12,7 +12,10 @@ to 1/64 of a pixel on each axis and its far edge by 1/256 to 1/32, so
 each vertex lands a little differently; the amounts are fixed per
 profile and the same on every backend:
 D3D11 (RSSetViewports; the shader constants keep the unshifted viewport),
-Vulkan, Metal, and desktop GL where glViewportIndexedf is available. Only
+Vulkan, Metal, and desktop GL where glViewportIndexedf is available.
+Direct3D 11 also scissors to the viewport with each edge rounded down to
+a whole pixel, so there both edges only move up by the same amounts; an
+edge below its whole pixel would take a row or a column of pixels away. Only
 WebGL contexts move; the compositor, raster and Skia contexts do not. The
 amount is far from the pixel centres and the MSAA samples beside a
 pixel-aligned edge, so flat clears, fills and full-viewport quads stay
@@ -51,7 +54,7 @@ index 297ebe2..4834324 100644
  
  namespace rx
  {
-@@ -1244,6 +1245,26 @@ void StateManager11::syncViewport(const gl::Context *context)
+@@ -1244,6 +1245,32 @@ void StateManager11::syncViewport(const gl::Context *context)
      dxViewport.MinDepth = actualZNear;
      dxViewport.MaxDepth = actualZFar;
  
@@ -59,6 +62,12 @@ index 297ebe2..4834324 100644
 +    // profile's GPU would (GetWebGLRasterShift). Only the rasteriser's viewport moves: the shader
 +    // constants below keep the unshifted one, so gl_FragCoord and the clamped-viewport adjustment
 +    // are as stock. A viewport at the bounds is left where it is.
++    //
++    // Direct3D 11 also scissors to the viewport, with each of its four edges rounded down to a
++    // whole pixel (Direct3D 11.3 functional specification, 15.7). An edge moved below its whole
++    // pixel takes a row or a column of pixels away: a 1x1 target is then never drawn. So here the
++    // origin and the far edge only move up, by the size of each amount, and the rounded edges
++    // stay the unshifted ones.
 +    if (context->isWebGL())
 +    {
 +        const WebGLRasterShift &shift = GetWebGLRasterShift();
@@ -68,10 +77,10 @@ index 297ebe2..4834324 100644
 +            dxViewportTopLeftY > dxMinViewportBoundsY &&
 +            dxViewportTopLeftY + dxViewportHeight < dxMaxViewportBoundsY)
 +        {
-+            dxViewport.TopLeftX += shift.x;
-+            dxViewport.TopLeftY += shift.y;
-+            dxViewport.Width += shift.width;
-+            dxViewport.Height += shift.height;
++            dxViewport.TopLeftX += shift.x < 0.0f ? -shift.x : shift.x;
++            dxViewport.TopLeftY += shift.y < 0.0f ? -shift.y : shift.y;
++            dxViewport.Width += shift.width < 0.0f ? -shift.width : shift.width;
++            dxViewport.Height += shift.height < 0.0f ? -shift.height : shift.height;
 +        }
 +    }
 +

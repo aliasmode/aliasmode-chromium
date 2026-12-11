@@ -381,6 +381,12 @@ def _run_bare(server: ProbeServer, binary: str, launch: Launch, token: str, url:
         args.append("--headless=new")
     if _sandbox_unavailable():
         args.append("--no-sandbox")
+    if sys.platform == "win32":
+        # The AliasMode app's own launch switch on Windows. On a host with no GPU (a build server,
+        # a CI runner) Chromium otherwise refuses WebGL, and every WebGL test is skipped or fails
+        # for the host's reason. With it WebGL runs on the software Direct3D 11 device, the same
+        # backend as a real GPU on Windows.
+        args.append("--ignore-gpu-blocklist")
     args.append(url)
     env = dict(os.environ)
     display = None
