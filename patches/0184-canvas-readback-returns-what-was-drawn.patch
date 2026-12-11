@@ -1,0 +1,129 @@
+Subject: [PATCH] canvas: readback returns what was drawn
+
+stealthpilot.app's checker named AliasMode Chromium from two readbacks.
+Four flat colour blocks cleared into a WebGL canvas read back with 11 of
+4096 pixels changed, and a 2D canvas written with putImageData, exported
+with toDataURL and decoded came back with 8830 of 16384 bytes changed.
+Stock Chrome changes none. A hardware-ID shader result also differed
+between its integer and its byte readback. Every one of those was the
+readback noise of 0120, 0168, 0171 and 0183 at work.
+
+The readback policy is now off for every profile. getImageData,
+toDataURL, toBlob, convertToBlob, ImageBitmap copies, WebGL readPixels
+and buffer readbacks return the bytes the renderer produced, so every
+round trip is exact. Profiles stay apart where real devices differ, at
+rasterisation: installed font sizes (0166, 0183), curved edges and
+gradients in 2D canvases (0185) and the sub-pixel placement of WebGL
+geometry (0186). The call sites stay; with the policy off each one is a
+plain read.
+
+Every profile with --fingerprint-noise reads new canvas and WebGL
+hashes once, as after a driver update.
+
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index a0a76fe..775607f 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -20,8 +20,9 @@ BASE_EXPORT bool ProfileNoiseEnabled();
+ // 2 for --fingerprint-noise=2, and 1 for the switch with no value or any
+ // other value. A version only adds rules, and a profile keeps the version it
+ // was made with, so what its pages read does not change under it. Version 2:
+-// a grey pixel stays grey in canvas and WebGL readback, and installed font
+-// families scale per profile on Linux and macOS hosts as they do on Windows.
++// installed font families scale per profile on Linux and macOS hosts as they
++// do on Windows. Its other rule, grey pixels in readback, went with the
++// readback noise in 0184.
+ BASE_EXPORT int ProfileNoiseVersion();
+ 
+ // 64 bits derived from the profile identity and `domain`, the same in every
+diff --git a/base/base_switches.h b/base/base_switches.h
+index 4f4a5cd..fcdec66 100644
+--- a/base/base_switches.h
++++ b/base/base_switches.h
+@@ -19,13 +19,14 @@ namespace switches {
+ // readable by web content, so carrying it here discloses nothing to a page.
+ inline constexpr char kApostateProfile[] = "apostate-profile";
+ 
+-// Apostate: opt in to profile-seeded perturbation of canvas and WebGL pixel
+-// readback. OFF by default, and deliberately outside the profile: it trades
+-// coherence with a real machine for unlinkability between sessions, which is
+-// the operator's call and not the composer's. Effective only in a renderer
+-// that also carries a profile with an identity to seed from; without one the
+-// output is byte-for-byte stock. A page cannot read the switch, only its
+-// effect, which is the point.
++// Apostate: opt in to profile-seeded variation, so profiles on one machine do
++// not share their font metrics, canvas, WebGL and audio values. Since 0184
++// nothing a page reads back is perturbed; the variation is applied where a
++// real device differs, when content is rasterised or synthesised. OFF by
++// default, and deliberately outside the profile: it is the operator's call
++// and not the composer's. Effective only in a process that also carries a
++// profile with an identity to seed from; without one the output is
++// byte-for-byte stock. A page cannot read the switch, only its effect.
+ inline constexpr char kFingerprintNoise[] = "fingerprint-noise";
+ 
+ // Disables the crash reporting.
+diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
+index c8138f6..8e45bab 100644
+--- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
++++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
+@@ -48,35 +48,17 @@ struct Policy {
+   uint64_t seed = 0;
+ };
+ 
++// AliasMode: the policy is off for every profile. A checker writes known
++// pixels -- putImageData, flat clears and fills -- reads them back through
++// getImageData, toDataURL or WebGL readPixels and counts what changed; stock
++// Chrome changes nothing, and the steps taken here named the browser. Every
++// readback route now returns the bytes the renderer produced. Profiles differ
++// where real devices differ, when content is rasterised: installed font sizes
++// (0166, 0183), curved edges and gradients in 2D canvases (0185) and the
++// sub-pixel placement of WebGL geometry (0186). The call sites stay so the
++// series keeps its shape; with Enabled() false each one is a plain read.
+ Policy ResolvePolicy() {
+-  Policy policy;
+-  if (!base::CommandLine::InitializedForCurrentProcess() ||
+-      !base::CommandLine::ForCurrentProcess()->HasSwitch(
+-          switches::kFingerprintNoise)) {
+-    return policy;
+-  }
+-  const base::apostate::Profile* profile = base::apostate::Profile::Get();
+-  if (!profile || profile->source_id().empty()) {
+-    // --fingerprint=host, no profile, or an authored profile with no id. There
+-    // is nothing profile-bound to key on, and a host-derived seed would be a
+-    // host fact leaking into the pixels, so the policy stays off and the
+-    // output is stock.
+-    return policy;
+-  }
+-  // The NUL keeps the domain from running into the identity. PersistentHash is
+-  // stable across builds and processes, which is what makes the same profile
+-  // perturb the same way on the next launch; the two halves are the
+-  // SyntheticDeviceSeed construction in base/apostate/media_devices.cc.
+-  static constexpr std::string_view kDomain("apostate/canvas-noise/v1\0", 25);
+-  const std::string material = base::StrCat({kDomain, profile->source_id()});
+-  policy.seed =
+-      (static_cast<uint64_t>(base::PersistentHash(material)) << 32) |
+-      base::PersistentHash(base::StrCat({material, "/2"}));
+-  policy.enabled = true;
+-  policy.grey_stays_grey =
+-      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+-          switches::kFingerprintNoise) == "2";
+-  return policy;
++  return Policy();
+ }
+ 
+ const Policy& GetPolicy() {
+diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
+index 51ab8ce..6926f07 100644
+--- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
++++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
+@@ -23,6 +23,10 @@ namespace blink {
+ 
+ class StaticBitmapImage;
+ 
++// OFF for every profile (0184): readback returns what the renderer produced,
++// as stock Chrome does, and profiles differ at rasterisation instead. What
++// follows describes the rule as it was, kept with the code it documents.
++//
+ // The opt-in readback policy behind --fingerprint-noise. OFF unless the switch
+ // is present and the profile carries an identity to seed from, in which case
+ // the anti-aliased pixels of every page-visible canvas and WebGL readback come

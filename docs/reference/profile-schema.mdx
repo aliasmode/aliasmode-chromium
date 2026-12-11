@@ -33,7 +33,7 @@ validateProfile(JSON.parse(readFileSync("profile.json", "utf8")));
 
 | Section | Sets |
 | --- | --- |
-| [`id`](#id-and-source_capture) | The profile's identifier. Readback noise is keyed on it. |
+| [`id`](#id-and-source_capture) | The profile's identifier. `--fingerprint-noise` variation is keyed on it. |
 | [`source_capture`](#id-and-source_capture) | Where the profile came from. Removed before the browser reads it. |
 | [`platform`](#platform) | OS name and version, CPU architecture, `navigator.platform`, Client Hints. |
 | [`browser`](#browser) | The User-Agent string. |

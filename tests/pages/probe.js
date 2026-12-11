@@ -102,6 +102,138 @@ function canvasPalette() {
   return changed;
 }
 
+// What stealthpilot.app's checker read to name the browser (0184, 0186,
+// 0187, 0188). Stock Chrome gives: 0 bytes changed by an encoded round trip,
+// 0 pixels changed in flat WebGL blocks, the same shader result through every
+// read path, every operation accepted up to a reported limit, and the
+// platform's own line ending.
+async function readbackChecks() {
+  const out = {};
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const context = canvas.getContext("2d", { willReadFrequently: true });
+  context.beginPath();
+  context.arc(32, 32, 20, 0, 6.28);
+  context.fill();
+  const image = context.createImageData(64, 64);
+  for (let i = 0; i < image.data.length; i += 4) {
+    image.data[i] = (i * 7) & 255;
+    image.data[i + 1] = (i * 13) & 255;
+    image.data[i + 2] = (i * 29) & 255;
+    image.data[i + 3] = 255;
+  }
+  context.putImageData(image, 0, 0);
+  const decoded = await new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = canvas.toDataURL("image/png");
+  });
+  out.encodedRoundTrip = null;
+  if (decoded) {
+    const copy = document.createElement("canvas");
+    copy.width = copy.height = 64;
+    const copyContext = copy.getContext("2d", { willReadFrequently: true });
+    copyContext.drawImage(decoded, 0, 0);
+    const back = copyContext.getImageData(0, 0, 64, 64).data;
+    let changed = 0;
+    for (let i = 0; i < back.length; i++) if (back[i] !== image.data[i]) changed++;
+    out.encodedRoundTrip = changed;
+  }
+
+  const glCanvas = document.createElement("canvas");
+  glCanvas.width = glCanvas.height = 64;
+  const gl = glCanvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: false });
+  out.webglFlatBlocks = null;
+  if (gl) {
+    const blocks = [[0, 0, 51, 102, 153], [32, 0, 201, 60, 90], [0, 32, 90, 201, 60], [32, 32, 17, 34, 68]];
+    gl.enable(gl.SCISSOR_TEST);
+    for (const [x, y, r, g, b] of blocks) {
+      gl.scissor(x, y, 32, 32);
+      gl.clearColor(r / 255, g / 255, b / 255, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    const pixels = new Uint8Array(64 * 64 * 4);
+    gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    let off = 0;
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        const block = blocks[(y >= 32 ? 2 : 0) + (x >= 32 ? 1 : 0)];
+        const i = (y * 64 + x) * 4;
+        if (pixels[i] !== block[2] || pixels[i + 1] !== block[3] || pixels[i + 2] !== block[4] || pixels[i + 3] !== 255) off++;
+      }
+    }
+    out.webglFlatBlocks = off;
+  }
+
+  const gl2 = document.createElement("canvas").getContext("webgl2", { antialias: false });
+  out.shaderReads = null;
+  out.glLimits = null;
+  if (gl2) {
+    const words = [0x12345678, 0x9abcdef0, 0x0f1e2d3c, 0x4b5a6978];
+    const head = "#version 300 es\nprecision highp float; precision highp int;\n" +
+      `const uvec4 k = uvec4(${words.map((w) => `${w >>> 0}u`).join(", ")});\n`;
+    const vertex = "#version 300 es\nvoid main() { vec2 c = vec2(float(gl_VertexID == 1) * 4.0 - 1.0, float(gl_VertexID == 2) * 4.0 - 1.0); gl_Position = vec4(c, 0.0, 1.0); }";
+    const program = (fragment) => {
+      const p = gl2.createProgram();
+      for (const [type, source] of [[gl2.VERTEX_SHADER, vertex], [gl2.FRAGMENT_SHADER, fragment]]) {
+        const s = gl2.createShader(type);
+        gl2.shaderSource(s, source);
+        gl2.compileShader(s);
+        gl2.attachShader(p, s);
+      }
+      gl2.linkProgram(p);
+      gl2.useProgram(p);
+    };
+    const target = (internal, format, type, width) => {
+      const t = gl2.createTexture();
+      gl2.bindTexture(gl2.TEXTURE_2D, t);
+      gl2.texImage2D(gl2.TEXTURE_2D, 0, internal, width, 1, 0, format, type, null);
+      gl2.bindFramebuffer(gl2.FRAMEBUFFER, gl2.createFramebuffer());
+      gl2.framebufferTexture2D(gl2.FRAMEBUFFER, gl2.COLOR_ATTACHMENT0, gl2.TEXTURE_2D, t, 0);
+      gl2.viewport(0, 0, width, 1);
+    };
+    program(head + "out uvec4 o; void main() { o = k; }");
+    target(gl2.RGBA32UI, gl2.RGBA_INTEGER, gl2.UNSIGNED_INT, 1);
+    gl2.drawArrays(gl2.TRIANGLES, 0, 3);
+    const integers = new Uint32Array(4);
+    gl2.readPixels(0, 0, 1, 1, gl2.RGBA_INTEGER, gl2.UNSIGNED_INT, integers);
+    program(head + "out vec4 o; void main() { uint w = k[int(gl_FragCoord.x)]; o = vec4(uvec4(w >> 24, (w >> 16) & 255u, (w >> 8) & 255u, w & 255u)) / 255.0; }");
+    target(gl2.RGBA8, gl2.RGBA, gl2.UNSIGNED_BYTE, 4);
+    gl2.drawArrays(gl2.TRIANGLES, 0, 3);
+    const reads = [];
+    for (let n = 0; n < 3; n++) {
+      const bytes = new Uint8Array(16);
+      gl2.readPixels(0, 0, 4, 1, gl2.RGBA, gl2.UNSIGNED_BYTE, bytes);
+      reads.push([0, 1, 2, 3].map((i) => ((bytes[i * 4] << 24) | (bytes[i * 4 + 1] << 16) | (bytes[i * 4 + 2] << 8) | bytes[i * 4 + 3]) >>> 0));
+    }
+    out.shaderReads = { expected: words.map((w) => w >>> 0), integers: [...integers], bytes: reads };
+
+    gl2.bindFramebuffer(gl2.FRAMEBUFFER, null);
+    const max = gl2.getParameter(gl2.MAX_TEXTURE_SIZE);
+    gl2.bindTexture(gl2.TEXTURE_2D, gl2.createTexture());
+    while (gl2.getError() !== gl2.NO_ERROR);
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, max, 1, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, null);
+    const atMax = gl2.getError();
+    gl2.texImage2D(gl2.TEXTURE_2D, 0, gl2.RGBA, max + 1, 1, 0, gl2.RGBA, gl2.UNSIGNED_BYTE, null);
+    const aboveMax = gl2.getError();
+    const renderbufferMax = gl2.getParameter(gl2.MAX_RENDERBUFFER_SIZE);
+    gl2.bindRenderbuffer(gl2.RENDERBUFFER, gl2.createRenderbuffer());
+    while (gl2.getError() !== gl2.NO_ERROR);
+    gl2.renderbufferStorage(gl2.RENDERBUFFER, gl2.RGBA4, renderbufferMax, 1);
+    const renderbufferAtMax = gl2.getError();
+    const samples = gl2.getParameter(gl2.MAX_SAMPLES);
+    const listed = gl2.getInternalformatParameter(gl2.RENDERBUFFER, gl2.RGBA8, gl2.SAMPLES);
+    out.glLimits = { max, atMax, aboveMax, renderbufferMax, renderbufferAtMax, samples,
+                     listedMax: listed && listed.length ? Math.max(...listed) : 0 };
+    const lose = gl2.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+  }
+  out.lineEnding = new Blob(["a\nb"], { endings: "native" }).size;
+  return out;
+}
+
 async function audioHash() {
   const context = new OfflineAudioContext(1, 44100, 44100);
   const oscillator = context.createOscillator();
@@ -226,6 +358,7 @@ async function collectWindow(fonts) {
     notification: { permission: typeof Notification !== "undefined" ? Notification.permission : null, query: notification },
     canvas: [await canvasHash(), await canvasHash()],
     canvasPalette: canvasPalette(),
+    readback: await attempt(readbackChecks),
     audioHash: [await attempt(audioHash), await attempt(audioHash)],
   };
 }

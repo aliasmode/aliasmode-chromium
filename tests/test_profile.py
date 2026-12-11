@@ -28,6 +28,10 @@ def profile_of(case):
     return case.profile
 
 
+#: WebGL limits that are floors: serving one above the claim is the safe direction.
+FLOOR_LIMITS = {"UNIFORM_BUFFER_OFFSET_ALIGNMENT"}
+
+
 def compare(record, pairs, gap=None, allowed=()):
     """Every pair must match. Mismatches only in *allowed* are the known *gap*."""
     mismatched = {name: {"page": got, "profile": want} for name, (got, want) in pairs.items() if got != want}
@@ -147,8 +151,17 @@ def test_webgl(case, record):
     missing = sorted(set(profile.get("gl_extensions", [])) - set(webgl["extensions"]))
     record.update(extensions_not_in_profile=extra, profile_extensions_missing=missing)
     pairs["extensions outside the profile"] = (extra, [])
+    # A limit served below the claim (above it for a floor) is the host's own,
+    # where the host's backend accepts less than the claimed GPU (0187).
+    host_bound = tuple(
+        name for name, (got, want) in pairs.items()
+        if name.startswith("limit ") and isinstance(got, (int, float)) and isinstance(want, (int, float))
+        and (got > want if name[len("limit "):] in FLOOR_LIMITS else got < want))
     apple = gaps.apple_host() and case.launch.persona != "macos"
-    compare(record, pairs, "apple-gpu-limits" if apple else None, ("limit MAX_UNIFORM_BLOCK_SIZE",))
+    if apple:
+        compare(record, pairs, "apple-gpu-limits", ("limit MAX_UNIFORM_BLOCK_SIZE",) + host_bound)
+    else:
+        compare(record, pairs, "host-gl-limits", host_bound)
 
 
 def test_webgpu(case, record):

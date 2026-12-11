@@ -1,0 +1,165 @@
+Subject: [PATCH] text: native line endings follow the claimed platform
+
+stealthpilot.app's checker reads new Blob(["a\nb"], {endings: "native"})
+.size. Windows writes CR LF and gives 4; macOS and Linux give 3. A
+Windows profile on a Linux host gave 3, which the checker reported as a
+fake device, and a Linux or macOS profile on a Windows host gave 4.
+
+"Native" now means the claimed platform: CR LF for a Windows profile, LF
+for macOS and Linux, and the host's own convention without a profile.
+That covers Blob and File with {endings: "native"} in pages and workers,
+and the two places Blink writes plain text for the system clipboard (a
+clipboard write and a copied selection), which Windows Chrome turns into
+CR LF. A profile whose claimed platform is the host's own reads exactly
+as before.
+
+diff --git a/third_party/blink/renderer/core/clipboard/data_transfer.cc b/third_party/blink/renderer/core/clipboard/data_transfer.cc
+index f5a0482..fac4e6a 100644
+--- a/third_party/blink/renderer/core/clipboard/data_transfer.cc
++++ b/third_party/blink/renderer/core/clipboard/data_transfer.cc
+@@ -61,15 +61,12 @@
+ #include "third_party/blink/renderer/platform/network/http_names.h"
+ #include "third_party/blink/renderer/platform/network/mime/mime_type_registry.h"
+ #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
++#include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
+ #include "third_party/skia/include/core/SkSurface.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-blink.h"
+ #include "ui/gfx/geometry/rect_conversions.h"
+ 
+-#if BUILDFLAG(IS_WIN)
+-#include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
+-#endif
+-
+ namespace blink {
+ 
+ namespace {
+@@ -589,9 +586,10 @@ void DataTransfer::WriteSelection(const FrameSelection& selection) {
+   }
+ 
+   String str = selection.SelectedTextForClipboard();
+-#if BUILDFLAG(IS_WIN)
+-  str = NormalizeLineEndingsToCrLf(str);
+-#endif
++  // AliasMode: the claimed platform's line endings (NativeLineEndingsAreCrLf).
++  if (NativeLineEndingsAreCrLf()) {
++    str = NormalizeLineEndingsToCrLf(str);
++  }
+   ReplaceNBSPWithSpace(str);
+   data_object_->SetData(ui::kMimeTypePlainText, str);
+ }
+diff --git a/third_party/blink/renderer/core/clipboard/system_clipboard.cc b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+index cbf0e32..55256d7 100644
+--- a/third_party/blink/renderer/core/clipboard/system_clipboard.cc
++++ b/third_party/blink/renderer/core/clipboard/system_clipboard.cc
+@@ -25,14 +25,11 @@
+ #include "third_party/blink/renderer/platform/graphics/image.h"
+ #include "third_party/blink/renderer/platform/weborigin/kurl.h"
+ #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
++#include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
+ #include "third_party/skia/include/core/SkBitmap.h"
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/ui_base_features.h"
+ 
+-#if BUILDFLAG(IS_WIN)
+-#include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
+-#endif
+-
+ namespace blink {
+ 
+ namespace {
+@@ -152,9 +149,10 @@ void SystemClipboard::WritePlainText(const String& plain_text,
+   // TODO(https://crbug.com/106449): add support for smart replace, which is
+   // currently under-specified.
+   String text = plain_text;
+-#if BUILDFLAG(IS_WIN)
+-  text = NormalizeLineEndingsToCrLf(text);
+-#endif
++  // AliasMode: the claimed platform's line endings (NativeLineEndingsAreCrLf).
++  if (NativeLineEndingsAreCrLf()) {
++    text = NormalizeLineEndingsToCrLf(text);
++  }
+   clipboard_->WriteText(NonNullString(text));
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/wtf/text/line_ending.cc b/third_party/blink/renderer/platform/wtf/text/line_ending.cc
+index 15fd36f..6b06507 100644
+--- a/third_party/blink/renderer/platform/wtf/text/line_ending.cc
++++ b/third_party/blink/renderer/platform/wtf/text/line_ending.cc
+@@ -31,6 +31,7 @@
+ 
+ #include "third_party/blink/renderer/platform/wtf/text/line_ending.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "build/build_config.h"
+@@ -130,7 +131,6 @@ void NormalizeToLf(base::span<const CharType> src, base::span<CharType> dst) {
+   }
+ }
+ 
+-#if BUILDFLAG(IS_WIN)
+ void InternalNormalizeLineEndingsToCrLf(const std::string& from,
+                                         Vector<uint8_t>& buffer) {
+   size_t new_len = RequiredSizeForCrLf(base::as_byte_span(from));
+@@ -147,7 +147,6 @@ void InternalNormalizeLineEndingsToCrLf(const std::string& from,
+   NormalizeToCrLf(base::as_byte_span(from),
+                   base::span(buffer).subspan(old_buffer_size));
+ }
+-#endif  // BUILDFLAG(IS_WIN)
+ 
+ }  // namespace
+ 
+@@ -207,13 +206,25 @@ String NormalizeLineEndingsToCrLf(const String& src) {
+   return String::Adopt(buffer);
+ }
+ 
+-void NormalizeLineEndingsToNative(const std::string& from,
+-                                  Vector<uint8_t>& result) {
++bool NativeLineEndingsAreCrLf() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && profile->ua_platform()) {
++    return *profile->ua_platform() == "Windows";
++  }
+ #if BUILDFLAG(IS_WIN)
+-  InternalNormalizeLineEndingsToCrLf(from, result);
++  return true;
+ #else
+-  NormalizeLineEndingsToLf(from, result);
++  return false;
+ #endif
+ }
+ 
++void NormalizeLineEndingsToNative(const std::string& from,
++                                  Vector<uint8_t>& result) {
++  if (NativeLineEndingsAreCrLf()) {
++    InternalNormalizeLineEndingsToCrLf(from, result);
++  } else {
++    NormalizeLineEndingsToLf(from, result);
++  }
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/platform/wtf/text/line_ending.h b/third_party/blink/renderer/platform/wtf/text/line_ending.h
+index f0befcc..56d6d55 100644
+--- a/third_party/blink/renderer/platform/wtf/text/line_ending.h
++++ b/third_party/blink/renderer/platform/wtf/text/line_ending.h
+@@ -51,10 +51,17 @@ WTF_EXPORT void NormalizeLineEndingsToLf(const std::string& from,
+ 
+ // Normalize all line-endings in the given string to the native line-endings and
+ // append the result to the given buffer.
+-// (Normalize to CRLF on Windows and normalize to LF on all other platforms.)
++// (CR LF when NativeLineEndingsAreCrLf(), LF otherwise.)
+ WTF_EXPORT void NormalizeLineEndingsToNative(const std::string& from,
+                                              Vector<uint8_t>& result);
+ 
++// AliasMode: whether native line endings are CR LF, which is a fact about the
++// platform a page is told it runs on. A profile's claimed platform decides it
++// (Windows: CR LF; macOS and Linux: LF), so a Windows profile on a Linux host
++// writes Blob {endings: "native"} and copied text the way Windows does, and
++// the other way round. Without a profile, the host's own convention.
++WTF_EXPORT bool NativeLineEndingsAreCrLf();
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_WTF_TEXT_LINE_ENDING_H_
