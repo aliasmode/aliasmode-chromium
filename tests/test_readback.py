@@ -27,10 +27,12 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
     checks = _checks(probes(persona, seed, "bare", args=["--fingerprint-noise"]).values["page"])
     record.update(encoded=checks["encodedRoundTrip"], webgl_blocks=checks["webglFlatBlocks"],
                   webgl_gaps=checks["webglCoverGaps"], shader=checks["shaderReads"],
-                  two_places=checks["sameDrawingTwoPlaces"])
+                  two_places=checks["sameDrawingTwoPlaces"], two_starts=checks["fullCircleTwoStarts"])
     assert checks["encodedRoundTrip"] == 0
-    # A curve and a gradient vary by the profile, never by where a page draws them (0193).
+    # A curve and a gradient vary by the profile, never by where a page draws them, and a full
+    # circle is one image from any start angle (0193).
     assert checks["sameDrawingTwoPlaces"] == 0
+    assert checks["fullCircleTwoStarts"] == 0
     shader = checks["shaderReads"]
     if sys.platform == "win32":
         # The harness starts WebGL on the software Direct3D 11 device when a Windows host has no

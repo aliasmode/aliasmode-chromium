@@ -103,8 +103,9 @@ function canvasPalette() {
 }
 
 // What stealthpilot.app's checker read to name the browser (0184, 0186,
-// 0187, 0188), and one drawing at two places (0193). Stock Chrome gives: 0 bytes
-// different between the two places, 0 bytes changed by an encoded round trip,
+// 0187, 0188), and one drawing at two places and a full circle from two start
+// angles (0193). Stock Chrome gives: 0 bytes different between the two places and
+// between the two circles, 0 bytes changed by an encoded round trip,
 // 0 pixels changed in flat WebGL blocks, every pixel of the viewport drawn, the
 // same shader result through every read path, every operation accepted up to a reported limit, and the
 // platform's own line ending.
@@ -172,6 +173,21 @@ async function readbackChecks() {
   const second = twiceContext.getImageData(120, 0, 120, 120).data;
   out.sameDrawingTwoPlaces = 0;
   for (let i = 0; i < first.length; i++) if (first[i] !== second[i]) out.sameDrawingTwoPlaces++;
+
+  // A filled full circle from one arc() call is the same from any start angle (0193).
+  const circle = (start) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 100;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.beginPath();
+    x.arc(50, 50, 40, start, start + Math.PI * 2);
+    x.fill();
+    return x.getImageData(0, 0, 100, 100).data;
+  };
+  const fromZero = circle(0);
+  const fromOne = circle(1);
+  out.fullCircleTwoStarts = 0;
+  for (let i = 0; i < fromZero.length; i++) if (fromZero[i] !== fromOne[i]) out.fullCircleTwoStarts++;
 
   const glCanvas = document.createElement("canvas");
   glCanvas.width = glCanvas.height = 64;
