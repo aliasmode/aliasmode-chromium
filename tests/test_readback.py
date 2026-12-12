@@ -1,8 +1,9 @@
 """What stealthpilot.app's checker read to name the browser, each against what stock Chrome gives.
 
 Readback round trips are exact with --fingerprint-noise (0184), a draw reaches every pixel and a
-shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), and native
-line endings are the persona's platform's (0188).
+shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), native
+line endings are the persona's platform's (0188), and a shape is the same by every route a page has
+to it (0185).
 """
 
 from __future__ import annotations
@@ -13,6 +14,11 @@ import pytest
 
 GL_NO_ERROR = 0
 GL_INVALID_VALUE = 0x0501
+
+# Bytes Skia's own arithmetic may differ by: one drawing at two whole-pixel places, and one
+# gradient from its two ends. See test_readback_is_exact_with_noise.
+TWO_PLACES = 24
+BOTH_ENDS = 8
 
 
 def _checks(page) -> dict:
@@ -30,15 +36,18 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
                   two_places=checks["sameDrawingTwoPlaces"], two_starts=checks["fullCircleTwoStarts"],
                   both_ends=checks["gradientBothEnds"])
     assert checks["encodedRoundTrip"] == 0
-    # A curve and a gradient vary by the profile, never by where a page draws them (0193). Skia
+    # A curve and a gradient vary by the profile, never by where a page draws them (0185). Skia
     # itself draws some curves a few bytes apart at two whole-pixel places (stock Chrome: 1 to 7
     # bytes for 133 of 784 shape and offset pairs tried), so this allows that much. A variation
     # that depends on the place gives hundreds of bytes (144 to 240 for this circle alone).
-    assert checks["sameDrawingTwoPlaces"] <= 24
-    # A full circle is one image from any start angle (0193).
+    assert checks["sameDrawingTwoPlaces"] <= TWO_PLACES
+    # A full circle is one image from any start angle (0185).
     assert checks["fullCircleTwoStarts"] == 0
-    # A horizontal gradient is the same image from either end, as in stock Chrome (0193).
-    assert checks["gradientBothEnds"] == 0
+    # A horizontal gradient is the same image from either end (0185). Skia itself draws about
+    # 1 gradient in 100 a pixel or two apart from its two ends (stock Chrome: 2 to 3 bytes for 1
+    # of 250 gradients with whole end points and 5 of 250 with others), so this allows that
+    # much. A stretch that depends on the direction gives thousands of bytes.
+    assert checks["gradientBothEnds"] <= BOTH_ENDS
     shader = checks["shaderReads"]
     if sys.platform == "win32":
         # The harness starts WebGL on the software Direct3D 11 device when a Windows host has no
@@ -51,6 +60,52 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
     if shader is not None:
         assert shader["integers"] == shader["expected"]
         assert all(read == shader["expected"] for read in shader["bytes"])
+
+
+# What stock Chrome keeps exact on every 2D canvas, whichever process rasterises it. The other
+# routes it keeps exact where the renderer process rasterises the canvas: a canvas a page asks for
+# with willReadFrequently, and every canvas on a host with no GPU. A GPU rasteriser draws a canvas
+# circle and an SVG one with different code, and stock Chrome differs there too.
+EVERY_CANVAS = ("svgGradients", "twoStarts", "circleInside", "svgInside", "readToDataURL", "readToBlob", "readImageBitmap", "readOffscreen",
+                "readConvertToBlob", "readCaptureStream")
+
+# On a Linux host with no GPU the renderer process rasterises every 2D canvas. With these switches
+# a GPU process rasterises the ordinary canvas, on SwiftShader, so the route through the serialiser
+# runs here too.
+GPU_CANVAS = ("--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-gl=angle", "--use-angle=swiftshader")
+
+
+@pytest.mark.parametrize("gpu_canvas", [False, True], ids=["host", "gpu-canvas"])
+def test_a_shape_is_the_same_by_every_route(persona_seed, gpu_canvas, probes, record):
+    """With --fingerprint-noise a curve and a gradient vary where they are rasterised (0185).
+
+    So a shape is the same from a canvas path, a Path2D, a clip and an SVG image of it (drawn,
+    made into an ImageBitmap, a pattern or a WebGL texture, under a transform, inside saves and
+    clips), and a canvas reads the same through every route. Stock Chrome gives 0 bytes different
+    for each, and a page needs no reference data to compare them.
+    """
+    persona, seed = persona_seed
+    if gpu_canvas and not sys.platform.startswith("linux"):
+        pytest.skip("the switches that move the canvas to a GPU process are for a Linux host")
+    args = ["--fingerprint-noise", *(GPU_CANVAS if gpu_canvas else ())]
+    routes = probes(persona, seed, "bare", args=args).values["page"].get("routes")
+    if not isinstance(routes, dict):
+        pytest.fail(f"the route probe failed: {routes}")
+    record.update(routes)
+    for canvas, checks in routes.items():
+        if "error" in checks:
+            pytest.fail(f"the route probe failed on the {canvas} canvas: {checks}")
+        exact = checks if canvas == "software" else {name: checks[name] for name in EVERY_CANVAS}
+        if checks["svgTexture"] is None:
+            # No WebGL context on this host.
+            exact = {name: value for name, value in exact.items() if name != "svgTexture"}
+        # This drawing has four shapes and two gradients, so twice the bytes of the one circle.
+        assert checks["twoPlaces"] <= 2 * TWO_PLACES, canvas
+        if "bothEnds" in exact:
+            assert checks["bothEnds"] <= BOTH_ENDS, canvas
+        different = {name: value for name, value in exact.items()
+                     if name not in ("twoPlaces", "bothEnds") and value != 0}
+        assert not different, canvas
 
 
 def test_gl_limits_are_usable(case, record):

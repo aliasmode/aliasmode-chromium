@@ -104,7 +104,7 @@ function canvasPalette() {
 
 // What stealthpilot.app's checker read to name the browser (0184, 0186,
 // 0187, 0188), and one drawing at two places and a full circle from two start
-// angles and a gradient from both ends (0193). Stock Chrome gives: 0 bytes different between
+// angles and a gradient from both ends (0185). Stock Chrome gives: 0 bytes different between
 // the two places, the two circles and the two gradients, 0 bytes changed by an encoded round trip,
 // 0 pixels changed in flat WebGL blocks, every pixel of the viewport drawn, the
 // same shader result through every read path, every operation accepted up to a reported limit, and the
@@ -143,7 +143,7 @@ async function readbackChecks() {
     out.encodedRoundTrip = changed;
   }
 
-  // One drawing at two places in a canvas: the variation is the same at both (0193). The two
+  // One drawing at two places in a canvas: the variation is the same at both (0185). The two
   // places are a multiple of 8 pixels apart, the period of Skia's gradient dither.
   const twice = document.createElement("canvas");
   twice.width = 240;
@@ -175,7 +175,7 @@ async function readbackChecks() {
   out.sameDrawingTwoPlaces = 0;
   for (let i = 0; i < first.length; i++) if (first[i] !== second[i]) out.sameDrawingTwoPlaces++;
 
-  // A filled full circle from one arc() call is the same from any start angle (0193).
+  // A filled full circle from one arc() call is the same from any start angle (0185).
   const circle = (start) => {
     const c = document.createElement("canvas");
     c.width = c.height = 100;
@@ -190,7 +190,7 @@ async function readbackChecks() {
   out.fullCircleTwoStarts = 0;
   for (let i = 0; i < fromZero.length; i++) if (fromZero[i] !== fromOne[i]) out.fullCircleTwoStarts++;
 
-  // A gradient written from its other end with its stops reversed is the same image (0193).
+  // A gradient written from its other end with its stops reversed is the same image (0185).
   const band = (x0, x1, stops) => {
     const c = document.createElement("canvas");
     c.width = 200;
@@ -322,6 +322,301 @@ async function readbackChecks() {
     if (lose) lose.loseContext();
   }
   out.lineEnding = new Blob(["a\nb"], { endings: "native" }).size;
+  return out;
+}
+
+// One shape by every route a page has to it, and one canvas by every way to read it (0185). Each
+// value is a count of bytes that differ, or null where the route gave nothing. Stock Chrome gives 0
+// for each, and a page can compare them with no reference data. `options` picks the canvas: the
+// default one, or the one a page asks for with willReadFrequently, which this process rasterises.
+async function routeChecks(options) {
+  const W = 200;
+  const H = 160;
+  const out = {};
+  const differing = (a, b) => {
+    let count = 0;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) count++;
+    return count;
+  };
+  const drawn = (draw, width = W, height = H) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d", options);
+    draw(context);
+    return context.getImageData(0, 0, width, height).data;
+  };
+  const svg = async (body) => {
+    const image = new Image();
+    image.src = "data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">${body}</svg>`);
+    await image.decode();
+    return image;
+  };
+
+  // The same drawing twice: as SVG, and as canvas calls.
+  const ROUND = '<circle cx="70" cy="60" r="31.5" fill="#c03"/>' +
+    '<ellipse cx="120" cy="90" rx="45.25" ry="20.5" fill="#284" fill-opacity="0.7"/>';
+  const CURVED = '<path d="M 20 130 C 40 60, 110 70, 160 126 Q 90 100, 20 130 Z" fill="#a50"/>' +
+    '<rect x="100.5" y="20.5" width="70" height="40" rx="12" fill="#629"/>';
+  const GRADIENTS = '<defs><linearGradient id="l" gradientUnits="userSpaceOnUse" x1="10" y1="140" x2="90" y2="156">' +
+    '<stop offset="0" stop-color="#f00"/><stop offset="1" stop-color="#00f"/></linearGradient>' +
+    '<radialGradient id="r" gradientUnits="userSpaceOnUse" cx="150" cy="138" r="18" fx="150" fy="138" fr="2">' +
+    '<stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#080"/></radialGradient></defs>' +
+    '<rect x="10" y="140" width="80" height="16" fill="url(#l)"/><rect x="130" y="120" width="40" height="36" fill="url(#r)"/>';
+  const round = (x) => {
+    x.fillStyle = "#c03";
+    x.beginPath();
+    x.arc(70, 60, 31.5, 0, Math.PI * 2);
+    x.fill();
+    x.fillStyle = "rgba(34, 136, 68, 0.7)";
+    x.beginPath();
+    x.ellipse(120, 90, 45.25, 20.5, 0, 0, Math.PI * 2);
+    x.fill();
+  };
+  const curved = (x) => {
+    x.fillStyle = "#a50";
+    x.beginPath();
+    x.moveTo(20, 130);
+    x.bezierCurveTo(40, 60, 110, 70, 160, 126);
+    x.quadraticCurveTo(90, 100, 20, 130);
+    x.closePath();
+    x.fill();
+    x.fillStyle = "#629";
+    x.beginPath();
+    x.roundRect(100.5, 20.5, 70, 40, 12);
+    x.fill();
+  };
+  const gradients = (x) => {
+    const linear = x.createLinearGradient(10, 140, 90, 156);
+    linear.addColorStop(0, "#f00");
+    linear.addColorStop(1, "#00f");
+    x.fillStyle = linear;
+    x.fillRect(10, 140, 80, 16);
+    const radial = x.createRadialGradient(150, 138, 2, 150, 138, 18);
+    radial.addColorStop(0, "#fff");
+    radial.addColorStop(1, "#080");
+    x.fillStyle = radial;
+    x.fillRect(130, 120, 40, 36);
+  };
+  const shapes = (x) => {
+    round(x);
+    curved(x);
+  };
+
+  // A canvas drawing against the SVG image of it, by each way to put the image on a canvas.
+  const image = await svg(ROUND + CURVED);
+  const fromCanvas = drawn(shapes);
+  out.svgImage = differing(fromCanvas, drawn((x) => x.drawImage(image, 0, 0)));
+  const bitmap = await createImageBitmap(image);
+  out.svgBitmap = differing(fromCanvas, drawn((x) => x.drawImage(bitmap, 0, 0)));
+  out.svgPattern = differing(fromCanvas, drawn((x) => {
+    x.fillStyle = x.createPattern(image, "no-repeat");
+    x.fillRect(0, 0, W, H);
+  }));
+  out.svgTwiceTheSize = differing(drawn((x) => {
+    x.scale(2, 2);
+    shapes(x);
+  }, W * 2, H * 2), drawn((x) => x.drawImage(image, 0, 0, W * 2, H * 2), W * 2, H * 2));
+  out.svgMoved = differing(drawn((x) => {
+    x.translate(16, 8);
+    shapes(x);
+  }), drawn((x) => x.drawImage(image, 16, 8)));
+  const gradientImage = await svg(GRADIENTS);
+  out.svgGradients = differing(drawn(gradients), drawn((x) => x.drawImage(gradientImage, 0, 0)));
+  const clipped = await svg('<defs><clipPath id="c"><circle cx="80" cy="60" r="41.5"/></clipPath></defs>' +
+    `<rect width="${W}" height="${H}" fill="#c03" clip-path="url(#c)"/>`);
+  out.svgClipPath = differing(drawn((x) => {
+    x.beginPath();
+    x.arc(80, 60, 41.5, 0, Math.PI * 2);
+    x.clip();
+    x.fillStyle = "#c03";
+    x.fillRect(0, 0, W, H);
+  }), drawn((x) => x.drawImage(clipped, 0, 0)));
+  // The SVG image as a WebGL texture. The drawing is opaque, so that no route has to undo
+  // premultiplied alpha. null where the host gives no WebGL context.
+  out.svgTexture = null;
+  const gl = document.createElement("canvas").getContext("webgl");
+  if (gl) {
+    const opaque = await svg(`<rect width="${W}" height="${H}" fill="#fff"/>` + ROUND + CURVED);
+    const texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, opaque);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer());
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    const read = new Uint8Array(W * H * 4);
+    gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, read);
+    out.svgTexture = differing(drawn((x) => {
+      x.fillStyle = "#fff";
+      x.fillRect(0, 0, W, H);
+      shapes(x);
+    }), read);
+    const lose = gl.getExtension("WEBGL_lose_context");
+    if (lose) lose.loseContext();
+  }
+
+  // The same under a transform, given to the canvas and written inside the SVG image. Under a
+  // rotation stock Chrome draws a canvas circle and an SVG one a few bytes apart, so that one has
+  // the curve and the rounded rectangle only.
+  //
+  // The SVG parser rounds a written number its own way, and Skia draws some shapes a few bytes
+  // apart when the last bit of a matrix value changes (stock Chrome: 11 of 500 curved shapes
+  // tried). So the canvas takes each matrix as the SVG image has it.
+  const asSvgReadsIt = (matrix) => {
+    const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+    group.setAttribute("transform", `matrix(${matrix.join(" ")})`);
+    const read = group.transform.baseVal.getItem(0).matrix;
+    return [read.a, read.b, read.c, read.d, read.e, read.f];
+  };
+  const turn = 0.31;
+  const MATRICES = {
+    svgTurnedAndScaled: [[0.83 * Math.cos(turn), 0.83 * Math.sin(turn), -0.83 * Math.sin(turn), 0.83 * Math.cos(turn),
+                          40.5, -12.25], CURVED, curved],
+    svgSkewed: [[1.37, 0.12, -0.2, 0.71, 10.3, 20.7], ROUND + CURVED, shapes],
+    svgScaledByAFraction: [[1.5, 0, 0, 1.5, 0, 0], ROUND + CURVED, shapes],
+    svgMovedByAFraction: [[1, 0, 0, 1, 3.37, 5.61], ROUND + CURVED, shapes],
+  };
+  for (const [name, [matrix, body, draw]] of Object.entries(MATRICES)) {
+    const inside = await svg(`<g transform="matrix(${matrix.join(" ")})">${body}</g>`);
+    out[name] = differing(drawn((x) => {
+      x.setTransform(...asSvgReadsIt(matrix));
+      draw(x);
+    }), drawn((x) => x.drawImage(inside, 0, 0)));
+  }
+  // A circle under a transform against the same circle as a path the page transformed itself.
+  const turned = MATRICES.svgTurnedAndScaled[0];
+  out.pathTransformedByThePage = differing(drawn((x) => {
+    x.setTransform(...turned);
+    x.beginPath();
+    x.arc(70, 60, 31.5, 0, Math.PI * 2);
+    x.fill();
+  }), drawn((x) => {
+    const circle = new Path2D();
+    circle.arc(70, 60, 31.5, 0, Math.PI * 2);
+    const path = new Path2D();
+    path.addPath(circle, new DOMMatrix(turned));
+    x.fill(path);
+  }));
+  // Inside two saves, a rectangle clip, a move and a scale by fractions, and a curved clip.
+  const nested = (x) => {
+    x.save();
+    x.beginPath();
+    x.rect(15.5, 10.5, 150, 120);
+    x.clip();
+    x.save();
+    x.translate(7.25, 3.5);
+    x.scale(1.11, 1.11);
+    x.beginPath();
+    x.arc(90, 70, 66.5, 0, Math.PI * 2);
+    x.clip();
+  };
+  out.svgInsideSaveAndClip = differing(drawn((x) => {
+    nested(x);
+    shapes(x);
+  }), drawn((x) => {
+    nested(x);
+    x.drawImage(image, 0, 0);
+  }));
+
+  // On this canvas, as readbackChecks() has them for the software one (0185): one drawing at two
+  // places a multiple of 8 pixels apart, a full circle from two start angles, and a gradient from
+  // both ends.
+  const twice = drawn((x) => {
+    for (const dx of [0, W]) {
+      x.setTransform(1, 0, 0, 1, dx, 0);
+      shapes(x);
+      gradients(x);
+    }
+  }, W * 2, H);
+  out.twoPlaces = 0;
+  for (let y = 0; y < H; y++) {
+    for (let i = 0; i < W * 4; i++) if (twice[y * W * 8 + i] !== twice[y * W * 8 + W * 4 + i]) out.twoPlaces++;
+  }
+  const circle = (start) => drawn((x) => {
+    x.beginPath();
+    x.arc(70, 60, 31.5, start, start + Math.PI * 2);
+    x.fill();
+  });
+  out.twoStarts = differing(circle(0), circle(1));
+  // The inside of a circle and the inside of a rectangle under one translucent paint are one
+  // colour. A GPU draws a circle, an ellipse and a rounded rectangle with code of their own, and
+  // one that reached it as a path came out one level apart from the rectangle.
+  const inside = (alpha, draw) => drawn((x) => {
+    x.globalAlpha = alpha;
+    x.fillStyle = "#284";
+    draw(x);
+  }).slice((60 * W + 70) * 4, (60 * W + 70) * 4 + 4);
+  out.circleInside = 0;
+  for (const alpha of [0.3, 0.7]) {
+    out.circleInside += differing(inside(alpha, (x) => x.fillRect(30, 20, 80, 80)), inside(alpha, (x) => {
+      x.beginPath();
+      x.arc(70, 60, 31.5, 0, Math.PI * 2);
+      x.fill();
+    }));
+  }
+  const translucent = await svg(['<rect x="10" y="10" width="40" height="40"', '<circle cx="80" cy="30" r="20.5"',
+    '<ellipse cx="130" cy="30" rx="22.25" ry="15.5"', '<rect x="10.5" y="70.5" width="40" height="40" rx="8"']
+    .map((shape) => `${shape} fill="#284" fill-opacity="0.7"/>`).join(""));
+  const insides = drawn((x) => x.drawImage(translucent, 0, 0));
+  const at = (px, py) => insides.slice((py * W + px) * 4, (py * W + px) * 4 + 4);
+  out.svgInside = differing(at(30, 30), at(80, 30)) + differing(at(30, 30), at(130, 30)) +
+    differing(at(30, 30), at(30, 90));
+  const band = (x0, x1, stops) => drawn((x) => {
+    const gradient = x.createLinearGradient(x0, 0, x1, 0);
+    for (const [offset, colour] of stops) gradient.addColorStop(offset, colour);
+    x.fillStyle = gradient;
+    x.fillRect(0, 0, W, 20);
+  });
+  out.bothEnds = differing(band(10, 190, [[0, "#f00"], [0.25, "#0f0"], [1, "#00f"]]),
+                           band(190, 10, [[0, "#00f"], [0.75, "#0f0"], [1, "#f00"]]));
+
+  // One canvas by every way to read it. The canvas is opaque, so that no route has to undo
+  // premultiplied alpha.
+  const paint = (x) => {
+    x.fillStyle = "#fff";
+    x.fillRect(0, 0, W, H);
+    shapes(x);
+    gradients(x);
+  };
+  const canvas = document.createElement("canvas");
+  canvas.width = W;
+  canvas.height = H;
+  const context = canvas.getContext("2d", options);
+  paint(context);
+  const pixels = context.getImageData(0, 0, W, H).data;
+  const decoded = async (url) => {
+    const picture = new Image();
+    picture.src = url;
+    await picture.decode();
+    return drawn((x) => x.drawImage(picture, 0, 0));
+  };
+  out.readToDataURL = differing(pixels, await decoded(canvas.toDataURL("image/png")));
+  out.readToBlob = differing(pixels, await decoded(URL.createObjectURL(await new Promise((resolve) => canvas.toBlob(resolve)))));
+  out.readImageBitmap = differing(pixels, drawn(await createImageBitmap(canvas).then((b) => (x) => x.drawImage(b, 0, 0))));
+  const offscreen = new OffscreenCanvas(W, H);
+  const offscreenContext = offscreen.getContext("2d", options);
+  paint(offscreenContext);
+  out.readOffscreen = differing(pixels, offscreenContext.getImageData(0, 0, W, H).data);
+  out.readConvertToBlob = differing(pixels, await decoded(URL.createObjectURL(await offscreen.convertToBlob())));
+  // A captured frame. The capture takes a frame when the canvas, in the document, is drawn again.
+  out.readCaptureStream = null;
+  if (typeof MediaStreamTrackProcessor === "function") {
+    document.body.appendChild(canvas);
+    const track = canvas.captureStream(0).getVideoTracks()[0];
+    const reader = new MediaStreamTrackProcessor({ track }).readable.getReader();
+    const again = setInterval(() => {
+      paint(context);
+      track.requestFrame();
+    }, 100);
+    const read = await Promise.race([reader.read(), new Promise((resolve) => setTimeout(() => resolve(null), 6000))]);
+    clearInterval(again);
+    if (read && read.value) {
+      out.readCaptureStream = differing(pixels, drawn((x) => x.drawImage(read.value, 0, 0)));
+      read.value.close();
+    }
+    track.stop();
+    canvas.remove();
+  }
   return out;
 }
 
@@ -477,6 +772,10 @@ async function collectWindow(fonts) {
     canvas: [await canvasHash(), await canvasHash()],
     canvasPalette: canvasPalette(),
     readback: await attempt(readbackChecks),
+    routes: {
+      ordinary: await attempt(() => routeChecks()),
+      software: await attempt(() => routeChecks({ willReadFrequently: true })),
+    },
     stockParity: await attempt(stockParityChecks),
     audioHash: [await attempt(audioHash), await attempt(audioHash)],
   };

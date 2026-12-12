@@ -8,69 +8,118 @@ spread a gradient a fraction of a pixel apart, while flat fills,
 pixel-aligned edges, straight lines, images and putImageData pixels come
 out the same on all of them.
 
-With --fingerprint-noise each curved segment of a path that is filled,
+With --fingerprint-noise each curved segment of a shape that is filled,
 stroked or used as a clip is bent by 1/256 to 1/32 of a device pixel:
 a conic (every arc, ellipse and rounded rectangle) through its weight, a
 cubic along its end tangents, a quad from the middle of its chord. No
-on-curve point moves, so lines, corners and joins stay exact. A single
-arc, which Chrome draws with its own arc operation, takes the path route
-instead, so it bends exactly as the same path does when used as a clip.
-Linear gradients spread 1 to 8 parts in 10,000 longer or shorter, radial
-gradients scale by as much about their first centre (so Skia never draws
-a different kind of conical gradient), and a conic gradient turns by
-0.005 to 0.04 degrees. Each amount is fixed by the
-profile and the exact geometry, so a drawing varies the same way on
-every read and launch, and the distance is in device pixels along the
-transform's largest scale, so a scaled path does not move further. Text varies through the font sizes of
-0166 and 0183. Nothing a page reads back is touched.
+on-curve point moves, so lines, corners and joins stay exact. A control
+point moves by a step on a grid of 1/4096 of a pixel, so a shape with
+points at whole or half pixels is still an exact copy of itself when a
+page moves it by whole pixels, as in stock Chrome. Linear
+gradients spread 1 to 8 parts in 10,000 longer or shorter about their
+middle, radial gradients scale by as much about the middle of their two
+centres (so Skia never draws a different kind of conical gradient), and
+a conic gradient turns by 0.005 to 0.04 degrees. Each amount comes from
+the profile and the kind of drawing, and never from the geometry. So a
+drawing varies the same way on every read and launch, a shape draws the
+same at any position, a curve bends the same from either end, and a
+gradient written from its other end with its stops reversed is the same
+image, as in stock Chrome. Text varies through the font sizes of 0166
+and 0183. Nothing a page reads back is touched.
 
-Path2D, OffscreenCanvas and workers take the same route. isPointInPath
-keeps the unvaried path, at most 1/32 of a pixel away.
+The variation is made where a recording is rasterised, in cc/paint, and
+not where the page makes the drawing. Stock Chrome gives the same pixels
+for a shape whichever way a page draws it: an arc() call, a Path2D, a
+clip, or the same shape inside an SVG image that is drawn onto the
+canvas or made into an ImageBitmap, a pattern or a texture. A page can
+compare those with no reference data, so a variation of the canvas calls
+alone shows at once. A thread-local Scope marks the rasters a page can
+read back: a 2D canvas flush (software and GPU, main thread and
+workers), an SVG image rasterised for an ImageBitmap, the snapshot WebGL
+draws of an SVG image for a texture, and the picture behind a recorded
+image. Page painting has no Scope and is as in stock Chrome.
 
-diff --git a/third_party/blink/renderer/modules/canvas/BUILD.gn b/third_party/blink/renderer/modules/canvas/BUILD.gn
-index 1d29be2..b1a999e 100644
---- a/third_party/blink/renderer/modules/canvas/BUILD.gn
-+++ b/third_party/blink/renderer/modules/canvas/BUILD.gn
-@@ -7,6 +7,8 @@ import("//third_party/blink/renderer/platform/blink_fuzzer_test.gni")
- 
- blink_modules_sources("canvas") {
+Inside a Scope:
+
+- A rasteriser in the renderer process (a software canvas, the
+  ImageBitmap and the picture routes) draws each DrawPath, DrawOval,
+  DrawRRect, DrawDRRect and DrawArc op, and clips to each ClipPath and
+  ClipRRect op, with the bent shape. A plain fill and a clip go to Skia
+  as the bent device shape under the identity matrix. The device shape
+  comes from the same SkPath::makeTransform call Skia makes for a draw,
+  so a shape under a canvas transform and the same shape as a path the
+  page transformed itself rasterise from the same numbers, as in stock
+  Chrome. A stroke, and a paint with a path effect, a mask filter or an
+  image filter, takes part of its geometry from the page's transform,
+  so its shape is bent on the device and mapped back.
+- The serialiser, whose rasteriser is in the GPU process, sends each of
+  those ops as the kind of op it is, with other numbers, and writes a
+  gradient shader with the profile's geometry. The GPU process has no
+  profile and draws what it is sent. A path goes over bent. An oval and
+  the oval of an arc go over 1/256 to 1/32 of a device pixel larger or
+  smaller, and a rounded rectangle with corner radii longer or shorter
+  by so much that the middle of each round corner moves that far; so
+  does a path that Skia knows as an oval or as a rounded rectangle
+  (SkPath::isOval, isRRect), which SVG draws for a rect with rx. Skia's
+  GPU code draws an oval, an arc and a rounded rectangle with shaders of
+  their own: under a translucent paint the inside of one and the inside
+  of a path come out one level apart (alpha 179 and 178 for an opacity
+  of 0.7 on Ganesh), and a page can compare the inside of a circle with
+  the inside of a rectangle. So a shape that went over as a path would
+  show.
+- In the renderer process an arc that Chrome draws without a path
+  (DrawArc, DrawArcLite) starts from the path stock rasterises for it
+  (cc's DrawArcImpl, then Skia's drawArc and CreateDrawArcPath). A
+  filled or closed full circle is the oval there, so it is one image
+  from every start angle, as in stock Chrome.
+
+A matrix with perspective is drawn as it is. isPointInPath keeps the
+page's own path, at most 1/32 of a pixel away.
+
+diff --git a/cc/paint/BUILD.gn b/cc/paint/BUILD.gn
+index 36d859f..ab4451f 100644
+--- a/cc/paint/BUILD.gn
++++ b/cc/paint/BUILD.gn
+@@ -10,6 +10,8 @@ cc_component("paint") {
+   output_name = "cc_paint"
    sources = [
-+    "canvas2d/apostate_raster_variation.cc",
-+    "canvas2d/apostate_raster_variation.h",
-     "canvas2d/base_rendering_context_2d.cc",
-     "canvas2d/base_rendering_context_2d.h",
-     "canvas2d/cached_color.h",
-diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
+     "animation_curve_proxy.h",
++    "apostate_raster_variation.cc",
++    "apostate_raster_variation.h",
+     "clear_for_opaque_raster.cc",
+     "clear_for_opaque_raster.h",
+     "color_filter.cc",
+diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
 new file mode 100644
-index 0000000..6070d3c
+index 0000000..8af24c6
 --- /dev/null
-+++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
-@@ -0,0 +1,310 @@
++++ b/cc/paint/apostate_raster_variation.cc
+@@ -0,0 +1,753 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
 +
-+#include "third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h"
++#include "cc/paint/apostate_raster_variation.h"
 +
-+#include <algorithm>
-+#include <bit>
++#include <array>
 +#include <cmath>
++#include <cstddef>
 +#include <cstdint>
-+#include <initializer_list>
 +
 +#include "base/apostate/profile_noise.h"
-+#include "third_party/blink/renderer/platform/transforms/affine_transform.h"
++#include "third_party/skia/include/core/SkCanvas.h"
++#include "third_party/skia/include/core/SkM44.h"
++#include "third_party/skia/include/core/SkPaint.h"
 +#include "third_party/skia/include/core/SkPathBuilder.h"
 +#include "third_party/skia/include/core/SkPathTypes.h"
-+#include "third_party/skia/include/core/SkPoint.h"
++#include "third_party/skia/include/core/SkShader.h"
 +#include "third_party/skia/include/core/SkSpan.h"
-+#include "ui/gfx/geometry/point_f.h"
 +
-+namespace blink::apostate_raster_variation {
++namespace cc::apostate_raster_variation {
 +
 +namespace {
 +
-+// Kinds of drawing, folded into each key so that two kinds never share a draw.
++// Kinds of drawing, each with its own draw.
 +enum class Kind : uint64_t {
 +  kQuad = 1,
 +  kConic = 2,
@@ -80,8 +129,8 @@ index 0000000..6070d3c
 +  kConicGradient = 7,
 +};
 +
-+// The largest distance, in device pixels, that a curve is moved by.
-+constexpr float kMaxDistance = 1.0f / 32.0f;
++// Whether this thread is inside a Scope.
++constinit thread_local bool g_in_scope = false;
 +
 +// The profile's bits for this surface, or 0 when variation is off. Constant
 +// for the process, like the switch and the profile it comes from.
@@ -91,18 +140,20 @@ index 0000000..6070d3c
 +  return bits;
 +}
 +
-+// One draw for one piece of geometry: the profile's bits mixed with the kind
-+// and with the exact values that describe the geometry, so the same drawing
-+// varies the same way on every call and every launch.
-+uint64_t DrawFor(uint64_t bits,
-+                 Kind kind,
-+                 std::initializer_list<float> values) {
-+  uint64_t key =
-+      base::apostate::MixProfileNoise(bits, static_cast<uint64_t>(kind));
-+  for (const float value : values) {
-+    key = base::apostate::MixProfileNoise(key, std::bit_cast<uint32_t>(value));
-+  }
-+  return key;
++bool CurvesVary() {
++  return g_in_scope && ProfileBits() != 0;
++}
++
++bool GradientsVary() {
++  return g_in_scope && ProfileBits() != 0;
++}
++
++// The profile's one draw for a kind of drawing. Nothing about the geometry
++// goes in: a shape must rasterise the same wherever a page draws it, as it
++// does on a real device, or a page could find the variation by drawing one
++// shape at two places and comparing the pixels.
++uint64_t DrawFor(uint64_t bits, Kind kind) {
++  return base::apostate::MixProfileNoise(bits, static_cast<uint64_t>(kind));
 +}
 +
 +// A number in [0, 1) from 24 bits of `draw` that the sign does not use, so
@@ -125,25 +176,17 @@ index 0000000..6070d3c
 +  return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
 +}
 +
-+// The most device pixels one user unit can span under `ctm`, its largest
-+// singular value, or 0 when it cannot be used. Taking the largest keeps a
-+// bend within its bound along every axis of an unevenly scaled transform.
-+float DeviceScale(const AffineTransform& ctm) {
-+  const double a = ctm.A();
-+  const double b = ctm.B();
-+  const double c = ctm.C();
-+  const double d = ctm.D();
-+  const double det = a * d - b * c;
-+  const double half = 0.5 * (a * a + b * b + c * c + d * d);
-+  const double scale =
-+      std::sqrt(half + std::sqrt(std::max(0.0, half * half - det * det)));
-+  return std::isfinite(scale) && std::abs(det) > 1e-12 && scale > 1e-6
-+             ? static_cast<float>(scale)
-+             : 0.0f;
-+}
++// A point moves by a step on a grid of 1/4096 of a pixel. A page that draws
++// one shape at two places a whole number of pixels apart gets two exact
++// copies from stock Chrome when the shape's points are whole or half pixels,
++// since the move loses no bits. A step with a full mantissa would round
++// differently at the two places, and the rasteriser can draw two shapes that
++// differ in the last bit tens of pixels apart. On the grid the sum is exact
++// up to 4096 pixels, so the two copies stay exact.
++constexpr float kStepGrid = 4096.0f;
 +
-+// `control` moved `distance` user units along the line from `anchor` through
-+// it. `control` itself when the two coincide.
++// `control` moved `distance` along the line from `anchor` through it.
++// `control` itself when the two coincide.
 +SkPoint AwayFrom(const SkPoint& control,
 +                 const SkPoint& anchor,
 +                 float distance) {
@@ -152,27 +195,20 @@ index 0000000..6070d3c
 +  if (!std::isfinite(length) || length < 1e-4f) {
 +    return control;
 +  }
-+  return control + along * (distance / length);
++  const SkVector step = along * (distance / length);
++  return control + SkVector{std::round(step.x() * kStepGrid) / kStepGrid,
++                            std::round(step.y() * kStepGrid) / kStepGrid};
 +}
 +
-+}  // namespace
-+
-+SkPath VaryCurves(const SkPath& path,
-+                  const AffineTransform& ctm,
-+                  bool* varied) {
++// `path`, in device pixels, with each curved segment bent. `*varied` says
++// whether the result differs.
++SkPath VaryDeviceCurves(const SkPath& path, bool* varied) {
 +  *varied = false;
-+  constexpr uint32_t kCurves = SkPath::kQuad_SegmentMask |
-+                               SkPath::kConic_SegmentMask |
-+                               SkPath::kCubic_SegmentMask;
 +  const uint64_t bits = ProfileBits();
-+  if (!bits || !(path.getSegmentMasks() & kCurves)) {
-+    return path;
-+  }
-+  const float scale = DeviceScale(ctm);
-+  if (!scale) {
-+    return path;
-+  }
-+  const float to_user = 1.0f / scale;
++  // One signed distance per kind of curve for the whole profile.
++  const float quad_distance = SubpixelDistance(DrawFor(bits, Kind::kQuad));
++  const float conic_distance = SubpixelDistance(DrawFor(bits, Kind::kConic));
++  const float cubic_distance = SubpixelDistance(DrawFor(bits, Kind::kCubic));
 +  const SkSpan<const SkPoint> points = path.points();
 +  const SkSpan<const SkPathVerb> verbs = path.verbs();
 +  const SkSpan<const float> weights = path.conicWeights();
@@ -210,15 +246,12 @@ index 0000000..6070d3c
 +        const SkPoint start = points[p - 1];
 +        const SkPoint control = points[p];
 +        const SkPoint end = points[p + 1];
-+        const uint64_t draw = DrawFor(
-+            bits, Kind::kQuad,
-+            {start.x(), start.y(), control.x(), control.y(), end.x(), end.y()});
 +        // One control point sets both end tangents, so it moves along the
 +        // line from the chord's middle; the curve's peak moves half as far.
 +        const SkPoint middle = SkPoint::Make((start.x() + end.x()) * 0.5f,
 +                                             (start.y() + end.y()) * 0.5f);
 +        const SkPoint moved =
-+            AwayFrom(control, middle, 2.0f * SubpixelDistance(draw) * to_user);
++            AwayFrom(control, middle, 2.0f * quad_distance);
 +        changed = changed || moved != control;
 +        builder.quadTo(moved, end);
 +        p += 2;
@@ -232,9 +265,6 @@ index 0000000..6070d3c
 +        const SkPoint control = points[p];
 +        const SkPoint end = points[p + 1];
 +        const float weight = weights[w];
-+        const uint64_t draw = DrawFor(bits, Kind::kConic,
-+                                      {start.x(), start.y(), control.x(),
-+                                       control.y(), end.x(), end.y(), weight});
 +        // Arcs and ellipses arrive as conics. Changing the weight bends the
 +        // curve and leaves both end points and both end tangents alone. The
 +        // middle of a conic is (s + 2wc + e) / (2 + 2w), which moves by
@@ -244,7 +274,7 @@ index 0000000..6070d3c
 +        float varied_weight = weight;
 +        if (std::isfinite(reach) && reach >= 1e-4f) {
 +          const float dw = 2.0f * (1.0f + weight) * (1.0f + weight) *
-+                           SubpixelDistance(draw) * to_user / reach;
++                           conic_distance / reach;
 +          if (std::isfinite(weight + dw) && weight + dw > 0.0f) {
 +            varied_weight = weight + dw;
 +          }
@@ -263,18 +293,14 @@ index 0000000..6070d3c
 +        const SkPoint first = points[p];
 +        const SkPoint second = points[p + 1];
 +        const SkPoint end = points[p + 2];
-+        const uint64_t draw =
-+            DrawFor(bits, Kind::kCubic,
-+                    {start.x(), start.y(), first.x(), first.y(), second.x(),
-+                     second.y(), end.x(), end.y()});
 +        // Each control point moves along its own end tangent, so both
-+        // tangents, and any smooth join they make, stay as drawn.
++        // tangents, and any smooth join they make, stay as drawn. Both move
++        // by the same distance, so a curve bends the same drawn from either
++        // end.
 +        const SkPoint moved_first =
-+            AwayFrom(first, start, 2.0f * SubpixelDistance(draw) * to_user);
-+        const SkPoint moved_second = AwayFrom(
-+            second, end,
-+            2.0f * SubpixelDistance(base::apostate::MixProfileNoise(draw, 1)) *
-+                to_user);
++            AwayFrom(first, start, 2.0f * cubic_distance);
++        const SkPoint moved_second =
++            AwayFrom(second, end, 2.0f * cubic_distance);
 +        changed = changed || moved_first != first || moved_second != second;
 +        builder.cubicTo(moved_first, moved_second, end);
 +        p += 3;
@@ -292,241 +318,1197 @@ index 0000000..6070d3c
 +  return builder.detach();
 +}
 +
-+bool Enabled() {
-+  return ProfileBits() != 0;
-+}
-+
-+float BoundsOutset(const AffineTransform& ctm) {
-+  const float scale = DeviceScale(ctm);
-+  if (!ProfileBits() || !scale) {
-+    return 0.0f;
++// The path stock rasterises for an arc that is drawn without a path.
++SkPath SingleArcPath(const SkRect& unsorted,
++                     float start_degrees,
++                     float sweep_degrees,
++                     bool closed,
++                     bool fill) {
++  // SkCanvas::drawOval() and drawArc() sort the rectangle first.
++  const SkRect oval = unsorted.makeSorted();
++  if (closed) {
++    // cc's DrawArcImpl: drawOval() for a closed full circle, else this path.
++    if (SkScalarNearlyEqual(std::abs(sweep_degrees), 360.0f)) {
++      return SkPath::Oval(oval);
++    }
++    return SkPathBuilder()
++        .arcTo(unsorted, start_degrees, sweep_degrees, false)
++        .close()
++        .detach();
 +  }
-+  // Twice the largest distance: a conic's weight moves its middle by the
-+  // distance to first order, and a cubic's control points by twice it.
-+  return 2.0f * kMaxDistance / scale;
++  // SkCanvas::drawArc() draws nothing for these.
++  if (oval.isEmpty() || !sweep_degrees) {
++    return SkPath();
++  }
++  // SkPathPriv::CreateDrawArcPath() for an arc that is not a wedge.
++  if (std::abs(sweep_degrees) > 3600.0f) {
++    sweep_degrees = std::copysign(3600.0f, sweep_degrees) +
++                    std::fmod(sweep_degrees, 360.0f);
++  }
++  if (fill && std::abs(sweep_degrees) >= 360.0f) {
++    return SkPath::Oval(oval);
++  }
++  SkPathBuilder builder(SkPathFillType::kWinding);
++  bool force_move_to = true;
++  while (sweep_degrees <= -360.0f) {
++    builder.arcTo(oval, start_degrees, -180.0f, force_move_to);
++    start_degrees -= 180.0f;
++    builder.arcTo(oval, start_degrees, -180.0f, false);
++    start_degrees -= 180.0f;
++    force_move_to = false;
++    sweep_degrees += 360.0f;
++  }
++  while (sweep_degrees >= 360.0f) {
++    builder.arcTo(oval, start_degrees, 180.0f, force_move_to);
++    start_degrees += 180.0f;
++    builder.arcTo(oval, start_degrees, 180.0f, false);
++    start_degrees += 180.0f;
++    force_move_to = false;
++    sweep_degrees -= 360.0f;
++  }
++  builder.arcTo(oval, start_degrees, sweep_degrees, force_move_to);
++  return builder.detach();
 +}
 +
-+void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1) {
-+  const uint64_t bits = ProfileBits();
-+  if (!bits || p0 == p1) {
++// `point` moved to `factor` times its distance from `middle`.
++SkPoint AboutMiddle(const SkPoint& point, const SkPoint& middle, float factor) {
++  return SkPoint::Make(middle.x() + (point.x() - middle.x()) * factor,
++                       middle.y() + (point.y() - middle.y()) * factor);
++}
++
++SkPoint MiddleOf(const SkPoint& a, const SkPoint& b) {
++  return SkPoint::Make((a.x() + b.x()) * 0.5f, (a.y() + b.y()) * 0.5f);
++}
++
++}  // namespace
++
++Scope::Scope() : was_on_(g_in_scope) {
++  g_in_scope = true;
++}
++
++Scope::~Scope() {
++  g_in_scope = was_on_;
++}
++
++namespace {
++
++bool HasCurves(const SkPath& path) {
++  constexpr uint32_t kCurves = SkPath::kQuad_SegmentMask |
++                               SkPath::kConic_SegmentMask |
++                               SkPath::kCubic_SegmentMask;
++  return (path.getSegmentMasks() & kCurves) != 0;
++}
++
++bool CanVary(const SkPath& path, const SkMatrix& ctm) {
++  return CurvesVary() && HasCurves(path) && path.isFinite() &&
++         ctm.isFinite() && !ctm.hasPerspective();
++}
++
++// `path` as it lies on the device under `ctm`, bent. Nothing when it is drawn
++// as it is. The device shape comes from the same call Skia makes for a draw,
++// so it is the shape stock rasterises, number for number.
++std::optional<SkPath> BentOnDevice(const SkPath& path, const SkMatrix& ctm) {
++  if (!CanVary(path, ctm)) {
++    return std::nullopt;
++  }
++  bool varied = false;
++  SkPath bent = VaryDeviceCurves(
++      ctm.isIdentity() ? path : path.makeTransform(ctm), &varied);
++  if (!varied || !bent.isFinite()) {
++    return std::nullopt;
++  }
++  return bent;
++}
++
++// A fill that Skia makes from the device shape alone. Anything else takes
++// part of its geometry from the page's transform: a stroke its width, a path
++// effect its lengths, a mask or an image filter its reach.
++bool IsPlainFill(const SkPaint& paint) {
++  return paint.getStyle() == SkPaint::kFill_Style && !paint.getPathEffect() &&
++         !paint.getMaskFilter() && !paint.getImageFilter();
++}
++
++// Draws `shape`, the path stock rasterises for a draw, bent.
++bool DrawShape(SkCanvas* canvas, const SkPath& shape, const SkPaint& paint) {
++  const SkMatrix ctm = canvas->getTotalMatrix();
++  if (!IsPlainFill(paint)) {
++    const std::optional<SkPath> varied = VariedPath(shape, ctm);
++    if (!varied) {
++      return false;
++    }
++    canvas->drawPath(*varied, paint);
++    return true;
++  }
++  const std::optional<SkPath> bent = BentOnDevice(shape, ctm);
++  if (!bent) {
++    return false;
++  }
++  if (ctm.isIdentity()) {
++    canvas->drawPath(*bent, paint);
++    return true;
++  }
++  SkAutoCanvasRestore restore(canvas, /*doSave=*/true);
++  canvas->resetMatrix();
++  if (const SkShader* shader = paint.getShader()) {
++    // The shader still maps through the page's transform: Skia multiplies
++    // the canvas matrix by the local one, and that product is the same
++    // matrix with the transform on either side.
++    SkPaint on_device(paint);
++    on_device.setShader(shader->makeWithLocalMatrix(ctm));
++    canvas->drawPath(*bent, on_device);
++  } else {
++    canvas->drawPath(*bent, paint);
++  }
++  return true;
++}
++
++// Clips to `shape`, the path stock clips to, bent.
++bool ClipShape(SkCanvas* canvas,
++               const SkPath& shape,
++               SkClipOp op,
++               bool antialias) {
++  const SkM44 ctm = canvas->getLocalToDevice();
++  const SkMatrix ctm33 = ctm.asM33();
++  const std::optional<SkPath> bent = BentOnDevice(shape, ctm33);
++  if (!bent) {
++    return false;
++  }
++  if (ctm33.isIdentity()) {
++    canvas->clipPath(*bent, op, antialias);
++    return true;
++  }
++  // A clip outlives a save and restore around it, so the matrix is put back
++  // by hand.
++  canvas->resetMatrix();
++  canvas->clipPath(*bent, op, antialias);
++  canvas->setMatrix(ctm);
++  return true;
++}
++
++// The path Skia draws for an oval, or nothing for one it draws no curve for.
++std::optional<SkPath> OvalShape(const SkRect& oval) {
++  if (!oval.isFinite()) {
++    return std::nullopt;
++  }
++  // SkCanvas::drawOval() sorts the rectangle first.
++  const SkRect sorted = oval.makeSorted();
++  if (sorted.isEmpty()) {
++    return std::nullopt;
++  }
++  return SkPath::Oval(sorted);
++}
++
++// The same for a rounded rectangle. SkCanvas::drawRRect() draws a rectangle
++// or an oval for some.
++std::optional<SkPath> RRectShape(const SkRRect& rrect) {
++  if (rrect.isEmpty() || rrect.isRect()) {
++    return std::nullopt;
++  }
++  if (rrect.isOval()) {
++    return OvalShape(rrect.getBounds());
++  }
++  return SkPath::RRect(rrect);
++}
++
++// The same for the space between two rounded rectangles.
++// SkCanvas::drawDRRect() draws nothing, or the outer one alone, for some.
++std::optional<SkPath> DRRectShape(const SkRRect& outer, const SkRRect& inner) {
++  if (outer.isEmpty()) {
++    return std::nullopt;
++  }
++  if (inner.isEmpty()) {
++    return RRectShape(outer);
++  }
++  // SkDevice::drawDRRect().
++  SkPathBuilder builder(SkPathFillType::kEvenOdd);
++  builder.addRRect(outer);
++  builder.addRRect(inner);
++  builder.setIsVolatile(true);
++  return builder.detach();
++}
++
++// The same for an arc drawn without a path.
++std::optional<SkPath> ArcShape(const SkRect& oval,
++                               float start_degrees,
++                               float sweep_degrees,
++                               bool closed,
++                               bool fill) {
++  if (!oval.isFinite() || !std::isfinite(start_degrees) ||
++      !std::isfinite(sweep_degrees)) {
++    return std::nullopt;
++  }
++  SkPath path =
++      SingleArcPath(oval, start_degrees, sweep_degrees, closed, fill);
++  if (path.isEmpty()) {
++    return std::nullopt;
++  }
++  return path;
++}
++
++bool IsFill(const SkPaint& paint) {
++  return paint.getStyle() == SkPaint::kFill_Style && !paint.getPathEffect();
++}
++
++}  // namespace
++
++bool DrawPath(SkCanvas* canvas, const SkPath& path, const SkPaint& paint) {
++  return CurvesVary() && DrawShape(canvas, path, paint);
++}
++
++bool DrawOval(SkCanvas* canvas, const SkRect& oval, const SkPaint& paint) {
++  if (!CurvesVary()) {
++    return false;
++  }
++  const std::optional<SkPath> shape = OvalShape(oval);
++  return shape && DrawShape(canvas, *shape, paint);
++}
++
++bool DrawRRect(SkCanvas* canvas, const SkRRect& rrect, const SkPaint& paint) {
++  if (!CurvesVary()) {
++    return false;
++  }
++  const std::optional<SkPath> shape = RRectShape(rrect);
++  return shape && DrawShape(canvas, *shape, paint);
++}
++
++bool DrawDRRect(SkCanvas* canvas,
++                const SkRRect& outer,
++                const SkRRect& inner,
++                const SkPaint& paint) {
++  if (!CurvesVary()) {
++    return false;
++  }
++  const std::optional<SkPath> shape = DRRectShape(outer, inner);
++  return shape && DrawShape(canvas, *shape, paint);
++}
++
++bool DrawArc(SkCanvas* canvas,
++             const SkRect& oval,
++             float start_degrees,
++             float sweep_degrees,
++             bool closed,
++             const SkPaint& paint) {
++  if (!CurvesVary()) {
++    return false;
++  }
++  const std::optional<SkPath> shape =
++      ArcShape(oval, start_degrees, sweep_degrees, closed, IsFill(paint));
++  return shape && DrawShape(canvas, *shape, paint);
++}
++
++bool ClipPath(SkCanvas* canvas,
++              const SkPath& path,
++              SkClipOp op,
++              bool antialias) {
++  return CurvesVary() && ClipShape(canvas, path, op, antialias);
++}
++
++bool ClipRRect(SkCanvas* canvas,
++               const SkRRect& rrect,
++               SkClipOp op,
++               bool antialias) {
++  if (!CurvesVary()) {
++    return false;
++  }
++  const std::optional<SkPath> shape = RRectShape(rrect);
++  return shape && ClipShape(canvas, *shape, op, antialias);
++}
++
++std::optional<SkPath> VariedPath(const SkPath& path, const SkMatrix& ctm) {
++  if (!CanVary(path, ctm)) {
++    return std::nullopt;
++  }
++  // Where the shape lies makes no difference to how it bends, so the
++  // translation stays out: a move by whole pixels then changes nothing at
++  // all, as in stock Chrome.
++  SkMatrix to_device = ctm;
++  to_device.setTranslateX(0);
++  to_device.setTranslateY(0);
++  bool varied = false;
++  if (to_device.isIdentity()) {
++    SkPath bent = VaryDeviceCurves(path, &varied);
++    if (!varied || !bent.isFinite()) {
++      return std::nullopt;
++    }
++    return bent;
++  }
++  const std::optional<SkMatrix> to_user = to_device.invert();
++  if (!to_user) {
++    return std::nullopt;
++  }
++  // An affine matrix maps each segment to a segment of the same kind, and a
++  // conic keeps its weight, so the trip to the device and back changes
++  // nothing but the bend.
++  const SkPath bent =
++      VaryDeviceCurves(path.makeTransform(to_device), &varied);
++  if (!varied) {
++    return std::nullopt;
++  }
++  SkPath in_user = bent.makeTransform(*to_user);
++  if (!in_user.isFinite()) {
++    return std::nullopt;
++  }
++  return in_user;
++}
++
++namespace {
++
++// The profile's distance for arcs, as a step along each axis of the space
++// that `ctm` maps to the device. On the grid of AwayFrom() where the grid has
++// room for the step.
++std::optional<SkVector> StepsUnder(const SkMatrix& ctm) {
++  if (!CurvesVary() || !ctm.isFinite() || ctm.hasPerspective()) {
++    return std::nullopt;
++  }
++  const float along_x = SkPoint::Length(ctm.getScaleX(), ctm.getSkewY());
++  const float along_y = SkPoint::Length(ctm.getSkewX(), ctm.getScaleY());
++  if (!std::isfinite(along_x) || !std::isfinite(along_y) || along_x < 1e-4f ||
++      along_y < 1e-4f) {
++    return std::nullopt;
++  }
++  const float distance =
++      SubpixelDistance(DrawFor(ProfileBits(), Kind::kConic));
++  const auto on_grid = [](float step) {
++    const float rounded = std::round(step * kStepGrid) / kStepGrid;
++    return rounded != 0.0f ? rounded : step;
++  };
++  return SkVector{on_grid(distance / along_x), on_grid(distance / along_y)};
++}
++
++}  // namespace
++
++std::optional<SkRect> VariedOval(const SkRect& oval, const SkMatrix& ctm) {
++  const std::optional<SkVector> steps = StepsUnder(ctm);
++  if (!steps || !oval.isFinite() || !oval.isSorted() || oval.isEmpty()) {
++    return std::nullopt;
++  }
++  const SkRect varied = oval.makeOutset(steps->x(), steps->y());
++  if (!varied.isFinite() || varied.isEmpty()) {
++    return std::nullopt;
++  }
++  return varied;
++}
++
++std::optional<SkRRect> VariedRRect(const SkRRect& rrect, const SkMatrix& ctm) {
++  const std::optional<SkVector> steps = StepsUnder(ctm);
++  if (!steps || !rrect.isValid() || rrect.isEmpty() || rrect.isRect()) {
++    return std::nullopt;
++  }
++  if (rrect.isOval()) {
++    const std::optional<SkRect> oval = VariedOval(rrect.rect(), ctm);
++    return oval ? std::optional<SkRRect>(SkRRect::MakeOval(*oval))
++                : std::nullopt;
++  }
++  // The middle of a round corner lies 1 - 1/sqrt(2) of each radius in from
++  // the corner of the rectangle. So with radii this much longer or shorter
++  // it moves by the same distance as the middle of a bent curve.
++  const SkVector radius_steps = *steps * (SK_ScalarSqrt2 + 1.0f);
++  // Skia scales radii back that are too long for the sides, which can undo a
++  // step to longer radii. Then the step is to shorter ones.
++  for (const float sign : {1.0f, -1.0f}) {
++    std::array<SkVector, 4> radii;
++    for (size_t corner = 0; corner < radii.size(); ++corner) {
++      const SkVector radius =
++          rrect.radii(static_cast<SkRRect::Corner>(corner));
++      const SkVector stepped = radius + radius_steps * sign;
++      const bool round_corner = radius.x() > 0.0f && radius.y() > 0.0f &&
++                                stepped.x() > 0.0f && stepped.y() > 0.0f;
++      radii[corner] = round_corner ? stepped : radius;
++    }
++    SkRRect varied;
++    varied.setRectRadii(rrect.rect(), radii.data());
++    if (varied.isValid() && varied != rrect) {
++      return varied;
++    }
++  }
++  return std::nullopt;
++}
++
++std::optional<SkPath> VariedPathForGpu(const SkPath& path,
++                                       const SkMatrix& ctm,
++                                       bool keep_kind) {
++  if (keep_kind) {
++    SkRect oval;
++    if (path.isOval(&oval)) {
++      const std::optional<SkRect> varied = VariedOval(oval, ctm);
++      if (!varied) {
++        return std::nullopt;
++      }
++      return SkPathBuilder(path.getFillType()).addOval(*varied).detach();
++    }
++    SkRRect rrect;
++    if (path.isRRect(&rrect)) {
++      const std::optional<SkRRect> varied = VariedRRect(rrect, ctm);
++      if (!varied) {
++        return std::nullopt;
++      }
++      return SkPathBuilder(path.getFillType()).addRRect(*varied).detach();
++    }
++  }
++  return VariedPath(path, ctm);
++}
++
++namespace {
++
++void VaryLinearGradient(SkPoint& start, SkPoint& end) {
++  if (start == end) {
 +    return;
 +  }
-+  const float factor = Stretch(
-+      DrawFor(bits, Kind::kLinearGradient, {p0.x(), p0.y(), p1.x(), p1.y()}));
-+  const gfx::PointF varied(p0.x() + (p1.x() - p0.x()) * factor,
-+                           p0.y() + (p1.y() - p0.y()) * factor);
-+  if (std::isfinite(varied.x()) && std::isfinite(varied.y()) && varied != p0) {
-+    p1 = varied;
-+  }
-+}
-+
-+void VaryRadialGradient(const gfx::PointF& p0,
-+                        float& r0,
-+                        gfx::PointF& p1,
-+                        float& r1) {
-+  const uint64_t bits = ProfileBits();
-+  if (!bits || (r0 == 0.0f && r1 == 0.0f)) {
++  const float factor =
++      Stretch(DrawFor(ProfileBits(), Kind::kLinearGradient));
++  // About the middle, so that the same gradient written from its other end
++  // with its stops reversed is still the same gradient, as in stock Chrome.
++  const SkPoint middle = MiddleOf(start, end);
++  const SkPoint varied_start = AboutMiddle(start, middle, factor);
++  const SkPoint varied_end = AboutMiddle(end, middle, factor);
++  if (!varied_start.isFinite() || !varied_end.isFinite() ||
++      varied_start == varied_end) {
 +    return;
 +  }
-+  const float factor = Stretch(DrawFor(
-+      bits, Kind::kRadialGradient, {p0.x(), p0.y(), r0, p1.x(), p1.y(), r1}));
-+  const float varied_r0 = r0 * factor;
-+  const float varied_r1 = r1 * factor;
-+  const gfx::PointF varied_p1(p0.x() + (p1.x() - p0.x()) * factor,
-+                              p0.y() + (p1.y() - p0.y()) * factor);
-+  if (std::isfinite(varied_r0) && std::isfinite(varied_r1) &&
-+      std::isfinite(varied_p1.x()) && std::isfinite(varied_p1.y()) &&
-+      varied_r0 >= 0.0f && varied_r1 >= 0.0f) {
-+    r0 = varied_r0;
-+    r1 = varied_r1;
-+    p1 = varied_p1;
-+  }
++  start = varied_start;
++  end = varied_end;
 +}
 +
-+float VaryConicGradientAngle(float degrees, const gfx::PointF& center) {
-+  const uint64_t bits = ProfileBits();
-+  if (!bits) {
-+    return degrees;
++void VaryRadialGradient(SkScalar& radius) {
++  const float varied =
++      radius * Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient));
++  if (!std::isfinite(varied) || varied <= 0.0f) {
++    return;
 +  }
-+  const uint64_t draw =
-+      DrawFor(bits, Kind::kConicGradient, {degrees, center.x(), center.y()});
++  radius = varied;
++}
++
++void VaryTwoPointConicalGradient(SkPoint& start,
++                                 SkScalar& start_radius,
++                                 SkPoint& end,
++                                 SkScalar& end_radius) {
++  if (start_radius == 0.0f && end_radius == 0.0f) {
++    return;
++  }
++  const float factor =
++      Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient));
++  const float varied_start_radius = start_radius * factor;
++  const float varied_end_radius = end_radius * factor;
++  // About the middle of the two centres, so that the gradient with its two
++  // circles swapped and its stops reversed is still the same gradient.
++  const SkPoint middle = MiddleOf(start, end);
++  const SkPoint varied_start = AboutMiddle(start, middle, factor);
++  const SkPoint varied_end = AboutMiddle(end, middle, factor);
++  if (!std::isfinite(varied_start_radius) ||
++      !std::isfinite(varied_end_radius) || !varied_start.isFinite() ||
++      !varied_end.isFinite() || varied_start_radius < 0.0f ||
++      varied_end_radius < 0.0f) {
++    return;
++  }
++  start = varied_start;
++  start_radius = varied_start_radius;
++  end = varied_end;
++  end_radius = varied_end_radius;
++}
++
++float SweepGradientTurnDegrees() {
++  const uint64_t draw = DrawFor(ProfileBits(), Kind::kConicGradient);
 +  const float turn = (5.0f + 35.0f * Unit(draw)) / 1000.0f;
-+  const float varied = (draw >> 63) ? degrees + turn : degrees - turn;
-+  return std::isfinite(varied) ? varied : degrees;
++  return (draw >> 63) ? turn : -turn;
 +}
 +
-+}  // namespace blink::apostate_raster_variation
-diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
++}  // namespace
++
++GradientGeometry VariedGradient(PaintShader::Type type,
++                                GradientGeometry geometry,
++                                const SkPoint& center) {
++  if (!GradientsVary()) {
++    return geometry;
++  }
++  switch (type) {
++    case PaintShader::Type::kLinearGradient:
++      VaryLinearGradient(geometry.start_point, geometry.end_point);
++      break;
++    case PaintShader::Type::kRadialGradient:
++      VaryRadialGradient(geometry.start_radius);
++      break;
++    case PaintShader::Type::kTwoPointConicalGradient:
++      VaryTwoPointConicalGradient(geometry.start_point, geometry.start_radius,
++                                  geometry.end_point, geometry.end_radius);
++      break;
++    case PaintShader::Type::kSweepGradient: {
++      const float turn = SweepGradientTurnDegrees();
++      if (turn != 0.0f && center.isFinite()) {
++        if (!geometry.local_matrix) {
++          geometry.local_matrix.emplace();
++        }
++        geometry.local_matrix->preRotate(turn, center.x(), center.y());
++      }
++      break;
++    }
++    default:
++      break;
++  }
++  return geometry;
++}
++
++}  // namespace cc::apostate_raster_variation
+diff --git a/cc/paint/apostate_raster_variation.h b/cc/paint/apostate_raster_variation.h
 new file mode 100644
-index 0000000..10978d5
+index 0000000..234aa1a
 --- /dev/null
-+++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
-@@ -0,0 +1,68 @@
++++ b/cc/paint/apostate_raster_variation.h
+@@ -0,0 +1,184 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
 +
-+#ifndef THIRD_PARTY_BLINK_RENDERER_MODULES_CANVAS_CANVAS2D_APOSTATE_RASTER_VARIATION_H_
-+#define THIRD_PARTY_BLINK_RENDERER_MODULES_CANVAS_CANVAS2D_APOSTATE_RASTER_VARIATION_H_
++#ifndef CC_PAINT_APOSTATE_RASTER_VARIATION_H_
++#define CC_PAINT_APOSTATE_RASTER_VARIATION_H_
 +
++#include <optional>
++
++#include "cc/paint/paint_export.h"
++#include "cc/paint/paint_shader.h"
++#include "third_party/skia/include/core/SkClipOp.h"
++#include "third_party/skia/include/core/SkMatrix.h"
 +#include "third_party/skia/include/core/SkPath.h"
++#include "third_party/skia/include/core/SkPoint.h"
++#include "third_party/skia/include/core/SkRRect.h"
++#include "third_party/skia/include/core/SkRect.h"
++#include "third_party/skia/include/core/SkScalar.h"
 +
-+namespace gfx {
-+class PointF;
-+}  // namespace gfx
++class SkCanvas;
++class SkPaint;
 +
-+namespace blink {
++namespace cc {
 +
-+class AffineTransform;
-+
-+// How a 2D canvas rasterises curves and gradients on this profile, with
++// How curves and gradients rasterise on this profile, with
 +// --fingerprint-noise. Real devices differ here: a GPU rasteriser, a CPU one
 +// and another driver bend the same curve and spread the same gradient a
 +// fraction of a pixel apart, while flat fills, pixel-aligned edges, straight
 +// lines, images and pixels written with putImageData come out the same on
-+// all of them. So exactly that varies, once, where the drawing is recorded.
-+// Nothing a page reads back is touched: every readback route returns what
-+// was drawn, the same on every read and on every launch of the profile.
++// all of them. So exactly that varies.
 +//
-+// With the switch off, or a profile with no identity, every function returns
-+// its input unchanged.
++// It varies where a recording is rasterised (or serialised for the GPU
++// process) into something a page can read back, and not where a page makes
++// the drawing. A shape then comes out the same by every route a page has to
++// it: a canvas path, a Path2D, a clip, and the same shape inside an SVG image
++// drawn onto the canvas, made into an ImageBitmap, a pattern or a texture.
++// Stock Chrome gives the same pixels for all of these, and a page can compare
++// them without any reference data. Nothing a page reads back is touched, and
++// isPointInPath() and the other geometry calls answer for the geometry the
++// page gave.
++//
++// With the switch off, a profile with no identity, or outside a Scope, every
++// function here says "draw it as it is".
 +namespace apostate_raster_variation {
 +
-+// `path` with each curved segment (quad, conic, cubic) bent by between 1/256
-+// and 1/32 of a device pixel under `ctm`, by an amount and a direction fixed
-+// for this profile and this segment. Every on-curve point stays where it is,
-+// so straight segments, corners and the joins between segments are as drawn,
-+// and a conic or a cubic also keeps its end tangents. A path without curves
-+// is returned as it is. `*varied` says whether the result differs.
-+SkPath VaryCurves(const SkPath& path, const AffineTransform& ctm, bool* varied);
++// While one is alive, the recordings this thread rasterises or serialises
++// vary. Made around: a 2D canvas flush (main thread and workers, software and
++// GPU), an SVG image rasterised for an ImageBitmap, the snapshot WebGL draws
++// of an SVG image for a texture, and the picture behind a recorded image
++// (what a pattern and an image decode of an SVG image draw). Page painting
++// has none, so it stays as stock paints it.
++class CC_PAINT_EXPORT Scope {
++ public:
++  Scope();
++  Scope(const Scope&) = delete;
++  Scope& operator=(const Scope&) = delete;
++  ~Scope();
 +
-+// Whether variation is on in this process: the switch is present and the
-+// profile has an identity. A single-arc draw then takes the path route, so it
-+// bends as the same path does when used as a clip.
-+bool Enabled();
++ private:
++  const bool was_on_;
++};
 +
-+// How far, in user units under `ctm`, a varied curve can reach past the
-+// bounds of the drawing it came from. 0 when variation is off.
-+float BoundsOutset(const AffineTransform& ctm);
++// Curves. Each curved segment (quad, conic, cubic) is bent by between 1/256
++// and 1/32 of a device pixel, by an amount and a direction fixed for this
++// profile and the kind of segment. The bend is made on the shape as it lies
++// on the device, so the same device shape bends the same whatever mix of
++// geometry and transform a route used to get there, and wherever it is drawn.
++// Every on-curve point stays where it is, so straight segments, corners and
++// the joins between segments are as drawn, and a conic or a cubic also keeps
++// its end tangents.
 +
-+// A linear gradient from `p0` to `p1` made between 1 and 8 parts in 10,000
-+// longer or shorter at `p1`. Relative, so it is the same at any transform.
-+void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1);
++// For a rasteriser in this process. Each draws the shape on `canvas`, or
++// clips `canvas` to it, in place of the Skia call of the same name, and
++// returns true; or does nothing and returns false when the shape is drawn as
++// it is (no Scope, variation off, no curves, or a matrix with perspective).
++//
++// A plain fill and a clip go to Skia as the bent device shape under the
++// identity matrix, so they rasterise from the same numbers whether the page
++// reached that device shape with a transform or with a path it transformed
++// itself; stock Chrome gives the same pixels for the two. A stroke, and a
++// paint with a path effect, a mask filter or an image filter, needs the
++// page's own transform, so its shape is bent on the device and brought back.
++CC_PAINT_EXPORT bool DrawPath(SkCanvas* canvas,
++                              const SkPath& path,
++                              const SkPaint& paint);
++CC_PAINT_EXPORT bool DrawOval(SkCanvas* canvas,
++                              const SkRect& oval,
++                              const SkPaint& paint);
++CC_PAINT_EXPORT bool DrawRRect(SkCanvas* canvas,
++                               const SkRRect& rrect,
++                               const SkPaint& paint);
++CC_PAINT_EXPORT bool DrawDRRect(SkCanvas* canvas,
++                                const SkRRect& outer,
++                                const SkRRect& inner,
++                                const SkPaint& paint);
++// An arc drawn without a path (DrawArcOp, DrawArcLiteOp). It starts from the
++// path stock rasterises for it (cc's DrawArcImpl, then Skia's drawArc and
++// SkPathPriv::CreateDrawArcPath): a closed full circle, and a filled one, is
++// the oval, the same from every start angle; every other arc starts at its
++// start angle.
++CC_PAINT_EXPORT bool DrawArc(SkCanvas* canvas,
++                             const SkRect& oval,
++                             float start_degrees,
++                             float sweep_degrees,
++                             bool closed,
++                             const SkPaint& paint);
++CC_PAINT_EXPORT bool ClipPath(SkCanvas* canvas,
++                              const SkPath& path,
++                              SkClipOp op,
++                              bool antialias);
++CC_PAINT_EXPORT bool ClipRRect(SkCanvas* canvas,
++                               const SkRRect& rrect,
++                               SkClipOp op,
++                               bool antialias);
 +
-+// A radial gradient scaled about its first centre by the same kind of factor:
-+// both radii and the distance between the centres, so the kind of conical
-+// gradient Skia draws (and where it leaves pixels transparent) never changes.
-+void VaryRadialGradient(const gfx::PointF& p0,
-+                        float& r0,
-+                        gfx::PointF& p1,
-+                        float& r1);
++// For the serialiser, whose rasteriser is in the GPU process. That process has
++// no profile and draws what it is sent, so the shape varies here. Each gives
++// what to send in place of the shape drawn or clipped under the total matrix
++// `ctm`, or nothing when the shape is sent as it is.
++//
++// A GPU rasteriser has code of its own for an oval, an arc and a rounded
++// rectangle, apart from its code for paths: the edge has another profile, and
++// under a translucent paint the inside comes out one level apart (alpha 179
++// and 178 for an opacity of 0.7 on Ganesh). A page can compare the inside of
++// a circle with the inside of a rectangle. So each op stays the kind of op it
++// is, and only its numbers vary.
 +
-+// A conic gradient's start angle, in degrees, turned by between 0.005 and
-+// 0.04 of a degree.
-+float VaryConicGradientAngle(float degrees, const gfx::PointF& center);
++// A path: bent on the device and brought back through `ctm`. Where the shape
++// lies stays out of it, so a move by whole pixels changes nothing.
++CC_PAINT_EXPORT std::optional<SkPath> VariedPath(const SkPath& path,
++                                                 const SkMatrix& ctm);
++// The same for a path on its way to the GPU process. Skia knows some paths
++// as an oval or as a rounded rectangle (SkPath::isOval, isRRect), and its GPU
++// code draws those with the code for that shape. With `keep_kind` such a path
++// stays one, varied as VariedOval() and VariedRRect() below vary theirs.
++// Pass false for a paint with a path effect: the effect starts where the
++// path starts, and Skia draws that one as a path anyway.
++CC_PAINT_EXPORT std::optional<SkPath> VariedPathForGpu(const SkPath& path,
++                                                       const SkMatrix& ctm,
++                                                       bool keep_kind);
++// An oval, and the oval of an arc: each side 1/256 to 1/32 of a device pixel
++// further out or further in.
++CC_PAINT_EXPORT std::optional<SkRect> VariedOval(const SkRect& oval,
++                                                 const SkMatrix& ctm);
++// A rounded rectangle: the same sides, and the middle of each round corner
++// that far further out or further in, by longer or shorter corner radii. A
++// square corner stays square.
++CC_PAINT_EXPORT std::optional<SkRRect> VariedRRect(const SkRRect& rrect,
++                                                   const SkMatrix& ctm);
++
++// Gradients. The part of a gradient shader's geometry that varies.
++struct GradientGeometry {
++  SkPoint start_point;
++  SkPoint end_point;
++  SkScalar start_radius;
++  SkScalar end_radius;
++  std::optional<SkMatrix> local_matrix;
++};
++
++// `geometry` of a shader of `type` centred on `center` as this profile draws
++// it: changed inside a Scope with variation on, as it is everywhere else and
++// for a shader that is no gradient. Every change is relative to the
++// gradient's own geometry, so it is the same at any transform and position,
++// and the same for a canvas gradient and an SVG or CSS one with the same
++// geometry.
++//
++// A linear gradient: between 1 and 8 parts in 10,000 longer or shorter about
++// its middle, so it is the same written from either end.
++// A radial gradient with one centre: its radius by the same kind of factor.
++// A two-point conical gradient: both radii and the distance between the
++// centres, about the middle of the two centres, so the kind of conical
++// gradient Skia draws never changes and the two circles can swap.
++// A sweep (conic) gradient: a turn about its centre of between 0.005 and
++// 0.04 of a degree either way, in its local matrix, which is where Blink
++// puts a conic gradient's start angle.
++CC_PAINT_EXPORT GradientGeometry VariedGradient(PaintShader::Type type,
++                                                GradientGeometry geometry,
++                                                const SkPoint& center);
 +
 +}  // namespace apostate_raster_variation
 +
-+}  // namespace blink
++}  // namespace cc
 +
-+#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_CANVAS_CANVAS2D_APOSTATE_RASTER_VARIATION_H_
-diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index af3c399..3247dee 100644
---- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-+++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-@@ -77,6 +77,7 @@
- #include "third_party/blink/renderer/core/style/filter_operations.h"
- #include "third_party/blink/renderer/core/typed_arrays/array_buffer_view_helpers.h"
- #include "third_party/blink/renderer/core/typed_arrays/dom_typed_array.h"
-+#include "third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h"
- #include "third_party/blink/renderer/modules/canvas/canvas2d/cached_color.h"
- #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_filter.h"
- #include "third_party/blink/renderer/modules/canvas/canvas2d/canvas_gradient.h"
-@@ -1647,7 +1648,10 @@ void Canvas2DRecorderContext::DrawPathInternal(
-     return;
-   }
- 
--  if (path.IsArc()) {
-+  // AliasMode: with profile variation a single arc takes the path route below,
-+  // so it bends as the same path does when used as a clip
++#endif  // CC_PAINT_APOSTATE_RASTER_VARIATION_H_
+diff --git a/cc/paint/paint_image.cc b/cc/paint/paint_image.cc
+index e5091c7..5bc0ba8 100644
+--- a/cc/paint/paint_image.cc
++++ b/cc/paint/paint_image.cc
+@@ -14,6 +14,7 @@
+ #include "base/hash/hash.h"
+ #include "base/logging.h"
+ #include "base/types/optional_util.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/paint_image_builder.h"
+ #include "cc/paint/paint_image_generator.h"
+ #include "cc/paint/paint_record.h"
+@@ -237,6 +238,10 @@ void PaintImage::CreateSkImage() {
+   if (sk_image_) {
+     cached_sk_image_ = sk_image_;
+   } else if (paint_record_) {
++    // AliasMode: this is what a page reads an SVG image through when it
++    // makes a pattern or a texture of it, so curves and gradients vary here
++    // as they do on a canvas (apostate_raster_variation.h).
++    apostate_raster_variation::Scope vary;
+     cached_sk_image_ = SkImages::DeferredFromPicture(
+         paint_record_->ToSkPicture(gfx::RectToSkRect(paint_record_rect_)),
+         SkISize::Make(paint_record_rect_.width(), paint_record_rect_.height()),
+diff --git a/cc/paint/paint_op.cc b/cc/paint/paint_op.cc
+index a6adfe9..4c49c43 100644
+--- a/cc/paint/paint_op.cc
++++ b/cc/paint/paint_op.cc
+@@ -22,6 +22,7 @@
+ #include "base/notreached.h"
+ #include "base/numerics/safe_conversions.h"
+ #include "base/types/optional_util.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/decoded_draw_image.h"
+ #include "cc/paint/display_item_list.h"
+ #include "cc/paint/image_provider.h"
+@@ -1254,6 +1255,12 @@ void AnnotateOp::Raster(const AnnotateOp* op,
+ void ClipPathOp::Raster(const ClipPathOp* op,
+                         SkCanvas* canvas,
+                         const PlaybackParams& params) {
++  // AliasMode: a curved clip edge bends as the same path does when drawn
 +  // (apostate_raster_variation.h).
-+  if (path.IsArc() && !apostate_raster_variation::Enabled()) {
-     const auto& arc = path.arc();
-     const SkRect oval =
-         SkRect::MakeLTRB(arc.x - arc.radius, arc.y - arc.radius,
-@@ -1673,8 +1677,19 @@ void Canvas2DRecorderContext::DrawPathInternal(
-     return;
-   }
++  if (apostate_raster_variation::ClipPath(canvas, op->path, op->op,
++                                          op->antialias)) {
++    return;
++  }
+   canvas->clipPath(op->path, op->op, op->antialias);
+ }
  
--  SkPath sk_path = path.GetPath().GetSkPath();
-+  // AliasMode: curved segments bend by a fraction of a pixel per profile, as a
-+  // different rasteriser would draw them; lines, corners and flat fills stay
-+  // exact (apostate_raster_variation.h). A varied path is a new path on every
-+  // draw, so it stays out of the paint cache.
-+  bool varied = false;
-+  SkPath sk_path = apostate_raster_variation::VaryCurves(
-+      path.GetPath().GetSkPath(), GetState().GetTransform(), &varied);
-   sk_path.setFillType(fill_type);
-+  if (varied) {
-+    bounds.Outset(
-+        apostate_raster_variation::BoundsOutset(GetState().GetTransform()));
-+    use_paint_cache = UsePaintCache::kDisabled;
+@@ -1266,6 +1273,11 @@ void ClipRectOp::Raster(const ClipRectOp* op,
+ void ClipRRectOp::Raster(const ClipRRectOp* op,
+                          SkCanvas* canvas,
+                          const PlaybackParams& params) {
++  // AliasMode: as for a clip path.
++  if (apostate_raster_variation::ClipRRect(canvas, op->rrect, op->op,
++                                           op->antialias)) {
++    return;
++  }
+   canvas->clipRRect(op->rrect, op->op, op->antialias);
+ }
+ 
+@@ -1294,6 +1306,10 @@ void DrawDRRectOp::RasterWithFlags(const DrawDRRectOp* op,
+                                    SkCanvas* canvas,
+                                    const PlaybackParams& params) {
+   flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
++    // AliasMode: as for a path.
++    if (apostate_raster_variation::DrawDRRect(c, op->outer, op->inner, p)) {
++      return;
++    }
+     c->drawDRRect(op->outer, op->inner, p);
+   });
+ }
+@@ -1605,6 +1621,14 @@ void DrawArcImpl(SkCanvas* canvas,
+                  float sweep_angle_degrees,
+                  const SkPaint& paint,
+                  const PaintFlags& flags) {
++  // AliasMode: as for a path. The arc starts from the path that the calls
++  // below draw.
++  if (apostate_raster_variation::DrawArc(canvas, oval, start_angle_degrees,
++                                         sweep_angle_degrees,
++                                         flags.isArcClosed(), paint)) {
++    return;
++  }
++
+   if (!flags.isArcClosed()) {
+     // drawArc can only handle open arcs.
+     canvas->drawArc(oval, start_angle_degrees, sweep_angle_degrees, false,
+@@ -1655,6 +1679,10 @@ void DrawOvalOp::RasterWithFlags(const DrawOvalOp* op,
+                                  SkCanvas* canvas,
+                                  const PlaybackParams& params) {
+   flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
++    // AliasMode: as for a path.
++    if (apostate_raster_variation::DrawOval(c, op->oval, p)) {
++      return;
++    }
+     c->drawOval(op->oval, p);
+   });
+ }
+@@ -1664,6 +1692,13 @@ void DrawPathOp::RasterWithFlags(const DrawPathOp* op,
+                                  SkCanvas* canvas,
+                                  const PlaybackParams& params) {
+   flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
++    // AliasMode: where a page can read the pixels back, curved segments bend
++    // by a fraction of a pixel per profile, as a different rasteriser would
++    // draw them; lines, corners and flat fills stay exact
++    // (apostate_raster_variation.h).
++    if (apostate_raster_variation::DrawPath(c, op->path, p)) {
++      return;
++    }
+     c->drawPath(op->path, p);
+   });
+ }
+@@ -1689,6 +1724,10 @@ void DrawRRectOp::RasterWithFlags(const DrawRRectOp* op,
+                                   SkCanvas* canvas,
+                                   const PlaybackParams& params) {
+   flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
++    // AliasMode: as for a path.
++    if (apostate_raster_variation::DrawRRect(c, op->rrect, p)) {
++      return;
++    }
+     c->drawRRect(op->rrect, p);
+   });
+ }
+diff --git a/cc/paint/paint_op_buffer_serializer.cc b/cc/paint/paint_op_buffer_serializer.cc
+index 6d1dd16..3894a07 100644
+--- a/cc/paint/paint_op_buffer_serializer.cc
++++ b/cc/paint/paint_op_buffer_serializer.cc
+@@ -6,13 +6,17 @@
+ 
+ #include <limits>
+ #include <memory>
++#include <optional>
++#include <type_traits>
+ #include <utility>
++#include <variant>
+ #include <vector>
+ 
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "base/functional/bind.h"
+ #include "base/trace_event/trace_event.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/clear_for_opaque_raster.h"
+ #include "cc/paint/display_item_list.h"
+ #include "cc/paint/paint_op.h"
+@@ -398,6 +402,105 @@ void PaintOpBufferSerializer::SerializeBufferWithParams(
+   }
+ }
+ 
++namespace {
++
++// AliasMode: the op to send in place of `op` when the profile varies its
++// curves (apostate_raster_variation.h). The rasteriser is in the GPU process,
++// which has no profile and draws what it is sent. Each op goes over as the
++// kind of op it is, so the GPU code for that kind still draws it: an oval, an
++// arc and a rounded rectangle with other numbers, a path bent. A bent path is
++// a new path on every draw, so it stays out of the paint cache.
++using ApostateVariedOp = std::variant<std::monostate,
++                                      ClipPathOp,
++                                      ClipRRectOp,
++                                      DrawArcOp,
++                                      DrawDRRectOp,
++                                      DrawOvalOp,
++                                      DrawPathOp,
++                                      DrawRRectOp>;
++
++void ApostateVaryOp(const PaintOp& op,
++                    const PaintFlags* flags_to_serialize,
++                    const SkMatrix& ctm,
++                    ApostateVariedOp& varied) {
++  namespace variation = apostate_raster_variation;
++  switch (op.GetType()) {
++    case PaintOpType::kClipPath: {
++      const auto& clip_op = static_cast<const ClipPathOp&>(op);
++      if (const auto path = variation::VariedPathForGpu(
++              clip_op.path, ctm, /*keep_kind=*/true)) {
++        varied.emplace<ClipPathOp>(*path, clip_op.op, clip_op.antialias,
++                                   UsePaintCache::kDisabled);
++      }
++      return;
++    }
++    case PaintOpType::kClipRRect: {
++      const auto& clip_op = static_cast<const ClipRRectOp&>(op);
++      if (const auto rrect = variation::VariedRRect(clip_op.rrect, ctm)) {
++        varied.emplace<ClipRRectOp>(*rrect, clip_op.op, clip_op.antialias);
++      }
++      return;
++    }
++    case PaintOpType::kDrawArcLite: {
++      const auto& arc_op = static_cast<const DrawArcLiteOp&>(op);
++      if (const auto oval = variation::VariedOval(arc_op.oval, ctm)) {
++        varied.emplace<DrawArcOp>(*oval, arc_op.start_angle_degrees,
++                                  arc_op.sweep_angle_degrees,
++                                  PaintFlags(arc_op.core_paint_flags));
++      }
++      return;
++    }
++    case PaintOpType::kDrawArc: {
++      const auto& arc_op = static_cast<const DrawArcOp&>(op);
++      if (const auto oval = variation::VariedOval(arc_op.oval, ctm)) {
++        varied.emplace<DrawArcOp>(*oval, arc_op.start_angle_degrees,
++                                  arc_op.sweep_angle_degrees, arc_op.flags);
++      }
++      return;
++    }
++    case PaintOpType::kDrawDRRect: {
++      const auto& rrect_op = static_cast<const DrawDRRectOp&>(op);
++      const auto outer = variation::VariedRRect(rrect_op.outer, ctm);
++      const auto inner = variation::VariedRRect(rrect_op.inner, ctm);
++      if (outer || inner) {
++        varied.emplace<DrawDRRectOp>(outer.value_or(rrect_op.outer),
++                                     inner.value_or(rrect_op.inner),
++                                     rrect_op.flags);
++      }
++      return;
++    }
++    case PaintOpType::kDrawOval: {
++      const auto& oval_op = static_cast<const DrawOvalOp&>(op);
++      if (const auto oval = variation::VariedOval(oval_op.oval, ctm)) {
++        varied.emplace<DrawOvalOp>(*oval, oval_op.flags);
++      }
++      return;
++    }
++    case PaintOpType::kDrawPath: {
++      const auto& path_op = static_cast<const DrawPathOp&>(op);
++      const PaintFlags& flags =
++          flags_to_serialize ? *flags_to_serialize : path_op.flags;
++      if (const auto path = variation::VariedPathForGpu(
++              path_op.path, ctm, /*keep_kind=*/!flags.getPathEffect())) {
++        varied.emplace<DrawPathOp>(*path, path_op.flags,
++                                   UsePaintCache::kDisabled);
++      }
++      return;
++    }
++    case PaintOpType::kDrawRRect: {
++      const auto& rrect_op = static_cast<const DrawRRectOp&>(op);
++      if (const auto rrect = variation::VariedRRect(rrect_op.rrect, ctm)) {
++        varied.emplace<DrawRRectOp>(*rrect, rrect_op.flags);
++      }
++      return;
++    }
++    default:
++      return;
++  }
++}
++
++}  // namespace
++
+ bool PaintOpBufferSerializer::SerializeOp(SkCanvas* canvas,
+                                           const PaintOp& op,
+                                           const PaintFlags* flags_to_serialize,
+@@ -409,11 +512,26 @@ bool PaintOpBufferSerializer::SerializeOp(SkCanvas* canvas,
+   if (op.GetType() == PaintOpType::kDrawTextBlob) {
+     text_slugs_op.emplace(static_cast<const DrawTextBlobOp&>(op));
+   }
+-  const PaintOp& op_to_serialize = text_slugs_op ? *text_slugs_op : op;
++  const PaintOp& analysis_op = text_slugs_op ? *text_slugs_op : op;
++
++  // AliasMode: see ApostateVariedOp. The analysis canvas plays the op the
++  // page recorded; a clip bends there as it does on a rasteriser.
++  ApostateVariedOp varied;
++  ApostateVaryOp(op, flags_to_serialize, canvas->getTotalMatrix(), varied);
++  const PaintOp& op_to_serialize = std::visit(
++      [&analysis_op](const auto& made) -> const PaintOp& {
++        if constexpr (std::is_same_v<std::decay_t<decltype(made)>,
++                                     std::monostate>) {
++          return analysis_op;
++        } else {
++          return made;
++        }
++      },
++      varied);
+ 
+   // Playback on analysis canvas first to make sure the canvas transform is set
+   // correctly for analysis of records in filters.
+-  PlaybackOnAnalysisCanvas(canvas, op_to_serialize, flags_to_serialize, params);
++  PlaybackOnAnalysisCanvas(canvas, analysis_op, flags_to_serialize, params);
+ 
+   size_t bytes = serialize_cb_(callback_data_, op_to_serialize, options_,
+                                flags_to_serialize, canvas->getLocalToDevice(),
+diff --git a/cc/paint/paint_op_writer.cc b/cc/paint/paint_op_writer.cc
+index e7db45f..5cd0dfe 100644
+--- a/cc/paint/paint_op_writer.cc
++++ b/cc/paint/paint_op_writer.cc
+@@ -13,6 +13,7 @@
+ #include "base/containers/heap_array.h"
+ #include "base/containers/span.h"
+ #include "base/notreached.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/color_filter.h"
+ #include "cc/paint/draw_image.h"
+ #include "cc/paint/draw_looper.h"
+@@ -751,25 +752,33 @@ void PaintOpWriter::Write(const PaintShader* shader,
+   // TODO(vmpstr): This could be optimized to only serialize fields relevant to
+   // the specific shader type. If done, then corresponding reading and tests
+   // would have to also be updated.
++  // AliasMode: the GPU process has no profile and draws the gradient it is
++  // sent, so the geometry goes over as GetSkShader() would draw it here.
++  const apostate_raster_variation::GradientGeometry varied =
++      apostate_raster_variation::VariedGradient(
++          shader->shader_type_,
++          {shader->start_point_, shader->end_point_, shader->start_radius_,
++           shader->end_radius_, shader->local_matrix_},
++          shader->center_);
+   WriteSimple(true);
+   WriteSimple(shader->shader_type_);
+   WriteSimple(shader->flags_);
+-  WriteSimple(shader->end_radius_);
+-  WriteSimple(shader->start_radius_);
++  WriteSimple(varied.end_radius);
++  WriteSimple(varied.start_radius);
+   Write(shader->tx_);
+   Write(shader->ty_);
+   WriteSimple(shader->fallback_color_);
+   WriteSimple(shader->scaling_behavior_);
+-  if (shader->local_matrix_) {
++  if (varied.local_matrix) {
+     Write(true);
+-    Write(*shader->local_matrix_);
++    Write(*varied.local_matrix);
+   } else {
+     Write(false);
+   }
+   WriteSimple(shader->center_);
+   WriteSimple(shader->tile_);
+-  WriteSimple(shader->start_point_);
+-  WriteSimple(shader->end_point_);
++  WriteSimple(varied.start_point);
++  WriteSimple(varied.end_point);
+   WriteSimple(shader->start_degrees_);
+   WriteSimple(shader->end_degrees_);
+   Write(shader->gradient_interpolation_);
+diff --git a/cc/paint/paint_shader.cc b/cc/paint/paint_shader.cc
+index 9c0cd06..ad28f53 100644
+--- a/cc/paint/paint_shader.cc
++++ b/cc/paint/paint_shader.cc
+@@ -14,6 +14,7 @@
+ #include "base/notreached.h"
+ #include "base/numerics/checked_math.h"
+ #include "base/types/optional_util.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/image_provider.h"
+ #include "cc/paint/paint_cache.h"
+ #include "cc/paint/paint_image_builder.h"
+@@ -530,6 +531,15 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+     PaintFlags::FilterQuality quality) const {
+   SkSamplingOptions sampling(PaintFlags::FilterQualityToSkSamplingOptions(
+       quality, PaintFlags::ScalingOperation::kUnknown));
++  // AliasMode: where a page can read the pixels back, the profile spreads a
++  // gradient a few parts in 10,000 longer or shorter, as another
++  // rasteriser's interpolation would (apostate_raster_variation.h).
++  const apostate_raster_variation::GradientGeometry varied =
++      apostate_raster_variation::VariedGradient(
++          shader_type_,
++          {start_point_, end_point_, start_radius_, end_radius_,
++           local_matrix_},
++          center_);
+ 
+   switch (shader_type_) {
+     case Type::kEmpty:
+@@ -538,7 +548,7 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+       // This will be handled by the fallback check below.
+       break;
+     case Type::kLinearGradient: {
+-      SkPoint points[2] = {start_point_, end_point_};
++      SkPoint points[2] = {varied.start_point, varied.end_point};
+       points[0].fX = gfx::ClampFloatGeometry(points[0].fX);
+       points[0].fY = gfx::ClampFloatGeometry(points[0].fY);
+       points[1].fX = gfx::ClampFloatGeometry(points[1].fX);
+@@ -549,18 +559,20 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+     }
+     case Type::kRadialGradient:
+       return SkShaders::RadialGradient(
+-          center_, start_radius_, {{colors_, positions_, tx_}, gradient_interpolation_},
++          center_, varied.start_radius,
++          {{colors_, positions_, tx_}, gradient_interpolation_},
+           base::OptionalToPtr(local_matrix_));
+     case Type::kTwoPointConicalGradient:
+       return SkShaders::TwoPointConicalGradient(
+-          start_point_, start_radius_, end_point_, end_radius_,
++          varied.start_point, varied.start_radius, varied.end_point,
++          varied.end_radius,
+           {{colors_, positions_, tx_}, gradient_interpolation_},
+           base::OptionalToPtr(local_matrix_));
+     case Type::kSweepGradient:
+       return SkShaders::SweepGradient(
+           center_, start_degrees_, end_degrees_,
+           {{colors_, positions_, tx_}, gradient_interpolation_},
+-          base::OptionalToPtr(local_matrix_));
++          base::OptionalToPtr(varied.local_matrix));
+     case Type::kImage:
+       if (sk_cached_image_) {
+         return sk_cached_image_->makeShader(tx_, ty_, sampling,
+diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
+index 6008d93..f9c4713 100644
+--- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
++++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
+@@ -12,6 +12,7 @@
+ #include "base/numerics/clamped_math.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "gpu/command_buffer/client/shared_image_interface.h"
+ #include "gpu/command_buffer/common/shared_image_usage.h"
+ #include "gpu/config/gpu_feature_info.h"
+@@ -598,6 +599,10 @@ void ImageBitmap::RasterizeImageOnBackgroundThread(
+   sk_sp<SkSurface> surface = SkSurfaces::Raster(info, &props);
+   sk_sp<SkImage> skia_image;
+   if (surface) {
++    // AliasMode: an SVG image becomes pixels a page can read, so its curves
++    // and gradients vary as they do on a canvas
++    // (cc/paint/apostate_raster_variation.h).
++    cc::apostate_raster_variation::Scope vary;
+     paint_record.Playback(surface->getCanvas());
+     skia_image = surface->makeImageSnapshot();
+   }
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index 2ac9d2a..f1e5545 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -39,6 +39,7 @@
+ #include "base/trace_event/process_memory_dump.h"
+ #include "build/build_config.h"
+ #include "cc/base/math_util.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/paint_canvas.h"
+ #include "cc/paint/paint_flags.h"
+ #include "cc/paint/paint_image.h"
+@@ -984,6 +985,10 @@ void BaseRenderingContext2D::RasterRecordToSharedImage(
+             &BaseRenderingContext2D::ApplyAnimatedImageFrameIndexesForId,
+             WrapWeakPersistent(this));
+ 
++    // AliasMode: a page can read these pixels back, so the profile's curves
++    // and gradients go into the recording as it is serialised for the GPU
++    // process (cc/paint/apostate_raster_variation.h).
++    cc::apostate_raster_variation::Scope vary;
+     gpu::SyncToken sync_token = RasterInterface()->RasterSharedImage(
+         resource_->GetSharedImage(), resource_->acquire_sync_token(),
+         std::move(last_recording), image_provider, needs_clear,
+@@ -1022,6 +1027,9 @@ void BaseRenderingContext2D::RasterRecordToSoftwareSurface(
+     if (!last_recording.has_discardable_images()) {
+       excluded.emplace();
+     }
++    // AliasMode: as in RasterRecordToSharedImage(), for the rasteriser in
++    // this process.
++    cc::apostate_raster_variation::Scope vary;
+     skia_canvas.drawPicture(std::move(last_recording), custom_callback);
+   }
+   canvas_image_provider_->ReleaseLockedImages();
+diff --git a/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc b/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
+index 0237d21..aa4f5df 100644
+--- a/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
++++ b/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
+@@ -8,6 +8,7 @@
+ #include "base/logging.h"
+ #include "base/memory/ptr_util.h"
+ #include "build/build_config.h"
++#include "cc/paint/apostate_raster_variation.h"
+ #include "cc/paint/skia_paint_canvas.h"
+ #include "cc/raster/playback_image_provider.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
+@@ -384,7 +385,12 @@ scoped_refptr<StaticBitmapImage> DrawAndSnapshotToImage(
+   ImageProviderImpl image_provider(
+       info.format == viz::SinglePlaneFormat::kRGBA_F16, info.color_space);
+   cc::SkiaPaintCanvas canvas(surface->getCanvas(), &image_provider);
+-  draw_callback(canvas);
++  {
++    // A page reads this snapshot: WebGL makes a texture from an SVG image
++    // with it. So a shape in it rasterises as on a 2D canvas.
++    cc::apostate_raster_variation::Scope vary;
++    draw_callback(canvas);
 +  }
  
-   Draw<OverdrawOp::kNone>(
-       /*draw_func=*/
-@@ -1878,8 +1893,14 @@ void Canvas2DRecorderContext::ClipInternal(const Path& path,
-     return;
-   }
+   cc::PaintImage paint_image;
  
--  SkPath sk_path = path.GetSkPath();
-+  // AliasMode: a curved clip edge bends as the same path would when drawn.
-+  bool varied = false;
-+  SkPath sk_path = apostate_raster_variation::VaryCurves(
-+      path.GetSkPath(), GetState().GetTransform(), &varied);
-   sk_path.setFillType(CanvasFillRuleToSkiaFillType(winding_rule));
-+  if (varied) {
-+    use_paint_cache = UsePaintCache::kDisabled;
-+  }
-   GetState().ClipPath(sk_path, clip_antialiasing_);
-   c->clipPath(sk_path, SkClipOp::kIntersect, clip_antialiasing_ == kAntiAliased,
-               use_paint_cache);
-@@ -2424,8 +2445,12 @@ CanvasGradient* Canvas2DRecorderContext::createLinearGradient(double x0,
-   float fx1 = ClampTo<float>(x1);
-   float fy1 = ClampTo<float>(y1);
- 
--  return MakeGarbageCollected<CanvasGradient>(gfx::PointF(fx0, fy0),
--                                              gfx::PointF(fx1, fy1));
-+  // AliasMode: the profile spreads a gradient a few parts in 10,000 longer or
-+  // shorter, as another rasteriser's interpolation would.
-+  const gfx::PointF p0(fx0, fy0);
-+  gfx::PointF p1(fx1, fy1);
-+  apostate_raster_variation::VaryLinearGradient(p0, p1);
-+  return MakeGarbageCollected<CanvasGradient>(p0, p1);
- }
- 
- CanvasGradient* Canvas2DRecorderContext::createRadialGradient(
-@@ -2457,8 +2482,11 @@ CanvasGradient* Canvas2DRecorderContext::createRadialGradient(
-   float fy1 = ClampTo<float>(y1);
-   float fr1 = ClampTo<float>(r1);
- 
--  return MakeGarbageCollected<CanvasGradient>(gfx::PointF(fx0, fy0), fr0,
--                                              gfx::PointF(fx1, fy1), fr1);
-+  // AliasMode: as for a linear gradient, scaled about the first centre.
-+  const gfx::PointF p0(fx0, fy0);
-+  gfx::PointF p1(fx1, fy1);
-+  apostate_raster_variation::VaryRadialGradient(p0, fr0, p1, fr1);
-+  return MakeGarbageCollected<CanvasGradient>(p0, fr0, p1, fr1);
- }
- 
- CanvasGradient* Canvas2DRecorderContext::createConicGradient(double startAngle,
-@@ -2479,6 +2507,9 @@ CanvasGradient* Canvas2DRecorderContext::createConicGradient(double startAngle,
-   // convert |startAngle| from radians to degree and rotate 90 degree, so
-   // |startAngle| at 0 starts from x-axis.
-   a = base::RadToDeg(a) + 90;
-+  // AliasMode: the start angle turns by a few hundredths of a degree per
-+  // profile, as another rasteriser's interpolation would.
-+  a = apostate_raster_variation::VaryConicGradientAngle(a, gfx::PointF(x, y));
- 
-   return MakeGarbageCollected<CanvasGradient>(a, gfx::PointF(x, y));
- }
