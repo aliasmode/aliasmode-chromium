@@ -1,0 +1,67 @@
+Subject: [PATCH] media: on macOS a persona camera with no host camera delivers frames
+
+On a Mac host with fewer cameras than the persona lists, getUserMedia on
+the persona's camera never answered, or failed with NotReadableError
+"Could not start video source", and the camera then left
+enumerateDevices(). Stock Chrome opens every camera it lists.
+
+On macOS the browser asks the capture service for GpuMemoryBuffer
+frames. A host camera delivers NV12 in an IOSurface. The synthetic
+camera (0092) delivers I420 from system memory, as on every host, and
+the buffer pool gave that frame to an IOSurface tracker that takes NV12
+only and stops the process. Upstream has the way out behind a feature
+that is off: the pool backs such a frame with shared memory
+(kFallbackToSharedMemoryIfNotNv12OnMac, crbug.com/40070224). With the
+feature on, the service still stopped one step later, where the frame
+is handed to the browser: that step passes a shared memory frame of a
+GpuMemoryBuffer session through on Windows only.
+
+The feature is now on by default, and the hand-over passes the frame
+through on macOS as on Windows. Host cameras keep their zero-copy NV12
+frames.
+
+Measured on the 160 candidate on macOS 15 arm64 and x64 runners, which
+have no camera: by default, no answer in 25 s or NotReadableError; with
+the feature on, getUserMedia resolves and the track ends at the first
+frame; in a shared memory session
+(--disable-video-capture-use-gpu-memory-buffer) the same camera
+delivers 42 to 45 frames in 1.5 s and stays listed.
+
+diff --git a/media/capture/video/video_capture_device_client.cc b/media/capture/video/video_capture_device_client.cc
+index 0640a61..3139238 100644
+--- a/media/capture/video/video_capture_device_client.cc
++++ b/media/capture/video/video_capture_device_client.cc
+@@ -230,10 +230,12 @@ uint32_t GetFakeBackgroundBlurTogglePeriodMillis() {
+ namespace media {
+ 
+ #if BUILDFLAG(IS_MAC)
+-// TODO(crbug.com/40070224): When this code path has been verified on
+-// Canary, change to enabled-by-default.
++// On by default here. A camera of the persona with no host camera to open
++// (ApostateVideoCaptureDevice) delivers I420 frames, and without this the
++// capture pool hands them to an IOSurface tracker that takes NV12 only and
++// stops the capture service.
+ BASE_FEATURE(kFallbackToSharedMemoryIfNotNv12OnMac,
+-             base::FEATURE_DISABLED_BY_DEFAULT);
++             base::FEATURE_ENABLED_BY_DEFAULT);
+ #endif
+ 
+ namespace {
+diff --git a/services/video_capture/broadcasting_receiver.cc b/services/video_capture/broadcasting_receiver.cc
+index fa4ce6a..6ce36b0 100644
+--- a/services/video_capture/broadcasting_receiver.cc
++++ b/services/video_capture/broadcasting_receiver.cc
+@@ -144,9 +144,12 @@ BroadcastingReceiver::BufferContext::CloneBufferHandle(
+         NOTREACHED() << "Unexpected video buffer handle type";
+       }
+     case media::VideoCaptureBufferType::kGpuMemoryBuffer:
+-#if BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
+       // On windows with MediaFoundationD3D11VideoCapture if the
+       // texture capture path fails, a ShMem buffer might be produced instead.
++      // On macOS the buffer pool does the same for a frame that is not NV12
++      // (kFallbackToSharedMemoryIfNotNv12OnMac), which is what a camera of
++      // the persona with no host camera delivers.
+       DCHECK(buffer_handle_->is_unsafe_shmem_region());
+       return media::mojom::VideoBufferHandle::NewUnsafeShmemRegion(
+           buffer_handle_->get_unsafe_shmem_region().Duplicate());

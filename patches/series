@@ -186,3 +186,4 @@
 0192-fonts-on-macos-fallback-fonts-scale-and-colour-emoji-skew-per-profile.patch
 0193-noise-a-shape-varies-the-same-wherever-it-is-drawn-and-each-surface-has-an-amount.patch
 0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch
+0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
