@@ -5,12 +5,16 @@ ports on 127.0.0.0/8, [::1] and localhost answer a web page as a closed
 port does, so a page cannot find the launcher's or another local
 service's open ports by timing or by the error it gets.
 
-The network service holds one port bound on 127.0.0.1 and on [::1] (IPv4
-alone where [::1] cannot be bound) and never listens on it. A page's
-request to a listed loopback port is sent to that port instead, before
-the request is made, so the operating system refuses it as it refuses
-any closed port: the same error and timing as an unused port, and no
-connection reaches the service on the listed port. This covers fetch,
+The network service holds one port on 127.0.0.1 and on [::1] (IPv4 alone
+where [::1] cannot be bound) that has no listener. A page's request to a
+listed loopback port is sent to that port instead, before the request is
+made, so the operating system refuses it as it refuses any closed port:
+the same error and timing as an unused port, and no connection reaches
+the service on the listed port. On Windows the port is bound and never
+listens. On Linux and macOS it is the local port of a connected loopback
+socket: macOS answers nothing to a connection to a port that is only
+bound, so there the request hung for seconds where a closed port refuses
+at once. This covers fetch,
 XHR, subresources, iframes and CORS preflights (URLLoader), WebSockets,
 and TURN over TCP and TLS. The local network access checks and prompts
 are unchanged and still see the URL the page asked for.
@@ -54,10 +58,10 @@ index ebc6e17..6d1763f 100644
      "connection_change_observer.cc",
 diff --git a/services/network/closed_loopback_ports.cc b/services/network/closed_loopback_ports.cc
 new file mode 100644
-index 0000000..695761d
+index 0000000..26c81b9
 --- /dev/null
 +++ b/services/network/closed_loopback_ports.cc
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,317 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -78,6 +82,7 @@ index 0000000..695761d
 +#include "base/sequence_checker.h"
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_split.h"
++#include "build/build_config.h"
 +#include "net/base/address_family.h"
 +#include "net/base/host_port_pair.h"
 +#include "net/base/ip_address.h"
@@ -94,6 +99,15 @@ index 0000000..695761d
 +#include "url/scheme_host_port.h"
 +#include "url/url_constants.h"
 +
++#if BUILDFLAG(IS_POSIX)
++#include <errno.h>
++#include <sys/socket.h>
++
++#include "base/files/scoped_file.h"
++#include "base/posix/eintr_wrapper.h"
++#include "net/base/sockaddr_storage.h"
++#endif
++
 +namespace network {
 +
 +namespace {
@@ -108,6 +122,78 @@ index 0000000..695761d
 +bool IsHttpScheme(std::string_view scheme) {
 +  return scheme == url::kHttpScheme || scheme == url::kHttpsScheme;
 +}
++
++#if BUILDFLAG(IS_POSIX)
++// The two ends of a connected loopback TCP connection. `sink` holds the sink
++// port as its local port. The operating system refuses a connection to the
++// local port of a connected socket exactly as it refuses one to an unused
++// port, at once, and while `sink` is open no other socket gets that port
++// from the system. A port that is only bound is not enough everywhere: macOS
++// answers nothing to a connection to it, so a page's request would hang
++// there, where a closed port refuses at once.
++struct HeldPort {
++  base::ScopedFD sink;
++  base::ScopedFD peer;
++};
++
++enum class HoldResult { kHeld, kPortTaken, kNoAddress };
++
++// Holds the port of `address`, a loopback address (port 0: any free port),
++// and reports the port held. Every call here is on loopback and returns at
++// once: the connection is complete when connect() returns, before accept().
++HoldResult HoldLoopbackPort(const net::IPEndPoint& address,
++                            HeldPort* held,
++                            uint16_t* port) {
++  const int family = address.GetSockAddrFamily();
++  base::ScopedFD listener(socket(family, SOCK_STREAM, 0));
++  base::ScopedFD sink(socket(family, SOCK_STREAM, 0));
++  if (!listener.is_valid() || !sink.is_valid()) {
++    return HoldResult::kNoAddress;
++  }
++
++  net::SockaddrStorage any_port;
++  net::SockaddrStorage listener_address;
++  if (!net::IPEndPoint(address.address(), 0)
++           .ToSockAddr(any_port.addr(), &any_port.addr_len) ||
++      bind(listener.get(), any_port.addr(), any_port.addr_len) != 0 ||
++      listen(listener.get(), 1) != 0 ||
++      getsockname(listener.get(), listener_address.addr(),
++                  &listener_address.addr_len) != 0) {
++    return HoldResult::kNoAddress;
++  }
++
++  net::SockaddrStorage wanted;
++  if (!address.ToSockAddr(wanted.addr(), &wanted.addr_len)) {
++    return HoldResult::kNoAddress;
++  }
++  if (bind(sink.get(), wanted.addr(), wanted.addr_len) != 0) {
++    return (errno == EADDRINUSE || errno == EACCES) ? HoldResult::kPortTaken
++                                                    : HoldResult::kNoAddress;
++  }
++  if (HANDLE_EINTR(connect(sink.get(), listener_address.addr(),
++                           listener_address.addr_len)) != 0 &&
++      errno != EISCONN) {
++    return HoldResult::kNoAddress;
++  }
++  base::ScopedFD peer(HANDLE_EINTR(accept(listener.get(), nullptr, nullptr)));
++  if (!peer.is_valid()) {
++    return HoldResult::kNoAddress;
++  }
++
++  net::SockaddrStorage bound;
++  net::IPEndPoint bound_address;
++  if (getsockname(sink.get(), bound.addr(), &bound.addr_len) != 0 ||
++      !bound_address.FromSockAddr(bound.addr(), bound.addr_len)) {
++    return HoldResult::kNoAddress;
++  }
++  // The listener closes here. The two connected ends stay, and neither of
++  // their ports accepts a connection.
++  held->sink = std::move(sink);
++  held->peer = std::move(peer);
++  *port = bound_address.port();
++  return HoldResult::kHeld;
++}
++#endif  // BUILDFLAG(IS_POSIX)
 +
 +class ClosedLoopbackPorts {
 + public:
@@ -165,11 +251,38 @@ index 0000000..695761d
 +  }
 +
 + private:
-+  // Binds 127.0.0.1:X and [::1]:X with one X and never listens, so a
++  // Holds 127.0.0.1:X and [::1]:X with one X and no listener, so a
 +  // connection to X on either loopback address is refused, as on a closed
-+  // port, and nothing else on this machine can take X while the browser
-+  // runs. Where [::1] cannot be bound at all, IPv4 alone is kept.
++  // port, and nothing else on this machine is given X while the browser
++  // runs. Where [::1] cannot be bound at all, IPv4 alone is kept. On Windows
++  // a port that is bound and never listens does this. Elsewhere X is the
++  // local port of a connected loopback socket (HoldLoopbackPort above).
 +  void BindSink() {
++#if BUILDFLAG(IS_POSIX)
++    for (int attempt = 0; attempt < kSinkBindAttempts; ++attempt) {
++      HeldPort v4;
++      uint16_t v4_port = 0;
++      if (HoldLoopbackPort(net::IPEndPoint(net::IPAddress::IPv4Localhost(), 0),
++                           &v4, &v4_port) != HoldResult::kHeld) {
++        continue;
++      }
++      HeldPort v6;
++      uint16_t v6_port = 0;
++      const HoldResult v6_result = HoldLoopbackPort(
++          net::IPEndPoint(net::IPAddress::IPv6Localhost(), v4_port), &v6,
++          &v6_port);
++      if (v6_result == HoldResult::kPortTaken) {
++        // [::1] works but X is taken there: try another X.
++        continue;
++      }
++      held_v4_ = std::move(v4);
++      if (v6_result == HoldResult::kHeld) {
++        held_v6_ = std::move(v6);
++      }
++      sink_port_ = v4_port;
++      return;
++    }
++#else
 +    for (int attempt = 0; attempt < kSinkBindAttempts; ++attempt) {
 +      std::unique_ptr<net::TCPSocket> v4 =
 +          net::TCPSocket::Create(nullptr, nullptr, net::NetLogSource());
@@ -199,6 +312,7 @@ index 0000000..695761d
 +      sink_port_ = v4_address.port();
 +      return;
 +    }
++#endif  // BUILDFLAG(IS_POSIX)
 +    // Port 0 is refused before any connection is tried, so a listed port
 +    // still never reaches its service.
 +    LOG(ERROR) << "--" << kAliasModeClosedLoopbackPorts
@@ -208,8 +322,13 @@ index 0000000..695761d
 +  std::vector<std::pair<int, int>> ranges_;
 +  bool sink_bound_ = false;
 +  uint16_t sink_port_ = 0;
++#if BUILDFLAG(IS_POSIX)
++  HeldPort held_v4_;
++  HeldPort held_v6_;
++#else
 +  std::unique_ptr<net::TCPSocket> sink_v4_;
 +  std::unique_ptr<net::TCPSocket> sink_v6_;
++#endif
 +  SEQUENCE_CHECKER(sequence_checker_);
 +};
 +
@@ -262,10 +381,10 @@ index 0000000..695761d
 +}  // namespace network
 diff --git a/services/network/closed_loopback_ports.h b/services/network/closed_loopback_ports.h
 new file mode 100644
-index 0000000..efe63e5
+index 0000000..607cc6d
 --- /dev/null
 +++ b/services/network/closed_loopback_ports.h
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,58 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -293,9 +412,10 @@ index 0000000..efe63e5
 +// AliasMode: --aliasmode-closed-loopback-ports=<ports and a-b ranges> makes
 +// the listed ports on this machine's loopback addresses answer a web page as
 +// a closed port does. A request a page makes to one of them is sent to a port
-+// of the same loopback host that this process holds bound and never listens
-+// on, so the operating system refuses it as it refuses any closed port: same
-+// error, same timing, and nothing reaches the service on the listed port.
++// of the same loopback host that this process holds and that has no
++// listener, so the operating system refuses it as it refuses any closed
++// port: same error, same timing, and nothing reaches the service on the
++// listed port.
 +// The local network access checks and prompts are unchanged. Requests from
 +// the browser itself, from extensions, and from pages on loopback are
 +// untouched. Without the switch nothing changes.

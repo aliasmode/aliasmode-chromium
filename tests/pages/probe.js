@@ -103,7 +103,8 @@ function canvasPalette() {
 }
 
 // What stealthpilot.app's checker read to name the browser (0184, 0186,
-// 0187, 0188). Stock Chrome gives: 0 bytes changed by an encoded round trip,
+// 0187, 0188), and one drawing at two places (0193). Stock Chrome gives: 0 bytes
+// different between the two places, 0 bytes changed by an encoded round trip,
 // 0 pixels changed in flat WebGL blocks, every pixel of the viewport drawn, the
 // same shader result through every read path, every operation accepted up to a reported limit, and the
 // platform's own line ending.
@@ -140,6 +141,37 @@ async function readbackChecks() {
     for (let i = 0; i < back.length; i++) if (back[i] !== image.data[i]) changed++;
     out.encodedRoundTrip = changed;
   }
+
+  // One drawing at two places in a canvas gives the same pixels at both (0193).
+  const twice = document.createElement("canvas");
+  twice.width = 240;
+  twice.height = 120;
+  const twiceContext = twice.getContext("2d", { willReadFrequently: true });
+  for (const dx of [0, 120]) {
+    twiceContext.fillStyle = "#1f6feb";
+    twiceContext.beginPath();
+    twiceContext.arc(dx + 40, 40, 30, 0, Math.PI * 2);
+    twiceContext.fill();
+    twiceContext.beginPath();
+    twiceContext.moveTo(dx + 10, 110);
+    twiceContext.bezierCurveTo(dx + 30, 70, dx + 70, 120, dx + 100, 80);
+    twiceContext.quadraticCurveTo(dx + 110, 100, dx + 100, 110);
+    twiceContext.fill();
+    const linear = twiceContext.createLinearGradient(dx + 80, 5, dx + 110, 35);
+    linear.addColorStop(0, "#f00");
+    linear.addColorStop(1, "#00f");
+    twiceContext.fillStyle = linear;
+    twiceContext.fillRect(dx + 80, 5, 30, 30);
+    const radial = twiceContext.createRadialGradient(dx + 95, 55, 2, dx + 95, 55, 14);
+    radial.addColorStop(0, "#fff");
+    radial.addColorStop(1, "#080");
+    twiceContext.fillStyle = radial;
+    twiceContext.fillRect(dx + 80, 40, 30, 30);
+  }
+  const first = twiceContext.getImageData(0, 0, 120, 120).data;
+  const second = twiceContext.getImageData(120, 0, 120, 120).data;
+  out.sameDrawingTwoPlaces = 0;
+  for (let i = 0; i < first.length; i++) if (first[i] !== second[i]) out.sameDrawingTwoPlaces++;
 
   const glCanvas = document.createElement("canvas");
   glCanvas.width = glCanvas.height = 64;

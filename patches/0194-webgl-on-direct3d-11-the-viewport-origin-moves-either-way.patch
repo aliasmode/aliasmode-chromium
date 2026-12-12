@@ -1,0 +1,53 @@
+Subject: [PATCH] webgl: on Direct3D 11 the viewport origin moves either way
+
+0186 moves a WebGL viewport by a fraction of a pixel per profile. On
+Direct3D 11 the far edge must not move below its whole pixel, because
+Direct3D scissors to the viewport with each edge rounded down, and a far
+edge rounded down takes a row or a column of pixels away. 0186 therefore
+used the size of all four amounts and moved everything up, which threw
+away the sign of the two origin amounts: on a Direct3D 11 host two
+profiles shared a WebGL image more often than on the other backends (32
+distinct images for 40 profiles on WARP).
+
+The origin now moves by its signed amount, as on Vulkan, Metal and GL,
+and the far edge still only moves up, by the size of its amount. An
+origin below its whole pixel only makes Direct3D's viewport scissor one
+pixel wider on that side. The geometry reaches at most 1/64 of a pixel
+into that pixel, and at up to 8 samples per pixel its nearest sample is
+1/16 of a pixel in.
+
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
+index 8785341..1710f87 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
+@@ -1251,10 +1251,11 @@ void StateManager11::syncViewport(const gl::Context *context)
+     // are as stock. A viewport at the bounds is left where it is.
+     //
+     // Direct3D 11 also scissors to the viewport, with each of its four edges rounded down to a
+-    // whole pixel (Direct3D 11.3 functional specification, 15.7). An edge moved below its whole
+-    // pixel takes a row or a column of pixels away: a 1x1 target is then never drawn. So here the
+-    // origin and the far edge only move up, by the size of each amount, and the rounded edges
+-    // stay the unshifted ones.
++    // whole pixel (Direct3D 11.3 functional specification, 15.7). A far edge moved below its
++    // whole pixel takes a row or a column of pixels away: a 1x1 target is then never drawn. So
++    // here the origin moves either way and the far edge only moves up, by the size of its
++    // amount. An origin below its whole pixel only makes that scissor one pixel wider, and no
++    // sample of that pixel is within reach of the geometry.
+     if (context->isWebGL())
+     {
+         const WebGLRasterShift &shift = GetWebGLRasterShift();
+@@ -1264,10 +1265,10 @@ void StateManager11::syncViewport(const gl::Context *context)
+             dxViewportTopLeftY > dxMinViewportBoundsY &&
+             dxViewportTopLeftY + dxViewportHeight < dxMaxViewportBoundsY)
+         {
+-            dxViewport.TopLeftX += shift.x < 0.0f ? -shift.x : shift.x;
+-            dxViewport.TopLeftY += shift.y < 0.0f ? -shift.y : shift.y;
+-            dxViewport.Width += shift.width < 0.0f ? -shift.width : shift.width;
+-            dxViewport.Height += shift.height < 0.0f ? -shift.height : shift.height;
++            dxViewport.TopLeftX += shift.x;
++            dxViewport.TopLeftY += shift.y;
++            dxViewport.Width += (shift.width < 0.0f ? -shift.width : shift.width) - shift.x;
++            dxViewport.Height += (shift.height < 0.0f ? -shift.height : shift.height) - shift.y;
+         }
+     }
+ 

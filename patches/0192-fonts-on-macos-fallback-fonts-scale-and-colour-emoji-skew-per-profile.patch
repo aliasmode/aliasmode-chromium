@@ -1,0 +1,155 @@
+Subject: [PATCH] fonts: on macOS fallback fonts scale and colour emoji skew per profile
+
+With readback as drawn (0184), text is what keeps the canvases of two
+profiles on one Mac apart, through the per-profile size factor of the
+installed families (0183). Two kinds of text missed it there:
+
+- A fallback font (CJK, Hangul, Arabic and every other script the page
+  named no font for) was made at the page's size, without the factor.
+  It now takes the factor of its own family, the same one it gets when a
+  page names it.
+- The colour emoji family. CoreText draws it at whole pixel sizes only,
+  so the size factor changes no emoji pixel, and a tiny horizontal
+  stretch changes none either. A small skew does reach the pixels. With
+  noise version 2 the family now draws with a horizontal skew of 4 to 12
+  parts per thousand either way, fixed per profile. Advances and line
+  metrics do not change.
+
+Without --fingerprint-noise=2 nothing changes. Windows and Linux hosts are
+not changed: the helper is built there, and no code calls it.
+
+diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+index 1a6176f..21390a3 100644
+--- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
++++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+@@ -20,9 +20,15 @@
+ 
+ #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
+ 
++#include <stdint.h>
++
++#include <string_view>
++
++#include "base/apostate/profile_noise.h"
+ #include "base/bit_cast.h"
+ #include "base/compiler_specific.h"
+ #include "base/feature_list.h"
++#include "base/strings/string_util.h"
+ #include "build/build_config.h"
+ #include "hb-ot.h"
+ #include "hb.h"
+@@ -42,6 +48,7 @@
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ #include "third_party/skia/include/core/SkData.h"
+ #include "third_party/skia/include/core/SkFont.h"
++#include "third_party/skia/include/core/SkString.h"
+ #include "third_party/skia/include/core/SkTypeface.h"
+ 
+ #if BUILDFLAG(IS_MAC)
+@@ -291,4 +298,38 @@ String FontPlatformData::GetPostScriptName() const {
+   return success ? String(base::as_byte_span(postscript_name)) : String();
+ }
+ 
++// AliasMode: CoreText draws the colour emoji family at whole pixel sizes
++// only, so the per-profile size factor of the installed families
++// (font_cache_mac.mm) changes no emoji pixel, and with readback as drawn
++// (0184) every profile on one Mac would share its emoji canvas. A small skew
++// does reach the pixels, because the glyph bitmap is drawn again through it.
++// So with noise version 2 the family draws with a horizontal skew of 4 to 12
++// parts per thousand either way, fixed per profile. Advances and line
++// metrics do not change. Every other typeface gets 0.
++float ApostateColorEmojiSkew(const SkTypeface* typeface) {
++  if (!typeface || base::apostate::ProfileNoiseVersion() < 2) {
++    return 0.0f;
++  }
++  // One typeface is asked about many times in a row.
++  thread_local SkTypefaceID last_id = 0;
++  thread_local float last_skew = 0.0f;
++  const SkTypefaceID id = typeface->uniqueID();
++  if (id == last_id) {
++    return last_skew;
++  }
++  float skew = 0.0f;
++  SkString family;
++  typeface->getFamilyName(&family);
++  const std::string_view name(family.c_str(), family.size());
++  if (base::EqualsCaseInsensitiveASCII(name, "apple color emoji") ||
++      base::EqualsCaseInsensitiveASCII(name, ".apple color emoji ui")) {
++    const uint64_t bits = base::apostate::ProfileNoiseBits("emoji-skew/v1");
++    const float magnitude = 0.004f + static_cast<float>(bits % 8001u) * 1e-6f;
++    skew = (bits >> 63) ? magnitude : -magnitude;
++  }
++  last_id = id;
++  last_skew = skew;
++  return skew;
++}
++
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.h b/third_party/blink/renderer/platform/fonts/font_platform_data.h
+index c94f6a7..72bb4ce 100644
+--- a/third_party/blink/renderer/platform/fonts/font_platform_data.h
++++ b/third_party/blink/renderer/platform/fonts/font_platform_data.h
+@@ -177,6 +177,11 @@ class PLATFORM_EXPORT FontPlatformData
+   bool is_hash_table_deleted_value_ = false;
+ };
+ 
++// AliasMode: the horizontal skew (SkFont::setSkewX) `typeface` draws with
++// under this profile: a few thousandths either way for the colour emoji
++// family of macOS with noise version 2, else 0. See font_platform_data.cc.
++PLATFORM_EXPORT float ApostateColorEmojiSkew(const SkTypeface* typeface);
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_PLATFORM_DATA_H_
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+index 931cbc3..4a7bd13 100644
+--- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+@@ -43,6 +43,7 @@
+ #include "base/apple/scoped_cftyperef.h"
+ #include "base/location.h"
+ #include "base/metrics/histogram_macros.h"
++#include "base/strings/sys_string_conversions.h"
+ #include "base/timer/elapsed_timer.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/platform/font_family_names.h"
+@@ -342,8 +343,22 @@ const FontPlatformData* GetAlternateFontPlatformData(
+   bool synthetic_italic = (traits & kCTFontTraitItalic) &&
+                           !(substitute_font_traits & kCTFontTraitItalic);
+ 
++  // AliasMode: a fallback font is an installed family too. With noise
++  // version 2 it takes the per-profile size factor of its family, the same
++  // one it gets when a page names it (CreateFontPlatformData below), so the
++  // text a page did not name a font for also differs between two profiles.
++  float platform_size = font_description.EffectiveFontSize();
++  if (base::apostate::ProfileNoiseVersion() >= 2) {
++    ScopedCFTypeRef<CFStringRef> substitute_family(
++        CTFontCopyFamilyName(substitute_font.get()));
++    if (substitute_family) {
++      platform_size *= base::apostate::ProfileFontSizeScale(
++          base::SysCFStringRefToUTF8(substitute_family.get()));
++    }
++  }
++
+   return FontPlatformDataFromCTFont(
+-      substitute_font.get(), font_description.EffectiveFontSize(),
++      substitute_font.get(), platform_size,
+       font_description.SpecifiedSize(), synthetic_bold, synthetic_italic,
+       font_description.TextRendering(), ResolvedFontFeatures(),
+       platform_data.Orientation(), font_description.FontOpticalSizing(),
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
+index 26d99ae..e17bcf2 100644
+--- a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
+@@ -254,7 +254,10 @@ SkFont FontPlatformData::CreateSkFont(
+   const float ts = text_size_ >= 0 ? text_size_ : 12;
+   skfont.setSize(SkFloatToScalar(ts));
+   skfont.setEmbolden(synthetic_bold_);
+-  skfont.setSkewX(synthetic_italic_ ? -SK_Scalar1 / 4 : 0);
++  // AliasMode: the colour emoji family also takes this profile's skew
++  // (ApostateColorEmojiSkew in font_platform_data.cc).
++  skfont.setSkewX((synthetic_italic_ ? -SK_Scalar1 / 4 : 0) +
++                  ApostateColorEmojiSkew(typeface_.get()));
+   skfont.setSubpixel(should_subpixel_position);
+ 
+   // CoreText always provides linear metrics if it can, so the linear metrics

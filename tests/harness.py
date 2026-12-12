@@ -421,7 +421,8 @@ def _run_package(server: ProbeServer, binary: str, launch: Launch, token: str, u
         "geoip": False,
         "headless": not launch.headed,
         "binary_path": binary,
-        "args": list(launch.args),
+        # The same switch as the bare launch on Windows, so both launches draw WebGL the same way.
+        "args": [*launch.args, *(["--ignore-gpu-blocklist"] if sys.platform == "win32" else [])],
     }
     if not launch.host_mode:
         options["locale"] = launch.locale

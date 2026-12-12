@@ -1,0 +1,537 @@
+Subject: [PATCH] noise: a shape varies the same wherever it is drawn, and each surface has an amount
+
+Two changes to the per-profile variation of 0166, 0183, 0185, 0186 and
+0192.
+
+1. A 2D canvas shape varies the same wherever it is drawn. 0185 drew the
+   bend of each curve, and the stretch of each gradient, from the
+   profile and from the exact coordinates of that piece of geometry. So
+   one circle drawn at two places in a canvas came out as two different
+   images, and the same for a gradient. Stock Chrome draws the two alike
+   to the last bit, and a page needs nothing but the two readbacks to
+   see the difference. Now the draw comes from the profile and the kind
+   of drawing only: one signed distance each for quadratic, conic and
+   cubic segments, one factor each for linear and radial gradients and
+   one turn for conic gradients. Both control points of a cubic move by
+   the same distance. Two profiles still draw every curve and gradient
+   apart; one profile draws a shape the same at any position.
+
+2. The switch value can scale the amount of each surface. After the
+   version, the value takes name=amount pairs separated by commas:
+
+     --fingerprint-noise=2,curves=0.5,gradients=1,webgl=0,fonts=1,emoji=1
+
+   curves     the bend of 2D canvas curves (0185)
+   gradients  the stretch or turn of 2D canvas gradients (0185)
+   webgl      the WebGL viewport shift (0186)
+   fonts      the size factor of installed font families (0166, 0183)
+   emoji      the slant of colour emoji on macOS (0192)
+
+   An amount is a number from 0 to 1 and multiplies the per-profile
+   amount of its surface. 1 is the default and changes nothing; 0 turns
+   the surface off, so it reads as with no switch. A name that is not
+   listed, or an amount that is not a number or is below 0, is ignored,
+   and an amount above 1 is 1. The value "2" alone and the switch with no
+   value read exactly as before. A launcher can so set each amount per
+   host without another build, and the GPU process and the renderers
+   read the same value from the one switch.
+
+The font size factor on Windows now comes from the same function as on
+Linux and macOS (base::apostate::ProfileFontSizeScale), in place of its
+own copy of that draw; the factors do not change.
+
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index 2e0b4e5..46bffad 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "base/apostate/profile_noise.h"
+ 
++#include <algorithm>
++#include <array>
+ #include <string>
+ 
+ #include "base/apostate/profile.h"
+@@ -12,6 +14,8 @@
+ #include "base/hash/hash.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ 
+ namespace base::apostate {
+@@ -37,6 +41,56 @@ const std::string& Identity() {
+   return *identity;
+ }
+ 
++// What the switch value asks for: "2" or nothing first, then any number of
++// name=amount pairs, all separated by commas.
++struct Settings {
++  int version = 1;
++  // Indexed by NoiseSurface.
++  std::array<float, 5> scale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
++};
++
++Settings ParseSettings(std::string_view value) {
++  // In the order of NoiseSurface.
++  static constexpr std::array<std::string_view, 5> kNames = {
++      "curves", "gradients", "webgl", "fonts", "emoji"};
++  Settings settings;
++  bool first = true;
++  for (std::string_view token :
++       SplitStringPiece(value, ",", TRIM_WHITESPACE, SPLIT_WANT_ALL)) {
++    if (first) {
++      first = false;
++      if (token == "2") {
++        settings.version = 2;
++        continue;
++      }
++    }
++    const size_t equals = token.find('=');
++    if (equals == std::string_view::npos) {
++      continue;
++    }
++    double amount = 0.0;
++    if (!StringToDouble(token.substr(equals + 1), &amount) ||
++        !(amount >= 0.0)) {
++      continue;
++    }
++    const auto name = std::ranges::find(kNames, token.substr(0, equals));
++    if (name != kNames.end()) {
++      settings.scale[static_cast<size_t>(name - kNames.begin())] =
++          static_cast<float>(std::min(amount, 1.0));
++    }
++  }
++  return settings;
++}
++
++// Fixed with the switch. Only read when ProfileNoiseEnabled(), so the command
++// line exists.
++const Settings& GetSettings() {
++  static const Settings settings =
++      ParseSettings(CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          switches::kFingerprintNoise));
++  return settings;
++}
++
+ }  // namespace
+ 
+ bool ProfileNoiseEnabled() {
+@@ -44,15 +98,13 @@ bool ProfileNoiseEnabled() {
+ }
+ 
+ int ProfileNoiseVersion() {
+-  if (!ProfileNoiseEnabled()) {
+-    return 0;
+-  }
+-  static const int version =
+-      CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+-          switches::kFingerprintNoise) == "2"
+-          ? 2
+-          : 1;
+-  return version;
++  return ProfileNoiseEnabled() ? GetSettings().version : 0;
++}
++
++float ProfileNoiseScale(NoiseSurface surface) {
++  return ProfileNoiseEnabled()
++             ? GetSettings().scale[static_cast<size_t>(surface)]
++             : 0.0f;
+ }
+ 
+ float ProfileFontSizeScale(std::string_view family) {
+@@ -61,7 +113,9 @@ float ProfileFontSizeScale(std::string_view family) {
+   }
+   const uint64_t bits =
+       ProfileNoiseBits(StrCat({"font-size/v1/", ToLowerASCII(family)}));
+-  const float magnitude = 0.001f + static_cast<float>(bits % 3001u) * 1e-6f;
++  const float magnitude =
++      (0.001f + static_cast<float>(bits % 3001u) * 1e-6f) *
++      ProfileNoiseScale(NoiseSurface::kFontSize);
+   return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
+ }
+ 
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index 775607f..8418f18 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -17,8 +17,8 @@ namespace base::apostate {
+ BASE_EXPORT bool ProfileNoiseEnabled();
+ 
+ // The noise version of this process: 0 when ProfileNoiseEnabled() is false,
+-// 2 for --fingerprint-noise=2, and 1 for the switch with no value or any
+-// other value. A version only adds rules, and a profile keeps the version it
++// 2 when the switch value is 2 or starts with "2,", and 1 for the switch with
++// no value or any other value. A version only adds rules, and a profile keeps the version it
+ // was made with, so what its pages read does not change under it. Version 2:
+ // installed font families scale per profile on Linux and macOS hosts as they
+ // do on Windows. Its other rule, grey pixels in readback, went with the
+@@ -30,10 +30,26 @@ BASE_EXPORT int ProfileNoiseVersion();
+ // is false.
+ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
+ 
++// A surface whose per-profile amount the noise switch can scale.
++enum class NoiseSurface {
++  kCanvasCurves,     // "curves": the bend of 2D canvas curves.
++  kCanvasGradients,  // "gradients": the stretch or turn of 2D canvas gradients.
++  kWebGLRaster,      // "webgl": the shift of a WebGL viewport.
++  kFontSize,         // "fonts": the size factor of a font family.
++  kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
++};
++
++// The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
++// names the surface after the version, as in
++// --fingerprint-noise=2,webgl=0.5,emoji=0 (half the WebGL shift, no emoji
++// slant). Each surface multiplies its per-profile amount by this, so 0 gives
++// what the browser draws with the switch off and every other value keeps one
++// amount per profile. 0 when ProfileNoiseEnabled() is false.
++BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
++
+ // The size factor of an installed font family for this profile: 1 to 4 parts
+-// per thousand above or below 1, fixed per profile and family, any letter
+-// case. 1 when ProfileNoiseEnabled() is false. The same draw as
+-// ProfileFontSizeScale in blink's font_cache_skia_win.cc.
++// per thousand above or below 1 at the full amount, fixed per profile and
++// family, any letter case. 1 when ProfileNoiseEnabled() is false.
+ BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
+ 
+ // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
+index 6070d3c..ffd8e00 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
+@@ -5,10 +5,8 @@
+ #include "third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h"
+ 
+ #include <algorithm>
+-#include <bit>
+ #include <cmath>
+ #include <cstdint>
+-#include <initializer_list>
+ 
+ #include "base/apostate/profile_noise.h"
+ #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
+@@ -22,7 +20,7 @@ namespace blink::apostate_raster_variation {
+ 
+ namespace {
+ 
+-// Kinds of drawing, folded into each key so that two kinds never share a draw.
++// Kinds of drawing, each with its own draw.
+ enum class Kind : uint64_t {
+   kQuad = 1,
+   kConic = 2,
+@@ -43,18 +41,26 @@ uint64_t ProfileBits() {
+   return bits;
+ }
+ 
+-// One draw for one piece of geometry: the profile's bits mixed with the kind
+-// and with the exact values that describe the geometry, so the same drawing
+-// varies the same way on every call and every launch.
+-uint64_t DrawFor(uint64_t bits,
+-                 Kind kind,
+-                 std::initializer_list<float> values) {
+-  uint64_t key =
+-      base::apostate::MixProfileNoise(bits, static_cast<uint64_t>(kind));
+-  for (const float value : values) {
+-    key = base::apostate::MixProfileNoise(key, std::bit_cast<uint32_t>(value));
+-  }
+-  return key;
++// How much of each amount below this process applies, 0 to 1, from the noise
++// switch value. Constant for the process.
++float CurveScale() {
++  static const float scale = base::apostate::ProfileNoiseScale(
++      base::apostate::NoiseSurface::kCanvasCurves);
++  return scale;
++}
++
++float GradientScale() {
++  static const float scale = base::apostate::ProfileNoiseScale(
++      base::apostate::NoiseSurface::kCanvasGradients);
++  return scale;
++}
++
++// The profile's one draw for a kind of drawing. Nothing about the geometry
++// goes in: a shape must rasterise the same wherever a page draws it, as it
++// does on a real device, or a page could find the variation by drawing one
++// shape at two places and comparing the pixels.
++uint64_t DrawFor(uint64_t bits, Kind kind) {
++  return base::apostate::MixProfileNoise(bits, static_cast<uint64_t>(kind));
+ }
+ 
+ // A number in [0, 1) from 24 bits of `draw` that the sign does not use, so
+@@ -63,17 +69,20 @@ float Unit(uint64_t draw) {
+   return static_cast<float>((draw >> 8) & 0xFFFFFFu) / 16777216.0f;
+ }
+ 
+-// A signed distance between 1/256 and 1/32 of a device pixel. Below 1/256
+-// most rasterisers round the change away; at 1/32 it is still far from the
+-// pixel centres and the MSAA samples beside a pixel-aligned edge.
++// A signed distance between 1/256 and 1/32 of a device pixel at the full
++// amount. Below 1/256 most rasterisers round the change away; at 1/32 it is
++// still far from the pixel centres and the MSAA samples beside a
++// pixel-aligned edge.
+ float SubpixelDistance(uint64_t draw) {
+-  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 256.0f;
++  const float magnitude = CurveScale() * (1.0f + 7.0f * Unit(draw)) / 256.0f;
+   return (draw >> 63) ? magnitude : -magnitude;
+ }
+ 
+-// A factor between 1 and 8 parts in 10,000 above or below 1.
++// A factor between 1 and 8 parts in 10,000 above or below 1 at the full
++// amount.
+ float Stretch(uint64_t draw) {
+-  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 10000.0f;
++  const float magnitude =
++      GradientScale() * (1.0f + 7.0f * Unit(draw)) / 10000.0f;
+   return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
+ }
+ 
+@@ -117,7 +126,7 @@ SkPath VaryCurves(const SkPath& path,
+                                SkPath::kConic_SegmentMask |
+                                SkPath::kCubic_SegmentMask;
+   const uint64_t bits = ProfileBits();
+-  if (!bits || !(path.getSegmentMasks() & kCurves)) {
++  if (!bits || !CurveScale() || !(path.getSegmentMasks() & kCurves)) {
+     return path;
+   }
+   const float scale = DeviceScale(ctm);
+@@ -125,6 +134,13 @@ SkPath VaryCurves(const SkPath& path,
+     return path;
+   }
+   const float to_user = 1.0f / scale;
++  // One signed distance per kind of curve for the whole profile.
++  const float quad_distance =
++      SubpixelDistance(DrawFor(bits, Kind::kQuad)) * to_user;
++  const float conic_distance =
++      SubpixelDistance(DrawFor(bits, Kind::kConic)) * to_user;
++  const float cubic_distance =
++      SubpixelDistance(DrawFor(bits, Kind::kCubic)) * to_user;
+   const SkSpan<const SkPoint> points = path.points();
+   const SkSpan<const SkPathVerb> verbs = path.verbs();
+   const SkSpan<const float> weights = path.conicWeights();
+@@ -162,15 +178,12 @@ SkPath VaryCurves(const SkPath& path,
+         const SkPoint start = points[p - 1];
+         const SkPoint control = points[p];
+         const SkPoint end = points[p + 1];
+-        const uint64_t draw = DrawFor(
+-            bits, Kind::kQuad,
+-            {start.x(), start.y(), control.x(), control.y(), end.x(), end.y()});
+         // One control point sets both end tangents, so it moves along the
+         // line from the chord's middle; the curve's peak moves half as far.
+         const SkPoint middle = SkPoint::Make((start.x() + end.x()) * 0.5f,
+                                              (start.y() + end.y()) * 0.5f);
+         const SkPoint moved =
+-            AwayFrom(control, middle, 2.0f * SubpixelDistance(draw) * to_user);
++            AwayFrom(control, middle, 2.0f * quad_distance);
+         changed = changed || moved != control;
+         builder.quadTo(moved, end);
+         p += 2;
+@@ -184,9 +197,6 @@ SkPath VaryCurves(const SkPath& path,
+         const SkPoint control = points[p];
+         const SkPoint end = points[p + 1];
+         const float weight = weights[w];
+-        const uint64_t draw = DrawFor(bits, Kind::kConic,
+-                                      {start.x(), start.y(), control.x(),
+-                                       control.y(), end.x(), end.y(), weight});
+         // Arcs and ellipses arrive as conics. Changing the weight bends the
+         // curve and leaves both end points and both end tangents alone. The
+         // middle of a conic is (s + 2wc + e) / (2 + 2w), which moves by
+@@ -196,7 +206,7 @@ SkPath VaryCurves(const SkPath& path,
+         float varied_weight = weight;
+         if (std::isfinite(reach) && reach >= 1e-4f) {
+           const float dw = 2.0f * (1.0f + weight) * (1.0f + weight) *
+-                           SubpixelDistance(draw) * to_user / reach;
++                           conic_distance / reach;
+           if (std::isfinite(weight + dw) && weight + dw > 0.0f) {
+             varied_weight = weight + dw;
+           }
+@@ -215,18 +225,14 @@ SkPath VaryCurves(const SkPath& path,
+         const SkPoint first = points[p];
+         const SkPoint second = points[p + 1];
+         const SkPoint end = points[p + 2];
+-        const uint64_t draw =
+-            DrawFor(bits, Kind::kCubic,
+-                    {start.x(), start.y(), first.x(), first.y(), second.x(),
+-                     second.y(), end.x(), end.y()});
+         // Each control point moves along its own end tangent, so both
+-        // tangents, and any smooth join they make, stay as drawn.
++        // tangents, and any smooth join they make, stay as drawn. Both move
++        // by the same distance, so a curve bends the same drawn from either
++        // end.
+         const SkPoint moved_first =
+-            AwayFrom(first, start, 2.0f * SubpixelDistance(draw) * to_user);
+-        const SkPoint moved_second = AwayFrom(
+-            second, end,
+-            2.0f * SubpixelDistance(base::apostate::MixProfileNoise(draw, 1)) *
+-                to_user);
++            AwayFrom(first, start, 2.0f * cubic_distance);
++        const SkPoint moved_second =
++            AwayFrom(second, end, 2.0f * cubic_distance);
+         changed = changed || moved_first != first || moved_second != second;
+         builder.cubicTo(moved_first, moved_second, end);
+         p += 3;
+@@ -245,12 +251,12 @@ SkPath VaryCurves(const SkPath& path,
+ }
+ 
+ bool Enabled() {
+-  return ProfileBits() != 0;
++  return ProfileBits() != 0 && CurveScale() != 0.0f;
+ }
+ 
+ float BoundsOutset(const AffineTransform& ctm) {
+   const float scale = DeviceScale(ctm);
+-  if (!ProfileBits() || !scale) {
++  if (!Enabled() || !scale) {
+     return 0.0f;
+   }
+   // Twice the largest distance: a conic's weight moves its middle by the
+@@ -260,11 +266,10 @@ float BoundsOutset(const AffineTransform& ctm) {
+ 
+ void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1) {
+   const uint64_t bits = ProfileBits();
+-  if (!bits || p0 == p1) {
++  if (!bits || !GradientScale() || p0 == p1) {
+     return;
+   }
+-  const float factor = Stretch(
+-      DrawFor(bits, Kind::kLinearGradient, {p0.x(), p0.y(), p1.x(), p1.y()}));
++  const float factor = Stretch(DrawFor(bits, Kind::kLinearGradient));
+   const gfx::PointF varied(p0.x() + (p1.x() - p0.x()) * factor,
+                            p0.y() + (p1.y() - p0.y()) * factor);
+   if (std::isfinite(varied.x()) && std::isfinite(varied.y()) && varied != p0) {
+@@ -277,11 +282,10 @@ void VaryRadialGradient(const gfx::PointF& p0,
+                         gfx::PointF& p1,
+                         float& r1) {
+   const uint64_t bits = ProfileBits();
+-  if (!bits || (r0 == 0.0f && r1 == 0.0f)) {
++  if (!bits || !GradientScale() || (r0 == 0.0f && r1 == 0.0f)) {
+     return;
+   }
+-  const float factor = Stretch(DrawFor(
+-      bits, Kind::kRadialGradient, {p0.x(), p0.y(), r0, p1.x(), p1.y(), r1}));
++  const float factor = Stretch(DrawFor(bits, Kind::kRadialGradient));
+   const float varied_r0 = r0 * factor;
+   const float varied_r1 = r1 * factor;
+   const gfx::PointF varied_p1(p0.x() + (p1.x() - p0.x()) * factor,
+@@ -297,12 +301,11 @@ void VaryRadialGradient(const gfx::PointF& p0,
+ 
+ float VaryConicGradientAngle(float degrees, const gfx::PointF& center) {
+   const uint64_t bits = ProfileBits();
+-  if (!bits) {
++  if (!bits || !GradientScale()) {
+     return degrees;
+   }
+-  const uint64_t draw =
+-      DrawFor(bits, Kind::kConicGradient, {degrees, center.x(), center.y()});
+-  const float turn = (5.0f + 35.0f * Unit(draw)) / 1000.0f;
++  const uint64_t draw = DrawFor(bits, Kind::kConicGradient);
++  const float turn = GradientScale() * (5.0f + 35.0f * Unit(draw)) / 1000.0f;
+   const float varied = (draw >> 63) ? degrees + turn : degrees - turn;
+   return std::isfinite(varied) ? varied : degrees;
+ }
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
+index 10978d5..c6c0f00 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
+@@ -30,14 +30,16 @@ namespace apostate_raster_variation {
+ 
+ // `path` with each curved segment (quad, conic, cubic) bent by between 1/256
+ // and 1/32 of a device pixel under `ctm`, by an amount and a direction fixed
+-// for this profile and this segment. Every on-curve point stays where it is,
++// for this profile and the kind of segment, so a shape comes out the same
++// wherever it is drawn. Every on-curve point stays where it is,
+ // so straight segments, corners and the joins between segments are as drawn,
+ // and a conic or a cubic also keeps its end tangents. A path without curves
+ // is returned as it is. `*varied` says whether the result differs.
+ SkPath VaryCurves(const SkPath& path, const AffineTransform& ctm, bool* varied);
+ 
+-// Whether variation is on in this process: the switch is present and the
+-// profile has an identity. A single-arc draw then takes the path route, so it
++// Whether curves vary in this process: the switch is present with a curve
++// amount above 0 and the profile has an identity. A single-arc draw then
++// takes the path route, so it
+ // bends as the same path does when used as a clip.
+ bool Enabled();
+ 
+diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+index 21390a3..35ce094 100644
+--- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
++++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+@@ -324,7 +324,10 @@ float ApostateColorEmojiSkew(const SkTypeface* typeface) {
+   if (base::EqualsCaseInsensitiveASCII(name, "apple color emoji") ||
+       base::EqualsCaseInsensitiveASCII(name, ".apple color emoji ui")) {
+     const uint64_t bits = base::apostate::ProfileNoiseBits("emoji-skew/v1");
+-    const float magnitude = 0.004f + static_cast<float>(bits % 8001u) * 1e-6f;
++    const float magnitude =
++        (0.004f + static_cast<float>(bits % 8001u) * 1e-6f) *
++        base::apostate::ProfileNoiseScale(
++            base::apostate::NoiseSurface::kEmojiSkew);
+     skew = (bits >> 63) ? magnitude : -magnitude;
+   }
+   last_id = id;
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
+index 8218e2e..720a20a 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
+@@ -90,11 +90,9 @@ float ProfileFontSizeScale(const SkTypeface& typeface) {
+   }
+   SkString family;
+   typeface.getFamilyName(&family);
+-  const uint64_t bits = base::apostate::ProfileNoiseBits(base::StrCat(
+-      {"font-size/v1/",
+-       base::ToLowerASCII(std::string_view(family.c_str(), family.size()))}));
+-  const float magnitude = 0.001f + static_cast<float>(bits % 3001u) * 1e-6f;
+-  return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
++  // The draw every host OS uses, with the amount scale of the switch value.
++  return base::apostate::ProfileFontSizeScale(
++      std::string_view(family.c_str(), family.size()));
+ }
+ 
+ int32_t EnsureMinimumFontHeightIfNeeded(int32_t font_height) {
+diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
+index 10ec36f..5f286dd 100644
+--- a/ui/gl/angle_platform_impl.cc
++++ b/ui/gl/angle_platform_impl.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "ui/gl/angle_platform_impl.h"
+ 
++#include <algorithm>
+ #include <string_view>
+ 
+ #include "base/apostate/profile.h"
+@@ -35,8 +36,9 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+   // viewport origin moves 1/256 to 1/64 of a pixel on each axis and its far
+   // edge 1/256 to 1/32, either way, in 1/4096 of a pixel. That is far from the
+   // pixel centres and the MSAA samples beside a pixel-aligned edge, so clears,
+-  // flat fills and full-viewport quads stay exact. No answer without
+-  // --fingerprint-noise and a profile identity.
++  // flat fills and full-viewport quads stay exact. The switch value can scale
++  // all four down ("webgl", ProfileNoiseScale). No answer without
++  // --fingerprint-noise and a profile identity, or at an amount of 0.
+   static constexpr struct {
+     std::string_view name;
+     uint64_t draw;
+@@ -53,13 +55,18 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+       continue;
+     }
+     const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v1");
+-    if (!bits) {
++    const float scale = base::apostate::ProfileNoiseScale(
++        base::apostate::NoiseSurface::kWebGLRaster);
++    if (!bits || !scale) {
+       return false;
+     }
+     const uint64_t draw = base::apostate::MixProfileNoise(bits, entry.draw);
+-    const int64_t magnitude =
++    const int64_t full =
+         16 +
+         static_cast<int64_t>(draw % static_cast<uint64_t>(entry.largest - 15));
++    // Never 0 at a small amount, so the four answers stay a set.
++    const int64_t magnitude = std::max<int64_t>(
++        1, static_cast<int64_t>(static_cast<float>(full) * scale + 0.5f));
+     *value = (draw >> 63) ? magnitude : -magnitude;
+     return true;
+   }

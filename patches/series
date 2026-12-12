@@ -183,3 +183,6 @@
 0189-eme-widevine-answers-as-in-google-chrome-before-its-cdm-arrives.patch
 0190-webrtc-a-stun-server-that-never-resolves-fails-as-in-stock-chrome.patch
 0191-css-a-macos-profile-has-chrome-160-s-dark-selection-colours.patch
+0192-fonts-on-macos-fallback-fonts-scale-and-colour-emoji-skew-per-profile.patch
+0193-noise-a-shape-varies-the-same-wherever-it-is-drawn-and-each-surface-has-an-amount.patch
+0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch

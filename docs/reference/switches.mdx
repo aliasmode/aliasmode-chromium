@@ -27,7 +27,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--fingerprint-timezone`](#fingerprint-timezone) | IANA timezone name | the host's timezone |
 | [`--fingerprint-webrtc-ip`](#fingerprint-webrtc-ip) | IP address | the real candidate address |
 | [`--fingerprint-webrtc-udp`](#fingerprint-webrtc-udp) | `direct`, `block` | follows the proxy |
-| [`--fingerprint-noise`](#fingerprint-noise) | none, or `2` | off |
+| [`--fingerprint-noise`](#fingerprint-noise) | none, or `2`, then optional amounts | off |
 | [`--fingerprint-geolocation`](#fingerprint-geolocation) | latitude, longitude and accuracy | stock geolocation |
 | [`--apostate-profile`](#apostate-profile) | base64-encoded profile JSON | none |
 | [`--aliasmode-window-label`](#aliasmode-window-label) | text | none |
@@ -258,14 +258,15 @@ Any other value is logged and treated as `block`.
 
 Makes profiles on one host differ where they would otherwise be identical. Every change depends only on the profile, so the same seed gives the same values on every launch, in every tab and in workers.
 
-- **Canvas.** Curves and gradients rasterise a fraction of a pixel differently, as on another GPU or driver. Each curved segment of a filled, stroked or clipped path bends by 1/256 to 1/32 of a device pixel; lines, corners and on-curve points do not move. Linear and radial gradients spread 1 to 8 parts in 10,000 longer or shorter, and a conic gradient turns by 0.005 to 0.04 degrees.
+- **Canvas.** Curves and gradients rasterise a fraction of a pixel differently, as on another GPU or driver. Each curved segment of a filled, stroked or clipped path bends by 1/256 to 1/32 of a device pixel; lines, corners and on-curve points do not move. Linear and radial gradients spread 1 to 8 parts in 10,000 longer or shorter, and a conic gradient turns by 0.005 to 0.04 degrees. Each amount is fixed for the profile and the kind of drawing, so a shape comes out the same wherever a page draws it, as in stock Chrome.
 - **WebGL.** A WebGL context's viewport origin moves by 1/256 to 1/64 of a pixel and its width and height change by 1/256 to 1/32, so rasterised edges and interpolated colours differ per profile. Clears, scissors, uploads, copies, `gl_FragCoord`, shader results and the `VIEWPORT` a page reads are unchanged.
 - **Readback.** Nothing a page reads back is changed. `getImageData`, `toDataURL`, `toBlob`, `convertToBlob`, ImageBitmap copies and WebGL `readPixels` return what was drawn, so `putImageData` and encoded round trips, flat fills and clears read back exactly, as in stock Chrome.
-- **Text.** Each installed font family draws and measures 1 to 4 parts per thousand larger or smaller. On Linux and macOS hosts this needs noise version 2. `measureText`, element and range rects, layout, SVG text and canvas text agree with each other. Web fonts are unchanged.
+- **Text.** Each installed font family draws and measures 1 to 4 parts per thousand larger or smaller. On Linux and macOS hosts this needs noise version 2. On a macOS host with version 2, fallback fonts take the factor of their own family, and colour emoji draw with a slant of 4 to 12 parts per thousand, because CoreText draws emoji at whole pixel sizes only. `measureText`, element and range rects, layout, SVG text and canvas text agree with each other. Web fonts are unchanged.
 - **Audio.** Oscillator wave tables and the compressor's makeup gain move by a few units in the last place, so `OfflineAudioContext` output and `AnalyserNode` data differ per profile. An `AudioBuffer` a page writes reads back unchanged.
 
 - **Default.** Off. It does nothing in host mode.
 - **Value.** None, or `2`. With no value the browser applies noise version 1. `--fingerprint-noise=2` applies version 2: installed font families also scale per profile on Linux and macOS hosts. A profile reads differently under the two versions, so keep the version a profile was made with. Any other value is version 1, so `--fingerprint-noise=false` turns noise on. The Python and Node packages refuse `false`, `0`, `no`, `off`, `disable` and `disabled` as its value.
+- **Amounts.** After the version, the value takes `name=amount` pairs separated by commas, such as `--fingerprint-noise=2,webgl=0.5,emoji=0`. The names are `curves` and `gradients` (canvas), `webgl`, `fonts` and `emoji`. An amount is a number from 0 to 1 that multiplies the per-profile amount of that surface: 1 is the default, and 0 turns the surface off. A name that is not in the list, or an amount that is not a number or is below 0, is ignored, and an amount above 1 counts as 1. Audio has no amount. A profile reads differently under different amounts, so keep the amounts a profile was made with.
 - Turn it on when canvas, WebGL, text and audio hashes must differ between personas on one host.
 
 ## Geolocation
