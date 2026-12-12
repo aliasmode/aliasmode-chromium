@@ -115,6 +115,14 @@ Every input is pinned in `build/`. Every step is a script in `scripts/`. Never
 `.workspace/src` is shared by everything that works on patches. Leave it in the
 state you found it.
 
+Build order: the macOS packages build on a paid runner, and every run costs
+money. Build Windows and Linux first, on free hosts, and run every check and
+gate on them. That includes macOS persona checks against stock Chrome captured
+on free macOS runners, and canvas, WebGL and text relation tests. Diagnose
+Mac-only code on free runners with the last release binary. Start the paid
+macOS job last, once, when everything else passes and every known fix is in
+the series.
+
 ## Commits
 
 Small and focused. The message says what changed and why, in plain words. No
