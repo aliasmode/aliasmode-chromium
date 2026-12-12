@@ -143,7 +143,8 @@ async function readbackChecks() {
     out.encodedRoundTrip = changed;
   }
 
-  // One drawing at two places in a canvas gives the same pixels at both (0193).
+  // One drawing at two places in a canvas: the variation is the same at both (0193). The two
+  // places are a multiple of 8 pixels apart, the period of Skia's gradient dither.
   const twice = document.createElement("canvas");
   twice.width = 240;
   twice.height = 120;
