@@ -13,8 +13,12 @@ Three changes to the per-profile variation of 0166, 0183, 0185, 0186 and
    of drawing only: one signed distance each for quadratic, conic and
    cubic segments, one factor each for linear and radial gradients and
    one turn for conic gradients. Both control points of a cubic move by
-   the same distance. Two profiles still draw every curve and gradient
-   apart; one profile draws a shape the same at any position.
+   the same distance. A linear gradient now stretches about its middle,
+   and a radial gradient about the middle of its two centres, so the
+   same gradient written from its other end with its stops reversed is
+   still the same image, as in stock Chrome. Two profiles still draw
+   every curve and gradient apart; one profile draws a shape the same at
+   any position.
 
 2. A full circle from one arc() call is the same from every start angle.
    Chrome draws a canvas path that is a single arc without building its
@@ -211,7 +215,7 @@ index 775607f..8418f18 100644
  
  // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
-index 6070d3c..2ba05f9 100644
+index 6070d3c..f128ccd 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.cc
 @@ -5,16 +5,16 @@
@@ -457,9 +461,28 @@ index 6070d3c..2ba05f9 100644
      return 0.0f;
    }
    // Twice the largest distance: a conic's weight moves its middle by the
-@@ -260,11 +317,10 @@ float BoundsOutset(const AffineTransform& ctm) {
+@@ -258,51 +315,72 @@ float BoundsOutset(const AffineTransform& ctm) {
+   return 2.0f * kMaxDistance / scale;
+ }
  
- void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1) {
+-void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1) {
++namespace {
++
++// `point` moved to `factor` times its distance from `middle`.
++gfx::PointF AboutMiddle(const gfx::PointF& point,
++                        const gfx::PointF& middle,
++                        float factor) {
++  return gfx::PointF(middle.x() + (point.x() - middle.x()) * factor,
++                     middle.y() + (point.y() - middle.y()) * factor);
++}
++
++bool IsFinite(const gfx::PointF& point) {
++  return std::isfinite(point.x()) && std::isfinite(point.y());
++}
++
++}  // namespace
++
++void VaryLinearGradient(gfx::PointF& p0, gfx::PointF& p1) {
    const uint64_t bits = ProfileBits();
 -  if (!bits || p0 == p1) {
 +  if (!bits || !GradientScale() || p0 == p1) {
@@ -467,11 +490,25 @@ index 6070d3c..2ba05f9 100644
    }
 -  const float factor = Stretch(
 -      DrawFor(bits, Kind::kLinearGradient, {p0.x(), p0.y(), p1.x(), p1.y()}));
+-  const gfx::PointF varied(p0.x() + (p1.x() - p0.x()) * factor,
+-                           p0.y() + (p1.y() - p0.y()) * factor);
+-  if (std::isfinite(varied.x()) && std::isfinite(varied.y()) && varied != p0) {
+-    p1 = varied;
 +  const float factor = Stretch(DrawFor(bits, Kind::kLinearGradient));
-   const gfx::PointF varied(p0.x() + (p1.x() - p0.x()) * factor,
-                            p0.y() + (p1.y() - p0.y()) * factor);
-   if (std::isfinite(varied.x()) && std::isfinite(varied.y()) && varied != p0) {
-@@ -277,11 +333,10 @@ void VaryRadialGradient(const gfx::PointF& p0,
++  // About the middle, so that the same gradient written from its other end
++  // with its stops reversed is still the same gradient, as in stock Chrome.
++  const gfx::PointF middle((p0.x() + p1.x()) * 0.5f, (p0.y() + p1.y()) * 0.5f);
++  const gfx::PointF varied_p0 = AboutMiddle(p0, middle, factor);
++  const gfx::PointF varied_p1 = AboutMiddle(p1, middle, factor);
++  if (IsFinite(varied_p0) && IsFinite(varied_p1) && varied_p0 != varied_p1) {
++    p0 = varied_p0;
++    p1 = varied_p1;
+   }
+ }
+ 
+-void VaryRadialGradient(const gfx::PointF& p0,
++void VaryRadialGradient(gfx::PointF& p0,
+                         float& r0,
                          gfx::PointF& p1,
                          float& r1) {
    const uint64_t bits = ProfileBits();
@@ -484,8 +521,24 @@ index 6070d3c..2ba05f9 100644
 +  const float factor = Stretch(DrawFor(bits, Kind::kRadialGradient));
    const float varied_r0 = r0 * factor;
    const float varied_r1 = r1 * factor;
-   const gfx::PointF varied_p1(p0.x() + (p1.x() - p0.x()) * factor,
-@@ -297,12 +352,11 @@ void VaryRadialGradient(const gfx::PointF& p0,
+-  const gfx::PointF varied_p1(p0.x() + (p1.x() - p0.x()) * factor,
+-                              p0.y() + (p1.y() - p0.y()) * factor);
++  // About the middle of the two centres, so that the gradient with its two
++  // circles swapped and its stops reversed is still the same gradient.
++  const gfx::PointF middle((p0.x() + p1.x()) * 0.5f, (p0.y() + p1.y()) * 0.5f);
++  const gfx::PointF varied_p0 = AboutMiddle(p0, middle, factor);
++  const gfx::PointF varied_p1 = AboutMiddle(p1, middle, factor);
+   if (std::isfinite(varied_r0) && std::isfinite(varied_r1) &&
+-      std::isfinite(varied_p1.x()) && std::isfinite(varied_p1.y()) &&
+-      varied_r0 >= 0.0f && varied_r1 >= 0.0f) {
++      IsFinite(varied_p0) && IsFinite(varied_p1) && varied_r0 >= 0.0f &&
++      varied_r1 >= 0.0f) {
+     r0 = varied_r0;
+     r1 = varied_r1;
++    p0 = varied_p0;
+     p1 = varied_p1;
+   }
+ }
  
  float VaryConicGradientAngle(float degrees, const gfx::PointF& center) {
    const uint64_t bits = ProfileBits();
@@ -502,7 +555,7 @@ index 6070d3c..2ba05f9 100644
    return std::isfinite(varied) ? varied : degrees;
  }
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
-index 10978d5..68c61c5 100644
+index 10978d5..c8b7f5e 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/apostate_raster_variation.h
 @@ -6,6 +6,7 @@
@@ -546,8 +599,30 @@ index 10978d5..68c61c5 100644
  bool Enabled();
  
  // How far, in user units under `ctm`, a varied curve can reach past the
+@@ -46,13 +60,15 @@ bool Enabled();
+ float BoundsOutset(const AffineTransform& ctm);
+ 
+ // A linear gradient from `p0` to `p1` made between 1 and 8 parts in 10,000
+-// longer or shorter at `p1`. Relative, so it is the same at any transform.
+-void VaryLinearGradient(const gfx::PointF& p0, gfx::PointF& p1);
++// longer or shorter about its middle. Relative, so it is the same at any
++// transform and at any position, and the same from either end.
++void VaryLinearGradient(gfx::PointF& p0, gfx::PointF& p1);
+ 
+-// A radial gradient scaled about its first centre by the same kind of factor:
+-// both radii and the distance between the centres, so the kind of conical
+-// gradient Skia draws (and where it leaves pixels transparent) never changes.
+-void VaryRadialGradient(const gfx::PointF& p0,
++// A radial gradient scaled about the middle of its two centres by the same
++// kind of factor: both radii and the distance between the centres, so the
++// kind of conical gradient Skia draws (and where it leaves pixels
++// transparent) never changes, and the two circles can swap.
++void VaryRadialGradient(gfx::PointF& p0,
+                         float& r0,
+                         gfx::PointF& p1,
+                         float& r1);
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index e1953b4..2719ed8 100644
+index e1953b4..528e3c6 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 @@ -1657,9 +1657,8 @@ void Canvas2DRecorderContext::DrawPathInternal(
@@ -591,6 +666,27 @@ index e1953b4..2719ed8 100644
    sk_path.setFillType(fill_type);
    if (varied) {
      bounds.Outset(
+@@ -2482,7 +2497,7 @@ CanvasGradient* Canvas2DRecorderContext::createLinearGradient(double x0,
+ 
+   // AliasMode: the profile spreads a gradient a few parts in 10,000 longer or
+   // shorter, as another rasteriser's interpolation would.
+-  const gfx::PointF p0(fx0, fy0);
++  gfx::PointF p0(fx0, fy0);
+   gfx::PointF p1(fx1, fy1);
+   apostate_raster_variation::VaryLinearGradient(p0, p1);
+   return MakeGarbageCollected<CanvasGradient>(p0, p1);
+@@ -2517,8 +2532,9 @@ CanvasGradient* Canvas2DRecorderContext::createRadialGradient(
+   float fy1 = ClampTo<float>(y1);
+   float fr1 = ClampTo<float>(r1);
+ 
+-  // AliasMode: as for a linear gradient, scaled about the first centre.
+-  const gfx::PointF p0(fx0, fy0);
++  // AliasMode: as for a linear gradient, scaled about the middle of the two
++  // centres.
++  gfx::PointF p0(fx0, fy0);
+   gfx::PointF p1(fx1, fy1);
+   apostate_raster_variation::VaryRadialGradient(p0, fr0, p1, fr1);
+   return MakeGarbageCollected<CanvasGradient>(p0, fr0, p1, fr1);
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 index 21390a3..35ce094 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc

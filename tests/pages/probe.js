@@ -104,8 +104,8 @@ function canvasPalette() {
 
 // What stealthpilot.app's checker read to name the browser (0184, 0186,
 // 0187, 0188), and one drawing at two places and a full circle from two start
-// angles (0193). Stock Chrome gives: 0 bytes different between the two places and
-// between the two circles, 0 bytes changed by an encoded round trip,
+// angles and a gradient from both ends (0193). Stock Chrome gives: 0 bytes different between
+// the two places, the two circles and the two gradients, 0 bytes changed by an encoded round trip,
 // 0 pixels changed in flat WebGL blocks, every pixel of the viewport drawn, the
 // same shader result through every read path, every operation accepted up to a reported limit, and the
 // platform's own line ending.
@@ -188,6 +188,23 @@ async function readbackChecks() {
   const fromOne = circle(1);
   out.fullCircleTwoStarts = 0;
   for (let i = 0; i < fromZero.length; i++) if (fromZero[i] !== fromOne[i]) out.fullCircleTwoStarts++;
+
+  // A gradient written from its other end with its stops reversed is the same image (0193).
+  const band = (x0, x1, stops) => {
+    const c = document.createElement("canvas");
+    c.width = 200;
+    c.height = 20;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    const gradient = x.createLinearGradient(x0, 0, x1, 0);
+    for (const [offset, colour] of stops) gradient.addColorStop(offset, colour);
+    x.fillStyle = gradient;
+    x.fillRect(0, 0, 200, 20);
+    return x.getImageData(0, 0, 200, 20).data;
+  };
+  const forward = band(10, 190, [[0, "#f00"], [0.25, "#0f0"], [1, "#00f"]]);
+  const backward = band(190, 10, [[0, "#00f"], [0.75, "#0f0"], [1, "#f00"]]);
+  out.gradientBothEnds = 0;
+  for (let i = 0; i < forward.length; i++) if (forward[i] !== backward[i]) out.gradientBothEnds++;
 
   const glCanvas = document.createElement("canvas");
   glCanvas.width = glCanvas.height = 64;
