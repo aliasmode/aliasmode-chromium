@@ -15,6 +15,7 @@ Not released yet. Planned as `v159.0.8154.34-aliasmode.1` with Windows x64, Linu
 - **Geolocation (not on macOS).** `--fingerprint-geolocation` makes `navigator.geolocation` answer with the profile's position once the page holds the permission, and starts no OS or network location provider.
 - **Closed loopback ports (not on macOS).** `--aliasmode-closed-loopback-ports` makes listed ports on `127.0.0.0/8`, `[::1]` and `localhost` answer a web page as a closed port does, so a page cannot find the launcher's open ports.
 - **Media devices (not on macOS).** The persona's microphones, cameras and speakers are all that `enumerateDevices()` lists; the host's devices no longer show. A new device table is chosen with `--fingerprint-media-catalogue=2`; a seed without it keeps its old devices.
+- **Extensions loaded at launch.** An extension loaded with `--load-extension` no longer gets `runtime.onInstalled` with reason `install` on every launch, so one that opens a welcome page on install no longer opens it each time ([aliasmode#258](https://github.com/aliasmode/aliasmode/issues/258)). A new version of the extension gets reason `update`; the first launch with it still gets `install`.
 - **Linux archive.** The `chrome` binary is stripped of its symbol table, as Google Chrome's is. The archive's `build/MANIFEST.lock` records the stripped hash as `chrome.stripped`.
 
 ## AliasMode Chromium 155.0.8059.85 build 5
