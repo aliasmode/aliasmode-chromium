@@ -175,3 +175,4 @@
 0181-colours-the-windows-selection-colour-follows-the-windows-version.patch
 0182-media-a-linux-persona-does-not-claim-hevc.patch
 0183-noise-version-2-keeps-grey-pixels-grey-and-scales-fonts-on-linux-and-macos.patch
+0197-extensions-a-load-extension-restart-gets-runtime-onstartup.patch
