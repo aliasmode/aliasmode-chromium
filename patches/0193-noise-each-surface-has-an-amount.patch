@@ -243,7 +243,7 @@ index 8af24c6..bd914ff 100644
    return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
  
-@@ -711,7 +728,7 @@ void VaryTwoPointConicalGradient(SkPoint& start,
+@@ -767,7 +784,7 @@ void VaryTwoPointConicalGradient(SkPoint& start,
  
  float SweepGradientTurnDegrees() {
    const uint64_t draw = DrawFor(ProfileBits(), Kind::kConicGradient);

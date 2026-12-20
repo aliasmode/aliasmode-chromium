@@ -34,6 +34,7 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
     record.update(encoded=checks["encodedRoundTrip"], webgl_blocks=checks["webglFlatBlocks"],
                   webgl_gaps=checks["webglCoverGaps"], shader=checks["shaderReads"],
                   two_places=checks["sameDrawingTwoPlaces"], two_starts=checks["fullCircleTwoStarts"],
+                  closed_stroked_two_starts=checks["closedStrokedCircleTwoStarts"],
                   both_ends=checks["gradientBothEnds"])
     assert checks["encodedRoundTrip"] == 0
     # A curve and a gradient vary by the profile, never by where a page draws them (0185). Skia
@@ -41,8 +42,9 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
     # bytes for 133 of 784 shape and offset pairs tried), so this allows that much. A variation
     # that depends on the place gives hundreds of bytes (144 to 240 for this circle alone).
     assert checks["sameDrawingTwoPlaces"] <= TWO_PLACES
-    # A full circle is one image from any start angle (0185).
+    # A full circle (filled or closed stroked) is one image from any start angle (0185).
     assert checks["fullCircleTwoStarts"] == 0
+    assert checks["closedStrokedCircleTwoStarts"] == 0
     # A horizontal gradient is the same image from either end (0185). Skia itself draws about
     # 1 gradient in 100 a pixel or two apart from its two ends (stock Chrome: 2 to 3 bytes for 1
     # of 250 gradients with whole end points and 5 of 250 with others), so this allows that

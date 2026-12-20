@@ -94,7 +94,7 @@ new file mode 100644
 index 0000000..8af24c6
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.cc
-@@ -0,0 +1,753 @@
+@@ -0,0 +1,809 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -370,14 +370,18 @@ index 0000000..8af24c6
 +  return builder.detach();
 +}
 +
-+// `point` moved to `factor` times its distance from `middle`.
-+SkPoint AboutMiddle(const SkPoint& point, const SkPoint& middle, float factor) {
-+  return SkPoint::Make(middle.x() + (point.x() - middle.x()) * factor,
-+                       middle.y() + (point.y() - middle.y()) * factor);
-+}
-+
-+SkPoint MiddleOf(const SkPoint& a, const SkPoint& b) {
-+  return SkPoint::Make((a.x() + b.x()) * 0.5f, (a.y() + b.y()) * 0.5f);
++// Half-shift for a pair of points stretched by `factor` about their middle:
++// `start + shift` and `end - shift`. Snapped to `kStepGrid` where the grid
++// has room for it, so the same gradient at two whole-pixel places moves by
++// the exact same vector (as in AwayFrom()) and stays exact when reversed.
++SkVector StretchShift(const SkPoint& start, const SkPoint& end, float factor) {
++  const float delta = factor - 1.0f;
++  const auto on_grid = [](float step) {
++    const float rounded = std::round(step * kStepGrid) / kStepGrid;
++    return std::isfinite(rounded) && rounded != 0.0f ? rounded : step;
++  };
++  return SkVector{on_grid((start.x() - end.x()) * 0.5f * delta),
++                  on_grid((start.y() - end.y()) * 0.5f * delta)};
 +}
 +
 +}  // namespace
@@ -559,6 +563,21 @@ index 0000000..8af24c6
 +  if (!CurvesVary()) {
 +    return false;
 +  }
++  if (!IsPlainFill(paint)) {
++    if (!oval.isFinite()) {
++      return false;
++    }
++    // A stroked or filtered oval varies by outsetting its bounding rect (as on
++    // the GPU path), keeping the exact oval geometry and matching DrawArc()
++    // for stroked circles.
++    const std::optional<SkRect> varied =
++        VariedOval(oval.makeSorted(), canvas->getTotalMatrix());
++    if (!varied) {
++      return false;
++    }
++    canvas->drawOval(*varied, paint);
++    return true;
++  }
 +  const std::optional<SkPath> shape = OvalShape(oval);
 +  return shape && DrawShape(canvas, *shape, paint);
 +}
@@ -590,6 +609,39 @@ index 0000000..8af24c6
 +             const SkPaint& paint) {
 +  if (!CurvesVary()) {
 +    return false;
++  }
++  if (!IsPlainFill(paint)) {
++    if (!oval.isFinite() || !std::isfinite(start_degrees) ||
++        !std::isfinite(sweep_degrees)) {
++      return false;
++    }
++    const SkRect sorted = oval.makeSorted();
++    if (sorted.isEmpty() || (!closed && !sweep_degrees)) {
++      return false;
++    }
++    // A stroked or filtered arc varies its oval's bounding rect (as on the GPU
++    // path) rather than bending conic weights at the start-angle split points,
++    // so stroked full circles keep stock Chrome's exact start-point symmetry
++    // and grouping.
++    const std::optional<SkRect> varied =
++        VariedOval(sorted, canvas->getTotalMatrix());
++    if (!varied) {
++      return false;
++    }
++    if (!closed) {
++      canvas->drawArc(*varied, start_degrees, sweep_degrees, false, paint);
++      return true;
++    }
++    if (SkScalarNearlyEqual(std::abs(sweep_degrees), 360.0f)) {
++      canvas->drawOval(*varied, paint);
++      return true;
++    }
++    SkPath path = SkPathBuilder()
++                      .arcTo(*varied, start_degrees, sweep_degrees, false)
++                      .close()
++                      .detach();
++    canvas->drawPath(path, paint);
++    return true;
 +  }
 +  const std::optional<SkPath> shape =
 +      ArcShape(oval, start_degrees, sweep_degrees, closed, IsFill(paint));
@@ -758,9 +810,11 @@ index 0000000..8af24c6
 +      Stretch(DrawFor(ProfileBits(), Kind::kLinearGradient));
 +  // About the middle, so that the same gradient written from its other end
 +  // with its stops reversed is still the same gradient, as in stock Chrome.
-+  const SkPoint middle = MiddleOf(start, end);
-+  const SkPoint varied_start = AboutMiddle(start, middle, factor);
-+  const SkPoint varied_end = AboutMiddle(end, middle, factor);
++  const SkVector shift = StretchShift(start, end, factor);
++  const SkPoint varied_start =
++      SkPoint::Make(start.x() + shift.x(), start.y() + shift.y());
++  const SkPoint varied_end =
++      SkPoint::Make(end.x() - shift.x(), end.y() - shift.y());
 +  if (!varied_start.isFinite() || !varied_end.isFinite() ||
 +      varied_start == varied_end) {
 +    return;
@@ -791,9 +845,11 @@ index 0000000..8af24c6
 +  const float varied_end_radius = end_radius * factor;
 +  // About the middle of the two centres, so that the gradient with its two
 +  // circles swapped and its stops reversed is still the same gradient.
-+  const SkPoint middle = MiddleOf(start, end);
-+  const SkPoint varied_start = AboutMiddle(start, middle, factor);
-+  const SkPoint varied_end = AboutMiddle(end, middle, factor);
++  const SkVector shift = StretchShift(start, end, factor);
++  const SkPoint varied_start =
++      SkPoint::Make(start.x() + shift.x(), start.y() + shift.y());
++  const SkPoint varied_end =
++      SkPoint::Make(end.x() - shift.x(), end.y() - shift.y());
 +  if (!std::isfinite(varied_start_radius) ||
 +      !std::isfinite(varied_end_radius) || !varied_start.isFinite() ||
 +      !varied_end.isFinite() || varied_start_radius < 0.0f ||

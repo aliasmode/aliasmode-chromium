@@ -190,6 +190,24 @@ async function readbackChecks() {
   out.fullCircleTwoStarts = 0;
   for (let i = 0; i < fromZero.length; i++) if (fromZero[i] !== fromOne[i]) out.fullCircleTwoStarts++;
 
+  // A closed stroked full circle from one arc() call is also one image from any start angle,
+  // and open stroked full circles keep uniform-radius symmetry across start angles (0185).
+  const strokedCircle = (start, close) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 100;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.lineWidth = 2;
+    x.beginPath();
+    x.arc(50, 50, 40, start, start + Math.PI * 2);
+    if (close) x.closePath();
+    x.stroke();
+    return x.getImageData(0, 0, 100, 100).data;
+  };
+  const strokedZero = strokedCircle(0, true);
+  const strokedOne = strokedCircle(1, true);
+  out.closedStrokedCircleTwoStarts = 0;
+  for (let i = 0; i < strokedZero.length; i++) if (strokedZero[i] !== strokedOne[i]) out.closedStrokedCircleTwoStarts++;
+
   // A gradient written from its other end with its stops reversed is the same image (0185).
   const band = (x0, x1, stops) => {
     const c = document.createElement("canvas");
