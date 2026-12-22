@@ -14,8 +14,11 @@ import harness
 
 GIVEN = "198.51.100.77"
 ANY = ("0.0.0.0", "::")
-#: Behind a proxy the launcher closes UDP. mDNS names hide a host address until a page may use the microphone.
-ARGS = [f"--fingerprint-webrtc-ip={GIVEN}", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
+#: The launcher always gives a profile with a proxy an HTTP one, which carries no UDP. Nothing listens here, and
+#: the test pages are on loopback, which skips it. mDNS names hide a host address until a page may use the
+#: microphone.
+ARGS = [f"--fingerprint-webrtc-ip={GIVEN}", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        "--proxy-server=http://127.0.0.1:9"]
 
 
 @pytest.fixture(scope="module", params=["address", "mdns"])

@@ -85,7 +85,7 @@ index e06c5a0..9df263f 100644
 +SocketAddress GivenLocalAddress(const SocketAddress& address) {
 +#if defined(WEBRTC_CHROMIUM_BUILD)
 +  IPAddress given;
-+  if (!address.IsNil() && !address.IsAnyIP() &&
++  if (!address.ipaddr().IsNil() && !address.IsAnyIP() &&
 +      IPFromString(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
 +                       "fingerprint-webrtc-ip"),
 +                   &given) &&
