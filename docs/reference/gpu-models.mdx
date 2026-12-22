@@ -3,7 +3,7 @@ title: "GPU models"
 description: "Every GPU model each GPU family can present, with its WebGL vendor and renderer strings and its share of the family."
 ---
 
-This page is generated from [`resources/profiles/dispersion/gpu_identity.json`](https://github.com/heretic-tech/apostate/blob/main/resources/profiles/dispersion/gpu_identity.json) and [`resources/profiles/catalogue.json`](https://github.com/heretic-tech/apostate/blob/main/resources/profiles/catalogue.json) by `scripts/generate-docs-reference.py`.
+This page is generated from [`resources/profiles/dispersion/gpu_identity.json`](https://github.com/heretic-tech/apostate/blob/main/resources/profiles/dispersion/gpu_identity.json) and [`resources/profiles/dispersion/gpu_identity_v2.json`](https://github.com/heretic-tech/apostate/blob/main/resources/profiles/dispersion/gpu_identity_v2.json) and [`resources/profiles/catalogue.json`](https://github.com/heretic-tech/apostate/blob/main/resources/profiles/catalogue.json) by `scripts/generate-docs-reference.py`.
 
 A GPU family is a set of WebGL and WebGPU values measured on real hardware. Every model in a family presents that family's values, with its own vendor and renderer strings, which a page reads as `UNMASKED_VENDOR_WEBGL` and `UNMASKED_RENDERER_WEBGL`. A seed draws a family for the persona's platform and then a model from the family. [GPU](/guides/gpu) explains how to choose one.
 
@@ -141,6 +141,193 @@ Every model's vendor string is `Google Inc. (NVIDIA)`.
 | NVIDIA RTX PRO 4000 Blackwell | 5.5% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA RTX PRO 4000 Blackwell (0x00002C34)), NVIDIA)` |
 
 ## Linux, SwiftShader software renderer
+
+The family id is `linux-swiftshader-google-6922d61bab83`. A seed never draws this family. Only `--fingerprint-anchor` selects it. It has 1 model. It was measured on SwiftShader Device (Subzero).
+
+Every model's vendor string is `Google Inc. (Google)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| SwiftShader Device (Subzero) | 100% | yes | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+
+## Second GPU table
+
+Under [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) a seed draws from these models instead. The families and their measured values are the same.
+
+### Windows, Intel, Direct3D 11
+
+The family id is `windows-d3d11-intel-79dfeb5b4f99`. Windows personas on an x86 host draw from this family. It has 43 models. It was measured on Intel(R) UHD Graphics 630.
+
+Every model's vendor string is `Google Inc. (Intel)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| Intel(R) UHD Graphics 630 | 4.4% | yes | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00009BC8) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 630 | 2% | no | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00009BC5) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 630 | 1.5% | no | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E98) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 630 | 3.4% | no | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E92) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 630 | 1% | no | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E91) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 630 | 2.5% | no | `ANGLE (Intel, Intel(R) UHD Graphics 630 (0x00003E9B) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 730 | 1.5% | no | `ANGLE (Intel, Intel(R) UHD Graphics 730 (0x00004682) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 620 | 5.9% | no | `ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00005917) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 620 | 4.9% | no | `ANGLE (Intel, Intel(R) UHD Graphics 620 (0x00003EA0) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 520 | 3.4% | no | `ANGLE (Intel, Intel(R) HD Graphics 520 (0x00001916) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 530 | 2.3% | no | `ANGLE (Intel, Intel(R) HD Graphics 530 (0x00001912) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 530 | 1.2% | no | `ANGLE (Intel, Intel(R) HD Graphics 530 (0x0000191B) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 620 | 4.4% | no | `ANGLE (Intel, Intel(R) HD Graphics 620 (0x00005916) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 630 | 2.8% | no | `ANGLE (Intel, Intel(R) HD Graphics 630 (0x00005912) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 630 | 1.7% | no | `ANGLE (Intel, Intel(R) HD Graphics 630 (0x0000591B) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) HD Graphics 610 | 0.8% | no | `ANGLE (Intel, Intel(R) HD Graphics 610 (0x00005902) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Plus Graphics 640 | 0.4% | no | `ANGLE (Intel, Intel(R) Iris(R) Plus Graphics 640 (0x00005926) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Plus Graphics 650 | 0.3% | no | `ANGLE (Intel, Intel(R) Iris(R) Plus Graphics 650 (0x00005927) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Plus Graphics 655 | 0.6% | no | `ANGLE (Intel, Intel(R) Iris(R) Plus Graphics 655 (0x00003EA5) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 610 | 1% | no | `ANGLE (Intel, Intel(R) UHD Graphics 610 (0x00003E90) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 610 | 1.2% | no | `ANGLE (Intel, Intel(R) UHD Graphics 610 (0x00009BA8) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 600 | 2% | no | `ANGLE (Intel, Intel(R) UHD Graphics 600 (0x00003185) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 605 | 0.8% | no | `ANGLE (Intel, Intel(R) UHD Graphics 605 (0x00003184) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 4.4% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x00009B41) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 2.5% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x00009BC4) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 750 | 2% | no | `ANGLE (Intel, Intel(R) UHD Graphics 750 (0x00004C8A) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 730 | 2% | no | `ANGLE (Intel, Intel(R) UHD Graphics 730 (0x00004C8B) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 770 | 3.9% | no | `ANGLE (Intel, Intel(R) UHD Graphics 770 (0x00004680) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 770 | 4.4% | no | `ANGLE (Intel, Intel(R) UHD Graphics 770 (0x0000A780) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 730 | 3.9% | no | `ANGLE (Intel, Intel(R) UHD Graphics 730 (0x00004692) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics 710 | 0.8% | no | `ANGLE (Intel, Intel(R) UHD Graphics 710 (0x00004693) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 5.9% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 0.5% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A40) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 3% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A6) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 3.9% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x000046A8) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 1.5% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A0) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) Iris(R) Xe Graphics | 2% | no | `ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x0000A7A1) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 2% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x00009A60) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 1.8% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x000046A3) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 2.2% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x000046B3) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 1% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A8) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 1% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x0000A7A9) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Intel(R) UHD Graphics | 1.6% | no | `ANGLE (Intel, Intel(R) UHD Graphics (0x000046D1) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+
+### Windows, NVIDIA, Direct3D 11
+
+The family id is `windows-d3d11-nvidia-0947761dfbe9`. Windows personas on an x86 host draw from this family. It has 45 models. It was measured on NVIDIA GeForce RTX 3070 Ti and NVIDIA RTX A4500.
+
+Every model's vendor string is `Google Inc. (NVIDIA)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| NVIDIA GeForce RTX 3060 Ti | 4.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Ti (0x00002486) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3070 | 4.8% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 (0x00002484) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3070 Ti | 5.3% | yes | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3070 Ti (0x00002482) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3080 | 4.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 (0x00002206) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3080 Ti | 2.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3080 Ti (0x00002208) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3090 | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3090 (0x00002204) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA RTX A2000 | 1.1% | no | `ANGLE (NVIDIA, NVIDIA RTX A2000 (0x00002531) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA RTX A4000 | 1.6% | no | `ANGLE (NVIDIA, NVIDIA RTX A4000 (0x000024B0) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA RTX A4500 | 1.6% | yes | `ANGLE (NVIDIA, NVIDIA RTX A4500 (0x00002232) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4090 | 2.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4090 (0x00002684) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4080 SUPER | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 SUPER (0x00002702) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4080 | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 (0x00002704) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4070 Ti SUPER | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti SUPER (0x00002705) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4070 Ti | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Ti (0x00002782) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4070 SUPER | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 SUPER (0x00002783) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4070 | 4.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 (0x00002786) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4060 Ti | 3.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 Ti (0x00002803) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 4060 | 5.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 4060 (0x00002882) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3060 | 6.4% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 (0x00002503) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 3050 | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 3050 (0x00002507) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2080 Ti | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 Ti (0x00001E04) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2080 SUPER | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 SUPER (0x00001E81) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2080 | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2080 (0x00001E82) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2070 SUPER | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2070 SUPER (0x00001E84) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2070 | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2070 (0x00001F02) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2060 SUPER | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 SUPER (0x00001F06) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 2060 | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 2060 (0x00001F08) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1660 Ti | 2.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 Ti (0x00002182) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1660 SUPER | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 SUPER (0x000021C4) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1660 | 1.6% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1660 (0x00002184) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1650 | 3.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 (0x00001F82) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1080 Ti | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 Ti (0x00001B06) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1080 | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1080 (0x00001B80) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1070 Ti | 0.8% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 Ti (0x00001B82) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1070 | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1070 (0x00001B81) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1060 6GB | 2.7% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 6GB (0x00001C03) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1060 3GB | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1060 3GB (0x00001C02) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1050 Ti | 2.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 Ti (0x00001C82) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce GTX 1050 | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce GTX 1050 (0x00001C81) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5090 | 0.8% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5090 (0x00002B85) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5080 | 0.8% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5080 (0x00002C02) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5070 Ti | 1.1% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 Ti (0x00002C05) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5070 | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5060 Ti | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 Ti (0x00002D04) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| NVIDIA GeForce RTX 5060 | 1.3% | no | `ANGLE (NVIDIA, NVIDIA GeForce RTX 5060 (0x00002D05) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+
+### Windows, Qualcomm, Direct3D 11
+
+The family id is `windows-d3d11-qualcomm-6388f9914f3f`. Windows personas on an ARM host draw from this family. It has 3 models. It was measured on Qualcomm(R) Adreno(TM) X1-45 GPU, Qualcomm(R) Adreno(TM) X1-85 GPU and Qualcomm(R) Adreno(TM) X2-90 GPU.
+
+Every model's vendor string is `Google Inc. (Qualcomm)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| Qualcomm(R) Adreno(TM) X2-90 GPU | 33.3% | yes | `ANGLE (Qualcomm, Qualcomm(R) Adreno(TM) X2-90 GPU (0x36334630) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Qualcomm(R) Adreno(TM) X1-85 GPU | 33.3% | yes | `ANGLE (Qualcomm, Qualcomm(R) Adreno(TM) X1-85 GPU (0x36334330) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Qualcomm(R) Adreno(TM) X1-45 GPU | 33.3% | yes | `ANGLE (Qualcomm, Qualcomm(R) Adreno(TM) X1-45 GPU (0x37314430) Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+
+### macOS, Apple, Metal
+
+The family id is `macos-metal-apple-850a91233555`. macOS personas draw from this family. It has 12 models. It was measured on Apple M4 Max.
+
+Every model's vendor string is `Google Inc. (Apple)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| Apple M1 | 12.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M1, Unspecified Version)` |
+| Apple M1 Pro | 8.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Pro, Unspecified Version)` |
+| Apple M1 Max | 4.1% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)` |
+| Apple M2 | 12.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)` |
+| Apple M2 Pro | 6.1% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Pro, Unspecified Version)` |
+| Apple M2 Max | 4.1% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M2 Max, Unspecified Version)` |
+| Apple M3 | 11.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M3, Unspecified Version)` |
+| Apple M3 Pro | 7.1% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Pro, Unspecified Version)` |
+| Apple M3 Max | 5.1% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M3 Max, Unspecified Version)` |
+| Apple M4 | 14.3% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4, Unspecified Version)` |
+| Apple M4 Pro | 9.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)` |
+| Apple M4 Max | 6.1% | yes | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)` |
+
+### Linux, NVIDIA, Vulkan
+
+The family id is `linux-vulkan-nvidia-adf287b8f0ee`. Linux personas draw from this family. It has 25 models. It was measured on NVIDIA GeForce RTX 4070 Ti SUPER, NVIDIA GeForce RTX 4080 SUPER, NVIDIA GeForce RTX 3090 and NVIDIA RTX PRO 4000 Blackwell.
+
+Every model's vendor string is `Google Inc. (NVIDIA)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| NVIDIA GeForce RTX 4060 | 7.6% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 (0x00002882)), NVIDIA)` |
+| NVIDIA GeForce RTX 4060 Ti | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 Ti (0x00002803)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 (0x00002786)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 SUPER | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 SUPER (0x00002783)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 Ti | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti (0x00002782)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 Ti SUPER | 4.2% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti SUPER (0x00002705)), NVIDIA)` |
+| NVIDIA GeForce RTX 4080 | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 (0x00002704)), NVIDIA)` |
+| NVIDIA GeForce RTX 4080 SUPER | 3.4% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 SUPER (0x00002702)), NVIDIA)` |
+| NVIDIA GeForce RTX 4090 | 4.2% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4090 (0x00002684)), NVIDIA)` |
+| NVIDIA GeForce RTX 3090 | 3.4% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3090 (0x00002204)), NVIDIA)` |
+| NVIDIA RTX PRO 4000 Blackwell | 0.8% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA RTX PRO 4000 Blackwell (0x00002C34)), NVIDIA)` |
+| NVIDIA GeForce RTX 3050 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3050 (0x00002507)), NVIDIA)` |
+| NVIDIA GeForce RTX 3060 | 8.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3060 (0x00002504)), NVIDIA)` |
+| NVIDIA GeForce RTX 3060 Ti | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3060 Ti (0x00002486)), NVIDIA)` |
+| NVIDIA GeForce RTX 3070 | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3070 (0x00002484)), NVIDIA)` |
+| NVIDIA GeForce RTX 3070 Ti | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3070 Ti (0x00002482)), NVIDIA)` |
+| NVIDIA GeForce RTX 3080 | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3080 (0x00002206)), NVIDIA)` |
+| NVIDIA GeForce RTX 3080 Ti | 1.7% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3080 Ti (0x00002208)), NVIDIA)` |
+| NVIDIA GeForce RTX 3090 Ti | 0.8% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3090 Ti (0x00002203)), NVIDIA)` |
+| NVIDIA GeForce RTX 5060 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5060 (0x00002D05)), NVIDIA)` |
+| NVIDIA GeForce RTX 5060 Ti | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5060 Ti (0x00002D04)), NVIDIA)` |
+| NVIDIA GeForce RTX 5070 | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5070 (0x00002F04)), NVIDIA)` |
+| NVIDIA GeForce RTX 5070 Ti | 4.2% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5070 Ti (0x00002C05)), NVIDIA)` |
+| NVIDIA GeForce RTX 5080 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5080 (0x00002C02)), NVIDIA)` |
+| NVIDIA GeForce RTX 5090 | 1.7% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5090 (0x00002B85)), NVIDIA)` |
+
+### Linux, SwiftShader software renderer
 
 The family id is `linux-swiftshader-google-6922d61bab83`. A seed never draws this family. Only `--fingerprint-anchor` selects it. It has 1 model. It was measured on SwiftShader Device (Subzero).
 

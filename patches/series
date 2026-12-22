@@ -189,3 +189,4 @@
 0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
 0196-webrtc-a-local-candidate-carries-the-given-address-where-it-is-made.patch
 0198-extensions-the-launcher-can-turn-developer-mode-on.patch
+0199-compose-a-second-gpu-table-with-more-models.patch

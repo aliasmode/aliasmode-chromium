@@ -210,14 +210,26 @@
    "servability": "anchor-member"
   },
   {
+   "axis": "gpu_identity_v2",
+   "conditioned_on": [
+    "anchor"
+   ],
+   "file": "dispersion/gpu_identity_v2.json",
+   "label": "gpu_identity_v2",
+   "option_sets": 6,
+   "options": 129,
+   "selection": "single",
+   "servability": "anchor-member"
+  },
+  {
    "axis": "machine_class",
    "conditioned_on": [
     "gpu_identity"
    ],
    "file": "dispersion/machine_class.json",
    "label": "machine_class",
-   "option_sets": 84,
-   "options": 180,
+   "option_sets": 132,
+   "options": 239,
    "selection": "single",
    "servability": "none"
   },
@@ -228,8 +240,8 @@
    ],
    "file": "dispersion/cpu.json",
    "label": "cpu",
-   "option_sets": 84,
-   "options": 385,
+   "option_sets": 132,
+   "options": 508,
    "selection": "single",
    "servability": "clamp-down"
   },
@@ -240,8 +252,8 @@
    ],
    "file": "dispersion/memory.json",
    "label": "memory",
-   "option_sets": 84,
-   "options": 263,
+   "option_sets": 132,
+   "options": 402,
    "selection": "single",
    "servability": "clamp-down"
   },
@@ -371,6 +383,7 @@
   "os_release",
   "anchor",
   "gpu_identity",
+  "gpu_identity_v2",
   "machine_class",
   "cpu",
   "memory",

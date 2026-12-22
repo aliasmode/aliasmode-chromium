@@ -99,7 +99,8 @@ def _machine_class_platforms(catalogue: dict, tables: dict) -> dict[str, str]:
     anchor_platform = {anchor["id"]: anchor["platform"] for anchor in catalogue["anchors"]}
     identity_platform = {
         option["id"]: anchor_platform[option_set["key"]["anchor"]]
-        for option_set in tables["gpu_identity"]["option_sets"]
+        for table in ("gpu_identity", "gpu_identity_v2")
+        for option_set in tables[table]["option_sets"]
         for option in option_set["options"]
     }
     platforms: dict[str, str] = {}
@@ -173,8 +174,15 @@ class CatalogueIntegrityTests(unittest.TestCase):
                            for release in ids for languages in language_sets}
         self.assertEqual(expected_voices, voice_keys)
         anchor_ids = {anchor["id"] for anchor in self.catalogue["anchors"]}
-        self.assertEqual(anchor_ids,
-                         {s["key"]["anchor"] for s in self.tables["gpu_identity"]["option_sets"]})
+        identities = set()
+        for table in ("gpu_identity", "gpu_identity_v2"):
+            self.assertEqual(anchor_ids,
+                             {s["key"]["anchor"] for s in self.tables[table]["option_sets"]})
+            identities |= {option["id"] for s in self.tables[table]["option_sets"]
+                           for option in s["options"]}
+        for axis in ("machine_class", "cpu", "memory"):
+            self.assertEqual(identities, {s["key"]["gpu_identity"]
+                                          for s in self.tables[axis]["option_sets"]}, axis)
 
     def test_every_offered_gpu_identity_is_backed_by_its_anchor(self) -> None:
         """The identity pool is wider than the measured members, deliberately.
@@ -191,7 +199,8 @@ class CatalogueIntegrityTests(unittest.TestCase):
         anchor_evidence = {anchor["id"]: anchor["evidence_class"]
                            for anchor in self.catalogue["anchors"]}
         records = resolver.load_anchors(self.catalogue)
-        for option_set in self.tables["gpu_identity"]["option_sets"]:
+        for option_set in (self.tables["gpu_identity"]["option_sets"]
+                           + self.tables["gpu_identity_v2"]["option_sets"]):
             anchor_id = option_set["key"]["anchor"]
             measured_class = anchor_evidence[anchor_id]
             measured = {
@@ -502,6 +511,38 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(expected, host_gpu["profile"], (persona, seed))
                 self.assertEqual(composed["diagnostics"]["anchor"],
                                  host_gpu["diagnostics"]["anchor"])
+
+    def test_gpu_catalogue_2_draws_the_second_gpu_table(self) -> None:
+        """Mirror of patch 0199: `gpu_catalogue` 2 draws gpu_identity_v2 instead."""
+        tables = resolver.load_dispersion()
+        offered = {option["id"]: option for s in tables["gpu_identity_v2"]["option_sets"]
+                   for option in s["options"]}
+        cores = {s["key"]["gpu_identity"]: {o["value"]["cpu"]["logical_cores"] for o in s["options"]}
+                 for s in tables["cpu"]["option_sets"]}
+        architectures = set()
+        for anchor in resolver.load_catalogue()["anchors"]:
+            for seed in range(25):
+                config = dict(BASE_CONFIG, fingerprint=f"gpu-catalogue-{seed}",
+                              fingerprint_platform=anchor["platform"], anchor=anchor["id"],
+                              host_logical_cores=64, host_total_bytes=256 * 1024 ** 3)
+                first = resolver.resolve_with_diagnostics(config)
+                self.assertEqual(first, resolver.resolve_with_diagnostics(dict(config, gpu_catalogue=1)))
+                self.assertNotIn("gpu_identity_v2", first["diagnostics"]["axes"])
+                second = resolver.resolve_with_diagnostics(dict(config, gpu_catalogue=2))
+                axes = second["diagnostics"]["axes"]
+                self.assertNotIn("gpu_identity", axes)
+                drawn = offered[axes["gpu_identity_v2"]["options"][0]]
+                profile = second["profile"]
+                self.assertEqual(drawn["value"]["gpu"]["unmasked_renderer"],
+                                 profile["gpu"]["unmasked_renderer"])
+                self.assertIn(profile["cpu"]["logical_cores"], cores[drawn["id"]])
+                stated = (drawn.get("member") or {}).get("webgpu_architecture")
+                if stated:
+                    self.assertEqual(stated, profile["webgpu"]["info"]["architecture"])
+                    architectures.add(stated)
+                for section in ("platform", "fonts", "locale"):
+                    self.assertEqual(first["profile"].get(section), profile.get(section), section)
+        self.assertLessEqual({"gen-12lp", "ampere", "blackwell"}, architectures)
 
     def test_media_catalogue_2_moves_only_the_media_devices(self) -> None:
         """Mirror of patch 0177: `media_catalogue` 2 draws media_topology_v2 instead."""

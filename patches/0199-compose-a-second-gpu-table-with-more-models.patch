@@ -1,0 +1,112 @@
+Subject: [PATCH] compose: a second GPU table with more models
+
+Under --fingerprint-gpu-catalogue=2 a seed draws its GPU model from
+gpu_identity_v2 instead of gpu_identity. The table has more real models
+on the same measured anchors, so fewer profiles of one GPU family name
+the same model: the first table gives almost half of the Windows Intel
+personas a UHD Graphics 630.
+
+Each table draws from its own substream and one of the two is skipped, as
+media_topology_v2 is, so a seed composed without the switch keeps its GPU
+and everything keyed on it. The drawn id also resolves the gpu_identity
+parent, because machine_class, cpu and memory are keyed on it.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 71d8f78..c4e5160 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -298,6 +298,14 @@ FilterOutcome FilterServable(const DispersionAxis& axis,
+ 
+ constexpr std::string_view kLayerOverride = "command-line";
+ 
++// The two GPU tables. One launch draws one of them.
++constexpr std::string_view kGpuIdentityAxis = "gpu_identity";
++constexpr std::string_view kGpuIdentityV2Axis = "gpu_identity_v2";
++
++bool IsGpuIdentityAxis(std::string_view axis) {
++  return axis == kGpuIdentityAxis || axis == kGpuIdentityV2Axis;
++}
++
+ // The identity one gpu_identity option carries, read back out of its
+ // fragment. The fragment is the only place the pair lives as a unit; the
+ // anchor's member list is what it must agree with, and that agreement is
+@@ -649,6 +657,7 @@ constexpr std::string_view kShapingSwitches[] = {
+     switches::kFingerprintPlatform,
+     switches::kFingerprintAnchor,
+     switches::kFingerprintGpuHost,
++    switches::kFingerprintGpuCatalogue,
+     switches::kFingerprintMediaCatalogue,
+     switches::kFingerprintGpuVendor,
+     switches::kFingerprintGpuRenderer,
+@@ -1427,6 +1436,11 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+                                                    : "media_topology_v2")) {
+       continue;
+     }
++    // The GPU has two tables by the same rule.
++    if (axis.axis == (request.gpu_catalogue == 2 ? kGpuIdentityAxis
++                                                 : kGpuIdentityV2Axis)) {
++      continue;
++    }
+ 
+     // The voices table is keyed on the application locale the launch named, so
+     // the locale surface has to be settled before it. It is settled as late as
+@@ -1554,7 +1568,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+     // being written over the result, so whatever is chosen is still a measured
+     // member of this anchor and still the member WebGPU and the GL cluster
+     // come from.
+-    if (axis.axis == "gpu_identity" &&
++    if (IsGpuIdentityAxis(axis.axis) &&
+         !NarrowToNamedIdentity(outcome.options, axis.axis, request.overrides,
+                                *anchor, rejection)) {
+       return std::nullopt;
+@@ -1583,7 +1597,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+       if (axis.axis == "panel") {
+         panel_resolved = true;
+       }
+-      if (axis.axis == "gpu_identity") {
++      if (IsGpuIdentityAxis(axis.axis)) {
++        // machine_class, cpu and memory are keyed on gpu_identity, whichever
++        // table the model came from.
++        resolved[std::string(kGpuIdentityAxis)] = std::string(chosen->id);
+         // WebGPU belongs to the resolved member, not to the anchor: it is the
+         // one part of a capability cluster that is not anchor-wide. Some
+         // members measured no adapter at all (two of the Linux/Vulkan anchor's
+@@ -2009,6 +2026,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+   request.pinned_anchor =
+       command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
+   request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);
++  request.gpu_catalogue = command_line.GetSwitchValueASCII(
++                              switches::kFingerprintGpuCatalogue) == "2"
++                              ? 2
++                              : 1;
+   request.media_catalogue = command_line.GetSwitchValueASCII(
+                                 switches::kFingerprintMediaCatalogue) == "2"
+                                 ? 2
+diff --git a/base/apostate/compose.h b/base/apostate/compose.h
+index 5b233d5..1f15a72 100644
+--- a/base/apostate/compose.h
++++ b/base/apostate/compose.h
+@@ -95,6 +95,13 @@ inline constexpr char kFingerprintAnchor[] = "fingerprint-anchor";
+ // Intel Mac with it also claims x86.
+ inline constexpr char kFingerprintGpuHost[] = "fingerprint-gpu-host";
+ 
++// Draw the GPU model from the second GPU table, gpu_identity_v2, instead of
++// gpu_identity. Only the value 2 selects it. The table has more models on the
++// same anchors, and the machine, CPU and memory follow the model as always. A
++// seed composed without the switch keeps the GPU it always had, so a launcher
++// passes it for profiles created with that table and for no other.
++inline constexpr char kFingerprintGpuCatalogue[] = "fingerprint-gpu-catalogue";
++
+ // Draw the media devices from the second device catalogue,
+ // media_topology_v2, instead of media_topology. Only the value 2 selects it.
+ // A seed composed without the switch keeps the devices it always had, so a
+@@ -287,6 +294,9 @@ struct BASE_EXPORT ComposeRequest {
+   std::string pinned_anchor;
+   // --fingerprint-gpu-host: the GPU surfaces are the host's own.
+   bool gpu_host = false;
++  // --fingerprint-gpu-catalogue: which GPU table is drawn, 1 (gpu_identity) or
++  // 2 (gpu_identity_v2).
++  int gpu_catalogue = 1;
+   // --fingerprint-media-catalogue: which media device table is drawn, 1
+   // (media_topology) or 2 (media_topology_v2).
+   int media_catalogue = 1;

@@ -746,6 +746,11 @@ def parse_anchor(path: Path, limit_entries) -> dict | None:
         "host_architecture": host_architecture,
     }
 
+# The two GPU tables. The compositor draws one of them and resolves the
+# `gpu_identity` parent from whichever it drew.
+GPU_IDENTITY_AXES = ("gpu_identity", "gpu_identity_v2")
+
+
 def register_identities(axes: list[dict], anchors: list[dict]) -> int:
     """Fold catalogue-registered GPU identities into their anchor's members.
 
@@ -781,7 +786,7 @@ def register_identities(axes: list[dict], anchors: list[dict]) -> int:
     registered = 0
 
     for axis in axes:
-        if axis["axis"] != "gpu_identity":
+        if axis["axis"] not in GPU_IDENTITY_AXES:
             for option_set in axis["option_sets"]:
                 for option in option_set["options"]:
                     if option["member"] is not None:
@@ -969,17 +974,32 @@ def register_identities(axes: list[dict], anchors: list[dict]) -> int:
                         "webgpu": dict(section, info=dict(sorted(info.items())))
                     }
 
-                anchor["members"].append(
-                    {
-                        "label": label,
-                        "device": label,
-                        "measured": False,
-                        "vendor": vendor,
-                        "renderer": renderer,
-                        "webgpu": webgpu,
-                    }
+                entry = {
+                    "label": label,
+                    "device": label,
+                    "measured": False,
+                    "vendor": vendor,
+                    "renderer": renderer,
+                    "webgpu": webgpu,
+                }
+                same = next(
+                    (
+                        member
+                        for member in anchor["members"]
+                        if member["vendor"] == vendor and member["renderer"] == renderer
+                    ),
+                    None,
                 )
-                registered += 1
+                if same is None:
+                    anchor["members"].append(entry)
+                    registered += 1
+                elif same != entry:
+                    # The runtime finds a member by its identity strings, so
+                    # the two GPU tables cannot describe one board twice.
+                    raise GeneratorError(
+                        f"gpu_identity option {option['id']!r} registers a renderer that "
+                        f"{anchor_id!r} already has with a different label or adapter"
+                    )
 
     for anchor in anchors:
         anchor["members"].sort(key=lambda m: (m["vendor"], m["renderer"], m["label"]))
@@ -1024,6 +1044,9 @@ def check_conditioning(axes: list[dict]) -> None:
         }
         for axis in axes
     }
+    # The compositor resolves the gpu_identity parent from either GPU table.
+    if "gpu_identity" in option_ids:
+        option_ids["gpu_identity"] |= option_ids.get("gpu_identity_v2", set())
 
     for axis in axes:
         for parent in axis["conditioned_on"]:
@@ -1590,6 +1613,8 @@ def main(argv: list[str] | None = None) -> int:
         # machine's owner installed rather than what the machine is.
         # `media_topology_v2` follows `media_topology`, and the compositor
         # draws only one of the two: v2 under --fingerprint-media-catalogue=2.
+        # `gpu_identity_v2` follows `gpu_identity` by the same rule, under
+        # --fingerprint-gpu-catalogue=2.
         order = {
             name: index
             for index, name in enumerate(
@@ -1597,6 +1622,7 @@ def main(argv: list[str] | None = None) -> int:
                     "os_release",
                     "anchor",
                     "gpu_identity",
+                    "gpu_identity_v2",
                     "machine_class",
                     "cpu",
                     "memory",
