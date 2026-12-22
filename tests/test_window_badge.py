@@ -1,7 +1,7 @@
 """--aliasmode-window-label and --aliasmode-window-badge change nothing a page can see.
 
-The label is a pill next to the address bar and the badge is drawn on the
-taskbar button, the Dock tile or the window icon. Both are browser UI. A headed
+The label is a pill next to the address bar and the badge, at most three
+characters, is drawn on the taskbar and window icon or the Dock tile. Both are browser UI. A headed
 window with them gives a page the same values as one without: the toolbar keeps
 its height, so outerHeight - innerHeight and every other window and screen value
 stay the same.
@@ -12,7 +12,7 @@ from __future__ import annotations
 import harness
 from test_determinism import _diff, _strip
 
-LABELLED = ["--aliasmode-window-label=Trabajo · #3 —", "--aliasmode-window-badge=3"]
+LABELLED = ["--aliasmode-window-label=Trabajo · #318 —", "--aliasmode-window-badge=318"]
 
 
 def test_label_and_badge_change_nothing_a_page_sees(persona_seed, server, binary, record):
