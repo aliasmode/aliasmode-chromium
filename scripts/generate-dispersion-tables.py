@@ -439,7 +439,9 @@ def load_build_stamp(data_root: Path) -> tuple[object, Path]:
         raise GeneratorError(f"{script}: cannot be loaded as a module")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    for export in ("user_agent_for_build", "gl_limit_entries"):
+    for export in (
+        "user_agent_for_build", "gl_limit_entries", "GL_EXTENSIONS_NEWER_THAN_CAPTURES"
+    ):
         if not hasattr(module, export):
             raise GeneratorError(
                 f"{script} does not export {export}; the reference resolver changed "
@@ -500,7 +502,9 @@ def integral(value: object) -> int | None:
     return None
 
 
-def anchor_gl_layer(path: Path, anchor_id: str, cluster: dict, limit_entries) -> dict:
+def anchor_gl_layer(
+    path: Path, anchor_id: str, cluster: dict, limit_entries, newer_extensions
+) -> dict:
     """The anchor-wide GL capability cluster as a profile fragment.
 
     An anchor is atomic: selecting it takes the whole cluster, not just the
@@ -579,7 +583,7 @@ def anchor_gl_layer(path: Path, anchor_id: str, cluster: dict, limit_entries) ->
 
     layer: dict[str, object] = {"gl_limits": dict(sorted(limits.items()))}
     if extensions:
-        layer["gl_extensions"] = sorted(extensions)
+        layer["gl_extensions"] = sorted(extensions | newer_extensions)
     if precisions:
         layer["gl_precisions"] = dict(sorted(precisions.items()))
     return layer
@@ -643,7 +647,7 @@ def member_webgpu(path: Path, anchor_id: str, cluster: dict, capture: str) -> di
     return {"webgpu": section} if section else {}
 
 
-def parse_anchor(path: Path, limit_entries) -> dict | None:
+def parse_anchor(path: Path, limit_entries, newer_extensions) -> dict | None:
     raw = load_json(path)
     if not isinstance(raw, dict):
         die(path, "top level must be an object")
@@ -742,7 +746,9 @@ def parse_anchor(path: Path, limit_entries) -> dict | None:
         "pixels": digests.get("webgl1_pixels_sha256", "") or "",
         "weight": weight,
         "members": members,
-        "value": anchor_gl_layer(path, anchor_id, cluster, limit_entries),
+        "value": anchor_gl_layer(
+            path, anchor_id, cluster, limit_entries, newer_extensions
+        ),
         "host_architecture": host_architecture,
     }
 
@@ -1589,7 +1595,11 @@ def main(argv: list[str] | None = None) -> int:
         for path in collect(anchors_dir):
             read_paths.append(path)
             inputs.append((f"anchors/{path.name}", path.read_bytes()))
-            anchor = parse_anchor(path, resolver.gl_limit_entries)
+            anchor = parse_anchor(
+                path,
+                resolver.gl_limit_entries,
+                resolver.GL_EXTENSIONS_NEWER_THAN_CAPTURES,
+            )
             if anchor is not None:
                 anchors.append(anchor)
         anchors.sort(key=lambda a: a["id"])
