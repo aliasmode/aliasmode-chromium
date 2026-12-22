@@ -31,16 +31,16 @@ def _drawn(binary, persona, seed, catalogue):
 
 
 @pytest.mark.parametrize("catalogue", [1, 2])
-@pytest.mark.parametrize("persona", ["windows", "macos", "linux"])
-def test_the_browser_draws_the_gpu_of_the_table(binary, record, persona, catalogue):
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+def test_the_browser_draws_the_gpu_of_the_table(binary, record, platform, catalogue):
     with ThreadPoolExecutor(4) as pool:
-        drawn = dict(zip(SEEDS, pool.map(lambda seed: _drawn(binary, persona, seed, catalogue), SEEDS)))
+        drawn = dict(zip(SEEDS, pool.map(lambda seed: _drawn(binary, platform, seed, catalogue), SEEDS)))
     axis = "gpu_identity_v2" if catalogue == 2 else "gpu_identity"
     wanted = {}
     for seed, (facts, _) in drawn.items():
         assert facts, f"seed {seed}: the browser printed no composition"
         axes = profile_resolver.resolve_with_diagnostics({
-            "fingerprint": seed, "fingerprint_platform": persona, "gpu_catalogue": catalogue,
+            "fingerprint": seed, "fingerprint_platform": platform, "gpu_catalogue": catalogue,
             "host_platform": facts["host platform"], "host_backend": BACKENDS[facts["host platform"]],
             "host_logical_cores": int(facts["host cores"]), "host_total_bytes": int(facts["host memory"]),
             "host_architecture": "arm" if facts["host platform"] == "macos" else "x86",
