@@ -187,4 +187,5 @@
 0193-noise-each-surface-has-an-amount.patch
 0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch
 0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
-0196-webrtc-getstats-candidates-carry-the-given-address.patch
+0196-webrtc-a-local-candidate-carries-the-given-address-where-it-is-made.patch
+0198-extensions-the-launcher-can-turn-developer-mode-on.patch
