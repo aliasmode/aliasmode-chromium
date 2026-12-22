@@ -23,7 +23,8 @@ any-address in getStats(). The error event uses the same address.
 
 A datagram from one of the sockets of 0164 to another one in the same
 process is handed over in memory, with the address the sender used for
-this machine as its source. Nothing leaves the machine. Connection knows
+this machine as its source. Nothing leaves the machine. An mDNS name
+leads to the default local address, so a socket is found there as well. Connection knows
 the given address as its candidate's own, so no peer-reflexive candidate
 appears.
 
@@ -200,7 +201,7 @@ index fae0353..8f559c5 100644
    if (server_address_.proto != PROTO_UDP &&
        server_address_.address.IsPrivateIP()) {
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index ab7e99e..e66fa85 100644
+index ab7e99e..aa0d882 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
 @@ -57,9 +57,14 @@
@@ -235,8 +236,17 @@ index ab7e99e..e66fa85 100644
  //
  // The answer comes after `round_trip` and a little jitter: a binding request
  // from a host at the proxy's address travels through the proxy, so it cannot
-@@ -217,7 +226,14 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -210,14 +219,23 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+  public:
+   SyntheticUdpSocket(TaskQueueBase* network_thread,
+                      const SocketAddress& local_address,
++                     const IPAddress& machine_address,
+                      const SocketAddress& reflexive,
+                      const ServerAddresses& stun_servers,
+                      std::optional<TimeDelta> round_trip)
+       : network_thread_(network_thread),
          local_address_(local_address),
++        machine_address_(machine_address, local_address.port()),
          reflexive_(reflexive),
          stun_servers_(stun_servers),
 -        round_trip_(round_trip) {}
@@ -251,7 +261,7 @@ index ab7e99e..e66fa85 100644
  
    SocketAddress GetLocalAddress() const override { return local_address_; }
    SocketAddress GetRemoteAddress() const override { return SocketAddress(); }
-@@ -229,7 +245,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -229,7 +247,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
    int SendTo(const void* data,
               size_t size,
               const SocketAddress& address,
@@ -260,7 +270,7 @@ index ab7e99e..e66fa85 100644
      const uint8_t* bytes = static_cast<const uint8_t*>(data);
      if (size >= kStunHeaderSize && stun_servers_.count(address) &&
          ((bytes[0] << 8) | bytes[1]) == STUN_BINDING_REQUEST &&
-@@ -243,6 +259,10 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -243,6 +261,10 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
                       Answer(address, transaction_id);
                     }),
            AnswerDelay());
@@ -271,7 +281,7 @@ index ab7e99e..e66fa85 100644
      }
      return static_cast<int>(size);
    }
-@@ -263,6 +283,54 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -263,6 +285,54 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
    void SetError(int /* error */) override {}
  
   private:
@@ -295,7 +305,7 @@ index ab7e99e..e66fa85 100644
 +  // candidate, by the machine's address (behind an mDNS name) or by the given
 +  // one, or its server-reflexive candidate.
 +  bool IsAt(const SocketAddress& address) const {
-+    return address == local_address_ || address == reflexive_ ||
++    return address == machine_address_ || address == reflexive_ ||
 +           address == SocketAddress(reflexive_.ipaddr(), local_address_.port());
 +  }
 +
@@ -326,3 +336,36 @@ index ab7e99e..e66fa85 100644
    void Answer(const SocketAddress& server, const std::string& transaction_id) {
      if (closed_) {
        return;
+@@ -290,6 +360,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+ 
+   TaskQueueBase* const network_thread_;
+   const SocketAddress local_address_;
++  const SocketAddress machine_address_;
+   const SocketAddress reflexive_;
+   const ServerAddresses stun_servers_;
+   const std::optional<TimeDelta> round_trip_;
+@@ -1635,12 +1706,24 @@ void AllocationSequence::CreateUDPPorts() {
+         servers.insert(server);
+       }
+     }
++    // Without adapter enumeration the socket is bound to the any-address. The
++    // port then puts the default local address in its host candidate, and an
++    // mDNS name leads a peer there.
++    IPAddress machine_address = network_->GetBestIP();
++    IPAddress default_address;
++    const auto* provider = network_->default_local_address_provider();
++    if (IPIsAny(machine_address) && provider &&
++        provider->GetDefaultLocalAddress(machine_address.family(),
++                                         &default_address)) {
++      machine_address = default_address;
++    }
+     BasicPortAllocator& allocator = *session_->allocator();
+     udp_socket_ = std::make_unique<SyntheticUdpSocket>(
+         session_->network_thread(),
+         SocketAddress(network_->GetBestIP(),
+                       SyntheticLocalPort(allocator.min_port(),
+                                          allocator.max_port())),
++        machine_address,
+         SocketAddress(*reflexive, base::RandIntInclusive(1024, 65535)), servers,
+         allocator.synthetic_stun_round_trip());
+     udp_socket_->RegisterReceivedPacketCallback(
