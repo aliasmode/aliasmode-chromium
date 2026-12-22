@@ -1,0 +1,30 @@
+Subject: [PATCH] extensions: the launcher can turn developer mode on
+
+An extension loaded from a file needs the developer mode of
+chrome://extensions for some of its functions (chrome.userScripts), and
+each profile had to turn it on by hand. The launcher writes
+extensions.ui.developer_mode into the profile's preferences, which works
+on Linux. On Windows and macOS the preference is a protected one, read
+only from Secure Preferences with a hash made for the machine, so the
+value was ignored there.
+
+The preference is no longer protected. Chromium moves a value it finds in
+Secure Preferences to the plain file by itself, so a profile that has
+developer mode on keeps it. Nothing a page can read changes.
+
+diff --git a/chrome/browser/prefs/chrome_pref_service_factory.cc b/chrome/browser/prefs/chrome_pref_service_factory.cc
+index acae8a3..cab2d71 100644
+--- a/chrome/browser/prefs/chrome_pref_service_factory.cc
++++ b/chrome/browser/prefs/chrome_pref_service_factory.cc
+@@ -183,7 +183,10 @@ const auto kTrackedPrefs = std::to_array<prefs::TrackedPreferenceMetadata>({
+      EnforcementLevel::ENFORCE_ON_LOAD, PrefTrackingStrategy::ATOMIC,
+      ValueType::IMPERSONAL},
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+-    {35, prefs::kExtensionsUIDeveloperMode, EnforcementLevel::ENFORCE_ON_LOAD,
++    // AliasMode: kept in the plain preferences file, as on Linux, so the
++    // launcher can turn developer mode on for a profile that has an extension
++    // loaded from a file. Such an extension needs it for chrome.userScripts.
++    {35, prefs::kExtensionsUIDeveloperMode, EnforcementLevel::NO_ENFORCEMENT,
+      PrefTrackingStrategy::ATOMIC, ValueType::IMPERSONAL},
+ #endif
+     // Allows it to trigger a write to the protected pref store.
