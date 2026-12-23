@@ -14,11 +14,12 @@ draw one text the same.
 The curve is set in the typeface, where every glyph mask of the process
 gets its description, and not in the surface properties: some surfaces
 are made with the default ones, and a page could have compared two routes.
-Widths and bounding boxes do not change. The curve is part of the "fonts"
-surface of --fingerprint-noise=2, and absent without the switch.
+Widths and bounding boxes do not change. The curve is a surface of
+--fingerprint-noise=2 with a name of its own, "text", beside those of
+0193, and absent without the switch.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 46bffad..d9a25b1 100644
+index 46bffad..1f1c1c6 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -6,6 +6,7 @@
@@ -29,12 +30,29 @@ index 46bffad..d9a25b1 100644
  #include <string>
  
  #include "base/apostate/profile.h"
+@@ -46,13 +47,13 @@ const std::string& Identity() {
+ struct Settings {
+   int version = 1;
+   // Indexed by NoiseSurface.
+-  std::array<float, 5> scale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
++  std::array<float, 6> scale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+ };
+ 
+ Settings ParseSettings(std::string_view value) {
+   // In the order of NoiseSurface.
+-  static constexpr std::array<std::string_view, 5> kNames = {
+-      "curves", "gradients", "webgl", "fonts", "emoji"};
++  static constexpr std::array<std::string_view, 6> kNames = {
++      "curves", "gradients", "webgl", "fonts", "emoji", "text"};
+   Settings settings;
+   bool first = true;
+   for (std::string_view token :
 @@ -119,6 +120,21 @@ float ProfileFontSizeScale(std::string_view family) {
    return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
  
 +std::optional<TextCurve> ProfileTextCurve() {
-+  const float scale = ProfileNoiseScale(NoiseSurface::kFontSize);
++  const float scale = ProfileNoiseScale(NoiseSurface::kTextCurve);
 +  if (ProfileNoiseVersion() < 2 || scale <= 0.0f) {
 +    return std::nullopt;
 +  }
@@ -52,7 +70,7 @@ index 46bffad..d9a25b1 100644
    const std::string& identity = Identity();
    if (identity.empty()) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 8418f18..ab8e13a 100644
+index 20cde1f..5e7077f 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -6,6 +6,7 @@
@@ -63,19 +81,27 @@ index 8418f18..ab8e13a 100644
  #include <string_view>
  
  #include "base/base_export.h"
-@@ -52,6 +53,17 @@ BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
+@@ -37,6 +38,7 @@ enum class NoiseSurface {
+   kWebGLRaster,      // "webgl": the move of WebGL vertices.
+   kFontSize,         // "fonts": the size factor of a font family.
+   kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
++  kTextCurve,        // "text": the contrast and gamma of text on Linux.
+ };
+ 
+ // The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
+@@ -52,6 +54,17 @@ BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
  // family, any letter case. 1 when ProfileNoiseEnabled() is false.
  BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
  
 +// The contrast and gamma that anti-aliased text is drawn with on a Linux host,
 +// fixed per profile and spread around the values Chrome is built with there
-+// (0.2 and 1.2). Part of the "fonts" surface.
++// (0.2 and 1.2). The "text" surface.
 +struct TextCurve {
 +  float contrast;
 +  float gamma;
 +};
 +// The curve of this profile, or no value where ProfileNoiseVersion() is below
-+// 2 or the amount of the "fonts" surface is 0.
++// 2 or the amount of the "text" surface is 0.
 +BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
 +
  // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
