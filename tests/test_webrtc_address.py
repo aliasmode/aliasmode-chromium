@@ -1,77 +1,297 @@
-"""--fingerprint-webrtc-ip: every place a page finds a local WebRTC address gives that address, and
-what the page itself put in stays as it was."""
+"""--fingerprint-webrtc-ip behind a proxy that carries no UDP: a page reads what Google Chrome shows on a
+computer whose router has that public address, nothing leaves the computer for it, and what the page
+itself put in stays as it was.
+
+The same page runs in Google Chrome without a proxy when CHROME_BIN names one, or google-chrome is on the
+PATH. Its STUN server is a local one that answers with the given address, as behind such a router.
+"""
 
 from __future__ import annotations
 
+import contextlib
+import ipaddress
+import json
+import os
+import re
 import secrets
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
+import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import harness
 
 GIVEN = "198.51.100.77"
-ANY = ("0.0.0.0", "::")
-#: The launcher always gives a profile with a proxy an HTTP one, which carries no UDP. Nothing listens here, and
-#: the test pages are on loopback, which skips it. mDNS names hide a host address until a page may use the
-#: microphone.
-ARGS = [f"--fingerprint-webrtc-ip={GIVEN}", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-        "--proxy-server=http://127.0.0.1:9"]
+#: Where the private address of a profile lies.
+HOME = ipaddress.ip_network("192.168.0.0/23")
+#: What a launch differs in. "microphone": the page may use it, which lets Chrome show the addresses of the
+#: network interfaces. "policy": the profile has the WebRTC policy that allows no UDP past a proxy.
+CASES = {"default": set(), "policy": {"policy"}, "microphone": {"microphone"},
+         "policy-microphone": {"policy", "microphone"}, "no-mdns": {"no-mdns"}}
+#: Candidates by priority. P is the port of the host candidate, HOST an address, NAME an mDNS name.
+HIDDEN = ["udp 2113937151 NAME P typ host network-cost 999",
+          f"udp 1677729535 {GIVEN} P typ srflx raddr 0.0.0.0 rport 0 network-cost 999"]
+SHOWN = ["udp 2122260223 HOST P typ host network-id 1",
+         f"udp 1686052607 {GIVEN} P typ srflx raddr HOST rport P network-id 1",
+         "tcp 1518280447 HOST 9 typ host tcptype active network-id 1"]
 
 
-@pytest.fixture(scope="module", params=["address", "mdns"])
-def values(request, server, binary):
+def own_address() -> str:
+    """This computer's address on its default route. No packet is sent."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.connect(("192.0.2.1", 9))
+        return probe.getsockname()[0]
+
+
+class Network:
+    """A STUN server that answers with GIVEN, an HTTP proxy that hangs up when a TURN client has asked for an
+    allocation, and the mDNS traffic of the local network."""
+
+    def __init__(self) -> None:
+        self.stun_requests = 0
+        self.turn_requests = 0
+        self.mdns = bytearray()
+        address = own_address()
+        self._stun = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._stun.bind((address, 0))
+        self.stun_url = f"stun:{address}:{self._stun.getsockname()[1]}"
+        # Not on loopback: a connection to a proxy on another computer has this computer's own address.
+        self._proxy = socket.create_server((address, 0))
+        self.proxy = f"http://{address}:{self._proxy.getsockname()[1]}"
+        self._mdns = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._mdns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            self._mdns.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        self._mdns.bind(("", 5353))
+        self._mdns.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP,
+                              socket.inet_aton("224.0.0.251") + socket.inet_aton(address))
+        for run in (self._answer_stun, self._accept, self._listen):
+            threading.Thread(target=self._until_closed, args=(run,), daemon=True).start()
+
+    @staticmethod
+    def _until_closed(run) -> None:
+        with contextlib.suppress(OSError):
+            while True:
+                run()
+
+    def _answer_stun(self) -> None:
+        data, sender = self._stun.recvfrom(2048)
+        if data[:2] == b"\x00\x01" and len(data) >= 20:
+            self.stun_requests += 1
+            mapped = bytes(a ^ b for a, b in zip(socket.inet_aton(GIVEN), data[4:8]))
+            self._stun.sendto(struct.pack("!HH", 0x0101, 12) + data[4:20]
+                              + struct.pack("!HHHH", 0x0020, 8, 1, sender[1] ^ 0x2112) + mapped, sender)
+
+    def _accept(self) -> None:
+        connection, _ = self._proxy.accept()
+        threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
+
+    def _serve(self, connection: socket.socket) -> None:
+        with contextlib.suppress(OSError), connection:
+            connection.settimeout(20)
+            if not connection.recv(4096).startswith(b"CONNECT 192.0.2.9:3478 "):
+                return
+            connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            self.turn_requests += connection.recv(4096).startswith(b"\x00\x03")
+
+    def _listen(self) -> None:
+        self.mdns += self._mdns.recv(9000)
+
+    def close(self) -> None:
+        for each in (self._stun, self._proxy, self._mdns):
+            with contextlib.suppress(OSError):
+                each.shutdown(socket.SHUT_RDWR)
+            each.close()
+
+
+def run(server, command: list[str], traits: set[str], proxy: bool) -> SimpleNamespace:
+    try:
+        network = Network()
+    except OSError as error:
+        pytest.skip(f"no local network to listen on: {error}")
     token = secrets.token_hex(8)
+    unknown = f"nobody-{token}.local"
     user_data_dir = tempfile.mkdtemp(prefix="apostate-webrtc-")
-    command = [binary, f"--user-data-dir={user_data_dir}", "--no-first-run", "--no-default-browser-check",
-               "--headless=new", "--fingerprint=42", *ARGS]
-    if request.param == "address":
+    preferences: dict = {}
+    if "microphone" in traits:
+        preferences["profile"] = {"content_settings": {"exceptions": {"media_stream_mic": {
+            f"{server.origin},*": {"last_modified": "13400000000000000", "setting": 1}}}}}
+    if "policy" in traits:
+        preferences["webrtc"] = {"ip_handling_policy": "disable_non_proxied_udp"}
+    (Path(user_data_dir) / "Default").mkdir()
+    (Path(user_data_dir) / "Default" / "Preferences").write_text(json.dumps(preferences))
+    command = [*command, f"--user-data-dir={user_data_dir}", "--no-first-run", "--no-default-browser-check",
+               "--headless=new"]
+    if "no-mdns" in traits:
         command.append("--disable-features=WebRtcHideLocalIpsWithMdns")
+    turn = ""
+    if proxy:
+        command.append(f"--proxy-server={network.proxy}")
+        turn = "&turn=turn:192.0.2.9:3478?transport=tcp".replace("?", "%3F")
     if harness._sandbox_unavailable():
         command.append("--no-sandbox")
-    command.append(f"{server.origin}/webrtc-address.html?token={token}")
+    command.append(f"{server.origin}/webrtc-address.html?token={token}&stun={network.stun_url}&unknown={unknown}{turn}")
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        result = server.wait(token, 60)
+        result = server.wait(token, 90)
     finally:
         process.terminate()
         try:
             process.wait(timeout=15)
         except subprocess.TimeoutExpired:
             process.kill()
+        network.close()
         shutil.rmtree(user_data_dir, ignore_errors=True)
     assert "error" not in result, result.get("error")
-    return request.param, result
+    return SimpleNamespace(result=result, network=network, unknown=unknown, traits=traits,
+                           shown=bool(traits & {"microphone", "no-mdns"}))
 
 
-def test_local_addresses(values):
-    kind, result = values
-    gathered = result["gather"]
+def ours(binary: str, seed: str = "42") -> list[str]:
+    return [binary, f"--fingerprint={seed}", f"--fingerprint-webrtc-ip={GIVEN}"]
+
+
+@pytest.fixture(scope="module", params=[*CASES, "chrome-default", "chrome-microphone"])
+def launch(request, server, binary):
+    if not request.param.startswith("chrome-"):
+        launched = run(server, ours(binary), CASES[request.param], proxy=True)
+        launched.chrome = False
+        return launched
+    chrome = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
+    if not chrome:
+        pytest.skip("no Google Chrome: set CHROME_BIN")
+    launched = run(server, [chrome], CASES[request.param.removeprefix("chrome-")], proxy=False)
+    launched.chrome = True
+    return launched
+
+
+def host_address(gathered: dict) -> str:
+    return next(entry["address"] for entry in gathered["seen"] if " typ host" in entry["candidate"])
+
+
+def forms(gathered: dict) -> list[str]:
+    """The candidates of the first network interface by priority, with the values that differ per run named."""
+    host = host_address(gathered)
+    port = gathered["seen"][0]["candidate"].split()[5]
+    found = []
+    for entry in gathered["seen"]:
+        _, component, *rest = entry["candidate"].split()
+        assert component == "1"
+        text = " ".join("P" if word == port else ("NAME" if word.endswith(".local") else "HOST") if word == host
+                        else word for word in rest)
+        found.append(re.sub(r" (generation|ufrag) \S+", "", text))
+    return sorted(found, key=lambda text: -int(text.split()[1]))
+
+
+def test_candidates(launch):
+    """The computer the control runs on can have more interfaces, of other kinds, so only the first one counts."""
+    found = forms(launch.result["stun"])
+    expected = SHOWN if "microphone" in launch.traits else HIDDEN
+    if launch.chrome and launch.shown:
+        priorities = {text.split()[1] for text in expected}
+        found = [re.sub(r"network-id \d+( network-cost \d+)?$", "network-id 1", text)
+                 for text in found if text.split()[1] in priorities]
+    if "no-mdns" in launch.traits:
+        # The default route, by its address in place of a name.
+        expected = [HIDDEN[0].replace("NAME", "HOST"), HIDDEN[1].replace("0.0.0.0 rport 0", "HOST rport P")]
+    assert found == expected
+
+
+def test_without_a_stun_server_there_is_no_public_address(launch):
+    gathered = launch.result["gather"]
     assert gathered["seen"], "no candidate"
-    # The c= line follows the first candidate at once, and is the any-address for an mDNS name, as in stock.
-    line = f"c=IN IP4 {GIVEN if kind == 'address' else '0.0.0.0'}"
+    assert all(" typ host" in entry["candidate"] for entry in gathered["seen"])
+    if not launch.chrome:
+        assert GIVEN not in json.dumps(gathered)
+
+
+def test_host_address(launch):
+    """An mDNS name, or one private address where Chrome shows the address of the interface. The c= line follows
+    the first candidate at once and is the any-address for an mDNS name."""
+    gathered = launch.result["gather"]
+    address = host_address(gathered)
+    if launch.shown:
+        assert launch.chrome or ipaddress.ip_address(address) in HOME
+        line = f"c=IN IP4 {address}"
+    else:
+        assert address.endswith(".local")
+        line = "c=IN IP4 0.0.0.0"
     assert gathered["lines"] == [line]
-    for candidate in gathered["seen"]:
-        assert candidate["lines"] == [line]
-        assert candidate["address"] == GIVEN if kind == "address" else candidate["address"].endswith(".local")
-    for entry in gathered["stats"]:
-        assert entry["address"] in (None, "", GIVEN, *ANY), entry
+    assert gathered["seen"][0]["lines"] == [line]
+    if not launch.chrome:
+        assert {entry["address"] for entry in gathered["seen"]} == {address}
+        assert host_address(launch.result["stun"]) == address
 
 
-def test_remote_candidates_stay_as_given(values):
-    remote = values[1]["connect"]["remote"]
-    assert [line.split(" generation")[0] for line in sorted(remote)] == [
+def test_stats(launch):
+    """Without the microphone Chrome opens a port per address family, and getStats() counts those a page is sent
+    no candidate for."""
+    stats = launch.result["gather"]["stats"]
+    if not launch.chrome:
+        allowed = {None, "", "0.0.0.0", "::"} | ({host_address(launch.result["gather"])} if launch.shown else set())
+        assert {entry["address"] for entry in stats} <= allowed
+    if "microphone" not in launch.traits:
+        assert sorted(entry["protocol"] for entry in stats) == ["tcp", "tcp", "udp", "udp"]
+
+
+def test_a_stun_server_that_does_not_resolve(launch):
+    errors = launch.result["unresolved"]["errors"]
+    assert errors and {error["code"] for error in errors} == {701}
+    assert all(" typ host" in entry["candidate"] for entry in launch.result["unresolved"]["seen"])
+    addresses = {error["address"] for error in errors}
+    if "microphone" in launch.traits:
+        assert host_address(launch.result["gather"]).rsplit(".", 1)[0] + ".x" in addresses
+    else:
+        assert addresses == {"0.0.0.x", "[0:0:0:x:x:x:x:x]"}
+
+
+def test_turn_through_the_proxy(launch):
+    """TURN over TCP still goes through the proxy, and the error names the address of the interface."""
+    if launch.chrome:
+        pytest.skip("runs without a proxy")
+    assert launch.network.turn_requests == 1
+    [error] = launch.result["turn"]["errors"]
+    assert error["code"] == 701
+    assert ipaddress.ip_address(error["address"].replace("x", "1")) in HOME
+
+
+def test_nothing_is_sent_past_the_proxy(launch):
+    """No STUN request arrives, and no mDNS packet has a name of this page: none is announced, and none is asked
+    for. Google Chrome does all three, which shows that this test would see them."""
+    names = [entry["address"].removesuffix(".local") for part in ("gather", "stun") for entry in
+             launch.result[part]["seen"] if (entry["address"] or "").endswith(".local")]
+    traffic = bytes(launch.network.mdns)
+    announced = any(name.encode() in traffic for name in names)
+    asked = launch.unknown.removesuffix(".local").encode() in traffic
+    assert (launch.network.stun_requests > 0, announced, asked) == (launch.chrome, launch.chrome and not launch.shown,
+                                                                    launch.chrome)
+
+
+def test_remote_candidates_stay_as_given(launch):
+    assert [line.split(" generation")[0] for line in sorted(launch.result["connect"]["remote"])] == [
         "a=candidate:1 1 udp 2122260223 192.0.2.44 50000 typ host",
         "a=candidate:2 1 udp 1686052607 192.0.2.45 50001 typ srflx raddr 10.9.8.7 rport 50002",
     ]
 
 
-def test_two_connections_of_a_page_connect(values):
-    connected = values[1]["connect"]
+def test_two_connections_of_a_page_connect(launch):
+    connected = launch.result["connect"]
     assert (connected["reply"], connected["state"]) == ("hello back", "connected")
-    assert " typ host" in connected["pair"]["local"], connected["pair"]
-    # A check that comes in before the other side's candidate makes one of its own, which Chrome shows without the address.
-    remote = connected["pair"]["remote"]
-    assert " typ host" in remote or " redacted-ip.invalid " in remote, connected["pair"]
+    if not launch.chrome:
+        assert " typ host" in connected["pair"]["local"], connected["pair"]
+        # A check that comes in before the other side's candidate makes one of its own, which Chrome shows without the address.
+        remote = connected["pair"]["remote"]
+        assert " typ host" in remote or " redacted-ip.invalid " in remote, connected["pair"]
+
+
+def test_a_profile_keeps_its_private_address(server, binary):
+    first, again, other = (host_address(run(server, ours(binary, seed), {"microphone"}, proxy=True).result["gather"])
+                           for seed in ("42", "42", "1337"))
+    assert first == again
+    assert first != other

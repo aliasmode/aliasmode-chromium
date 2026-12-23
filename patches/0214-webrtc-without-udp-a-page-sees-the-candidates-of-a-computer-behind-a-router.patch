@@ -1,0 +1,596 @@
+Subject: [PATCH] webrtc: without UDP, a page sees the candidates of a computer
+ behind a router
+
+With --fingerprint-webrtc-ip and no UDP egress, WebRTC gathers candidates over
+a socket that never sends. Their form was not Chrome's:
+
+- Under the disable_non_proxied_udp policy the host candidate had the given
+  address in place of an mDNS name, and the page read that address without a
+  STUN server. The policy turned off the network manager that hides
+  addresses.
+- With the microphone or camera permission the page got one host candidate with
+  the given address for each network interface of the computer, and so their
+  number and kinds.
+- The related address and the c= line were the given address, and the
+  server-reflexive candidate had a port of its own.
+- With the default policy, the mDNS responder announced each name on the local
+  network, and a .local name in a remote candidate was asked for there.
+
+Now, with the switch and no egress in either address family:
+
+- WebRTC knows one Ethernet network. Its address is a private IPv4 address that
+  is fixed per profile, or the given address itself when that is IPv6. The
+  computer's interfaces do not reach WebRTC.
+- The policy hides that address behind an mDNS name as the default policy does,
+  until the page has the permission. It allows no datagram, as before.
+- The server-reflexive candidate has the port of the host candidate, and an
+  IPv6 STUN server gives none for an IPv4 address.
+- A TCP socket, which goes through the proxy, reports the address of that
+  network. WebRTC closes a TCP connection whose local address is on another
+  network, and gives the address in the error event of a TURN server.
+
+With the switch, mDNS names stay in the renderer process: none is announced or
+asked for on the network. Connections of one renderer process find each other by
+name. An unknown name fails after the 3 seconds that a query takes in Chrome.
+
+Without the switch nothing changes.
+
+diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+index 5728200..2891e5a 100644
+--- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
++++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
+@@ -114,6 +114,7 @@
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ #include "third_party/webrtc/api/async_dns_resolver.h"
++#include "third_party/webrtc/api/candidate.h"
+ #include "third_party/webrtc/api/create_modular_peer_connection_factory.h"
+ #include "third_party/webrtc/api/enable_media.h"
+ #include "third_party/webrtc/api/jsep.h"
+@@ -1161,7 +1162,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+                    kDefaultPublicAndPrivateInterfaces);
+           break;
+         case mojom::blink::WebRtcIpHandlingPolicy::kDisableNonProxiedUdp:
+-          port_config.enable_multiple_routes = false;
++          // AliasMode: the policy still allows no datagram. With
++          // --fingerprint-webrtc-ip the candidates are gathered over a socket
++          // that never sends, so they take the form they have in a browser with
++          // the default policy: an mDNS name for the host address until the page
++          // may use a microphone or a camera.
++          port_config.enable_multiple_routes =
++              webrtc::GivenHostAddress().has_value();
+           port_config.enable_nonproxied_udp = false;
+           break;
+         case mojom::blink::WebRtcIpHandlingPolicy::kDefault:
+diff --git a/third_party/blink/renderer/platform/p2p/host_address_request.cc b/third_party/blink/renderer/platform/p2p/host_address_request.cc
+index 201e071..d5d1498 100644
+--- a/third_party/blink/renderer/platform/p2p/host_address_request.cc
++++ b/third_party/blink/renderer/platform/p2p/host_address_request.cc
+@@ -5,19 +5,37 @@
+ #include "third_party/blink/renderer/platform/p2p/host_address_request.h"
+ 
+ #include <optional>
++#include <string>
+ #include <utility>
+ 
+ #include "base/feature_list.h"
+ #include "base/location.h"
++#include "base/strings/string_util.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
+ #include "components/webrtc/net_address_utils.h"
+ #include "net/base/address_family.h"
+ #include "third_party/blink/public/common/features.h"
++#include "third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h"
+ #include "third_party/blink/renderer/platform/p2p/socket_dispatcher.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ 
+ namespace blink {
+ 
++namespace {
++
++// How long Chrome waits for an answer to an mDNS query (kTransactionTimeout in
++// net/dns/mdns_client_impl.cc).
++constexpr base::TimeDelta kMdnsTimeout = base::Seconds(3);
++
++bool IsMdnsName(const std::string& name) {
++  return base::EndsWith(name, ".local", base::CompareCase::INSENSITIVE_ASCII) ||
++         base::EndsWith(name, ".local.", base::CompareCase::INSENSITIVE_ASCII);
++}
++
++}  // namespace
++
+ P2PAsyncAddressResolver::P2PAsyncAddressResolver(
+     P2PSocketDispatcher* dispatcher)
+     : dispatcher_(dispatcher), state_(kStateCreated) {}
+@@ -35,6 +53,29 @@ void P2PAsyncAddressResolver::Start(const webrtc::SocketAddress& host_name,
+ 
+   state_ = kStateSent;
+   done_callback_ = std::move(done_callback);
++
++  // AliasMode: no query for an mDNS name leaves the computer when the names of
++  // this browser are kept in this process. A name nobody here gave out gets no
++  // answer, as late as from a network where nobody knows it.
++  if (MdnsResponderAdapter::KeepsNamesInProcess() &&
++      IsMdnsName(host_name.hostname())) {
++    dispatcher_ = nullptr;
++    Vector<net::IPAddress> addresses;
++    if (std::optional<net::IPAddress> address =
++            MdnsResponderAdapter::FindInProcess(host_name.hostname())) {
++      addresses.push_back(*std::move(address));
++    }
++    const base::TimeDelta delay =
++        addresses.empty() ? kMdnsTimeout : base::TimeDelta();
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
++        FROM_HERE,
++        blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
++                        scoped_refptr<P2PAsyncAddressResolver>(this),
++                        std::move(addresses)),
++        delay);
++    return;
++  }
++
+   bool enable_mdns = base::FeatureList::IsEnabled(
+       blink::features::kWebRtcHideLocalIpsWithMdns);
+   auto callback = blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
+diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
+index 8eddcfc..2a0139f 100644
+--- a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
++++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/platform/p2p/ipc_network_manager.h"
+ 
++#include <optional>
+ #include <string>
+ #include <utility>
+ #include <vector>
+@@ -19,6 +20,7 @@
+ #include "net/base/network_interfaces.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
++#include "third_party/webrtc/api/candidate.h"
+ #include "third_party/webrtc/rtc_base/socket_address.h"
+ 
+ namespace blink {
+@@ -128,6 +130,31 @@ void IpcNetworkManager::OnNetworkListChanged(
+       !network_list_manager_ || network_list_manager_->HasUdpEgress(AF_INET6);
+   const bool drop_families_without_egress = udp_egress_ipv4 != udp_egress_ipv6;
+ 
++  // AliasMode: with no egress and --fingerprint-webrtc-ip, WebRTC gathers what a
++  // machine with that public address gathers, over sockets that never send. Such
++  // a machine has one network interface. The number, types and addresses of this
++  // computer's interfaces, and their changes, stay out of WebRTC.
++  const std::optional<webrtc::IPAddress> given = webrtc::GivenHostAddress();
++  if (given && !udp_egress_ipv4 && !udp_egress_ipv6) {
++    const int prefix_length = given->family() == AF_INET ? 24 : 64;
++    auto network = CreateNetwork(
++        "local", "local", webrtc::TruncateIP(*given, prefix_length),
++        prefix_length, webrtc::ADAPTER_TYPE_ETHERNET);
++    network->set_default_local_address_provider(this);
++    network->set_mdns_responder_provider(this);
++    network->AddIP(webrtc::InterfaceAddress(*given));
++    // Takes the address for its own family only.
++    set_default_local_addresses(*given, *given);
++    std::vector<std::unique_ptr<webrtc::Network>> given_networks;
++    given_networks.push_back(std::move(network));
++    bool given_changed = false;
++    MergeNetworkList(std::move(given_networks), &given_changed);
++    if (given_changed) {
++      NotifyNetworksChanged();
++    }
++    return;
++  }
++
+   // Default addresses should be set only when they are in the filtered list of
+   // network addresses.
+   bool use_default_ipv4_address = false;
+diff --git a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
+index 17774f7..a6f3dc5 100644
+--- a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
++++ b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
+@@ -10,6 +10,7 @@
+ #include <array>
+ #include <list>
+ #include <memory>
++#include <optional>
+ 
+ #include "base/compiler_specific.h"
+ #include "base/functional/bind.h"
+@@ -34,6 +35,7 @@
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+ #include "third_party/webrtc/api/async_dns_resolver.h"
++#include "third_party/webrtc/api/candidate.h"
+ #include "third_party/webrtc/rtc_base/async_packet_socket.h"
+ #include "third_party/webrtc/rtc_base/network/received_packet.h"
+ 
+@@ -211,6 +213,13 @@ class IpcPacketSocket : public webrtc::AsyncPacketSocket,
+   // event from the browser.
+   webrtc::SocketAddress local_address_;
+ 
++  // AliasMode: the address of the one network WebRTC knows when
++  // --fingerprint-webrtc-ip is set and no datagram has an egress. A TCP socket,
++  // which goes through the proxy, says it is bound to it: WebRTC closes a
++  // connection whose address is not on its network, and puts the address in the
++  // error event of a TURN server.
++  std::optional<webrtc::IPAddress> given_local_ip_;
++
+   // Remote address for client TCP connections.
+   webrtc::SocketAddress remote_address_;
+ 
+@@ -339,6 +348,10 @@ bool IpcPacketSocket::Init(
+   local_address_ = local_address;
+   remote_address_ = remote_address;
+   state_ = kIsOpening;
++  if (IsTcpClientSocket(type_) && !dispatcher->HasUdpEgress(AF_INET) &&
++      !dispatcher->HasUdpEgress(AF_INET6)) {
++    given_local_ip_ = webrtc::GivenHostAddress();
++  }
+ 
+   net::IPEndPoint local_endpoint;
+   if (!webrtc::SocketAddressToIPEndPoint(local_address, &local_endpoint)) {
+@@ -610,6 +623,9 @@ void IpcPacketSocket::OnOpen(const net::IPEndPoint& local_address,
+     // Always expect correct IPv4 address to be allocated.
+     NOTREACHED();
+   }
++  if (given_local_ip_) {
++    local_address_.SetIP(*given_local_ip_);
++  }
+ 
+   state_ = kIsOpen;
+   TraceSendThrottlingState();
+diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
+index 0a51de3..6e83221 100644
+--- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
++++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
+@@ -4,8 +4,15 @@
+ 
+ #include "third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h"
+ 
++#include <map>
++#include <optional>
+ #include <string>
+ 
++#include "base/location.h"
++#include "base/no_destructor.h"
++#include "base/strings/string_util.h"
++#include "base/synchronization/lock.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "components/webrtc/net_address_utils.h"
+ #include "mojo/public/cpp/bindings/pending_remote.h"
+ #include "net/base/ip_address.h"
+@@ -16,6 +23,8 @@
+ #include "third_party/blink/renderer/platform/mojo/mojo_binding_context.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#include "third_party/blink/renderer/platform/wtf/uuid.h"
++#include "third_party/webrtc/api/candidate.h"
+ #include "third_party/webrtc/rtc_base/ip_address.h"
+ 
+ namespace blink {
+@@ -39,9 +48,41 @@ void OnNameRemovedForAddress(
+   callback(removed);
+ }
+ 
++// The names all responders of this process gave out. The frames of a page may
++// have a network thread each.
++struct InProcessNames {
++  base::Lock lock;
++  std::map<std::string, net::IPAddress> addresses;
++};
++
++InProcessNames& GetInProcessNames() {
++  static base::NoDestructor<InProcessNames> names;
++  return *names;
++}
++
+ }  // namespace
+ 
++// static
++bool MdnsResponderAdapter::KeepsNamesInProcess() {
++  return webrtc::GivenHostAddress().has_value();
++}
++
++// static
++std::optional<net::IPAddress> MdnsResponderAdapter::FindInProcess(
++    const std::string& name) {
++  InProcessNames& names = GetInProcessNames();
++  base::AutoLock lock(names.lock);
++  const auto it = names.addresses.find(base::ToLowerASCII(name));
++  if (it == names.addresses.end()) {
++    return std::nullopt;
++  }
++  return it->second;
++}
++
+ MdnsResponderAdapter::MdnsResponderAdapter(MojoBindingContext& context) {
++  if (KeepsNamesInProcess()) {
++    return;
++  }
+   mojo::PendingRemote<network::mojom::blink::MdnsResponder> client;
+   auto receiver = client.InitWithNewPipeAndPassReceiver();
+   shared_remote_client_ =
+@@ -50,10 +91,34 @@ MdnsResponderAdapter::MdnsResponderAdapter(MojoBindingContext& context) {
+   context.GetBrowserInterfaceBroker().GetInterface(std::move(receiver));
+ }
+ 
+-MdnsResponderAdapter::~MdnsResponderAdapter() = default;
++MdnsResponderAdapter::~MdnsResponderAdapter() {
++  if (names_.empty()) {
++    return;
++  }
++  InProcessNames& names = GetInProcessNames();
++  base::AutoLock lock(names.lock);
++  for (const auto& [address, name] : names_) {
++    names.addresses.erase(name);
++  }
++}
+ 
+ void MdnsResponderAdapter::CreateNameForAddress(const webrtc::IPAddress& addr,
+                                                 NameCreatedCallback callback) {
++  if (KeepsNamesInProcess()) {
++    // One name per address and responder, as in the service.
++    std::string& name = names_[addr];
++    if (name.empty()) {
++      name = CreateCanonicalUuidString().Utf8() + ".local";
++      InProcessNames& names = GetInProcessNames();
++      base::AutoLock lock(names.lock);
++      names.addresses[name] = webrtc::RtcIPAddressToNetIPAddress(addr);
++    }
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, blink::BindOnce(&OnNameCreatedForAddress, callback, addr,
++                                   String::FromUtf8(name),
++                                   /*announcement_scheduled=*/false));
++    return;
++  }
+   shared_remote_client_->CreateNameForAddress(
+       webrtc::RtcIPAddressToNetIPAddress(addr),
+       BindOnce(&OnNameCreatedForAddress, callback, addr));
+@@ -61,6 +126,14 @@ void MdnsResponderAdapter::CreateNameForAddress(const webrtc::IPAddress& addr,
+ 
+ void MdnsResponderAdapter::RemoveNameForAddress(const webrtc::IPAddress& addr,
+                                                 NameRemovedCallback callback) {
++  if (KeepsNamesInProcess()) {
++    // A name lasts as long as its responder. WebRTC removes none.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE,
++        blink::BindOnce(&OnNameRemovedForAddress, callback, /*removed=*/false,
++                        /*goodbye_scheduled=*/false));
++    return;
++  }
+   shared_remote_client_->RemoveNameForAddress(
+       webrtc::RtcIPAddressToNetIPAddress(addr),
+       BindOnce(&OnNameRemovedForAddress, callback));
+diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
+index 8944510..a56c03c 100644
+--- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
++++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
+@@ -5,7 +5,12 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
+ #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
+ 
++#include <map>
++#include <optional>
++#include <string>
++
+ #include "mojo/public/cpp/bindings/shared_remote.h"
++#include "net/base/ip_address.h"
+ #include "services/network/public/mojom/mdns_responder.mojom-blink-forward.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/webrtc/rtc_base/ip_address.h"
+@@ -19,6 +24,12 @@ class MojoBindingContext;
+ // worker threads. The MdnsResponderAdapter implements the WebRTC mDNS responder
+ // interface via the MdnsResponder service in Chromium, and is used to register
+ // and resolve mDNS hostnames to conceal local IP addresses.
++//
++// AliasMode: with --fingerprint-webrtc-ip it keeps the names in this process
++// instead. The service announces each name on the computer's own network and
++// answers and asks for names there. All of that comes from the computer's own
++// address, past the proxy, and only the peer connections of this browser could
++// use the names.
+ class PLATFORM_EXPORT MdnsResponderAdapter
+     : public webrtc::MdnsResponderInterface {
+  public:
+@@ -35,7 +46,14 @@ class PLATFORM_EXPORT MdnsResponderAdapter
+   void RemoveNameForAddress(const webrtc::IPAddress& addr,
+                             NameRemovedCallback callback) override;
+ 
++  // Whether names are kept in this process, so no query for one may be sent.
++  static bool KeepsNamesInProcess();
++  // The address of `name`, if a responder of this process gave it out.
++  static std::optional<net::IPAddress> FindInProcess(const std::string& name);
++
+  private:
++  // The names of this responder when they are kept in this process.
++  std::map<webrtc::IPAddress, std::string> names_;
+   mojo::SharedRemote<network::mojom::blink::MdnsResponder>
+       shared_remote_client_;
+ };
+diff --git a/third_party/webrtc/api/candidate.cc b/third_party/webrtc/api/candidate.cc
+index 83f48c7..d266736 100644
+--- a/third_party/webrtc/api/candidate.cc
++++ b/third_party/webrtc/api/candidate.cc
+@@ -10,7 +10,9 @@
+ 
+ #include "api/candidate.h"
+ #if defined(WEBRTC_CHROMIUM_BUILD)
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
++#include "base/hash/hash.h"
+ #endif
+ 
+ #include <algorithm>  // IWYU pragma: keep
+@@ -556,15 +558,50 @@ bool Candidate::operator!=(const Candidate& o) const {
+   return !(*this == o);
+ }
+ 
+-SocketAddress GivenLocalAddress(const SocketAddress& address) {
+ #if defined(WEBRTC_CHROMIUM_BUILD)
++namespace {
++
++// The address --fingerprint-webrtc-ip names, if it is an IP literal.
++std::optional<IPAddress> GivenAddress() {
+   IPAddress given;
+-  if (!address.ipaddr().IsNil() && !address.IsAnyIP() &&
+-      IPFromString(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
+-                       "fingerprint-webrtc-ip"),
+-                   &given) &&
+-      !IPIsAny(given)) {
+-    return SocketAddress(given, address.port());
++  if (!IPFromString(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                        "fingerprint-webrtc-ip"),
++                    &given) ||
++      IPIsAny(given)) {
++    return std::nullopt;
++  }
++  return given;
++}
++
++}  // namespace
++#endif
++
++std::optional<IPAddress> GivenHostAddress() {
++#if defined(WEBRTC_CHROMIUM_BUILD)
++  const std::optional<IPAddress> given = GivenAddress();
++  if (!given || given->family() != AF_INET) {
++    return given;
++  }
++  // 192.168.0.2 to 192.168.1.254, the two networks most home routers use.
++  // Without a profile the given address decides, never this machine.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const std::string identity = profile ? profile->source_id() : std::string();
++  const uint32_t bits = base::PersistentHash(
++      absl::StrCat("aliasmode/webrtc-host-address/v1/",
++                   identity.empty() ? given->ToString() : identity));
++  return IPAddress(uint32_t{0xC0A80000} | ((bits & 1) << 8) |
++                   (2 + (bits >> 8) % 253));
++#else
++  return std::nullopt;
++#endif
++}
++
++SocketAddress GivenLocalAddress(const SocketAddress& address) {
++#if defined(WEBRTC_CHROMIUM_BUILD)
++  const std::optional<IPAddress> given = GivenAddress();
++  if (given && !address.ipaddr().IsNil() && !address.IsAnyIP() &&
++      !(address.ipaddr() == *GivenHostAddress())) {
++    return SocketAddress(*given, address.port());
+   }
+ #endif
+   return address;
+diff --git a/third_party/webrtc/api/candidate.h b/third_party/webrtc/api/candidate.h
+index bc6187d..e526bb8 100644
+--- a/third_party/webrtc/api/candidate.h
++++ b/third_party/webrtc/api/candidate.h
+@@ -21,6 +21,7 @@
+ #include "absl/strings/string_view.h"
+ #include "api/rtc_error.h"
+ #include "rtc_base/checks.h"
++#include "rtc_base/ip_address.h"
+ #include "rtc_base/network_constants.h"
+ #include "rtc_base/socket_address.h"
+ #include "rtc_base/ssl_fingerprint.h"
+@@ -43,9 +44,17 @@ static constexpr char TCPTYPE_SIMOPEN_STR[] = "so";
+ // https://w3c.github.io/webrtc-pc/#dom-rtcconfiguration-iceservers
+ static constexpr size_t kMaxTurnServers = 32;
+ 
++// AliasMode: the address of the only network interface of a machine whose public
++// address is the one --fingerprint-webrtc-ip names. Behind an IPv4 address that
++// is a private address, as behind a home router, fixed per profile. IPv6 has no
++// address translation, so there it is the named address. No value without the
++// switch.
++RTC_EXPORT std::optional<IPAddress> GivenHostAddress();
++
+ // AliasMode: the address a page is shown for `address`, an address of this
+ // machine: the one --fingerprint-webrtc-ip names, with the same port. Without
+-// the switch, and for a host name or the any-address, `address` itself.
++// the switch, and for a host name, the any-address or GivenHostAddress(),
++// `address` itself.
+ RTC_EXPORT SocketAddress GivenLocalAddress(const SocketAddress& address);
+ 
+ // Candidate for ICE based connection discovery.
+diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+index aa0d882..2f47a09 100644
+--- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
++++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+@@ -201,11 +201,11 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {
+ }
+ 
+ // A UDP socket that never sends. It is bound from the start, answers a
+-// binding request to one of `stun_servers` with `reflexive` as the mapped
+-// address, as a STUN server would answer a host whose public address that is,
+-// and drops every other datagram to another machine. A UDPPort over it gathers
+-// the host and server-reflexive candidates such a host gathers, and no packet
+-// leaves this machine.
++// binding request to one of `stun_servers` in the family of `reflexive` with
++// `reflexive` as the mapped address, as a STUN server would answer a host whose
++// public address that is, and drops every other datagram to another machine. A
++// UDPPort over it gathers the host and server-reflexive candidates such a host
++// gathers, and no packet leaves this machine.
+ //
+ // A datagram to another such socket of this process is handed over in memory:
+ // two peer connections of one page connect to each other in stock Chrome
+@@ -250,6 +250,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+              const AsyncSocketPacketOptions& options) override {
+     const uint8_t* bytes = static_cast<const uint8_t*>(data);
+     if (size >= kStunHeaderSize && stun_servers_.count(address) &&
++        address.family() == reflexive_.family() &&
+         ((bytes[0] << 8) | bytes[1]) == STUN_BINDING_REQUEST &&
+         ((uint32_t{bytes[4]} << 24) | (uint32_t{bytes[5]} << 16) |
+          (uint32_t{bytes[6]} << 8) | uint32_t{bytes[7]}) == kStunMagicCookie) {
+@@ -302,11 +303,9 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+   }
+ 
+   // Whether a peer that sends to `address` means this socket: its host
+-  // candidate, by the machine's address (behind an mDNS name) or by the given
+-  // one, or its server-reflexive candidate.
++  // candidate or its server-reflexive candidate.
+   bool IsAt(const SocketAddress& address) const {
+-    return address == machine_address_ || address == reflexive_ ||
+-           address == SocketAddress(reflexive_.ipaddr(), local_address_.port());
++    return address == machine_address_ || address == reflexive_;
+   }
+ 
+   // Hands the datagram to the socket at `address`, if this process has one. It
+@@ -1677,12 +1676,15 @@ void AllocationSequence::CreateUDPPorts() {
+   // flags alone do not say the latter: a peer connection built before the
+   // renderer learned the proxy's egress has UDP enabled in them. A page then
+   // sees no UDP candidate, which no real host on that address shows. Only in
+-  // the given address's family, only on the shared socket, and only once per
+-  // network, as for a real socket.
++  // the given address's family or on the any-address, which Chrome binds in
++  // both families, only on the shared socket, and only once per network, as for
++  // a real socket. A port on the any-address of the other family has no
++  // candidate a page is sent, but getStats() counts it.
+   std::optional<IPAddress> reflexive = SyntheticReflexiveAddress();
+   if (reflexive && IsFlagSet(PORTALLOCATOR_ENABLE_SHARED_SOCKET) &&
+       ((session_->flags() & PORTALLOCATOR_DISABLE_UDP) || !udp_socket_) &&
+-      reflexive->family() == network_->GetBestIP().family() &&
++      (reflexive->family() == network_->GetBestIP().family() ||
++       IPIsAny(network_->GetBestIP())) &&
+       !absl::c_any_of(session_->ports_,
+                       [this](const BasicPortAllocatorSession::PortData& p) {
+                         return !p.pruned() && p.port()->Network() == network_ &&
+@@ -1717,14 +1719,15 @@ void AllocationSequence::CreateUDPPorts() {
+                                          &default_address)) {
+       machine_address = default_address;
+     }
++    // The router of a home network keeps the port of a socket when that port is
++    // free, and without a router there is only the one port.
+     BasicPortAllocator& allocator = *session_->allocator();
++    const int local_port =
++        SyntheticLocalPort(allocator.min_port(), allocator.max_port());
+     udp_socket_ = std::make_unique<SyntheticUdpSocket>(
+         session_->network_thread(),
+-        SocketAddress(network_->GetBestIP(),
+-                      SyntheticLocalPort(allocator.min_port(),
+-                                         allocator.max_port())),
+-        machine_address,
+-        SocketAddress(*reflexive, base::RandIntInclusive(1024, 65535)), servers,
++        SocketAddress(network_->GetBestIP(), local_port), machine_address,
++        SocketAddress(*reflexive, local_port), servers,
+         allocator.synthetic_stun_round_trip());
+     udp_socket_->RegisterReceivedPacketCallback(
+         [&](AsyncPacketSocket* socket, const ReceivedIpPacket& packet) {

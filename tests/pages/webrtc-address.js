@@ -1,16 +1,20 @@
-// Reads every place a page finds a WebRTC address: icecandidate, the SDP with its
-// c= line, getStats(), RTCIceTransport and a remote description, then connects two
-// peer connections of the page. Posts it all to /result.
-// tests/test_webrtc_address.py loads it with ?token=.
+// Reads every place a page finds a WebRTC address: icecandidate, icecandidateerror, the
+// SDP with its c= line, getStats(), RTCIceTransport and a remote description, then
+// connects two peer connections of the page. Posts it all to /result.
+// tests/test_webrtc_address.py loads it with ?token=, &stun= and &turn= (server URLs) and
+// &unknown=, an mDNS name that nobody has.
 
-const token = new URLSearchParams(location.search).get("token");
+const query = new URLSearchParams(location.search);
+const token = query.get("token");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const connectionLines = (sdp) => sdp.match(/^c=.*$/gm) || [];
 
-async function gather() {
-  const pc = new RTCPeerConnection();
+async function gather(iceServers = []) {
+  const pc = new RTCPeerConnection({ iceServers });
   const seen = [];
+  const errors = [];
   pc.createDataChannel("x");
+  pc.onicecandidateerror = (event) => errors.push({ code: event.errorCode, address: event.address });
   const done = new Promise((resolve) => {
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return resolve();
@@ -21,8 +25,9 @@ async function gather() {
   await pc.setLocalDescription(await pc.createOffer());
   await Promise.race([done, sleep(8000)]);
   const stats = [...(await pc.getStats()).values()].filter((entry) => entry.type === "local-candidate")
-    .map((entry) => ({ type: entry.candidateType, address: entry.address, related: entry.relatedAddress ?? null }));
-  const result = { seen, stats, lines: connectionLines(pc.localDescription.sdp), sdp: pc.localDescription.sdp };
+    .map((entry) => ({ type: entry.candidateType, protocol: entry.protocol, address: entry.address,
+      related: entry.relatedAddress ?? null }));
+  const result = { seen, errors, stats, lines: connectionLines(pc.localDescription.sdp), sdp: pc.localDescription.sdp };
   pc.close();
   return result;
 }
@@ -45,6 +50,8 @@ async function connect() {
   await a.addIceCandidate({ candidate: "candidate:1 1 udp 2122260223 192.0.2.44 50000 typ host generation 0", sdpMid: "0" });
   await a.addIceCandidate({
     candidate: "candidate:2 1 udp 1686052607 192.0.2.45 50001 typ srflx raddr 10.9.8.7 rport 50002 generation 0", sdpMid: "0" });
+  await a.addIceCandidate({
+    candidate: `candidate:3 1 udp 2113937151 ${query.get("unknown")} 50003 typ host generation 0`, sdpMid: "0" });
   const reply = await Promise.race([echoed, sleep(10000).then(() => null)]);
   const pair = a.sctp.transport.iceTransport.getSelectedCandidatePair();
   const result = {
@@ -60,7 +67,14 @@ async function connect() {
 (async () => {
   let values;
   try {
-    values = { gather: await gather(), connect: await connect() };
+    values = {
+      gather: await gather(),
+      stun: await gather([{ urls: query.get("stun") }]),
+      unresolved: await gather([{ urls: "stun:stun.nothing.invalid:3478" }]),
+      turn: query.get("turn") ? await gather([{ urls: query.get("turn"), username: "u", credential: "c" }]) : null,
+      connect: await connect(),
+    };
+    await sleep(1500);  // An mDNS name is announced a second time after a second.
   } catch (error) {
     values = { error: String(error && error.stack || error) };
   }

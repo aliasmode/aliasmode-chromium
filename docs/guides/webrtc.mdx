@@ -23,13 +23,21 @@ With UDP relayed through SOCKS5, host candidates carry the relay's address, and 
 | --- | --- | --- |
 | `--fingerprint-webrtc-udp` | `direct` | Sends UDP from the host even behind a proxy. The peer sees the host's address. |
 | `--fingerprint-webrtc-udp` | `block` | Never opens a UDP socket. |
-| `--fingerprint-webrtc-ip` | An IP address | Shows this address as the public address in the candidates, in place of the real one. Where no UDP socket can be opened, the browser still gathers a server-reflexive candidate with it. |
+| `--fingerprint-webrtc-ip` | An IP address | Shows this address as the public address in the candidates, in place of the real one. Where no UDP socket can be opened, the browser still gathers the candidates of a computer behind a router with that address. |
 
 `--fingerprint-webrtc-udp` with any other value is logged and treated as `block`.
 
 Where UDP goes direct or through SOCKS5, `--fingerprint-webrtc-ip` changes only the candidate text: the address of server-reflexive candidates, of host candidates that show an address, and of their related addresses. An mDNS name (`<uuid>.local`) and a related address of `0.0.0.0` stay, as stock Chrome shows them. The browser does not check the value, and packets still leave from the socket's real address, so a peer that receives them sees where they came from. Use it behind a SOCKS5 proxy, set to the exit's address, so the candidate text and the packets agree.
 
-Where no UDP socket can be opened, `--fingerprint-webrtc-ip` makes the browser gather candidates for that address anyway. That is behind an HTTP, HTTPS or SOCKS4 proxy and the other setups in the table above, with `--fingerprint-webrtc-udp=block`, and under Chromium's `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. The browser answers its own STUN binding requests with the address and sends nothing. Each answer comes one round trip through the proxy after the request, plus a little jitter: the longest TLS handshake the browser timed for the page and its subresources through the proxy, or the wait for the page's response headers when it opened no TLS connection. A detector's STUN server is one of the page's servers or nearer, so the address never looks closer to it than the proxy is. The page gets a server-reflexive candidate with the address, and host candidates under an mDNS name where the IP handling policy allows host candidates. No packet and no DNS lookup of the STUN server leaves the machine, and connectivity checks fail as they do without UDP. Set it to the proxy's exit address, so the page sees one public address over HTTP and WebRTC.
+Where no UDP socket can be opened, `--fingerprint-webrtc-ip` makes the browser gather candidates for that address anyway. That is behind an HTTP, HTTPS or SOCKS4 proxy and the other setups in the table above, with `--fingerprint-webrtc-udp=block`, and under Chromium's `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`. The browser answers its own STUN binding requests with the address and sends nothing. Each answer comes one round trip through the proxy after the request, plus a little jitter: the longest TLS handshake the browser timed for the page and its subresources through the proxy, or the wait for the page's response headers when it opened no TLS connection. A detector's STUN server is one of the page's servers or nearer, so the address never looks closer to it than the proxy is. No packet and no DNS lookup of the STUN server leaves the machine, and connectivity checks to another computer fail as they do without UDP. Set it to the proxy's exit address, so the page sees one public address over HTTP and WebRTC.
+
+The page then reads what Chrome shows on a computer with one Ethernet interface behind a router that has the address:
+
+- The host candidate has an mDNS name. Once the page may use a microphone or a camera, it has the private address of that interface: one of `192.168.0.2` to `192.168.1.254`, fixed per profile and never the computer's own. For an IPv6 address it is the address itself, because IPv6 has no address translation.
+- The given address is only in the server-reflexive candidate, which has the port of the host candidate. A page with no STUN server does not get it.
+- The `disable_non_proxied_udp` policy changes none of this.
+
+With `--fingerprint-webrtc-ip`, mDNS names stay inside the browser. It announces none on the local network and asks for none there. Two connections in one page still find each other by name. Pages in two renderer processes and other computers cannot use the names.
 
 ## The packages
 
