@@ -71,5 +71,7 @@ def test_remote_candidates_stay_as_given(values):
 def test_two_connections_of_a_page_connect(values):
     connected = values[1]["connect"]
     assert (connected["reply"], connected["state"]) == ("hello back", "connected")
-    for side in ("local", "remote"):
-        assert " typ host" in connected["pair"][side], connected["pair"]
+    assert " typ host" in connected["pair"]["local"], connected["pair"]
+    # A check that comes in before the other side's candidate makes one of its own, which Chrome shows without the address.
+    remote = connected["pair"]["remote"]
+    assert " typ host" in remote or " redacted-ip.invalid " in remote, connected["pair"]

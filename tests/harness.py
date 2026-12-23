@@ -358,6 +358,24 @@ def _font_candidates() -> tuple[list[str], list[str]]:
 FONT_CANDIDATES, GENERIC_FAMILIES = _font_candidates()
 
 
+def read_page(server: ProbeServer, binary: str, page: str, args: list[str], *, timeout: float = 60) -> dict[str, Any]:
+    """What one of the test pages posts, from one headless launch with these switches and a new user data folder."""
+    token = secrets.token_hex(8)
+    user_data_dir = tempfile.mkdtemp(prefix="apostate-page-")
+    command = [binary, f"--user-data-dir={user_data_dir}", "--no-first-run", "--no-default-browser-check", "--headless=new",
+               *args, *(["--no-sandbox"] if _sandbox_unavailable() else []), f"{server.origin}/{page}?token={token}"]
+    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return server.wait(token, timeout)
+    finally:
+        process.terminate()
+        try:
+            process.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            process.kill()
+        shutil.rmtree(user_data_dir, ignore_errors=True)
+
+
 def run_probe(server: ProbeServer, binary: str, launch: Launch, *, timeout: float = 90) -> Probe:
     token = secrets.token_hex(8)
     url = server.url(token, FONT_CANDIDATES, GENERIC_FAMILIES)
