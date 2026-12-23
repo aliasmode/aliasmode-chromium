@@ -48,6 +48,9 @@ third_party/angle/src/tests/apostate_parallel_shader_tests_main.cpp	windows-*,ma
 third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*,macos-*	platform	patches/0063-validated-software-element-indices.patch declares the angle_test under `if (is_linux && angle_enable_vulkan && angle_has_rapidjson)`
 
 # ------------------------------------------------------------- chrome, device
+chrome/common/channel_info_posix.cc	windows-*,macos-*	platform	chrome/common/BUILD.gn:106 adds it in the last branch, `else if (is_posix)`, after `is_win` (line 94) and `is_mac` (line 97)
+chrome/common/channel_info_mac.mm	windows-*,linux-*	platform	chrome/common/BUILD.gn:98 adds it under `else if (is_mac)` (line 97)
+chrome/install_static/install_util.cc	linux-*,macos-*	platform	chrome/install_static/BUILD.gn:43 lists it in a target declared under `if (is_win)` (line 18)
 chrome/browser/browser_process_platform_part_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1823 adds it under `if (is_mac)` (line 1820)
 chrome/common/media/cdm_host_file_path.cc	linux-*	config	chrome/common/BUILD.gn:430 adds it under `if (enable_cdm_host_verification)`, which media/media_options.gni:288 allows on Windows and macOS only and their build/args set
 chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browser/BUILD.gn:1729 adds it under `if (is_win)` (line 1727)

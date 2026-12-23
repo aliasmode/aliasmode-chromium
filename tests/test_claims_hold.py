@@ -1,8 +1,10 @@
 """What the browser claims it also does: limits are enforced, and answers are the ones Chrome gives.
 
-A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform or pixel is
-refused (0187). WebCodecs offers no software HEVC decoder, because Chrome has none (0182). A compressor
-that is set to change nothing gives the same number in every profile, as in every Chrome (0167).
+A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit,
+uniform block or pixel is refused (0187). WebCodecs offers no software HEVC decoder, because Chrome has
+none, and decodes no HEVC that it calls unsupported (0182). A compressor that is set to change nothing
+gives the same number in every profile, as in every Chrome (0167). The request for a page names the pixel
+ratio that the page reads (0219).
 """
 
 from __future__ import annotations
@@ -32,12 +34,22 @@ PROBE = """async () => {
         };
         const uniforms = (count) => links('void main() { gl_Position = vec4(0.); }',
             `uniform vec4 u[${count}]; out vec4 c; void main() { vec4 t = vec4(0.); for (int i = 0; i < ${count}; i++) t += u[i]; c = t; }`);
+        const textures = (count) => [Array.from({length: count}, (_, i) => `uniform sampler2D s${i};`).join(''),
+            Array.from({length: count}, (_, i) => `texture(s${i}, vec2(0.))`).join(' + ')];
+        const blocks = (count) => [Array.from({length: count}, (_, i) => `uniform B${i} { vec4 b${i}; };`).join(''),
+            Array.from({length: count}, (_, i) => `b${i}`).join(' + ')];
+        const inVertex = ([names, sum]) => links(`${names} void main() { gl_Position = ${sum}; }`, 'out vec4 c; void main() { c = vec4(1.); }');
+        const inFragment = ([names, sum]) => links('void main() { gl_Position = vec4(0.); }', `${names} out vec4 c; void main() { c = ${sum}; }`);
         const holds = (size, make) => { while (gl.getError()) {} make(size); return gl.getError() === gl.NO_ERROR; };
         const texture = (width) => { gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); };
         const buffer = (width) => { gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer()); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, width, 1); };
         for (const [name, test] of [
             ['MAX_VARYING_VECTORS', varyings],
             ['MAX_FRAGMENT_UNIFORM_VECTORS', uniforms],
+            ['MAX_VERTEX_TEXTURE_IMAGE_UNITS', (count) => inVertex(textures(count))],
+            ['MAX_TEXTURE_IMAGE_UNITS', (count) => inFragment(textures(count))],
+            ['MAX_VERTEX_UNIFORM_BLOCKS', (count) => inVertex(blocks(count))],
+            ['MAX_FRAGMENT_UNIFORM_BLOCKS', (count) => inFragment(blocks(count))],
             ['MAX_TEXTURE_SIZE', (size) => holds(size, texture)],
             ['MAX_RENDERBUFFER_SIZE', (size) => holds(size, buffer)],
         ]) {
@@ -45,13 +57,15 @@ PROBE = """async () => {
             out.limits[name] = [limit, test(limit), test(limit + 1)];
         }
     }
-    const config = {codec: 'hvc1.1.6.L93.B0', codedWidth: 640, codedHeight: 360, hardwareAcceleration: 'prefer-software'};
-    out.hevc = (await VideoDecoder.isConfigSupported(config)).supported;
-    out.configured = await new Promise((resolve) => {
-        const decoder = new VideoDecoder({output: () => {}, error: (e) => resolve(e.name)});
-        decoder.configure(config);
-        decoder.flush().then(() => resolve('decodes'), (e) => resolve(e.name));
-    });
+    out.hevc = {};
+    for (const hardwareAcceleration of ['prefer-software', 'no-preference']) {
+        const config = {codec: 'hvc1.1.6.L93.B0', codedWidth: 640, codedHeight: 360, hardwareAcceleration};
+        out.hevc[hardwareAcceleration] = [(await VideoDecoder.isConfigSupported(config)).supported, await new Promise((resolve) => {
+            const decoder = new VideoDecoder({output: () => {}, error: (e) => resolve(e.name)});
+            decoder.configure(config);
+            decoder.flush().then(() => resolve('decodes'), (e) => resolve(e.name));
+        })];
+    }
     const context = new OfflineAudioContext(1, 4096, 44100), buffer = context.createBuffer(1, 4096, 44100);
     buffer.getChannelData(0).fill(.5);
     const source = new AudioBufferSourceNode(context, {buffer});
@@ -75,9 +89,17 @@ def answers(request, pytestconfig, binary):
                                   binary_path=binary, args=["--ignore-gpu-blocklist", *extra])
         try:
             page = browser.new_page()
-            page.route("https://probe.test/", lambda route: route.fulfill(content_type="text/html", body="<!doctype html>"))
+            requests = []
+
+            def answer(route):
+                requests.append(route.request.headers)
+                route.fulfill(headers={"content-type": "text/html", "accept-ch": "Sec-CH-DPR"}, body="<!doctype html>")
+
+            page.route("https://probe.test/", answer)
             page.goto("https://probe.test/")
             seen[name] = page.evaluate(PROBE)
+            page.goto("https://probe.test/")
+            seen[name]["ratio"] = [requests[-1].get("sec-ch-dpr"), page.evaluate("String(devicePixelRatio)")]
         finally:
             browser.close()
     return seen
@@ -92,11 +114,18 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
         assert at_the_limit and not above_it, (name, limit)
 
 
-def test_no_software_hevc_decoder(answers, record):
-    record.update({name: [seen["hevc"], seen["configured"]] for name, seen in answers.items()})
+def test_hevc_is_decoded_where_it_is_claimed(answers, record):
+    record.update({name: seen["hevc"] for name, seen in answers.items()})
     for seen in answers.values():
-        assert seen["hevc"] is False
-        assert seen["configured"] == "OperationError"
+        assert seen["hevc"]["prefer-software"] == [False, "OperationError"]
+        supported, configured = seen["hevc"]["no-preference"]
+        assert supported or configured == "OperationError"
+
+
+def test_a_page_request_names_the_ratio_of_the_page(answers, record):
+    record.update({name: seen["ratio"] for name, seen in answers.items()})
+    for in_the_request, on_the_page in (seen["ratio"] for seen in answers.values()):
+        assert in_the_request == on_the_page
 
 
 def test_a_neutral_compressor_is_the_same_everywhere(answers, record):

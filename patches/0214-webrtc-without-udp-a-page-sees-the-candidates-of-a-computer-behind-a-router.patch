@@ -395,10 +395,10 @@ index 0a51de3..6e83221 100644
        webrtc::RtcIPAddressToNetIPAddress(addr),
        BindOnce(&OnNameRemovedForAddress, callback));
 diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-index 8944510..a56c03c 100644
+index 8944510..5ad7126 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-@@ -5,7 +5,13 @@
+@@ -5,8 +5,14 @@
  #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  
@@ -412,6 +412,7 @@ index 8944510..a56c03c 100644
 +#include "third_party/blink/renderer/platform/allow_discouraged_type.h"
  #include "third_party/blink/renderer/platform/platform_export.h"
  #include "third_party/webrtc/rtc_base/ip_address.h"
+ #include "third_party/webrtc/rtc_base/mdns_responder_interface.h"
 @@ -19,6 +25,12 @@ class MojoBindingContext;
  // worker threads. The MdnsResponderAdapter implements the WebRTC mDNS responder
  // interface via the MdnsResponder service in Chromium, and is used to register
