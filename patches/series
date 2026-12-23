@@ -192,3 +192,4 @@
 0200-fonts-on-linux-text-has-a-contrast-and-gamma-per-profile.patch
 0201-gl-skia-reads-the-names-of-the-driver-it-draws-with.patch
 0202-display-the-available-area-of-the-display-the-window-is-on.patch
+0203-display-win-a-forced-scale-divides-the-display-bounds-once.patch
