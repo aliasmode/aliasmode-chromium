@@ -54,7 +54,8 @@ _CATALOGUE_ID = "apostate"
 #: still carrying one is a version-1 file wearing a version-2 number.
 _RETIRED_CATALOGUE_KEYS = ("families", "family_count", "distributions", "compatibility_acceptance")
 _DISPERSION_AXES = (
-    "os_release", "gpu_identity", "machine_class", "cpu", "memory", "panel",
+    "os_release", "gpu_identity", "gpu_identity_v2", "machine_class", "cpu",
+    "memory", "panel",
     "furniture", "font_packs", "media_topology", "media_topology_v2", "audio",
     "network", "battery", "voices", "extensions",
 )

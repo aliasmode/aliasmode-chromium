@@ -33,6 +33,7 @@ PROFILES = REPO_ROOT / "resources/profiles"
 DISPERSION = PROFILES / "dispersion"
 CATALOGUE = PROFILES / "catalogue.json"
 GPU_IDENTITY = DISPERSION / "gpu_identity.json"
+GPU_IDENTITY_V2 = DISPERSION / "gpu_identity_v2.json"
 FONT_PACKS = DISPERSION / "font_packs.json"
 OS_RELEASE = DISPERSION / "os_release.json"
 DOCS = REPO_ROOT / "docs/reference"
@@ -129,10 +130,7 @@ def family_title(anchor: dict[str, Any]) -> str:
     return f"{platform}, {anchor['vendor']}, {backend}"
 
 
-def gpu_page() -> str:
-    catalogue = load(CATALOGUE)
-    table = load(GPU_IDENTITY)
-    anchors = {anchor["id"]: anchor for anchor in catalogue["anchors"]}
+def gpu_families(table: dict[str, Any], anchors: dict[str, Any], heading: str) -> list[str]:
     option_sets: dict[str, list[dict[str, Any]]] = {}
     for option_set in table["option_sets"]:
         anchor_id = option_set["key"]["anchor"]
@@ -148,30 +146,7 @@ def gpu_page() -> str:
         return (PLATFORM_ORDER.index(anchor["platform"]), bool(anchor.get("software_anchor")),
                 anchor_id)
 
-    lines = frontmatter(
-        "GPU models",
-        "Every GPU model each GPU family can present, with its WebGL vendor and renderer "
-        "strings and its share of the family.")
-    lines += [
-        generated_note(GPU_IDENTITY, CATALOGUE),
-        "",
-        "A GPU family is a set of WebGL and WebGPU values measured on real hardware. Every model "
-        "in a family presents that family's values, with its own vendor and renderer strings, "
-        "which a page reads as `UNMASKED_VENDOR_WEBGL` and `UNMASKED_RENDERER_WEBGL`. A seed "
-        "draws a family for the persona's platform and then a model from the family. "
-        "[GPU](/guides/gpu) explains how to choose one.",
-        "",
-        "- **Share** is the model's weight as a share of its family: the fraction of seeds that "
-        "draw the family and present this model.",
-        "- **Measured** models were captured on a machine with that GPU. The other models are "
-        "registered on the family, and present the family's measured values with their own "
-        "strings.",
-        "",
-        "To pin a family, pass its id to `--fingerprint-anchor`. To pin a model, pass its "
-        "renderer string to `--fingerprint-gpu-renderer`. A renderer string from another family "
-        "is refused. [Switches](/reference/switches) has both.",
-        "",
-    ]
+    lines: list[str] = []
     for anchor_id in sorted(option_sets, key=order):
         anchor = anchors[anchor_id]
         options = option_sets[anchor_id]
@@ -188,7 +163,7 @@ def gpu_page() -> str:
         measured = join_list([text(member) for member in anchor["members"]])
         count = f"{len(options)} {'model' if len(options) == 1 else 'models'}"
         lines += [
-            f"## {family_title(anchor)}",
+            f"{heading} {family_title(anchor)}",
             "",
             f"The family id is `{anchor_id}`. {drawn} It has {count}. It was measured on "
             f"{measured}.",
@@ -210,6 +185,45 @@ def gpu_page() -> str:
             cells.append(code(gpu["unmasked_renderer"]))
             lines.append("| " + " | ".join(cells) + " |")
         lines.append("")
+    return lines
+
+
+def gpu_page() -> str:
+    catalogue = load(CATALOGUE)
+    anchors = {anchor["id"]: anchor for anchor in catalogue["anchors"]}
+    lines = frontmatter(
+        "GPU models",
+        "Every GPU model each GPU family can present, with its WebGL vendor and renderer "
+        "strings and its share of the family.")
+    lines += [
+        generated_note(GPU_IDENTITY, GPU_IDENTITY_V2, CATALOGUE),
+        "",
+        "A GPU family is a set of WebGL and WebGPU values measured on real hardware. Every model "
+        "in a family presents that family's values, with its own vendor and renderer strings, "
+        "which a page reads as `UNMASKED_VENDOR_WEBGL` and `UNMASKED_RENDERER_WEBGL`. A seed "
+        "draws a family for the persona's platform and then a model from the family. "
+        "[GPU](/guides/gpu) explains how to choose one.",
+        "",
+        "- **Share** is the model's weight as a share of its family: the fraction of seeds that "
+        "draw the family and present this model.",
+        "- **Measured** models were captured on a machine with that GPU. The other models are "
+        "registered on the family, and present the family's measured values with their own "
+        "strings.",
+        "",
+        "To pin a family, pass its id to `--fingerprint-anchor`. To pin a model, pass its "
+        "renderer string to `--fingerprint-gpu-renderer`. A renderer string from another family "
+        "is refused. [Switches](/reference/switches) has both.",
+        "",
+    ]
+    lines += gpu_families(load(GPU_IDENTITY), anchors, "##")
+    lines += [
+        "## Second GPU table",
+        "",
+        "Under [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) a "
+        "seed draws from these models instead. The families and their measured values are the same.",
+        "",
+    ]
+    lines += gpu_families(load(GPU_IDENTITY_V2), anchors, "###")
     return "\n".join(lines)
 
 

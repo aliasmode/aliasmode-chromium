@@ -93,4 +93,8 @@ say "configuring $TARGET with $("$GN" --version)"
 # compile_commands.json in the same pass — it is what makes the V1 single-file
 # gate possible, and a second gn gen would only regenerate the same ninja files.
 ( cd "$SRC" && "$GN" gen "out/$TARGET" --export-compile-commands )
+# ninja knows the dispersion tables only from the depfile of the last run, so a
+# table that is new, or a repository at another path, would leave an incremental
+# build with the old tables. Without the output the action always runs.
+rm -f "$OUT/gen/base/apostate/dispersion_tables.cc"
 say "configured  out/$TARGET  ($(wc -l < "$OUT/args.gn") args)"

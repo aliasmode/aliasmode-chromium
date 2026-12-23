@@ -15,6 +15,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--fingerprint-platform`](#fingerprint-platform) | `windows`, `macos`, `linux` | `macos` on a Mac, `windows` on Windows and Linux |
 | [`--fingerprint-anchor`](#fingerprint-anchor) | GPU family id | drawn by the seed |
 | [`--fingerprint-gpu-host`](#fingerprint-gpu-host) | none | off |
+| [`--fingerprint-gpu-catalogue`](#fingerprint-gpu-catalogue) | `2` | the first GPU table |
 | [`--fingerprint-media-catalogue`](#fingerprint-media-catalogue) | `2` | the first device table |
 | [`--fingerprint-explain`](#fingerprint-explain) | none | off |
 | [`--fingerprint-gpu-vendor`](#per-field-switches) | WebGL vendor string | drawn by the seed |
@@ -99,6 +100,10 @@ Presents the host's own GPU. A page reads the host's WebGL vendor and renderer s
 - With it, a macOS persona on an Intel Mac also claims the `x86` architecture, as stock Chrome there does. The Apple silicon Web Audio math then stays off, because it applies only to a persona that claims `arm`. Without it, a macOS persona on an Intel Mac composes as before: the stored identity wins.
 - With `--fingerprint-noise`, curves, gradients and WebGL geometry still vary per profile on the host GPU.
 - `--fingerprint=host` refuses it, like the other persona switches.
+
+### `--fingerprint-gpu-catalogue`
+
+With `2`, the seed draws the GPU model from the second GPU table. It has the same families as the first and more models in the Windows Intel and Linux NVIDIA families, with the CPU thread counts, memory sizes and machine classes of the processors those Intel parts shipped in. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. The family itself does not change.
 
 ### `--fingerprint-media-catalogue`
 
@@ -317,13 +322,14 @@ Puts the text in front of the title the operating system shows for every browser
 
 ### `--aliasmode-window-badge`
 
-Draws the text, usually the profile number, in white on a dark band at the bottom of the browser's icon, so the icons of different profiles can be told apart. With `--aliasmode-window-badge=3` the browser shows `3`.
+Draws the text, at most 3 characters that name the profile, large on the browser's icons: white on a dark plate in the bottom right corner, with the logo above it. So the icons of different profiles can be told apart. With `--aliasmode-window-badge=318` the browser shows `318`.
 
-- **Windows.** The band is the overlay of the taskbar button of every window, which Windows draws over the bottom right of the icon. Each profile has its own taskbar button, because the window's AppUserModelID ends with the name of its `--user-data-dir`.
-- **macOS.** The band sits at the bottom of the browser's Dock icon from launch on.
-- **Linux.** The band sits at the bottom of the window icon: `_NET_WM_ICON` on X11, and on Wayland the toplevel icon where the compositor supports it. Docks and taskbars that show window icons show it. Pop-up windows keep the page's icon.
-- **Default.** No band; on Windows, Chrome's own avatar badge when one browser holds several profiles.
-- The text is cut to 8 characters and shrinks to fit. The Windows overlay is 16 pixels at 100% scaling, so one to four characters read best.
+- **Windows.** The window's icon, which its taskbar button shows. Each profile has its own taskbar button, because the window's AppUserModelID ends with the name of its `--user-data-dir`.
+- **macOS.** The browser's Dock icon, from launch on. The number of downloads moves to the top right corner.
+- **Linux.** The window icon: `_NET_WM_ICON` on X11, and on Wayland the toplevel icon where the compositor supports it. Docks and taskbars that show window icons show it.
+- Pop-up windows keep the page's icon.
+- **Default.** The browser's own icon.
+- Longer text is cut to 3 characters. The plate is as wide as the text needs.
 
 ## Keep alive
 

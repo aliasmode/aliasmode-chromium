@@ -1,4 +1,4 @@
-Subject: [PATCH] window: profile label in the toolbar and a taskbar badge
+Subject: [PATCH] window: profile label in the toolbar and a badge on the icons
 
 Several profiles open at once look the same: every window has the same
 toolbar, and every taskbar button, Dock icon and window icon the same
@@ -14,30 +14,25 @@ height and the page its viewport: outerHeight - innerHeight is the same
 with and without the label. In a narrow window the pill gives up its
 room first, down to an ellipsis and then entirely.
 
---aliasmode-window-badge=<text>, the profile number, is drawn in white
-bold on a dark band, in the colours of the Windows badge API, at the
-bottom of the browser's icons. The text is cut to 8 characters and
-shrinks to fit the band. aliasmode_profile_badge.h holds the look the
-three platforms share.
+--aliasmode-window-badge=<text>, at most 3 characters that name the
+profile, is drawn on the browser's icons in white bold on a dark plate in
+the bottom right corner, in the colours of the Windows badge API. The
+plate takes 62% of the icon's height (52% of the larger Dock tile) and is
+as wide as the text needs, so three digits can be read on a 24 px taskbar
+icon and the logo stays visible above. Text too wide for the icon is
+drawn narrower, down to 70%, and only then smaller.
+aliasmode_profile_badge.h holds the look the three platforms share.
 
-- Windows: the overlay of the taskbar button of every window, drawn at
-  the taskbar's small icon size so that it stays sharp on a scaled
-  display. Chrome badges the taskbar button only when one browser holds
-  several profiles; AliasMode runs each profile as its own browser. Each
-  profile already has its own taskbar button: the window's
-  AppUserModelID ends with the name of its --user-data-dir. Guest
-  windows keep Chrome's behaviour.
-- macOS: the Dock tile, from launch on.
+- Windows: the default window icon. A normal browser window sets no icon
+  of its own, so its taskbar button shows the icon of the window class,
+  drawn here at the system's icon sizes. Each profile already has its own
+  taskbar button: the window's AppUserModelID ends with the name of its
+  --user-data-dir. The taskbar overlay is too small for the text.
+- macOS: the Dock tile, from launch on. The download count moves to the
+  top right corner.
 - Linux: the default window icon, which the window manager gets as
   _NET_WM_ICON, and a Wayland compositor with the xdg toplevel icon
   protocol as the window's icon.
-
-The taskbar decoration of a new window was never drawn: the browser view
-is already in its widget when WindowsTaskbarIconUpdater is created, so
-OnViewAddedToWidget() never came and the widget was never observed. The
-updater now observes the widget right away when there is one. This also
-brings back Chrome's own avatar badge for several profiles in one
-browser.
 
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
 index 448c4bb..9e77552 100644
@@ -66,144 +61,12 @@ index 448c4bb..9e77552 100644
    // If enabled, keep Chrome alive when apps are open instead of quitting all
    // apps.
    _quitWithAppsController = new QuitWithAppsController();
-diff --git a/chrome/browser/taskbar/taskbar_decorator_win.cc b/chrome/browser/taskbar/taskbar_decorator_win.cc
-index 8a26389..8a8810d 100644
---- a/chrome/browser/taskbar/taskbar_decorator_win.cc
-+++ b/chrome/browser/taskbar/taskbar_decorator_win.cc
-@@ -10,9 +10,11 @@
- 
- #include <wrl/client.h>
- 
-+#include <algorithm>
- #include <memory>
- #include <utility>
- 
-+#include "base/command_line.h"
- #include "base/functional/bind.h"
- #include "base/location.h"
- #include "base/numerics/safe_conversions.h"
-@@ -25,6 +27,7 @@
- #include "chrome/browser/profiles/profile.h"
- #include "chrome/browser/profiles/profile_attributes_storage.h"
- #include "chrome/browser/profiles/profile_manager.h"
-+#include "chrome/browser/ui/aliasmode_profile_badge.h"
- #include "skia/ext/font_utils.h"
- #include "skia/ext/image_operations.h"
- #include "skia/ext/legacy_display_globals.h"
-@@ -115,6 +118,86 @@ void PostSetOverlayIcon(HWND hwnd,
-                                            std::move(bitmap), alt_text));
- }
- 
-+// AliasMode: sets `bitmap` as the overlay as it was drawn. SetOverlayIcon()
-+// scales every bitmap to 16x16, which blurs the profile badge on a scaled
-+// display.
-+void SetProfileBadgeOverlay(HWND hwnd,
-+                            std::unique_ptr<SkBitmap> bitmap,
-+                            const std::string& alt_text) {
-+  Microsoft::WRL::ComPtr<ITaskbarList3> taskbar;
-+  HRESULT result = ::CoCreateInstance(
-+      CLSID_TaskbarList, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&taskbar));
-+  if (FAILED(result) || FAILED(taskbar->HrInit())) {
-+    return;
-+  }
-+  base::win::ScopedGDIObject<HICON> icon =
-+      IconUtil::CreateHICONFromSkBitmap(*bitmap);
-+  if (!icon.is_valid()) {
-+    return;
-+  }
-+  taskbar->SetOverlayIcon(hwnd, icon.get(), base::UTF8ToWide(alt_text).c_str());
-+}
-+
-+// AliasMode: draws `text`, the profile number of --aliasmode-window-badge, as
-+// the taskbar overlay of `window`: white bold text on a dark band along the
-+// bottom of the overlay square, which Windows puts on the bottom right of the
-+// taskbar icon. The band is drawn at the size the taskbar shows overlays, so
-+// it stays sharp on a scaled display.
-+void DrawProfileBadge(gfx::NativeWindow window, const std::string& text) {
-+  namespace badge = aliasmode::profile_badge;
-+  HWND hwnd = views::HWNDForNativeWindow(window);
-+
-+  // SetOverlayIcon() does nothing for a window that is not visible.
-+  // WindowsTaskbarIconUpdater draws again when the window is shown.
-+  if (!::IsWindowVisible(hwnd)) {
-+    return;
-+  }
-+
-+  const int side = std::clamp(::GetSystemMetrics(SM_CXSMICON),
-+                              kOverlayIconSize, 4 * kOverlayIconSize);
-+  SkFont font = skia::DefaultFont();
-+  font.setEmbolden(true);
-+  font.setEdging(SkFont::Edging::kAntiAlias);
-+  const badge::BandLayout layout = badge::LayoutBand(
-+      static_cast<float>(side), badge::kOverlayBand,
-+      [&font, &text](float font_size) {
-+        font.setSize(font_size);
-+        return font.measureText(text.data(), text.size(),
-+                                SkTextEncoding::kUTF8);
-+      });
-+  font.setSize(layout.font_size);
-+
-+  auto bitmap = std::make_unique<SkBitmap>();
-+  bitmap->allocN32Pixels(side, side);
-+  {
-+    SkCanvas canvas(*bitmap, skia::LegacyDisplayGlobals::GetSkSurfaceProps());
-+    canvas.clear(SK_ColorTRANSPARENT);
-+
-+    const SkRRect band = SkRRect::MakeRectXY(
-+        SkRect::MakeXYWH(layout.x, layout.y, layout.width, layout.height),
-+        layout.corner_radius, layout.corner_radius);
-+    SkPaint paint;
-+    paint.setAntiAlias(true);
-+    paint.setColor(badge::kBandColor);
-+    canvas.drawRRect(band, paint);
-+
-+    // Text that does not fit at the smallest size is cut at the band's edges.
-+    canvas.clipRRect(band, true);
-+    SkRect bounds;
-+    font.measureText(text.data(), text.size(), SkTextEncoding::kUTF8, &bounds);
-+    paint.setColor(badge::kTextColor);
-+    canvas.drawSimpleText(
-+        text.data(), text.size(), SkTextEncoding::kUTF8,
-+        band.rect().centerX() - bounds.width() / 2 - bounds.x(),
-+        band.rect().centerY() - bounds.height() / 2 - bounds.y(), font, paint);
-+  }
-+
-+  base::ThreadPool::CreateCOMSTATaskRunner(
-+      {base::MayBlock(), base::TaskPriority::USER_VISIBLE})
-+      ->PostTask(FROM_HERE, base::BindOnce(&SetProfileBadgeOverlay, hwnd,
-+                                           std::move(bitmap), text));
-+}
-+
- }  // namespace
- 
- void DrawTaskbarDecorationString(gfx::NativeWindow window,
-@@ -190,6 +273,20 @@ void DrawTaskbarDecoration(gfx::NativeWindow window, const gfx::Image* image) {
- }
- 
- void UpdateTaskbarDecoration(Profile* profile, gfx::NativeWindow window) {
-+  // AliasMode: --aliasmode-window-badge=<text> draws <text> as the overlay on
-+  // the taskbar button of every window of this browser, so the windows of
-+  // different profiles, each its own browser, can be told apart in the
-+  // taskbar. Chrome otherwise badges only when one browser has several
-+  // profiles. Each profile has its own taskbar button: the window's
-+  // AppUserModelID ends with the name of its --user-data-dir
-+  // (GetAppUserModelIdForBrowser).
-+  const std::string badge = aliasmode::profile_badge::BadgeText(
-+      base::CommandLine::ForCurrentProcess()->GetSwitchValueUTF8(
-+          aliasmode::profile_badge::kSwitch));
-+  if (!badge.empty() && !profile->IsGuestSession()) {
-+    DrawProfileBadge(window, badge);
-+    return;
-+  }
-   if (profile->IsGuestSession() ||
-       // Browser process and profile manager may be null in tests.
-       (g_browser_process && g_browser_process->profile_manager() &&
 diff --git a/chrome/browser/ui/aliasmode_profile_badge.h b/chrome/browser/ui/aliasmode_profile_badge.h
 new file mode 100644
-index 0000000..19fda00
+index 0000000..cfc27af
 --- /dev/null
 +++ b/chrome/browser/ui/aliasmode_profile_badge.h
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,127 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -212,11 +75,10 @@ index 0000000..19fda00
 +#define CHROME_BROWSER_UI_ALIASMODE_PROFILE_BADGE_H_
 +
 +// AliasMode: --aliasmode-window-badge=<text> names the profile of this
-+// browser, usually its number. The text is drawn in a band at the bottom of
-+// the browser's icons: the Windows taskbar overlay, the macOS Dock tile and
-+// the Linux window icon. This header holds the look all three share, with no
-+// dependency so that it can be tested on its own. Nothing here is reachable
-+// from web content.
++// browser, usually its number. The text is drawn on the browser's icons: the
++// Windows taskbar and window icon, the macOS Dock tile and the Linux window
++// icon. This header holds the look all three share, with no dependency so that
++// it can be tested on its own. Nothing here is reachable from web content.
 +
 +#include <algorithm>
 +#include <cmath>
@@ -229,67 +91,78 @@ index 0000000..19fda00
 +
 +inline constexpr char kSwitch[] = "aliasmode-window-badge";
 +
-+// White text on a dark band, in the colours of the Windows badge API.
-+inline constexpr uint32_t kBandColor = 0xFF26252D;  // ARGB
-+inline constexpr uint32_t kTextColor = 0xFFFFFFFF;  // ARGB
++// White text on a dark plate, in the colours of the Windows badge API.
++inline constexpr uint32_t kPlateColor = 0xFF26252D;  // ARGB
++inline constexpr uint32_t kTextColor = 0xFFFFFFFF;   // ARGB
 +
-+// Longer text is cut to this many characters.
-+inline constexpr size_t kMaxCharacters = 8;
++// Longer text is cut to this many characters: more cannot be read on a 24 px
++// taskbar icon.
++inline constexpr size_t kMaxCharacters = 3;
 +
-+// Where the band sits in a square icon. Lengths are fractions of the icon
-+// side, of the band height for the last four.
-+struct BandSpec {
-+  float side_inset;
-+  float bottom_inset;
++// Where the plate sits in the icon, as fractions of the icon side. The browser's
++// logo stays visible above it.
++struct PlateSpec {
 +  float height;
-+  float corner_radius;
-+  float padding;
-+  float max_font;
-+  float min_font;
++  // The distance from the edges of the icon.
++  float inset;
 +};
 +
-+// Over a whole application icon: the macOS Dock tile and the Linux window
-+// icon. The insets keep the band inside the artwork of a padded icon.
-+inline constexpr BandSpec kIconBand = {0.08f, 0.06f, 0.30f,
-+                                       0.30f, 0.20f, 0.72f,
-+                                       0.40f};
++// The Windows and Linux icon, shown as small as 24 px.
++inline constexpr PlateSpec kWindowIconPlate = {0.62f, 0.0f};
 +
-+// Fills the Windows taskbar overlay, the small square Windows draws over the
-+// bottom right of the taskbar icon.
-+inline constexpr BandSpec kOverlayBand = {0.0f,  0.0f,  0.75f,
-+                                          0.25f, 0.10f, 0.80f,
-+                                          0.40f};
++// The macOS Dock tile: 48 px and up, with padded artwork.
++inline constexpr PlateSpec kDockPlate = {0.52f, 0.04f};
++
++// Fractions of the plate's height.
++inline constexpr float kCornerRadius = 0.24f;
++inline constexpr float kPadding = 0.10f;
++inline constexpr float kGlyphHeight = 0.76f;
++
++// Text too wide for the icon is first drawn narrower, down to this scale, and
++// only then smaller.
++inline constexpr float kMinScaleX = 0.7f;
 +
 +// In pixels, from the top left corner of the icon.
-+struct BandLayout {
++struct Layout {
 +  float x = 0;
 +  float y = 0;
 +  float width = 0;
 +  float height = 0;
 +  float corner_radius = 0;
 +  float font_size = 0;
++  // The horizontal scale of the text.
++  float scale_x = 1;
 +};
 +
-+// The band in an icon of `side` pixels, and the largest font size, in half
-+// pixel steps, at which `measure_width(font_size)` fits the band. Text that
-+// does not fit at the smallest size is drawn at that size and clipped.
-+template <typename MeasureWidth>
-+BandLayout LayoutBand(float side,
-+                      const BandSpec& spec,
-+                      MeasureWidth measure_width) {
-+  BandLayout layout;
-+  layout.height = std::max(1.0f, std::round(side * spec.height));
-+  layout.x = std::round(side * spec.side_inset);
-+  layout.width = std::max(1.0f, side - 2 * layout.x);
-+  layout.y = side - std::round(side * spec.bottom_inset) - layout.height;
-+  layout.corner_radius = layout.height * spec.corner_radius;
-+  const float room = layout.width - 2 * layout.height * spec.padding;
-+  const float min_font = layout.height * spec.min_font;
-+  float font = layout.height * spec.max_font;
-+  while (font > min_font && measure_width(font) > room) {
-+    font = std::max(min_font, font - 0.5f);
++// The plate in the bottom right corner of an icon of `side` pixels and the text
++// on it. The plate is as wide as the text needs, at least a square.
++// `glyph_width` and `glyph_height` are the size of the text's ink at font size
++// 1.
++inline Layout LayoutBadge(float side,
++                          const PlateSpec& plate,
++                          float glyph_width,
++                          float glyph_height) {
++  Layout layout;
++  layout.height = std::max(1.0f, std::round(side * plate.height));
++  layout.corner_radius = layout.height * kCornerRadius;
++  layout.font_size = layout.height * kGlyphHeight / glyph_height;
++  const float padding = layout.height * kPadding;
++  const float inset = std::round(side * plate.inset);
++  const float widest = side - 2 * inset;
++  const float room = widest - 2 * padding;
++  const float text_width = glyph_width * layout.font_size;
++  if (text_width > room) {
++    layout.scale_x = room / text_width;
++    if (layout.scale_x < kMinScaleX) {
++      layout.font_size *= layout.scale_x / kMinScaleX;
++      layout.scale_x = kMinScaleX;
++    }
 +  }
-+  layout.font_size = font;
++  layout.width = std::clamp(
++      std::ceil(glyph_width * layout.font_size * layout.scale_x + 2 * padding),
++      std::min(layout.height, widest), widest);
++  layout.x = side - inset - layout.width;
++  layout.y = side - inset - layout.height;
 +  return layout;
 +}
 +
@@ -322,7 +195,7 @@ index 0000000..19fda00
 +
 +#endif  // CHROME_BROWSER_UI_ALIASMODE_PROFILE_BADGE_H_
 diff --git a/chrome/browser/ui/cocoa/dock_icon.mm b/chrome/browser/ui/cocoa/dock_icon.mm
-index 4813226..babb6c1 100644
+index 4813226..0748dfd 100644
 --- a/chrome/browser/ui/cocoa/dock_icon.mm
 +++ b/chrome/browser/ui/cocoa/dock_icon.mm
 @@ -7,10 +7,16 @@
@@ -342,7 +215,7 @@ index 4813226..babb6c1 100644
  #include "content/public/browser/browser_thread.h"
  #include "ui/gfx/scoped_ns_graphics_context_save_gstate_mac.h"
  
-@@ -34,6 +40,75 @@ constexpr struct {
+@@ -34,6 +40,74 @@ constexpr struct {
      {1, 3, 0.2},
  };
  
@@ -368,10 +241,10 @@ index 4813226..babb6c1 100644
 +  return [NSFont systemFontOfSize:size weight:NSFontWeightBold];
 +}
 +
-+// AliasMode: draws the profile number in white bold on a dark band at the
-+// bottom of the Dock tile, so the Dock icons of different profiles, each its
-+// own browser, can be told apart. The Windows taskbar and the Linux window
-+// icon show the same band (aliasmode_profile_badge.h).
++// AliasMode: draws the profile number on a dark plate in the bottom right corner
++// of the Dock tile, so the Dock icons of different profiles, each its own
++// browser, can be told apart. The Windows and Linux icons have the same plate
++// (aliasmode_profile_badge.h).
 +void DrawProfileBadge(NSRect bounds) {
 +  NSString* text = ProfileBadgeText();
 +  const CGFloat side = std::min(NSWidth(bounds), NSHeight(bounds));
@@ -379,83 +252,176 @@ index 4813226..babb6c1 100644
 +    return;
 +  }
 +  namespace badge = aliasmode::profile_badge;
-+  const badge::BandLayout layout = badge::LayoutBand(
-+      static_cast<float>(side), badge::kIconBand, [text](float font_size) {
-+        return static_cast<float>(
-+            [text sizeWithAttributes:@{
-+              NSFontAttributeName : ProfileBadgeFont(font_size)
-+            }].width);
-+      });
++  constexpr CGFloat kMeasureSize = 100;
++  NSFont* measureFont = ProfileBadgeFont(kMeasureSize);
++  const NSSize measured =
++      [text sizeWithAttributes:@{NSFontAttributeName : measureFont}];
++  const badge::Layout layout = badge::LayoutBadge(
++      side, badge::kDockPlate, measured.width / kMeasureSize,
++      measureFont.capHeight / kMeasureSize);
 +
 +  // The layout counts from the top left, the view from the bottom left.
-+  const NSRect bandRect =
++  const NSRect plate =
 +      NSMakeRect(NSMinX(bounds) + layout.x,
 +                 NSMinY(bounds) + side - layout.y - layout.height,
 +                 layout.width, layout.height);
-+  NSBezierPath* band =
-+      [NSBezierPath bezierPathWithRoundedRect:bandRect
-+                                      xRadius:layout.corner_radius
-+                                      yRadius:layout.corner_radius];
-+  [ColorFromARGB(badge::kBandColor) setFill];
-+  [band fill];
++  [ColorFromARGB(badge::kPlateColor) setFill];
++  [[NSBezierPath bezierPathWithRoundedRect:plate
++                                   xRadius:layout.corner_radius
++                                   yRadius:layout.corner_radius] fill];
 +
 +  NSFont* font = ProfileBadgeFont(layout.font_size);
 +  NSDictionary* attributes = @{
 +    NSFontAttributeName : font,
 +    NSForegroundColorAttributeName : ColorFromARGB(badge::kTextColor),
 +  };
-+  const NSSize textSize = [text sizeWithAttributes:attributes];
-+  // The digits' cap height is centred in the band.
-+  const NSPoint origin =
-+      NSMakePoint(NSMidX(bandRect) - textSize.width / 2,
-+                  NSMidY(bandRect) - font.capHeight / 2 + font.descender);
-+  // Text that does not fit at the smallest size is cut at the band's edges.
 +  gfx::ScopedNSGraphicsContextSaveGState scopedGState;
-+  [band addClip];
-+  [text drawAtPoint:origin withAttributes:attributes];
++  NSAffineTransform* transform = [NSAffineTransform transform];
++  [transform translateXBy:NSMidX(plate) yBy:NSMidY(plate)];
++  [transform scaleXBy:layout.scale_x yBy:1];
++  [transform concat];
++  // The capital and digit height is centred in the plate.
++  [text drawAtPoint:NSMakePoint(
++                        -[text sizeWithAttributes:attributes].width / 2,
++                        -font.capHeight / 2 + font.descender)
++      withAttributes:attributes];
 +}
 +
  }  // namespace
  
  // A view that draws our dock tile.
-@@ -79,6 +154,9 @@ constexpr struct {
+@@ -79,13 +153,20 @@ constexpr struct {
              operation:NSCompositingOperationSourceOver
               fraction:1.0];
  
-+  // AliasMode: the profile number band, under the download badge.
++  // AliasMode: the profile number. The download badge below moves to the top
++  // right corner for it.
 +  DrawProfileBadge(self.bounds);
 +
    if (_downloads == 0) {
      return;
    }
-diff --git a/chrome/browser/ui/views/chrome_views_delegate_linux.cc b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-index 4835c7c..6020e08 100644
---- a/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-+++ b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-@@ -4,16 +4,30 @@
  
- #include "chrome/browser/ui/views/chrome_views_delegate.h"
- 
+   const CGFloat badgeSize = NSWidth(self.bounds) * kBadgeFraction;
+   const NSRect badgeRect =
+-      NSMakeRect(NSMaxX(self.bounds) - badgeSize - kBadgeMargin, kBadgeMargin,
++      NSMakeRect(NSMaxX(self.bounds) - badgeSize - kBadgeMargin,
++                 ProfileBadgeText()
++                     ? NSMaxY(self.bounds) - badgeSize - kBadgeMargin
++                     : kBadgeMargin,
+                  badgeSize, badgeSize);
+   const CGFloat badgeRadius = badgeSize / 2;
+   const NSPoint badgeCenter = NSMakePoint(NSMidX(badgeRect), NSMidY(badgeRect));
+diff --git a/chrome/browser/ui/views/aliasmode_badged_icon.h b/chrome/browser/ui/views/aliasmode_badged_icon.h
+new file mode 100644
+index 0000000..f80b9d6
+--- /dev/null
++++ b/chrome/browser/ui/views/aliasmode_badged_icon.h
+@@ -0,0 +1,89 @@
++// Copyright 2026 The AliasMode Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef CHROME_BROWSER_UI_VIEWS_ALIASMODE_BADGED_ICON_H_
++#define CHROME_BROWSER_UI_VIEWS_ALIASMODE_BADGED_ICON_H_
++
++#include <algorithm>
 +#include <string>
++#include <utility>
 +
 +#include "base/command_line.h"
- #include "base/environment.h"
- #include "base/feature_list.h"
-+#include "base/no_destructor.h"
- #include "base/nix/xdg_util.h"
- #include "build/branding_buildflags.h"
 +#include "chrome/browser/ui/aliasmode_profile_badge.h"
- #include "chrome/browser/ui/views/native_widget_factory.h"
- #include "chrome/common/channel_info.h"
- #include "chrome/grit/chrome_unscaled_resources.h"
- #include "components/version_info/channel.h"
 +#include "skia/ext/font_utils.h"
 +#include "third_party/skia/include/core/SkBitmap.h"
 +#include "third_party/skia/include/core/SkCanvas.h"
 +#include "third_party/skia/include/core/SkFont.h"
++#include "third_party/skia/include/core/SkFontStyle.h"
 +#include "third_party/skia/include/core/SkImage.h"
 +#include "third_party/skia/include/core/SkPaint.h"
 +#include "third_party/skia/include/core/SkRRect.h"
++#include "third_party/skia/include/core/SkSurfaceProps.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++
++namespace aliasmode::profile_badge {
++
++// AliasMode: `icon`, a square, with the text of --aliasmode-window-badge on it.
++// It is the default window icon of the browser on Windows and Linux, so the
++// taskbar and dock icons of different profiles, each its own browser with its
++// own taskbar group, can be told apart. A null bitmap without the switch.
++inline SkBitmap BadgedIcon(const SkBitmap& icon) {
++  const std::string text =
++      BadgeText(base::CommandLine::ForCurrentProcess()->GetSwitchValueUTF8(
++          kSwitch));
++  if (text.empty() || icon.drawsNothing() || icon.width() != icon.height()) {
++    return SkBitmap();
++  }
++
++  sk_sp<SkTypeface> typeface =
++      skia::MakeTypefaceFromName(nullptr, SkFontStyle::Bold());
++  if (!typeface) {
++    typeface = skia::DefaultTypeface();
++  }
++  const bool embolden = !typeface->isBold();
++  // Measured large, because small sizes may be rounded to whole pixels.
++  constexpr float kMeasureSize = 100;
++  SkFont font(std::move(typeface), kMeasureSize);
++  font.setEmbolden(embolden);
++  font.setEdging(SkFont::Edging::kAntiAlias);
++  SkRect bounds;
++  // Text without a tall character is drawn at the size of the digits.
++  font.measureText("0", 1, SkTextEncoding::kUTF8, &bounds);
++  const float digit_height = bounds.height();
++  font.measureText(text.data(), text.size(), SkTextEncoding::kUTF8, &bounds);
++  if (bounds.isEmpty() || digit_height <= 0) {
++    return SkBitmap();
++  }
++  const Layout layout = LayoutBadge(
++      static_cast<float>(icon.width()), kWindowIconPlate,
++      bounds.width() / kMeasureSize,
++      std::max(digit_height, bounds.height()) / kMeasureSize);
++  font.setSize(layout.font_size);
++  font.setScaleX(layout.scale_x);
++  font.setSubpixel(true);
++  font.measureText(text.data(), text.size(), SkTextEncoding::kUTF8, &bounds);
++
++  SkBitmap badged;
++  badged.allocN32Pixels(icon.width(), icon.height());
++  SkCanvas canvas(badged, SkSurfaceProps{});
++  canvas.clear(SK_ColorTRANSPARENT);
++  canvas.drawImage(icon.asImage(), 0, 0);
++  const SkRect plate =
++      SkRect::MakeXYWH(layout.x, layout.y, layout.width, layout.height);
++  SkPaint paint;
++  paint.setAntiAlias(true);
++  paint.setColor(kPlateColor);
++  canvas.drawRRect(
++      SkRRect::MakeRectXY(plate, layout.corner_radius, layout.corner_radius),
++      paint);
++  paint.setColor(kTextColor);
++  canvas.drawSimpleText(text.data(), text.size(), SkTextEncoding::kUTF8,
++                        plate.centerX() - bounds.centerX(),
++                        plate.centerY() - bounds.centerY(), font, paint);
++  return badged;
++}
++
++}  // namespace aliasmode::profile_badge
++
++#endif  // CHROME_BROWSER_UI_VIEWS_ALIASMODE_BADGED_ICON_H_
+diff --git a/chrome/browser/ui/views/chrome_views_delegate_linux.cc b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
+index 4835c7c..fb6d084 100644
+--- a/chrome/browser/ui/views/chrome_views_delegate_linux.cc
++++ b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
+@@ -7,13 +7,17 @@
+ #include "base/environment.h"
+ #include "base/feature_list.h"
+ #include "base/nix/xdg_util.h"
++#include "base/no_destructor.h"
+ #include "build/branding_buildflags.h"
++#include "chrome/browser/ui/views/aliasmode_badged_icon.h"
+ #include "chrome/browser/ui/views/native_widget_factory.h"
+ #include "chrome/common/channel_info.h"
+ #include "chrome/grit/chrome_unscaled_resources.h"
+ #include "components/version_info/channel.h"
  #include "ui/base/resource/resource_bundle.h"
  #include "ui/base/ui_base_features.h"
 +#include "ui/gfx/image/image_skia.h"
@@ -463,118 +429,89 @@ index 4835c7c..6020e08 100644
  #include "ui/linux/linux_ui.h"
  #include "ui/ozone/public/ozone_platform.h"
  #include "ui/views/widget/widget_delegate.h"
-@@ -58,6 +72,67 @@ int GetWindowIconResourceId() {
- #endif
-   return IDR_PRODUCT_LOGO_128;
- }
-+
-+// AliasMode: `icon` with the text of --aliasmode-window-badge, the profile
-+// number, in white bold on a dark band at its bottom. The window manager gets
-+// it as the _NET_WM_ICON of every normal window of this browser, and docks
-+// and taskbars that show window icons show it, so the windows of different
-+// profiles can be told apart. Pop-ups keep the page's icon
-+// (BrowserView::GetWindowIcon()). Each profile is its own browser with its own
-+// window class (GetProgramClassName() adds the --user-data-dir). A null image
-+// without the switch.
-+gfx::ImageSkia BadgeWindowIcon(const gfx::ImageSkia* icon) {
-+  namespace badge = aliasmode::profile_badge;
-+  const std::string text = badge::BadgeText(
-+      base::CommandLine::ForCurrentProcess()->GetSwitchValueUTF8(
-+          badge::kSwitch));
-+  if (text.empty() || !icon || icon->isNull()) {
-+    return gfx::ImageSkia();
-+  }
-+  const SkBitmap source = icon->GetRepresentation(1.0f).GetBitmap();
-+  if (source.drawsNothing() || source.width() != source.height()) {
-+    return gfx::ImageSkia();
-+  }
-+
-+  SkFont font = skia::DefaultFont();
-+  font.setEmbolden(true);
-+  font.setEdging(SkFont::Edging::kAntiAlias);
-+  const badge::BandLayout layout = badge::LayoutBand(
-+      static_cast<float>(source.width()), badge::kIconBand,
-+      [&font, &text](float font_size) {
-+        font.setSize(font_size);
-+        return font.measureText(text.data(), text.size(),
-+                                SkTextEncoding::kUTF8);
-+      });
-+  font.setSize(layout.font_size);
-+
-+  SkBitmap bitmap;
-+  bitmap.allocN32Pixels(source.width(), source.height());
-+  {
-+    SkCanvas canvas(bitmap, SkSurfaceProps{});
-+    canvas.clear(SK_ColorTRANSPARENT);
-+    canvas.drawImage(source.asImage(), 0, 0);
-+
-+    const SkRRect band = SkRRect::MakeRectXY(
-+        SkRect::MakeXYWH(layout.x, layout.y, layout.width, layout.height),
-+        layout.corner_radius, layout.corner_radius);
-+    SkPaint paint;
-+    paint.setAntiAlias(true);
-+    paint.setColor(badge::kBandColor);
-+    canvas.drawRRect(band, paint);
-+
-+    // Text that does not fit at the smallest size is cut at the band's edges.
-+    canvas.clipRRect(band, true);
-+    SkRect bounds;
-+    font.measureText(text.data(), text.size(), SkTextEncoding::kUTF8, &bounds);
-+    paint.setColor(badge::kTextColor);
-+    canvas.drawSimpleText(
-+        text.data(), text.size(), SkTextEncoding::kUTF8,
-+        band.rect().centerX() - bounds.width() / 2 - bounds.x(),
-+        band.rect().centerY() - bounds.height() / 2 - bounds.y(), font, paint);
-+  }
-+  return gfx::ImageSkia::CreateFrom1xBitmap(bitmap);
-+}
- #endif  // BUILDFLAG(IS_LINUX)
- 
- NativeWidgetType GetNativeWidgetTypeForInitParams(
-@@ -105,7 +180,11 @@ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
+@@ -105,7 +109,19 @@ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
  #if BUILDFLAG(IS_LINUX)
  gfx::ImageSkia* ChromeViewsDelegate::GetDefaultWindowIcon() const {
    ui::ResourceBundle& rb = ui::ResourceBundle::GetSharedInstance();
 -  return rb.GetImageSkiaNamed(GetWindowIconResourceId());
 +  gfx::ImageSkia* icon = rb.GetImageSkiaNamed(GetWindowIconResourceId());
-+  // AliasMode: with --aliasmode-window-badge, the windows of this browser get
-+  // the icon with the profile number (BadgeWindowIcon()).
-+  static base::NoDestructor<gfx::ImageSkia> badged_icon(BadgeWindowIcon(icon));
-+  return badged_icon->isNull() ? icon : badged_icon.get();
++  // AliasMode: with --aliasmode-window-badge, the icon with the profile number.
++  // The window manager gets it as the _NET_WM_ICON of every normal window of
++  // this browser, a Wayland compositor as the xdg toplevel icon. Each profile
++  // is its own browser with its own window class (GetProgramClassName() adds
++  // the --user-data-dir).
++  static base::NoDestructor<gfx::ImageSkia> badged([icon] {
++    const SkBitmap bitmap = aliasmode::profile_badge::BadgedIcon(
++        icon->GetRepresentation(1.0f).GetBitmap());
++    return bitmap.isNull() ? gfx::ImageSkia()
++                           : gfx::ImageSkia::CreateFrom1xBitmap(bitmap);
++  }());
++  return badged->isNull() ? icon : badged.get();
  }
  #endif  // BUILDFLAG(IS_LINUX)
  
-diff --git a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
-index 5d7b326..74e5e4f 100644
---- a/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
-+++ b/chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc
-@@ -9,6 +9,7 @@
- #include "chrome/browser/profiles/profile_manager.h"
- #include "chrome/browser/taskbar/taskbar_decorator_win.h"
- #include "chrome/browser/ui/views/frame/browser_view.h"
-+#include "ui/views/widget/widget.h"
+diff --git a/chrome/browser/ui/views/chrome_views_delegate_win.cc b/chrome/browser/ui/views/chrome_views_delegate_win.cc
+index 5df3498..9e442f1 100644
+--- a/chrome/browser/ui/views/chrome_views_delegate_win.cc
++++ b/chrome/browser/ui/views/chrome_views_delegate_win.cc
+@@ -7,14 +7,20 @@
+ #include <dwmapi.h>
+ #include <shellapi.h>
  
- WindowsTaskbarIconUpdater::WindowsTaskbarIconUpdater(BrowserView& browser_view)
-     : browser_view_(browser_view) {
-@@ -20,7 +21,17 @@ WindowsTaskbarIconUpdater::WindowsTaskbarIconUpdater(BrowserView& browser_view)
-     CHECK_IS_TEST();
-   }
++#include <memory>
+ #include <utility>
  
--  browser_view_observer_.Observe(&*browser_view_);
-+  // AliasMode: the browser view can already be in its widget here, and then
-+  // OnViewAddedToWidget() never comes, the widget is never observed and the
-+  // taskbar decoration is never drawn. Observe the widget right away then.
-+  if (views::Widget* widget = browser_view_->GetWidget()) {
-+    browser_widget_observer_.Observe(widget);
-+    if (widget->IsVisible()) {
-+      UpdateIcon();
-+    }
-+  } else {
-+    browser_view_observer_.Observe(&*browser_view_);
-+  }
+ #include "base/functional/bind.h"
+ #include "base/task/thread_pool.h"
+ #include "base/win/windows_version.h"
++#include "chrome/browser/ui/views/aliasmode_badged_icon.h"
+ #include "chrome/browser/ui/views/native_widget_factory.h"
+ #include "chrome/browser/win/app_icon.h"
+ #include "components/keep_alive_registry/scoped_keep_alive.h"
++#include "ui/gfx/geometry/size.h"
++#include "ui/gfx/image/image.h"
++#include "ui/gfx/image/image_family.h"
++#include "ui/gfx/win/icon_util.h"
+ #include "ui/views/widget/widget_delegate.h"
+ 
+ namespace {
+@@ -111,14 +117,34 @@ int GetAppbarAutohideEdgesOnWorkerThread(HMONITOR monitor) {
+   return edges;
  }
  
- WindowsTaskbarIconUpdater::~WindowsTaskbarIconUpdater() = default;
++// AliasMode: the app icon of `size` with the text of --aliasmode-window-badge,
++// the profile number, or null without the switch. The window class has the icon
++// for the life of the process, so it is never destroyed.
++HICON CreateBadgedAppIcon(const gfx::Size& size) {
++  const std::unique_ptr<gfx::ImageFamily> family = GetAppIconImageFamily();
++  if (!family) {
++    return nullptr;
++  }
++  const SkBitmap bitmap = aliasmode::profile_badge::BadgedIcon(
++      family->CreateExact(size).AsBitmap());
++  return bitmap.isNull() ? nullptr
++                         : IconUtil::CreateHICONFromSkBitmap(bitmap).release();
++}
++
+ }  // namespace
+ 
++// AliasMode: a normal browser window has no icon of its own, so its taskbar
++// button shows the icon of its window class, which is this one. Each profile
++// has its own taskbar button: the window's AppUserModelID ends with the name of
++// its --user-data-dir (GetAppUserModelIdForBrowser()).
+ HICON ChromeViewsDelegate::GetDefaultWindowIcon() const {
+-  return GetAppIcon();
++  static const HICON badged = CreateBadgedAppIcon(GetAppIconSize());
++  return badged ? badged : GetAppIcon();
+ }
+ 
+ HICON ChromeViewsDelegate::GetSmallWindowIcon() const {
+-  return GetSmallAppIcon();
++  static const HICON badged = CreateBadgedAppIcon(GetSmallAppIconSize());
++  return badged ? badged : GetSmallAppIcon();
+ }
+ 
+ views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 index 6c8c3d3..3c39fbe 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc

@@ -58,6 +58,10 @@ _PLATFORM_ALIASES = {
 AXES = (
     "os_release",
     "gpu_identity",
+    # Drawn instead of gpu_identity only under `gpu_catalogue` 2
+    # (--fingerprint-gpu-catalogue=2, patch 0199), so a seed composed without it
+    # keeps the GPU it always had.
+    "gpu_identity_v2",
     "machine_class",
     "cpu",
     "memory",
@@ -626,7 +630,7 @@ def _validate_axis(axis: str, doc: Mapping[str, Any]) -> None:
                 raise ResolverError(f"{label}.value is not schema-valid: {exc}") from exc
         if selection == "core-plus-subset" and cores == 0:
             raise ResolverError(f"{axis}: option set {encoded} has no core pack")
-        if axis == "gpu_identity":
+        if axis in ("gpu_identity", "gpu_identity_v2"):
             for option in options:
                 if (option.get("requires") or {}).get("anchor") != key.get("anchor"):
                     raise ResolverError(
@@ -1254,6 +1258,13 @@ def _limit_number(name: str, value: Any) -> int | float | None:
     return None
 
 
+# The anchors were captured on Chrome 152 and 153. Chrome turned these on later,
+# for every backend an anchor describes, so a real current Chrome on the same
+# GPU offers them and a profile has to as well. The engine only ever removes
+# names from the host's own list, so a host without one still does not show it.
+GL_EXTENSIONS_NEWER_THAN_CAPTURES = frozenset({"WEBGL_shader_pixel_local_storage"})
+
+
 def gl_limit_entries(name: str, value: Any) -> list[tuple[str, int | float]]:
     """The profile limit entries one measured GL parameter produces.
 
@@ -1405,7 +1416,7 @@ def _anchor_capability_layer(record: Mapping[str, Any], renderer: str | None) ->
 
     layer: dict[str, Any] = {}
     if extensions:
-        layer["gl_extensions"] = sorted(extensions)
+        layer["gl_extensions"] = sorted(extensions | GL_EXTENSIONS_NEWER_THAN_CAPTURES)
     layer["gl_limits"] = dict(sorted(limits.items()))
     if precisions:
         layer["gl_precisions"] = dict(sorted(precisions.items()))
@@ -1777,8 +1788,11 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
     locale_sources: dict[str, dict[str, Any]] | None = None
 
     media_catalogue = cfg.get("media_catalogue") or 1
+    gpu_catalogue = cfg.get("gpu_catalogue") or 1
     for axis in AXES:
         if axis == ("media_topology" if media_catalogue == 2 else "media_topology_v2"):
+            continue
+        if axis == ("gpu_identity" if gpu_catalogue == 2 else "gpu_identity_v2"):
             continue
         table = tables[axis]
         if axis == "voices":
@@ -1822,7 +1836,10 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
         if table["selection"] == "single":
             parents[axis] = picked[0]["id"]
 
-        if axis == "gpu_identity":
+        if axis in ("gpu_identity", "gpu_identity_v2"):
+            # machine_class, cpu and memory are keyed on gpu_identity whichever
+            # of the two tables the identity came from.
+            parents["gpu_identity"] = picked[0]["id"]
             # An anchor is atomic. Merge its capability cluster now that the
             # member is known, so the identity strings are backed by the tables
             # that silicon actually produced instead of the host's own.

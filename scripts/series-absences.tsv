@@ -97,10 +97,9 @@ third_party/ffmpeg/libavcodec/hevc/autorename_libavcodec_hevc_parser.c	macos-*	p
 ui/ozone/platform/headless/headless_screen.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:12 asserts use_ozone, which build/config/ozone.gni:11 sets to `is_chromeos || is_fuchsia || is_linux`
 ui/ozone/platform/headless/headless_window.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:12 asserts use_ozone, which build/config/ozone.gni:11 sets to `is_chromeos || is_fuchsia || is_linux`
 ui/ozone/platform/headless/headless_window_unittest.cc	windows-*,macos-*	platform	ui/ozone/platform/headless/BUILD.gn:65 declares headless_unittests under `if (enable_vulkan && (is_linux || is_fuchsia))`
-chrome/browser/taskbar/taskbar_decorator_win.cc	linux-*,macos-*	platform	chrome/browser/taskbar/BUILD.gn:8 adds it under `if (is_win)` (line 5)
-chrome/browser/ui/views/frame/windows_taskbar_icon_updater.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1868 adds it under `if (is_win)` (line 1723)
 chrome/browser/app_controller_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1822 adds it under `if (is_mac)` (line 1820)
 chrome/browser/ui/cocoa/dock_icon.mm	windows-*,linux-*	platform	chrome/browser/ui/cocoa/BUILD.gn:79 lists it in a file that starts with `assert(is_mac)` (line 7)
 chrome/browser/ui/views/chrome_views_delegate_linux.cc	windows-*,macos-*	platform	chrome/browser/ui/views/BUILD.gn:1252 adds it under `if (is_linux)` (line 1251)
+chrome/browser/ui/views/chrome_views_delegate_win.cc	linux-*,macos-*	platform	chrome/browser/ui/views/BUILD.gn:1270 adds it under `if (is_win)` (line 1269)
 third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp	linux-*,macos-*	platform	third_party/angle/src/libANGLE/renderer/d3d/d3d_backend.gni:64 defines d3d11_backend_sources (StateManager11.cpp at :110), built under `if (angle_enable_d3d11)`, and third_party/angle/gni/angle.gni:229 sets `angle_enable_d3d11 = is_win`
 third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm	windows-*,linux-*	platform	third_party/angle/src/libANGLE/renderer/metal/metal_backend.gni:13 lists it; third_party/angle/src/libANGLE/renderer/metal/BUILD.gn:14 asserts `is_mac || is_ios` and :150 builds it, and third_party/angle/gni/angle.gni:250 sets `angle_enable_metal = is_apple`

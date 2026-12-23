@@ -5,13 +5,19 @@ come from the platform the profile claims, not from the machine the
 browser runs on. A Windows profile gets the default Windows 10 or 11
 theme in light mode and Chrome's dark defaults in dark mode, a macOS
 profile gets the macOS selection colours, and a Linux profile gets
-Chrome's plain defaults. Highlight is blended the way the claimed
-platform blends it, so a light Windows profile reads rgb(0, 120, 215).
+Chrome's plain defaults.
+
+From Chrome 160 Windows no longer maps Highlight to the Windows theme,
+unless forced colours are on: the colour stays at Chrome's default and is
+blended with white, so stock reads rgba(0, 65, 198, 0.8). A Windows profile
+reads the same. Forced colours keep the host's own opaque value for every
+platform, as stock does.
+
 The profile fields theme.highlight_argb and theme.highlight_text_argb
 are parsed and ignored.
 
 diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index 02c64ee..2d4888a 100644
+index 02c64ee..d39e114 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme.cc
 @@ -21,6 +21,9 @@
@@ -24,16 +30,16 @@ index 02c64ee..2d4888a 100644
  #include "base/apostate/profile.h"
  #include "base/no_destructor.h"
  #include "build/build_config.h"
-@@ -176,6 +179,37 @@ bool SystemAccentColorAllowed() {
+@@ -176,6 +179,34 @@ bool SystemAccentColorAllowed() {
           RuntimeEnabledFeatures::CSSAccentColorKeywordEnabled();
  }
  
-+// Apostate: Highlight is the one CSS system colour each platform's theme
-+// adjusts after reading it from the colour provider. Adjust it the way the
-+// platform the profile claims does, not the way this build's platform does:
-+// Windows serves it as it is, macOS gives it 80% alpha in dark mode and
-+// blends it with white in light mode, Linux always blends it with white.
-+// Returns nullopt when no platform is claimed, which keeps the build's own.
++// Apostate: Highlight is the one CSS system colour a platform's theme adjusts
++// after reading it from the colour provider. Adjust it the way the platform
++// the profile claims does, not the way this build's platform does: macOS gives
++// it 80% alpha in dark mode, everything else blends it with white (Windows too,
++// from Chrome 160). Returns nullopt when no platform is claimed, which keeps
++// the build's own.
 +std::optional<Color> PersonaSystemHighlight(
 +    mojom::blink::ColorScheme color_scheme,
 +    const ui::ColorProvider* color_provider) {
@@ -44,16 +50,13 @@ index 02c64ee..2d4888a 100644
 +  const std::string& platform = *profile->ua_platform();
 +  const Color color = Color::FromSkColor(
 +      color_provider->GetColor(ui::kColorCssSystemHighlight));
-+  if (platform == "Windows") {
-+    return color;
-+  }
 +  if (platform == "macOS") {
 +    if (color_scheme == mojom::blink::ColorScheme::kDark) {
 +      return Color(color.Red(), color.Green(), color.Blue(), 204);
 +    }
 +    return color.BlendWithWhite();
 +  }
-+  if (platform == "Linux") {
++  if (platform == "Windows" || platform == "Linux") {
 +    return color.BlendWithWhite();
 +  }
 +  return std::nullopt;
@@ -62,18 +65,18 @@ index 02c64ee..2d4888a 100644
  }  // namespace
  
  LayoutTheme& LayoutTheme::GetTheme() {
-@@ -833,6 +867,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
-           color_provider->GetColor(ui::kColorCssSystemGrayText);
-       break;
-     case CSSValueID::kHighlight:
+@@ -839,6 +870,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
+             color_provider->GetColor(ui::kColorCssSystemHighlight);
+         break;
+       }
 +      if (std::optional<Color> highlight =
 +              PersonaSystemHighlight(color_scheme, color_provider)) {
 +        return *highlight;
 +      }
-       if (theme_info.in_forced_colors) {
-         // Preserve the forced palette instead of applying selection opacity.
-         system_theme_color =
-@@ -888,26 +926,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
+       return SystemHighlightFromColorProvider(color_scheme, color_provider);
+     case CSSValueID::kHighlighttext:
+       system_theme_color =
+@@ -888,26 +923,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
  Color LayoutTheme::SystemHighlightFromColorProvider(
      mojom::blink::ColorScheme color_scheme,
      const ui::ColorProvider* color_provider) const {
@@ -101,7 +104,7 @@ index 02c64ee..2d4888a 100644
        color_provider->GetColor(ui::kColorCssSystemHighlight);
    return Color::FromSkColor(system_highlight_color).BlendWithWhite();
 diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
-index 3ddbe85..631c52d 100644
+index 3ddbe85..af78171 100644
 --- a/ui/color/css_system_color_mixer.cc
 +++ b/ui/color/css_system_color_mixer.cc
 @@ -4,6 +4,8 @@
@@ -113,7 +116,7 @@ index 3ddbe85..631c52d 100644
  #include "base/apostate/profile.h"
  
  #include "build/build_config.h"
-@@ -18,23 +20,49 @@ namespace ui {
+@@ -18,23 +20,48 @@ namespace ui {
  
  #if !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_MAC)
  void MapNativeColorsToCssSystemColors(ColorMixer& mixer, ColorProviderKey key) {
@@ -142,8 +145,9 @@ index 3ddbe85..631c52d 100644
 +// Every platform starts from the defaults written just before this. Windows
 +// then maps its native colours, in light mode only: the values below are a
 +// default Windows 10 or 11 theme, the same on both of our light-mode Windows
-+// captures. macOS replaces the two selection colours. Linux keeps the
-+// defaults.
++// captures. From Chrome 160 Windows leaves the two selection colours at the
++// defaults (css_system_color_mixer_win.cc); macOS replaces them. Linux keeps
++// every default.
 +bool MapPersonaColorsToCssSystemColors(ColorMixer& mixer,
 +                                       const ColorProviderKey& key) {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
@@ -155,8 +159,6 @@ index 3ddbe85..631c52d 100644
 +    if (key.color_mode == ColorProviderKey::ColorMode::kLight) {
 +      mixer[kColorCssSystemBtnFace] = {SkColorSetRGB(0xF0, 0xF0, 0xF0)};
 +      mixer[kColorCssSystemGrayText] = {SkColorSetRGB(0x6D, 0x6D, 0x6D)};
-+      mixer[kColorCssSystemHighlight] = {SkColorSetRGB(0x00, 0x78, 0xD7)};
-+      mixer[kColorCssSystemHighlightText] = {SK_ColorWHITE};
 +      mixer[kColorCssSystemHotlight] = {SkColorSetRGB(0x00, 0x66, 0xCC)};
 +      mixer[kColorCssSystemActiveText] = {kColorCssSystemHotlight};
 +      mixer[kColorCssSystemLinkText] = {kColorCssSystemHotlight};
@@ -177,7 +179,7 @@ index 3ddbe85..631c52d 100644
  
  void AddDuskPageColorsToMixer(ColorMixer& mixer) {
    mixer[kColorCssSystemBtnFace] = {SkColorSetRGB(0x2D, 0x32, 0x36)};
-@@ -136,7 +164,12 @@ void AddCssSystemColorMixer(ColorProvider* provider,
+@@ -136,7 +163,12 @@ void AddCssSystemColorMixer(ColorProvider* provider,
      case ColorProviderKey::ForcedColors::kSystem:
        CompleteDefaultCssSystemColorDefinition(
            mixer, key.color_mode == ColorProviderKey::ColorMode::kDark);

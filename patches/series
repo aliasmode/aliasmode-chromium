@@ -172,7 +172,6 @@
 0178-extensions-no-install-event-for-a-load-extension-restart.patch
 0179-window-profile-label-in-the-toolbar-and-a-taskbar-badge.patch
 0180-profile-a-long-profile-reaches-child-processes-on-windows.patch
-0181-colours-the-windows-selection-colour-follows-the-windows-version.patch
 0182-media-a-linux-persona-does-not-claim-hevc.patch
 0183-noise-version-2-keeps-grey-pixels-grey-and-scales-fonts-on-linux-and-macos.patch
 0184-canvas-readback-returns-what-was-drawn.patch
@@ -187,4 +186,6 @@
 0193-noise-each-surface-has-an-amount.patch
 0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch
 0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
-0196-webrtc-getstats-candidates-carry-the-given-address.patch
+0196-webrtc-a-local-candidate-carries-the-given-address-where-it-is-made.patch
+0198-extensions-the-launcher-can-turn-developer-mode-on.patch
+0199-compose-a-second-gpu-table-with-more-models.patch

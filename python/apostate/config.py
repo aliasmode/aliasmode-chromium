@@ -120,6 +120,7 @@ FINGERPRINT_SWITCHES = frozenset({
     "--fingerprint-device-memory",
     "--fingerprint-explain",
     "--fingerprint-geolocation",
+    "--fingerprint-gpu-catalogue",
     "--fingerprint-gpu-host",
     "--fingerprint-gpu-renderer",
     "--fingerprint-gpu-vendor",

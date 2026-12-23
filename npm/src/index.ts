@@ -99,6 +99,7 @@ const FINGERPRINT_SWITCHES = {
   "--fingerprint-device-memory": true,
   "--fingerprint-explain": true,
   "--fingerprint-geolocation": true,
+  "--fingerprint-gpu-catalogue": true,
   "--fingerprint-gpu-host": true,
   "--fingerprint-gpu-renderer": true,
   "--fingerprint-gpu-vendor": true,
