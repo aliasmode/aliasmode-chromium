@@ -3,13 +3,14 @@ Subject: [PATCH] devtools: hide an attached CDP client from page script
 Stack capture for exceptions and console calls follows Debugger.enable,
 the domain DevTools uses and Playwright and Puppeteer skip, so a client
 that sends only Runtime.enable does not change what those calls cost a
-page. Console serialization of errors reads only own properties, so a
-getter on Error.prototype cannot count the reads. The
---remote-debugging-port endpoint closes requests that other pages send,
-identified by Origin and Sec-Fetch-Site headers that script cannot set,
-so a page cannot probe the port while drivers connect as usual. V8's
-heap limit follows the profile's memory, clamped to the host, so
-performance.memory agrees with navigator.deviceMemory.
+page. For the same reason console.table makes the preview of all its
+rows only under Debugger.enable. Console serialization of errors reads
+only own properties, so a getter on Error.prototype cannot count the
+reads. The --remote-debugging-port endpoint closes requests that other
+pages send, identified by Origin and Sec-Fetch-Site headers that script
+cannot set, so a page cannot probe the port while drivers connect as
+usual. V8's heap limit follows the profile's memory, clamped to the
+host, so performance.memory agrees with navigator.deviceMemory.
 
 diff --git a/content/browser/devtools/devtools_http_handler.cc b/content/browser/devtools/devtools_http_handler.cc
 index e63f76cf84..97940856fb 100644
@@ -169,6 +170,34 @@ index 9157a6b020..0d5a353592 100644
        base::SysInfo::AmountOfVirtualMemory().InBytes());
    params->array_buffer_allocator = g_array_buffer_allocator;
    params->allow_atomics_wait = true;
+diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-console-message.cc
+index f65c04d..24cef6b 100644
+--- a/v8/src/inspector/v8-console-message.cc
++++ b/v8/src/inspector/v8-console-message.cc
+@@ -16,6 +16,7 @@
+ #include "src/inspector/protocol/Protocol.h"
+ #include "src/inspector/string-util.h"
+ #include "src/inspector/v8-console-agent-impl.h"
++#include "src/inspector/v8-debugger-agent-impl.h"
+ #include "src/inspector/v8-inspector-impl.h"
+ #include "src/inspector/v8-inspector-session-impl.h"
+ #include "src/inspector/v8-runtime-agent-impl.h"
+@@ -287,8 +288,14 @@ V8ConsoleMessage::wrapArguments(V8InspectorSessionImpl* session,
+       std::make_unique<protocol::Array<protocol::Runtime::RemoteObject>>();
+ 
+   v8::Local<v8::Value> value = m_arguments[0]->Get(isolate);
++  // Apostate: a table's preview holds up to 1000 rows with their columns. It is
++  // built inside the page's own call, so with only Runtime.enable sent, a page
++  // could time console.table on a large object and see the client. DevTools,
++  // which draws the table, enables the Debugger domain too. Without it a table
++  // is wrapped as console.log wraps its arguments.
+   if (value->IsObject() && m_type == ConsoleAPIType::kTable &&
+-      generatePreview) {
++      generatePreview && session->debuggerAgent() &&
++      session->debuggerAgent()->enabled()) {
+     v8::MaybeLocal<v8::Array> columns;
+     if (m_arguments.size() > 1) {
+       v8::Local<v8::Value> secondArgument = m_arguments[1]->Get(isolate);
 diff --git a/v8/src/inspector/v8-debugger.cc b/v8/src/inspector/v8-debugger.cc
 index 346c6c94a6..46152c888c 100644
 --- a/v8/src/inspector/v8-debugger.cc

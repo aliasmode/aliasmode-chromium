@@ -1,18 +1,19 @@
-Subject: [PATCH] display: outerWidth and outerHeight are never zero
+Subject: [PATCH] display: a visible page's outer size is never zero
 
 A renderer can receive its viewport size before its window rect, and in
 that gap window.outerWidth, outerHeight, screenX and screenY read 0. A
 page can test outerHeight < innerHeight in the document head, and no
-real browser window fails it. While the window rect is empty, these four
-values report the screen's available rect, which matches
-screen.availWidth and screen.availHeight. moveTo, moveBy, resizeTo and
+real browser window fails it. While the window rect of a visible page is
+empty, these four values report the screen's available rect, which
+matches screen.availWidth and screen.availHeight. A tab in the background
+keeps the zeros every Chrome reports there. moveTo, moveBy, resizeTo and
 resizeBy keep using the real window rect.
 
 diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
-index 0269587971..ee8f7636ad 100644
+index 89ce52f..6fafc9a 100644
 --- a/third_party/blink/renderer/core/frame/local_dom_window.cc
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
-@@ -200,6 +200,56 @@ int RequestAnimationFrame(Document* document,
+@@ -198,6 +198,60 @@ int RequestAnimationFrame(Document* document,
                                           FrameCallbackType::kWebExposed);
  }
  
@@ -53,10 +54,14 @@ index 0269587971..ee8f7636ad 100644
 +// on it, and making it non-empty would push a fabricated rect into a real
 +// window-placement path. The correction belongs where the value becomes an
 +// observable.
++//
++// A tab opened in the background has no window rect until it is first shown,
++// and there every Chrome reports 0 x 0 at 0,0. So a hidden page keeps that.
 +gfx::Rect RootWindowRectForBindings(LocalFrame& frame,
 +                                    ChromeClient& chrome_client) {
 +  const gfx::Rect rect = chrome_client.RootWindowRect(frame);
-+  if (!rect.IsEmpty()) {
++  if (!rect.IsEmpty() || !frame.GetPage() ||
++      !frame.GetPage()->IsPageVisible()) {
 +    return rect;
 +  }
 +  const display::ScreenInfo& screen_info = chrome_client.GetScreenInfo(frame);
@@ -69,7 +74,7 @@ index 0269587971..ee8f7636ad 100644
  }  // namespace
  
  class LocalDOMWindow::NetworkStateObserver final
-@@ -1688,10 +1738,10 @@ int LocalDOMWindow::outerHeight() const {
+@@ -1702,10 +1756,10 @@ int LocalDOMWindow::outerHeight() const {
    ChromeClient& chrome_client = page->GetChromeClient();
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
@@ -82,7 +87,7 @@ index 0269587971..ee8f7636ad 100644
    if (document() && document()->TextScaleMetaTagPresent()) {
      height = static_cast<int>(lroundf(
          height * chrome_client.GetScreenInfo(*frame).text_scale_multiplier));
-@@ -1720,10 +1770,10 @@ int LocalDOMWindow::outerWidth() const {
+@@ -1734,10 +1788,10 @@ int LocalDOMWindow::outerWidth() const {
    ChromeClient& chrome_client = page->GetChromeClient();
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
@@ -95,7 +100,7 @@ index 0269587971..ee8f7636ad 100644
    if (document() && document()->TextScaleMetaTagPresent()) {
      width = static_cast<int>(lroundf(
          width * chrome_client.GetScreenInfo(*frame).text_scale_multiplier));
-@@ -1796,10 +1846,10 @@ int LocalDOMWindow::screenX() const {
+@@ -1810,10 +1864,10 @@ int LocalDOMWindow::screenX() const {
    ChromeClient& chrome_client = page->GetChromeClient();
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
@@ -108,7 +113,7 @@ index 0269587971..ee8f7636ad 100644
    if (document() && document()->TextScaleMetaTagPresent()) {
      screenX = static_cast<int>(lroundf(
          screenX * chrome_client.GetScreenInfo(*frame).text_scale_multiplier));
-@@ -1821,10 +1871,10 @@ int LocalDOMWindow::screenY() const {
+@@ -1835,10 +1889,10 @@ int LocalDOMWindow::screenY() const {
    ChromeClient& chrome_client = page->GetChromeClient();
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
