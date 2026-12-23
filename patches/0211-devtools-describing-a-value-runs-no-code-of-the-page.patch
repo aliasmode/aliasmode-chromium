@@ -1,0 +1,444 @@
+Subject: [PATCH] devtools: describing a value runs no code of the page
+
+After Runtime.enable the browser describes, for the client, every value the
+page logs, every uncaught error and every unhandled rejection. To do so it
+read error.stack, which calls Error.prepareStackTrace and keeps the text it
+returns. For a preview it called every getter that is a function of the
+browser, own or inherited. Some of those change the object, lay out the
+document or call back into the page.
+
+A description now only reads:
+
+- The stack comes from the captured frames in V8's own format. No script
+  runs and the text is not kept, so error.stack is formatted when the page
+  first reads it, with the name and Error.prepareStackTrace of that moment.
+  A stack that the page has read already is shown as the page got it.
+- The name and message of an error come from the prototypes again, from
+  values and from attributes of the browser. 0087 read own properties only,
+  which gave a DOMException no message.
+- A preview has the own properties and calls no getter. DevTools shows "..."
+  for a getter and reads it when the object is expanded.
+- The length of a collection comes from the browser and not from a property
+  that the page defined, and its elements do not go through a descriptor
+  object that inherits from Object.prototype.
+- The columns argument of console.table is read in the same way.
+
+The cells of console.table are made only for a client that enabled the
+Debugger domain, which DevTools does. They take up to 1000 rows of 1000
+cells, and the page waits for them. Other clients get the arguments as for
+console.log.
+
+When a client asks for the properties of an object, browser getters run as
+before, except the one of error.stack.
+
+diff --git a/v8/src/debug/debug-interface.cc b/v8/src/debug/debug-interface.cc
+--- a/v8/src/debug/debug-interface.cc
++++ b/v8/src/debug/debug-interface.cc
+@@ -24,11 +24,13 @@
+ #include "src/debug/debug-property-iterator.h"
+ #include "src/debug/debug-stack-trace-iterator.h"
+ #include "src/debug/debug.h"
++#include "src/execution/messages.h"
+ #include "src/execution/vm-state-inl.h"
+ #include "src/heap/heap.h"
+ #include "src/init/bootstrapper.h"
+ #include "src/objects/js-generator-inl.h"
+ #include "src/objects/js-regexp-inl.h"
++#include "src/objects/lookup-inl.h"
+ #include "src/objects/script-inl.h"
+ #include "src/objects/shared-function-info-inl.h"
+ #include "src/objects/templates-inl.h"
+@@ -1371,6 +1373,66 @@ bool IsBuiltinOrApiFunction(v8::Local<v8::Value> value) {
+   return IsBuiltinOrApiFunction(value.As<v8::Function>());
+ }
+ 
++MaybeLocal<Value> ReadForDescription(Local<Context> context,
++                                     Local<Object> v8_object,
++                                     Local<Name> v8_name,
++                                     DescriptionScope scope) {
++  i::Isolate* isolate = i::Isolate::Current();
++  PrepareForDebugInterfaceExecutionScope api_scope(isolate, context);
++  i::DirectHandle<i::JSReceiver> object = Utils::OpenDirectHandle(*v8_object);
++  i::DirectHandle<i::Name> name = Utils::OpenDirectHandle(*v8_name);
++  const bool own = scope == DescriptionScope::kOwn;
++
++  i::PropertyKey key(isolate, name);
++  i::LookupIterator it(
++      isolate, object, key,
++      own ? i::LookupIterator::OWN
++          : i::LookupIterator::PROTOTYPE_CHAIN_SKIP_INTERCEPTOR);
++  while (it.state() != i::LookupIterator::ACCESSOR) {
++    if (it.state() == i::LookupIterator::DATA) {
++      return api_scope.EscapeMaybe(
++          Utils::ToMaybeLocal(i::Object::GetProperty(&it)));
++    }
++    if (it.state() == i::LookupIterator::INTERCEPTOR) {
++      // The value comes from the embedder. The descriptor would come as an
++      // object that inherits from Object.prototype, where script can define
++      // "get" and "set".
++      bool done = false;
++      i::Handle<i::Object> value;
++      if (!i::JSObject::GetPropertyWithInterceptor(&it, &done)
++               .ToHandle(&value)) {
++        return {};
++      }
++      if (done) return api_scope.Escape(Utils::ToLocal(value));
++    } else if (it.state() != i::LookupIterator::ACCESS_CHECK ||
++               !it.HasAccess()) {
++      return {};
++    }
++    it.Next();
++  }
++
++  i::DirectHandle<i::Object> accessors = it.GetAccessors();
++  if (!i::IsAccessorPair(*accessors)) return {};
++  i::Tagged<i::Object> getter = i::Cast<i::AccessorPair>(*accessors)->getter();
++  i::Tagged<i::FunctionTemplateInfo> info;
++  if (i::IsFunctionTemplateInfo(getter)) {
++    info = i::Cast<i::FunctionTemplateInfo>(getter);
++  } else if (i::IsJSFunction(getter) &&
++             i::Cast<i::JSFunction>(getter)->shared()->IsApiFunction()) {
++    info = i::Cast<i::JSFunction>(getter)->shared()->api_func_data();
++  } else {
++    return {};
++  }
++  if (info == *isolate->factory()->error_stack_getter_fun_template()) {
++    if (!i::IsJSObject(*object)) return {};
++    return api_scope.Escape(Utils::ToLocal(i::ErrorUtils::GetStackDescription(
++        isolate, i::Cast<i::JSObject>(object))));
++  }
++  if (own || info->has_side_effects()) return {};
++  return api_scope.EscapeMaybe(
++      Utils::ToMaybeLocal(i::Object::GetProperty(&it)));
++}
++
+ void GlobalLexicalScopeNames(v8::Local<v8::Context> v8_context,
+                              std::vector<v8::Global<v8::String>>* names) {
+   auto context = Utils::OpenDirectHandle(*v8_context);
+diff --git a/v8/src/debug/debug-interface.h b/v8/src/debug/debug-interface.h
+--- a/v8/src/debug/debug-interface.h
++++ b/v8/src/debug/debug-interface.h
+@@ -564,6 +564,24 @@ V8_EXPORT_PRIVATE bool IsAPIFunctionWithSideEffects(v8::Local<v8::Value> value);
+ V8_EXPORT_PRIVATE bool IsBuiltinOrApiFunction(v8::Local<v8::Function> function);
+ V8_EXPORT_PRIVATE bool IsBuiltinOrApiFunction(v8::Local<v8::Value> value);
+ 
++// AliasMode (0211): which properties ReadForDescription may read.
++enum class DescriptionScope {
++  // The object's own properties. Of the getters, only the one of error.stack.
++  kOwn,
++  // Its prototypes too, and getters of the embedder without side effects.
++  kPrototypeChain,
++};
++
++/**
++ * Reads a property to describe the object for a client of the inspector. Runs
++ * no script and changes nothing that script can see. Returns an empty handle
++ * if the property is absent or if reading it could do either. error.stack is
++ * in V8's own format, see i::ErrorUtils::GetStackDescription.
++ */
++V8_EXPORT_PRIVATE v8::MaybeLocal<v8::Value> ReadForDescription(
++    v8::Local<v8::Context> context, v8::Local<v8::Object> object,
++    v8::Local<v8::Name> name, DescriptionScope scope);
++
+ void GlobalLexicalScopeNames(v8::Local<v8::Context> context,
+                              std::vector<v8::Global<v8::String>>* names);
+ 
+diff --git a/v8/src/execution/messages.cc b/v8/src/execution/messages.cc
+--- a/v8/src/execution/messages.cc
++++ b/v8/src/execution/messages.cc
+@@ -1195,6 +1195,57 @@ void ErrorUtils::SetFormattedStack(Isolate* isolate,
+   }
+ }
+ 
++// static
++DirectHandle<Object> ErrorUtils::GetStackDescription(
++    Isolate* isolate, DirectHandle<JSObject> maybe_error_object) {
++  if (IsAccessCheckNeeded(*maybe_error_object) &&
++      !isolate->MayAccess(isolate->native_context(), maybe_error_object)) {
++    return isolate->factory()->undefined_value();
++  }
++
++  ErrorUtils::StackPropertyLookupResult lookup =
++      ErrorUtils::GetErrorStackProperty(isolate, maybe_error_object);
++
++  Handle<FixedArray> raw_data;
++  if (IsErrorStackData(*lookup.error_stack)) {
++    auto error_stack_data = Cast<ErrorStackData>(lookup.error_stack);
++    if (error_stack_data->HasFormattedStack()) {
++      return direct_handle(error_stack_data->formatted_stack(), isolate);
++    }
++    raw_data =
++        handle(error_stack_data->raw_data_for_call_site_infos(), isolate);
++  } else if (IsFixedArray(*lookup.error_stack)) {
++    raw_data = handle(Cast<FixedArray>(*lookup.error_stack), isolate);
++  } else {
++    return lookup.error_stack;
++  }
++  raw_data = CallSiteInfo::ExpandDeferredFrames(isolate, raw_data);
++
++  DirectHandle<String> header =
++      Object::NoSideEffectsToString(isolate, maybe_error_object);
++  if (header->length() == 0) header = isolate->factory()->Error_string();
++
++  IncrementalStringBuilder builder(isolate);
++  builder.AppendString(header);
++  const uint32_t frame_count =
++      raw_data->ulength().value() / CallSiteInfo::Fields::kCount;
++  for (uint32_t i = 0; i < frame_count; ++i) {
++    builder.AppendCStringLiteral("\n    at ");
++    DirectHandle<CallSiteInfo> frame =
++        CallSiteInfo::ConstructFromRawData(isolate, raw_data, i);
++    v8::TryCatch try_catch(reinterpret_cast<v8::Isolate*>(isolate));
++    SerializeCallSiteInfo(isolate, frame, &builder);
++    if (isolate->has_exception()) {
++      try_catch.Reset();
++      builder.AppendCStringLiteral("<error>");
++    }
++  }
++
++  DirectHandle<String> description;
++  if (!builder.Finish(kDontThrow).ToHandle(&description)) return header;
++  return description;
++}
++
+ // static
+ MaybeHandle<Object> ErrorUtils::CaptureStackTrace(Isolate* isolate,
+                                                   DirectHandle<JSObject> object,
+diff --git a/v8/src/execution/messages.h b/v8/src/execution/messages.h
+--- a/v8/src/execution/messages.h
++++ b/v8/src/execution/messages.h
+@@ -148,6 +148,12 @@ class ErrorUtils : public AllStatic {
+   static void SetFormattedStack(Isolate* isolate,
+                                 DirectHandle<JSObject> maybe_error_object,
+                                 DirectHandle<JSAny> formatted_stack);
++  // AliasMode (0211): the text of GetFormattedStack in V8's own format, for a
++  // description of the object. Does not run script, so it does not call
++  // Error.prepareStackTrace, and does not store the text: a later read of
++  // error.stack gives what it gives without the description.
++  static DirectHandle<Object> GetStackDescription(
++      Isolate* isolate, DirectHandle<JSObject> maybe_error_object);
+ 
+   // Collects the stack trace and installs the stack property accessors.
+   static MaybeHandle<Object> CaptureStackTrace(Isolate* isolate,
+diff --git a/v8/src/inspector/injected-script.cc b/v8/src/inspector/injected-script.cc
+--- a/v8/src/inspector/injected-script.cc
++++ b/v8/src/inspector/injected-script.cc
+@@ -803,7 +803,13 @@ std::unique_ptr<protocol::Runtime::RemoteObject> InjectedScript::wrapTable(
+     v8::TryCatch tryCatch(isolate);
+     for (uint32_t i = 0; i < v8Columns->Length(); ++i) {
+       v8::Local<v8::Value> column;
+-      if (v8Columns->Get(context, i).ToLocal(&column) && column->IsString()) {
++      if (v8::debug::ReadForDescription(
++              context, v8Columns,
++              toV8String(isolate,
++                         String16::fromInteger(static_cast<size_t>(i))),
++              v8::debug::DescriptionScope::kOwn)
++              .ToLocal(&column) &&
++          column->IsString()) {
+         String16 name = toProtocolString(isolate, column.As<v8::String>());
+         if (columnSet.find(name) == columnSet.end()) {
+           columnSet.insert(name);
+diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-console-message.cc
+--- a/v8/src/inspector/v8-console-message.cc
++++ b/v8/src/inspector/v8-console-message.cc
+@@ -16,10 +16,12 @@
+ #include "src/inspector/protocol/Protocol.h"
+ #include "src/inspector/string-util.h"
+ #include "src/inspector/v8-console-agent-impl.h"
++#include "src/inspector/v8-debugger-agent-impl.h"
+ #include "src/inspector/v8-inspector-impl.h"
+ #include "src/inspector/v8-inspector-session-impl.h"
+ #include "src/inspector/v8-runtime-agent-impl.h"
+ #include "src/inspector/v8-stack-trace-impl.h"
++#include "src/inspector/v8-value-utils.h"
+ #include "src/inspector/value-mirror.h"
+ #include "src/tracing/trace-event.h"
+ 
+@@ -287,8 +289,13 @@ V8ConsoleMessage::wrapArguments(V8InspectorSessionImpl* session,
+       std::make_unique<protocol::Array<protocol::Runtime::RemoteObject>>();
+ 
+   v8::Local<v8::Value> value = m_arguments[0]->Get(isolate);
++  // AliasMode (0211): the preview of a table has up to 1000 rows of 1000 cells,
++  // and the page waits for it. Only DevTools draws tables, and it enables the
++  // Debugger domain. Without that domain the arguments are described as those
++  // of any other call.
++  V8DebuggerAgentImpl* debuggerAgent = session->debuggerAgent();
+   if (value->IsObject() && m_type == ConsoleAPIType::kTable &&
+-      generatePreview) {
++      generatePreview && debuggerAgent && debuggerAgent->enabled()) {
+     v8::MaybeLocal<v8::Array> columns;
+     if (m_arguments.size() > 1) {
+       v8::Local<v8::Value> secondArgument = m_arguments[1]->Get(isolate);
+@@ -297,7 +304,7 @@ V8ConsoleMessage::wrapArguments(V8InspectorSessionImpl* session,
+       } else if (secondArgument->IsString()) {
+         v8::TryCatch tryCatch(isolate);
+         v8::Local<v8::Array> array = v8::Array::New(isolate);
+-        if (array->Set(context, 0, secondArgument).IsJust()) {
++        if (createDataProperty(context, array, 0, secondArgument).IsJust()) {
+           columns = array;
+         }
+         if (tryCatch.HasTerminated()) return nullptr;
+diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
+--- a/v8/src/inspector/value-mirror.cc
++++ b/v8/src/inspector/value-mirror.cc
+@@ -329,27 +329,13 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
+   return v8::debug::IsBuiltinOrApiFunction(function);
+ }
+ 
+-// Reads one of an error's description properties without running page code.
++// Reads one of the properties that describe an error. A session with the
++// Runtime domain describes every error that the page logs or throws, so the
++// read must not run code of the page and must leave the error as it was.
+ //
+-// Apostate: this is reached only when a session is attached, from
+-// descriptionForError below, and it is the only place the attached-only
+-// serialisation path still touched a console argument in a way the page could
+-// observe. Upstream already declines when the OWN descriptor carries a
+-// non-builtin getter, which is what kills the widely cited probe (define a
+-// getter on an Error's `stack`, console.debug it, see whether it ran). But when
+-// there was no own descriptor at all it fell through to a plain Get(), and a
+-// plain Get() walks the prototype chain. Measured on this build: with `stack`
+-// deleted from the instance and an accessor installed on Error.prototype, the
+-// accessor fired exactly once per console.debug with Runtime enabled and never
+-// without, and the read count for a prototype `name` accessor went from one to
+-// three. Either is a clean boolean.
+-//
+-// So read the own property or nothing. The fallbacks in descriptionForError
+-// already cover a missing property, and for `name` the fallback is
+-// GetConstructorName(), which is the value that function prefers anyway. An
+-// Error constructed normally keeps its own `message` and its own builtin
+-// `stack` accessor, so the description a front-end receives is unchanged for
+-// every error that is not deliberately shaped to detect us.
++// AliasMode (0211): 0087 read own properties only. That left the getter of
++// error.stack, which calls Error.prepareStackTrace and keeps the text, and it
++// lost the name and message of a DOMException, which are on the prototype.
+ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+                                            v8::Local<v8::Object> object,
+                                            v8::Local<v8::String> name) {
+@@ -357,38 +343,8 @@ v8::MaybeLocal<v8::Value> getErrorProperty(v8::Local<v8::Context> context,
+   v8::TryCatch tryCatch(isolate);
+   v8::MicrotasksScope microtasksScope(context,
+                                       v8::MicrotasksScope::kDoNotRunMicrotasks);
+-  v8::Local<v8::Value> descriptor;
+-  if (!object->GetOwnPropertyDescriptor(context, name).ToLocal(&descriptor)) {
+-    return v8::MaybeLocal<v8::Value>();
+-  }
+-  // No own property: declining here is what keeps a prototype accessor from
+-  // running.
+-  if (!descriptor->IsObject()) return v8::MaybeLocal<v8::Value>();
+-
+-  v8::Local<v8::Object> descriptorObject = descriptor.As<v8::Object>();
+-  v8::Maybe<bool> hasGet =
+-      descriptorObject->HasOwnProperty(context, toV8String(isolate, "get"));
+-  if (hasGet.IsNothing()) {
+-    return v8::MaybeLocal<v8::Value>();
+-  }
+-  if (!hasGet.FromJust()) {
+-    return object->Get(context, name);
+-  }
+-  if (v8::debug::SideEffectCheckScope::IsActive(isolate)) {
+-    return v8::MaybeLocal<v8::Value>();
+-  }
+-  v8::Local<v8::Value> getDescriptor;
+-  if (!descriptorObject->Get(context, toV8String(isolate, "get"))
+-           .ToLocal(&getDescriptor)) {
+-    return v8::MaybeLocal<v8::Value>();
+-  }
+-
+-  if (!getDescriptor->IsFunction() ||
+-      !isBuiltinGetter(getDescriptor.As<v8::Function>())) {
+-    return v8::MaybeLocal<v8::Value>();
+-  }
+-
+-  return object->Get(context, name);
++  return v8::debug::ReadForDescription(
++      context, object, name, v8::debug::DescriptionScope::kPrototypeChain);
+ }
+ 
+ // Build a description from an exception using the following pattern:
+@@ -1176,8 +1132,12 @@ bool getPropertiesForPreview(v8::Local<v8::Context> context,
+   PreviewPropertyAccumulator accumulator(v8::Isolate::GetCurrent(), blocklist,
+                                          skipIndex, nameLimit, indexLimit,
+                                          overflow, properties);
+-  return ValueMirror::getProperties(context, object, false, false, false,
+-                                    &accumulator);
++  // AliasMode (0211): own properties only, and no getter is called. A preview
++  // is made for each value that the page logs, not when a client asks for the
++  // properties. Any function can be a getter, also one of the browser that
++  // changes the object, lays out the document or calls back into the page.
++  return ValueMirror::getProperties(context, object, true, false, false,
++                                    &accumulator, false /* callGetters */);
+ }
+ 
+ void getInternalPropertiesForPreview(
+@@ -1568,7 +1528,8 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+                                 v8::Local<v8::Object> object,
+                                 bool ownProperties, bool accessorPropertiesOnly,
+                                 bool nonIndexedPropertiesOnly,
+-                                PropertyAccumulator* accumulator) {
++                                PropertyAccumulator* accumulator,
++                                bool callGetters) {
+   v8::Isolate* isolate = v8::Isolate::GetCurrent();
+   // Don't call into V8 when execution is terminating, since that would clear
+   // the pending termination exception (and PropertyIterator::Create() would
+@@ -1653,6 +1614,14 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+         enumerable = !(attributes & v8::PropertyAttribute::DontEnum);
+         configurable = !(attributes & v8::PropertyAttribute::DontDelete);
+         isAccessorProperty = getterMirror || setterMirror;
++      } else if (v8::Local<v8::Value> ownValue;
++                 !callGetters &&
++                 v8::debug::ReadForDescription(
++                     context, object, v8Name, v8::debug::DescriptionScope::kOwn)
++                     .ToLocal(&ownValue)) {
++        // Previews show the name, type and value, so the attributes that the
++        // descriptor has are not needed.
++        valueMirror = ValueMirror::create(context, ownValue);
+       } else {
+         v8::TryCatch tryCatchDescriptor(isolate);
+         v8::debug::PropertyDescriptor descriptor;
+@@ -1678,13 +1647,19 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+             setterMirror = ValueMirror::create(context, descriptor.set);
+           }
+           isAccessorProperty = getterMirror || setterMirror;
+-          if (name != "__proto__" && !getterFunction.IsEmpty() &&
++          if (callGetters && name != "__proto__" && !getterFunction.IsEmpty() &&
+               isBuiltinGetter(getterFunction) &&
+               !doesAttributeHaveObservableSideEffectOnGet(context, object,
+                                                           v8Name)) {
+             v8::TryCatch tryCatchFunction(isolate);
+             v8::Local<v8::Value> value;
+-            if (object->Get(context, v8Name).ToLocal(&value)) {
++            // The first read is for error.stack, whose getter can call the
++            // page.
++            if (v8::debug::ReadForDescription(
++                    context, object, v8Name,
++                    v8::debug::DescriptionScope::kPrototypeChain)
++                    .ToLocal(&value) ||
++                object->Get(context, v8Name).ToLocal(&value)) {
+               if (value->IsPromise() &&
+                   value.As<v8::Promise>()->State() == v8::Promise::kRejected) {
+                 value.As<v8::Promise>()->MarkAsHandled();
+@@ -1875,7 +1850,9 @@ std::unique_ptr<ValueMirror> clientMirror(v8::Local<v8::Context> context,
+     v8::Isolate* isolate = v8::Isolate::GetCurrent();
+     v8::TryCatch tryCatch(isolate);
+     v8::Local<v8::Value> lengthValue;
+-    if (value->Get(context, toV8String(isolate, "length"))
++    if (v8::debug::ReadForDescription(
++            context, value, toV8String(isolate, "length"),
++            v8::debug::DescriptionScope::kPrototypeChain)
+             .ToLocal(&lengthValue)) {
+       if (lengthValue->IsInt32()) {
+         return std::make_unique<ObjectMirror>(
+diff --git a/v8/src/inspector/value-mirror.h b/v8/src/inspector/value-mirror.h
+--- a/v8/src/inspector/value-mirror.h
++++ b/v8/src/inspector/value-mirror.h
+@@ -84,7 +84,8 @@ class ValueMirror {
+                             v8::Local<v8::Object> object, bool ownProperties,
+                             bool accessorPropertiesOnly,
+                             bool nonIndexedPropertiesOnly,
+-                            PropertyAccumulator* accumulator);
++                            PropertyAccumulator* accumulator,
++                            bool callGetters = true);
+   static void getInternalProperties(
+       v8::Local<v8::Context> context, v8::Local<v8::Object> object,
+       std::vector<InternalPropertyMirror>* mirrors);
