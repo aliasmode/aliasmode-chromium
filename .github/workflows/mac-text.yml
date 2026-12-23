@@ -15,6 +15,8 @@ jobs:
           git init -q skia; cd skia
           git fetch -q --depth 1 https://skia.googlesource.com/skia.git 9c501095496d7c10202e8eeb746f71a80017b85e; git checkout -q FETCH_HEAD
           git apply --directory= ../mac-text/skia.patch; git status --short
+          # Chrome's Mac build does not set it, Skia's own build does.
+          sed -i '' 's/defines = \[ "SK_GAMMA_APPLY_TO_A8" \]/defines = []/' BUILD.gn; ! grep -n '"SK_GAMMA_APPLY_TO_A8"' BUILD.gn
           python3 bin/fetch-gn; python3 bin/fetch-ninja || brew install ninja
           N=$(command -v ninja || ls third_party/ninja/ninja)
           OFF=$(for f in skia_use_expat skia_use_fontconfig skia_use_freetype skia_use_harfbuzz skia_use_icu skia_use_libjpeg_turbo_decode skia_use_libjpeg_turbo_encode skia_use_libpng_decode skia_use_libpng_encode skia_use_libwebp_decode skia_use_libwebp_encode skia_use_piex skia_use_wuffs skia_use_xps skia_use_zlib skia_use_dng_sdk skia_enable_pdf skia_enable_skottie skia_enable_svg skia_enable_ganesh skia_enable_graphite skia_use_metal skia_use_gl skia_enable_skparagraph skia_enable_skshaper skia_enable_skunicode skia_use_partition_alloc skia_use_perfetto skia_enable_precompile; do echo -n "$f=false "; done)
