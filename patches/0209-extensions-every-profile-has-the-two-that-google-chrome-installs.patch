@@ -1,0 +1,368 @@
+Subject: [PATCH] extensions: every profile has the two that Google Chrome installs
+
+Google Chrome installs two extensions from the Chrome Web Store a few
+seconds after the first start of a profile: Google Docs Offline and Chrome
+Web Store Payments. The code is in the tree and compiled only with Google's
+branding, so a persona, whose browser is Google Chrome, had neither.
+
+With a persona both are installed the same way, by the same code and with
+the same store request: through the profile's own network and proxy, silent,
+marked as installed by default, and updated by the extension updater. The
+request names the product as Google Chrome's does. Without a persona
+nothing changes, and --disable-default-apps turns it off as in Chrome.
+
+Chrome decides once, at the first start of a new profile. A profile that an
+earlier version of this browser made has that decision behind it, so Docs
+Offline has a preference of its own, which says that the user removed it. A
+profile that does not have the extension asks at each start until it gets
+it, and one whose user removed it does not ask again.
+
+--disable-extensions-except takes the providers of all extensions away. It
+now leaves the ones of these two, so a browser that starts with a list of
+extensions keeps them too. No other extension is let in by that.
+
+diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/extensions/extension_service.cc
+--- a/chrome/browser/extensions/extension_service.cc
++++ b/chrome/browser/extensions/extension_service.cc
+@@ -13,6 +13,7 @@
+ #include <set>
+ #include <utility>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/auto_reset.h"
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+@@ -275,7 +276,19 @@ ExtensionService::ExtensionService(
+                             profile));
+   }
+ 
+-  if (extension_registrar_->extensions_enabled()) {
++  // AliasMode (0209): --disable-extensions-except also keeps the two
++  // extensions that Google Chrome puts in every profile. Docs Offline needs an
++  // exemption; the other is a component extension, which always loads.
++  const bool keep_default_extensions =
++      ::base::apostate::GetChromeRelease() &&
++      command_line_->HasSwitch(switches::kDisableExtensionsExcept) &&
++      !command_line_->HasSwitch(switches::kDisableExtensions);
++  if (keep_default_extensions) {
++    extension_registrar_->AddDisableFlagExemptedExtension(
++        extension_misc::kDocsOfflineExtensionId);
++  }
++
++  if (extension_registrar_->extensions_enabled() || keep_default_extensions) {
+     external_provider_manager_->CreateExternalProviders();
+   }
+ 
+diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/browser/extensions/external_component_loader.cc
+--- a/chrome/browser/extensions/external_component_loader.cc
++++ b/chrome/browser/extensions/external_component_loader.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/extensions/external_component_loader.h"
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/values.h"
+ #include "build/branding_buildflags.h"
+@@ -45,6 +46,12 @@ void ExternalComponentLoader::StartLoading() {
+   AddExternalExtension(extension_misc::kInAppPaymentsSupportAppId, prefs);
+ #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING) && !BUILDFLAG(IS_ANDROID)
+ 
++  // AliasMode (0209): with a persona the browser is Google Chrome, which has
++  // this extension in every profile.
++  if (::base::apostate::GetChromeRelease()) {
++    AddExternalExtension(extension_misc::kInAppPaymentsSupportAppId, prefs);
++  }
++
+ #if BUILDFLAG(IS_CHROMEOS)
+   {
+     // Only load the Assessment Assistant if the current session is managed.
+diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browser/extensions/external_provider_impl.cc
+--- a/chrome/browser/extensions/external_provider_impl.cc
++++ b/chrome/browser/extensions/external_provider_impl.cc
+@@ -50,6 +50,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "extensions/browser/extension_prefs.h"
++#include "extensions/browser/extension_registrar.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/external_install_info.h"
+ #include "extensions/browser/external_provider_interface.h"
+@@ -127,6 +128,43 @@ bool ShouldUninstallExtensionReplacedByArcApp(const std::string& extension_id) {
+ 
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
++// AliasMode (0209): the providers of the extensions that Google Chrome puts in
++// every profile, moved here from CreateExternalProviders().
++void AddDefaultExtensionProviders(
++    ExternalProviderInterface::VisitorInterface* service,
++    Profile* profile,
++    ProviderCollection* provider_list) {
++#if !BUILDFLAG(IS_CHROMEOS)
++  // The pre-installed apps and extensions are installed as
++  // `ManifestLocation::kInternal` but use the external extension installer
++  // codeflow. `download_location` must be `ManifestLocation::kInternal` so the
++  // Chrome Web Store requests will include `installedby=internal` and allow
++  // certain extension downloads (e.g. Docs Offline). Unused on Chrome OS, which
++  // has its own mechanism for preinstalls.
++  provider_list->push_back(std::make_unique<preinstalled_extensions::Provider>(
++      profile, service, ManifestLocation::kInternal,
++      ManifestLocation::kInternal,
++      Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
++#endif
++
++  std::unique_ptr<ExternalProviderImpl> drive_migration_provider(
++      new ExternalProviderImpl(
++          service,
++          base::MakeRefCounted<ExtensionMigrator>(
++              profile, extension_misc::kGoogleDriveAppId,
++              extension_misc::kDocsOfflineExtensionId),
++          profile, ManifestLocation::kExternalPref,
++          ManifestLocation::kExternalPrefDownload,
++          Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
++  drive_migration_provider->set_auto_acknowledge(true);
++  provider_list->push_back(std::move(drive_migration_provider));
++
++  provider_list->push_back(std::make_unique<ExternalProviderImpl>(
++      service, base::MakeRefCounted<ExternalComponentLoader>(profile), profile,
++      ManifestLocation::kInvalidLocation, ManifestLocation::kExternalComponent,
++      Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
++}
++
+ }  // namespace
+ 
+ // Constants for keeping track of extension preferences in a dictionary.
+@@ -714,6 +752,17 @@ void ExternalProviderImpl::CreateExternalProviders(
+     ProviderCollection* provider_list) {
+   TRACE_EVENT0("browser,startup",
+                "ExternalProviderImpl::CreateExternalProviders");
++  // AliasMode (0209): with --disable-extensions-except, only the extensions
++  // that Google Chrome puts in every profile have providers (see
++  // ExtensionService).
++  if (!ExtensionRegistrar::Get(profile)->extensions_enabled()) {
++    if (!base::CommandLine::ForCurrentProcess()->HasSwitch(
++            ::switches::kDisableDefaultApps)) {
++      AddDefaultExtensionProviders(service, profile, provider_list);
++    }
++    return;
++  }
++
+   scoped_refptr<ExternalLoader> external_loader;
+   scoped_refptr<ExternalLoader> external_recommended_loader;
+   [[maybe_unused]] ManifestLocation crx_location =
+@@ -923,35 +972,7 @@ void ExternalProviderImpl::CreateExternalProviders(
+ #endif
+   }
+ 
+-#if !BUILDFLAG(IS_CHROMEOS)
+-  // The pre-installed apps and extensions are installed as
+-  // `ManifestLocation::kInternal` but use the external extension installer
+-  // codeflow. `download_location` must be `ManifestLocation::kInternal` so the
+-  // Chrome Web Store requests will include `installedby=internal` and allow
+-  // certain extension downloads (e.g. Docs Offline). Unused on Chrome OS, which
+-  // has its own mechanism for preinstalls.
+-  provider_list->push_back(std::make_unique<preinstalled_extensions::Provider>(
+-      profile, service, ManifestLocation::kInternal,
+-      ManifestLocation::kInternal,
+-      Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
+-#endif
+-
+-  std::unique_ptr<ExternalProviderImpl> drive_migration_provider(
+-      new ExternalProviderImpl(
+-          service,
+-          base::MakeRefCounted<ExtensionMigrator>(
+-              profile, extension_misc::kGoogleDriveAppId,
+-              extension_misc::kDocsOfflineExtensionId),
+-          profile, ManifestLocation::kExternalPref,
+-          ManifestLocation::kExternalPrefDownload,
+-          Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
+-  drive_migration_provider->set_auto_acknowledge(true);
+-  provider_list->push_back(std::move(drive_migration_provider));
+-
+-  provider_list->push_back(std::make_unique<ExternalProviderImpl>(
+-      service, base::MakeRefCounted<ExternalComponentLoader>(profile), profile,
+-      ManifestLocation::kInvalidLocation, ManifestLocation::kExternalComponent,
+-      Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
++  AddDefaultExtensionProviders(service, profile, provider_list);
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   if (base::FeatureList::IsEnabled(features::kInitialExternalExtensions)) {
+diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/browser/extensions/preinstalled_extensions.cc
+--- a/chrome/browser/extensions/preinstalled_extensions.cc
++++ b/chrome/browser/extensions/preinstalled_extensions.cc
+@@ -11,6 +11,7 @@
+ #include <set>
+ #include <string>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/no_destructor.h"
+ #include "base/strings/string_util.h"
+ #include "build/branding_buildflags.h"
+@@ -40,6 +41,12 @@ namespace {
+ 
+ using extensions::mojom::ManifestLocation;
+ 
++// AliasMode (0209): whether the user has removed Docs Offline from this
++// profile. kPreinstalledExtensionsInstallState cannot say that: it is
++// "installed" or "never" in every profile that an earlier version of this
++// browser made, and none of them had the extension.
++constexpr char kDocsOfflineRemovedPref[] = "aliasmode.docs_offline_removed";
++
+ #if BUILDFLAG(ENABLE_PLATFORM_APPS)
+ // Returns true if the app was a pre-installed app in Chrome 22
+ bool IsOldPreinstalledApp(const std::string& extension_id) {
+@@ -95,6 +102,7 @@ namespace preinstalled_extensions {
+ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+   registry->RegisterIntegerPref(prefs::kPreinstalledExtensionsInstallState,
+                                 kUnknown);
++  registry->RegisterBooleanPref(kDocsOfflineRemovedPref, false);
+ }
+ 
+ // static
+@@ -183,6 +191,25 @@ Provider::Provider(Profile* profile,
+   set_auto_acknowledge(true);
+ 
+   InitProfileState();
++  registry_observation_.Observe(extensions::ExtensionRegistry::Get(profile));
++}
++
++Provider::~Provider() = default;
++
++void Provider::OnExtensionUninstalled(content::BrowserContext* browser_context,
++                                      const extensions::Extension* extension,
++                                      extensions::UninstallReason reason) {
++  // Not when the browser itself takes it out, to repair it or because a switch
++  // left it without a provider: then it comes back.
++  if (extension->id() == extension_misc::kDocsOfflineExtensionId &&
++      reason != extensions::UNINSTALL_REASON_ORPHANED_EXTERNAL_EXTENSION &&
++      reason != extensions::UNINSTALL_REASON_REINSTALL) {
++    profile_->GetPrefs()->SetBoolean(kDocsOfflineRemovedPref, true);
++  }
++}
++
++void Provider::OnShutdown(extensions::ExtensionRegistry* registry) {
++  registry_observation_.Reset();
+ }
+ 
+ void Provider::VisitRegisteredExtension() {
+@@ -274,6 +301,15 @@ void Provider::SetPrefs(base::DictValue prefs) {
+   }
+ #endif  // BUILDFLAG(ENABLE_PLATFORM_APPS)
+ 
++  // AliasMode (0209): with a persona the browser is Google Chrome, which puts
++  // Docs Offline in every profile. A profile that does not have it asks at
++  // each start, unless the user has removed it. The code above drops every
++  // entry for a profile that is not new, so this is last.
++  if (::base::apostate::GetChromeRelease() &&
++      !profile_->GetPrefs()->GetBoolean(kDocsOfflineRemovedPref)) {
++    AddExtension(extension_misc::kDocsOfflineExtensionId, prefs);
++  }
++
+   ExternalProviderImpl::SetPrefs(std::move(prefs));
+ }
+ 
+diff --git a/chrome/browser/extensions/preinstalled_extensions.h b/chrome/browser/extensions/preinstalled_extensions.h
+--- a/chrome/browser/extensions/preinstalled_extensions.h
++++ b/chrome/browser/extensions/preinstalled_extensions.h
+@@ -7,8 +7,11 @@
+ 
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
++#include "base/scoped_observation.h"
+ #include "base/values.h"
+ #include "chrome/browser/extensions/external_provider_impl.h"
++#include "extensions/browser/extension_registry.h"
++#include "extensions/browser/extension_registry_observer.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/manifest.h"
+ #include "extensions/common/mojom/manifest.mojom-shared.h"
+@@ -40,7 +43,8 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
+ 
+ // A specialization of the ExternalProviderImpl that conditionally installs
+ // extensions based on a hard-coded list.
+-class Provider : public extensions::ExternalProviderImpl {
++class Provider : public extensions::ExternalProviderImpl,
++                 public extensions::ExtensionRegistryObserver {
+  public:
+   Provider(Profile* profile,
+            VisitorInterface* service,
+@@ -51,10 +55,18 @@ class Provider : public extensions::ExternalProviderImpl {
+   Provider(const Provider&) = delete;
+   Provider& operator=(const Provider&) = delete;
+ 
++  ~Provider() override;
++
+   // ExternalProviderImpl overrides:
+   void VisitRegisteredExtension() override;
+   void SetPrefs(base::DictValue prefs) override;
+ 
++  // extensions::ExtensionRegistryObserver:
++  void OnExtensionUninstalled(content::BrowserContext* browser_context,
++                              const extensions::Extension* extension,
++                              extensions::UninstallReason reason) override;
++  void OnShutdown(extensions::ExtensionRegistry* registry) override;
++
+   static bool DidPerformNewInstallationForProfile(Profile* profile);
+ 
+   // Exposed for testing.
+@@ -80,6 +92,10 @@ class Provider : public extensions::ExternalProviderImpl {
+   // Whether this class should perform a new installation, such as for a
+   // new profile.
+   bool perform_new_installation_ = false;
++
++  base::ScopedObservation<extensions::ExtensionRegistry,
++                          extensions::ExtensionRegistryObserver>
++      registry_observation_{this};
+ };
+ 
+ }  // namespace preinstalled_extensions
+diff --git a/components/update_client/update_query_params.cc b/components/update_client/update_query_params.cc
+--- a/components/update_client/update_query_params.cc
++++ b/components/update_client/update_query_params.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "components/update_client/update_query_params.h"
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/check.h"
+ #include "base/system/sys_info.h"
+ #include "build/branding_buildflags.h"
+@@ -97,7 +98,8 @@ const char* UpdateQueryParams::GetProdIdString(UpdateQueryParams::ProdId prod) {
+     case UpdateQueryParams::CHROME:
+       return kChrome;
+     case UpdateQueryParams::CRX:
+-      return kCrx;
++      // AliasMode (0209): with a persona the browser is Google Chrome.
++      return ::base::apostate::GetChromeRelease() ? "chromecrx" : kCrx;
+     case UpdateQueryParams::WEBVIEW:
+       return kWebView;
+     case UpdateQueryParams::IOS_WEBVIEW:
+diff --git a/extensions/browser/crx_installer.cc b/extensions/browser/crx_installer.cc
+--- a/extensions/browser/crx_installer.cc
++++ b/extensions/browser/crx_installer.cc
+@@ -1215,6 +1215,12 @@ bool CrxInstaller::AcquireKeepAlive() {
+ }
+ 
+ void CrxInstaller::NotifyCrxInstallBegin() {
++  // AliasMode (0209): an extension that --disable-extensions-except keeps can
++  // also be installed and updated.
++  if (registrar_->IsDisableFlagExemptedExtension(expected_id_)) {
++    extensions_enabled_ = true;
++  }
++
+   ExtensionsBrowserClient::Get()
+       ->GetInstallTracker(browser_context())
+       ->OnBeginCrxInstall(expected_id_);
+diff --git a/extensions/browser/extension_registrar.h b/extensions/browser/extension_registrar.h
+--- a/extensions/browser/extension_registrar.h
++++ b/extensions/browser/extension_registrar.h
+@@ -376,6 +376,9 @@ class ExtensionRegistrar : public KeyedService,
+   // Adds to the set of allowlisted enabled extensions loaded from the
+   // --disable-extensions-except command line flag.
+   void AddDisableFlagExemptedExtension(const ExtensionId& extension_id);
++  bool IsDisableFlagExemptedExtension(const ExtensionId& extension_id) const {
++    return disable_flag_exempted_extensions_.contains(extension_id);
++  }
+ 
+   // Simple accessors.
+   bool extensions_enabled() const { return extensions_enabled_; }
