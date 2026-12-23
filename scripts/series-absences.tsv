@@ -64,6 +64,7 @@ third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc	windows-*,ma
 third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1796 adds it under `if (is_mac)` (line 1789)
 third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1785 adds it under `if (is_apple)` (line 1782)
 third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc	macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1929 removes it with `sources -=` under `if (is_mac)`, which uses FontCacheMac instead
+third_party/skia/src/ports/SkTypeface_mac_ct.cpp	windows-*,linux-*	platform	skia/BUILD.gn:466 adds skia_ports_fontmgr_coretext_sources, which lists it, under `if (is_apple)` (line 463)
 
 # ---------------------------------------------------------------------- ffmpeg
 # The list files are include-only, and they are verified as such on linux-x64,
