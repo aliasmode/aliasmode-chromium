@@ -1,0 +1,189 @@
+Subject: [PATCH] net: the four headers Google Chrome sends to Google's sites
+
+Google Chrome adds four headers to every request to a Google site:
+X-Browser-Channel, X-Browser-Year, X-Browser-Validation and
+X-Browser-Copyright. The code is in the tree
+(chrome/common/request_header_integrity) and compiled only with Google's
+branding, so this browser sent none of them next to a brand list that says
+"Google Chrome".
+
+They are fixed values. The validation is made from the User-Agent and from
+a value that is new in every release, so it comes from the release the
+persona has (0207), as that release sends it. The headers go where Chrome
+sends them: navigations, subresources, workers, redirects and prefetches to
+Google's sites, and nowhere else. A redirect to another site drops them.
+
+They are left out without a persona, and with --user-agent, which the
+validation would not match.
+
+diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
+--- a/base/apostate/chrome_release.h
++++ b/base/apostate/chrome_release.h
+@@ -18,12 +18,16 @@ namespace base::apostate {
+ struct ChromeRelease {
+   std::string_view platform;  // As in Sec-CH-UA-Platform.
+   std::string_view version;
++  // What that release sends to Google's sites as X-Browser-Validation (0208).
++  // It is made from the User-Agent and from a value that is new in every
++  // release, so take it from the release itself.
++  std::string_view validation;
+ };
+ 
+ inline constexpr ChromeRelease kChromeReleases[] = {
+-    {"Windows", "159.0.8154.113"},
+-    {"macOS", "159.0.8154.113"},
+-    {"Linux", "159.0.8154.112"},
++    {"Windows", "159.0.8154.113", "8cce+Z9+igpA9l+TXBreMzIuK7E="},
++    {"macOS", "159.0.8154.113", "h6pWfUwK5IFHXRvkNkVBW31P8DI="},
++    {"Linux", "159.0.8154.112", "MS0gM/KmnJuB4huyIlk26KZ008c="},
+ };
+ 
+ // The release of the persona's system. Null without a persona.
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -10249,6 +10249,8 @@ void ChromeContentBrowserClient::ModifyRequestHeadersForPrefetch(
+                                                  modified_cors_exempt_headers);
+   }
+ #endif
++  GoogleURLLoaderThrottle::ModifyHeadersForPrefetch(
++      url, removed_headers, modified_cors_exempt_headers);
+ }
+ 
+ void ChromeContentBrowserClient::UpdateCorsExemptHeaderForPrefetch(
+@@ -10261,6 +10263,7 @@ void ChromeContentBrowserClient::UpdateCorsExemptHeaderForPrefetch(
+         UpdateCorsExemptHeaders(params);
+   }
+ #endif
++  GoogleURLLoaderThrottle::UpdateCorsExemptHeader(params);
+   glic::UpdateCorsExemptHeaders(params);
+ }
+ 
+diff --git a/chrome/common/google_url_loader_throttle.cc b/chrome/common/google_url_loader_throttle.cc
+--- a/chrome/common/google_url_loader_throttle.cc
++++ b/chrome/common/google_url_loader_throttle.cc
+@@ -7,6 +7,8 @@
+ #include <optional>
+ #include <vector>
+ 
++#include "base/apostate/chrome_release.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -40,6 +42,35 @@ namespace {
+ const char kCCTClientDataHeader[] = "X-CCT-Client-Data";
+ #endif
+ 
++// AliasMode (0208): Google Chrome sends four headers of its own with every
++// request to Google's sites (chrome/common/request_header_integrity). A build
++// without Google's branding has neither the names nor the values, so a server
++// of Google's could tell the two apart from the first request.
++constexpr char kBrowserChannelHeader[] = "X-Browser-Channel";
++constexpr char kBrowserYearHeader[] = "X-Browser-Year";
++constexpr char kBrowserValidationHeader[] = "X-Browser-Validation";
++constexpr char kBrowserCopyrightHeader[] = "X-Browser-Copyright";
++
++void AddBrowserHeaders(net::HttpRequestHeaders* headers) {
++  const auto* release = ::base::apostate::GetChromeRelease();
++  // The validation belongs to the release's own User-Agent.
++  if (!release ||
++      base::CommandLine::ForCurrentProcess()->HasSwitch("user-agent")) {
++    return;
++  }
++  headers->SetHeader(kBrowserChannelHeader, "stable");
++  headers->SetHeader(kBrowserYearHeader, "2026");
++  headers->SetHeader(kBrowserValidationHeader, release->validation);
++  headers->SetHeader(kBrowserCopyrightHeader,
++                     "Copyright 2026 Google LLC. All Rights Reserved.");
++}
++
++void AddBrowserHeaderNames(std::vector<std::string>* names) {
++  names->insert(names->end(), {kBrowserChannelHeader, kBrowserYearHeader,
++                               kBrowserValidationHeader,
++                               kBrowserCopyrightHeader});
++}
++
+ #if BUILDFLAG(ENABLE_BOUND_SESSION_CREDENTIALS)
+ using RequestBoundSessionStatus =
+     GoogleURLLoaderThrottle::RequestBoundSessionStatus;
+@@ -125,11 +156,24 @@ void GoogleURLLoaderThrottle::UpdateCorsExemptHeader(
+       safe_search_api::kGoogleAppsAllowedDomains);
+   params->cors_exempt_header_list.push_back(
+       safe_search_api::kYouTubeRestrictHeaderName);
++  AddBrowserHeaderNames(&params->cors_exempt_header_list);
+ #if BUILDFLAG(IS_ANDROID)
+   params->cors_exempt_header_list.push_back(kCCTClientDataHeader);
+ #endif
+ }
+ 
++// static
++void GoogleURLLoaderThrottle::ModifyHeadersForPrefetch(
++    const GURL& url,
++    std::vector<std::string>& removed_headers,
++    net::HttpRequestHeaders& cors_exempt_headers) {
++  if (google_util::IsGoogleAssociatedDomainUrl(url)) {
++    AddBrowserHeaders(&cors_exempt_headers);
++  } else {
++    AddBrowserHeaderNames(&removed_headers);
++  }
++}
++
+ GoogleURLLoaderThrottle::GoogleURLLoaderThrottle(
+ #if BUILDFLAG(IS_ANDROID)
+     const std::string& client_data_header,
+@@ -174,6 +218,10 @@ void GoogleURLLoaderThrottle::DetachFromCurrentSequence() {}
+ void GoogleURLLoaderThrottle::WillStartRequest(
+     network::ResourceRequest* request,
+     bool* defer) {
++  if (google_util::IsGoogleAssociatedDomainUrl(request->url)) {
++    AddBrowserHeaders(&request->cors_exempt_headers);
++  }
++
+   if (dynamic_params_->force_safe_search) {
+     GURL new_url;
+     safe_search_api::ForceGoogleSafeSearch(request->url, &new_url);
+@@ -246,6 +294,10 @@ void GoogleURLLoaderThrottle::WillRedirectRequest(
+     const network::mojom::URLResponseHead& response_head,
+     bool* defer,
+     network::HttpRequestHeadersUpdateParams* headers_update_params) {
++  ModifyHeadersForPrefetch(redirect_info->new_url,
++                           headers_update_params->removed_headers,
++                           headers_update_params->modified_cors_exempt_headers);
++
+   // URLLoaderThrottles can only change the redirect URL when the network
+   // service is enabled. The non-network service path handles this in
+   // ChromeNetworkDelegate.
+diff --git a/chrome/common/google_url_loader_throttle.h b/chrome/common/google_url_loader_throttle.h
+--- a/chrome/common/google_url_loader_throttle.h
++++ b/chrome/common/google_url_loader_throttle.h
+@@ -6,6 +6,7 @@
+ #define CHROME_COMMON_GOOGLE_URL_LOADER_THROTTLE_H_
+ 
+ #include <optional>
++#include <string>
+ #include <vector>
+ 
+ #include "base/time/time.h"
+@@ -13,6 +14,7 @@
+ #include "chrome/common/renderer_configuration.mojom.h"
+ #include "components/signin/public/base/signin_buildflags.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "net/http/http_request_headers.h"
+ #include "services/network/public/mojom/network_context.mojom-forward.h"
+ #include "third_party/blink/public/common/loader/url_loader_throttle.h"
+ 
+@@ -40,6 +42,13 @@ class GoogleURLLoaderThrottle final : public blink::URLLoaderThrottle {
+   static void UpdateCorsExemptHeader(
+       network::mojom::NetworkContextParams* params);
+ 
++  // AliasMode (0208): the headers Google Chrome adds for Google's sites, for a
++  // prefetch, which starts without this throttle.
++  static void ModifyHeadersForPrefetch(
++      const GURL& url,
++      std::vector<std::string>& removed_headers,
++      net::HttpRequestHeaders& cors_exempt_headers);
++
+ #if BUILDFLAG(ENABLE_BOUND_SESSION_CREDENTIALS)
+   // Elements of these enum are ordered in such a way that two independent
+   // statuses can be merged together using `std::max()` function to get an

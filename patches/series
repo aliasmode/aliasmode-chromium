@@ -196,3 +196,5 @@
 0204-dom-the-last-modified-time-is-in-the-profile-s-zone.patch
 0205-media-the-cdm-checks-its-host-as-in-google-chrome.patch
 0206-device-the-zone-stays-the-profile-s-when-the-computer-s-changes.patch
+0207-ua-a-persona-has-the-chrome-release-of-its-own-system.patch
+0208-net-the-four-headers-google-chrome-sends-to-google-s-sites.patch
