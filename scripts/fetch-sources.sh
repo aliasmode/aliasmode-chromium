@@ -64,14 +64,27 @@ if [ "$(git -C "$SRC" rev-parse --is-shallow-repository 2>/dev/null || true)" !=
 fi
 
 say "checking out $CHROMIUM_VERSION"
-git -C "$SRC" checkout -q --detach "refs/tags/$CHROMIUM_VERSION"
+sync_reset=()
+if ! git -C "$SRC" rev-parse -q --verify "refs/tags/$CHROMIUM_VERSION" >/dev/null; then
+  # A checkout of another version. It carries the patch series of that version,
+  # here and in the DEPS repositories, so both drop their local changes;
+  # apply-patches.sh then applies the whole series to the new sources.
+  say "fetching chromium tag $CHROMIUM_VERSION (shallow)"
+  git -C "$SRC" fetch -q --depth 1 origin "refs/tags/$CHROMIUM_VERSION:refs/tags/$CHROMIUM_VERSION"
+fi
+if [ "$(git -C "$SRC" rev-parse HEAD)" != "$(git -C "$SRC" rev-parse "refs/tags/$CHROMIUM_VERSION^{commit}")" ]; then
+  sync_reset=(--reset)
+  git -C "$SRC" checkout -q --force --detach "refs/tags/$CHROMIUM_VERSION"
+else
+  git -C "$SRC" checkout -q --detach "refs/tags/$CHROMIUM_VERSION"
+fi
 
 if [ "$MODE" = "--fetch-only" ]; then
   git -C "$SRC" rev-parse "refs/tags/$CHROMIUM_VERSION^{commit}"
   exit 0
 fi
 say "gclient sync (pinned by DEPS at the tag; no hooks; 16 jobs)"
-gclient sync --with_branch_heads --with_tags --no-history --shallow --nohooks -j16 -D
+gclient sync --with_branch_heads --with_tags --no-history --shallow --nohooks -j16 -D ${sync_reset[@]+"${sync_reset[@]}"}
 bash "$REPO_ROOT/scripts/run-chromium-hooks.sh" "$target"
 
 if [ "$(uname -s)" = "Linux" ] && [ -x "$SRC/build/install-build-deps.sh" ]; then
