@@ -25,3 +25,9 @@ enable_cdm_host_verification = true
 
 # PlayReady, a part of Windows 11, as in Google Chrome (patches/0216).
 enable_playready = true
+
+# Renderers run from chrome.dll, as in stable Google Chrome. With the separate
+# chrome_renderer.dll (110 MB more to download) a build without a channel name
+# takes part in Google's test of it: half of all computers, picked by machine
+# GUID, would load it (chrome/app/main_dll_loader_win.cc).
+enable_separate_renderer_binary = false
