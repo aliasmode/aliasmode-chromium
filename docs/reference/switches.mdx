@@ -13,6 +13,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | --- | --- | --- |
 | [`--fingerprint`](#fingerprint) | seed, or `host` | seed from the identity file, else a fresh seed |
 | [`--fingerprint-platform`](#fingerprint-platform) | `windows`, `macos`, `linux` | `macos` on a Mac, `windows` on Windows and Linux |
+| [`--fingerprint-os-release`](#fingerprint-os-release) | `10`, `11`, `15`, `26` | drawn by the seed |
 | [`--fingerprint-anchor`](#fingerprint-anchor) | GPU family id | drawn by the seed |
 | [`--fingerprint-gpu-host`](#fingerprint-gpu-host) | none | off |
 | [`--fingerprint-gpu-catalogue`](#fingerprint-gpu-catalogue) | `2` | the first GPU table |
@@ -67,6 +68,15 @@ The operating system the machine presents: `windows`, `macos` or `linux`. The pe
 
 - **Default.** `macos` on a macOS host, `windows` on a Windows host and `windows` on a Linux host.
 - **Other values.** Logged and ignored, and the host's default persona applies. The Python and Node packages refuse any value except the three names and a few aliases, in any letter case. Both take `win`, `win32`, `darwin`, `mac` and `osx`. Python also takes `linux2`, and Node also takes `mac os`, `mac os x` and `os x`.
+
+### `--fingerprint-os-release`
+
+Keeps the seed to one release of the persona's system: `10` or `11` for a Windows persona, `15` or `26` for a macOS one. The Client Hints platform version, the fonts, the voices and the height of the taskbar follow the release. The GPU, CPU, memory and screen of the seed do not change.
+
+- **When to use it.** The emoji a page draws and the size of a maximized window come from the host, and Windows 10 and Windows 11 differ in both. For a persona of the host's own system, name the host's release.
+- **Default.** Without the switch a seed draws from all releases, and 30% of Windows seeds are Windows 10.
+- **Other values.** A release that the persona's system does not have changes nothing.
+- Pass it for profiles created with it and at every later launch of them.
 
 ### `--fingerprint-anchor`
 

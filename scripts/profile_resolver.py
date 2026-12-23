@@ -1806,6 +1806,11 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
                 _named_locale_tag(profile.get("locale")), table)
         options = _option_set(axis, table, parents)
         options = _servable(axis, table["servability"], options, host_for_axes, dropped)
+        if axis == "os_release" and cfg.get("os_release"):
+            # Mirror of patch 0217: the rows of one release of the persona's system.
+            release = f"{platform}-{cfg['os_release']}"
+            options = [option for option in options
+                       if option["id"] == release or option["id"].startswith(release + "-")] or options
         if not options:
             chosen[axis] = {"options": [], "evidence": ["host-inherited"], "offered": 0}
             warnings.append(

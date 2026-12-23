@@ -107,6 +107,7 @@ const FINGERPRINT_SWITCHES = {
   "--fingerprint-locale": true,
   "--fingerprint-media-catalogue": true,
   "--fingerprint-noise": true,
+  "--fingerprint-os-release": true,
   "--fingerprint-platform": true,
   "--fingerprint-screen-height": true,
   "--fingerprint-screen-width": true,

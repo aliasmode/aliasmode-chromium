@@ -1,0 +1,128 @@
+Subject: [PATCH] compose: a launch can name the release of the persona's system
+
+A seed draws the release of its system from all releases in the catalogue, so
+30% of Windows seeds are Windows 10 on every computer. The emoji a page draws
+and the size of a maximized window are the host's, and Windows 10 and Windows 11
+differ in both.
+
+--fingerprint-os-release=10 or 11 (15 or 26 for macOS) leaves the rows of that
+release in the draw. The platform version, fonts, voices and taskbar follow the
+row. The GPU, CPU, memory and screen are drawn as without the switch, and
+without the switch nothing changes.
+
+---
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -306,6 +306,24 @@ bool IsGpuIdentityAxis(std::string_view axis) {
+   return axis == kGpuIdentityAxis || axis == kGpuIdentityV2Axis;
+ }
+ 
++// Keeps the rows of one release of the persona's system: release 11 of Windows
++// has "windows-11" and "windows-11-22h2". Without a row of that release the
++// draw stays as it is.
++void KeepRelease(std::vector<const DispersionOption*>& options,
++                 std::string_view platform,
++                 std::string_view release) {
++  const std::string id = std::string(platform) + "-" + std::string(release);
++  std::vector<const DispersionOption*> rows;
++  for (const DispersionOption* option : options) {
++    if (option->id == id || option->id.starts_with(id + "-")) {
++      rows.push_back(option);
++    }
++  }
++  if (!rows.empty()) {
++    options = std::move(rows);
++  }
++}
++
+ // The identity one gpu_identity option carries, read back out of its
+ // fragment. The fragment is the only place the pair lives as a unit; the
+ // anchor's member list is what it must agree with, and that agreement is
+@@ -656,6 +674,7 @@ constexpr int kMaxOverrideMemoryGib = 4096;
+ constexpr std::string_view kShapingSwitches[] = {
+     switches::kFingerprintPlatform,
+     switches::kFingerprintAnchor,
++    switches::kFingerprintOsRelease,
+     switches::kFingerprintGpuHost,
+     switches::kFingerprintGpuCatalogue,
+     switches::kFingerprintMediaCatalogue,
+@@ -1574,6 +1593,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+       return std::nullopt;
+     }
+ 
++    if (axis.axis == "os_release" && !request.os_release.empty()) {
++      KeepRelease(outcome.options, composition.platform, request.os_release);
++    }
++
+     if (axis.selection == Selection::kSingle) {
+       std::vector<uint32_t> weights;
+       weights.reserve(outcome.options.size());
+@@ -2025,6 +2048,8 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+   request.state_directory = state_directory;
+   request.pinned_anchor =
+       command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
++  request.os_release =
++      command_line.GetSwitchValueASCII(switches::kFingerprintOsRelease);
+   request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);
+   request.gpu_catalogue = command_line.GetSwitchValueASCII(
+                               switches::kFingerprintGpuCatalogue) == "2"
+diff --git a/base/apostate/compose.h b/base/apostate/compose.h
+--- a/base/apostate/compose.h
++++ b/base/apostate/compose.h
+@@ -84,6 +84,13 @@ inline constexpr char kFingerprintPlatform[] = "fingerprint-platform";
+ // Pin the GPU anchor by id instead of drawing one.
+ inline constexpr char kFingerprintAnchor[] = "fingerprint-anchor";
+ 
++// Draw the release of the persona's system from one release only: 10 or 11 for
++// Windows, 15 or 26 for macOS. The emoji and the height of the taskbar are the
++// host's, so a persona of the host's own system is right only with the host's
++// release. A release that the catalogue does not have changes nothing. A
++// launcher passes it for profiles created with it and for no other.
++inline constexpr char kFingerprintOsRelease[] = "fingerprint-os-release";
++
+ // Serve the host's own GPU: its vendor and renderer strings, GL limits,
+ // extensions, precisions, WebGPU adapter and hardware decoders. Every other
+ // surface is composed as without the switch, from the same draw, so turning
+@@ -292,6 +299,8 @@ struct BASE_EXPORT ComposeRequest {
+   std::string platform;
+   // --fingerprint-anchor. Empty means draw one.
+   std::string pinned_anchor;
++  // --fingerprint-os-release. Empty means every release of the persona's OS.
++  std::string os_release;
+   // --fingerprint-gpu-host: the GPU surfaces are the host's own.
+   bool gpu_host = false;
+   // --fingerprint-gpu-catalogue: which GPU table is drawn, 1 (gpu_identity) or
+diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+--- a/base/apostate/compose_unittest.cc
++++ b/base/apostate/compose_unittest.cc
+@@ -543,6 +543,29 @@ TEST(ApostateComposeTest, AnUpgradeKeepsTheSeedsMachine) {
+   EXPECT_EQ("153.0.7990.0", after->chromium_version);
+ }
+ 
++// A named release leaves its own rows in the draw and moves nothing else.
++TEST(ApostateComposeTest, ANamedReleaseIsTheOnlyOneDrawn) {
++  constexpr DispersionAxis kAxes[] = {kOsReleaseAxis, kCpuAxis};
++  for (int i = 0; i < 40; ++i) {
++    const std::string seed = "release-" + NumberToString(i);
++    const std::optional<Composition> drawn =
++        Compose(RequestFor(seed, kAxes, CapableHost()));
++    ASSERT_TRUE(drawn.has_value());
++    // The table has a Windows 10 and a Windows 11, and no Windows 7.
++    for (const std::string release : {"10", "11", "7"}) {
++      ComposeRequest request = RequestFor(seed, kAxes, CapableHost());
++      request.os_release = release;
++      const std::optional<Composition> named = Compose(request);
++      ASSERT_TRUE(named.has_value());
++      EXPECT_EQ(release == "7" ? ChosenId(*drawn, "os_release")
++                               : "windows-" + release,
++                ChosenId(*named, "os_release"));
++      EXPECT_EQ(ChosenId(*drawn, "cpu"), ChosenId(*named, "cpu"));
++      EXPECT_EQ(ChosenId(*drawn, "anchor"), ChosenId(*named, "anchor"));
++    }
++  }
++}
++
+ // The property that lets the catalogue grow. Every axis draws from a substream
+ // keyed by its own label, so inserting an axis must leave every other axis's
+ // choice exactly where it was -- otherwise every shipped seed silently means a

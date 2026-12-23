@@ -544,6 +544,22 @@ class CompositionTests(unittest.TestCase):
                     self.assertEqual(first["profile"].get(section), profile.get(section), section)
         self.assertLessEqual({"gen-12lp", "ampere", "blackwell"}, architectures)
 
+    def test_a_named_os_release_is_the_only_one_drawn(self) -> None:
+        """Mirror of patch 0217: `os_release` keeps the rows of one release of the persona's system."""
+        for persona, releases in {"windows": ("10", "11"), "macos": ("15", "26")}.items():
+            for seed in range(25):
+                config = dict(BASE_CONFIG, fingerprint=f"os-release-{seed}", fingerprint_platform=persona)
+                drawn = resolver.resolve_with_diagnostics(config)
+                self.assertEqual(drawn, resolver.resolve_with_diagnostics(dict(config, os_release="7")))
+                for release in releases:
+                    named = resolver.resolve_with_diagnostics(dict(config, os_release=release))
+                    row = named["diagnostics"]["axes"]["os_release"]["options"][0]
+                    self.assertIn(release, row.split("-"))
+                    if row == drawn["diagnostics"]["axes"]["os_release"]["options"][0]:
+                        self.assertEqual(drawn["profile"], named["profile"])
+                    for section in ("gpu", "cpu", "memory"):
+                        self.assertEqual(drawn["profile"].get(section), named["profile"].get(section), section)
+
     def test_media_catalogue_2_moves_only_the_media_devices(self) -> None:
         """Mirror of patch 0177: `media_catalogue` 2 draws media_topology_v2 instead."""
         tables = resolver.load_dispersion()

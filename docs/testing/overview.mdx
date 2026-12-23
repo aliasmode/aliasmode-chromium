@@ -32,6 +32,7 @@ While the page runs, the test reads the profile the browser composed from a chil
 | [`test_profile.py`](https://github.com/heretic-tech/apostate/blob/main/tests/test_profile.py) | The page reads the composed machine: User-Agent and Client Hints, cores and memory, screen and taskbar, WebGL vendor, renderer, limits, extensions and precisions, the WebGPU adapter, fonts (none outside the persona's list), generic font families, voices, audio buffer, media devices, network, battery, theme and keyboard. The persona's GPU is one of its platform's measured families |
 | [`test_determinism.py`](https://github.com/heretic-tech/apostate/blob/main/tests/test_determinism.py) | Canvas and audio reads repeat within a session; the same seed composes the same profile and the same page values on a second launch; the package launch serves the same machine as the bare launch; two seeds give two machines; a user data directory keeps its machine over three launches and gets a new one when its identity file is deleted |
 | [`test_host_mode.py`](https://github.com/heretic-tech/apostate/blob/main/tests/test_host_mode.py) | `--fingerprint=host` composes nothing and shows the real machine |
+| [`test_os_release.py`](https://github.com/heretic-tech/apostate/blob/main/tests/test_os_release.py) | `--fingerprint-os-release` draws one release of the persona's system and leaves the rest of the machine as it was |
 
 With three personas, two seeds and both launch modes, the offline tier is about 300 tests. It took 43 seconds on an Apple M4 Max.
 
