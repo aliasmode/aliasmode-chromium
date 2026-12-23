@@ -2524,7 +2524,7 @@
     {
      "evidence": "physical-ground-truth",
      "id": "platform-core",
-     "note": "Families a stock Linux desktop enumerates, measured on the Linux reference hosts. Arial, Courier, Helvetica and Times appear because fontconfig maps them to metric-compatible free fonts.",
+     "note": "Families a stock Linux desktop enumerates, measured on the Linux reference hosts. Arial, Courier, Helvetica and Times appear because fontconfig maps them to metric-compatible free fonts. The serif and mono faces of DejaVu, Liberation and Noto come with the sans ones, and the generic families of a stock desktop resolve to them.",
      "pack_kind": "core",
      "requires": {
       "families": [
@@ -2532,9 +2532,16 @@
        "Courier",
        "Courier New",
        "DejaVu Sans",
+       "DejaVu Sans Mono",
+       "DejaVu Serif",
        "Helvetica",
+       "Liberation Mono",
        "Liberation Sans",
+       "Liberation Serif",
+       "Noto Color Emoji",
        "Noto Sans",
+       "Noto Sans Mono",
+       "Noto Serif",
        "Times",
        "Times New Roman"
       ]
@@ -2547,9 +2554,16 @@
         "Courier",
         "Courier New",
         "DejaVu Sans",
+        "DejaVu Sans Mono",
+        "DejaVu Serif",
         "Helvetica",
+        "Liberation Mono",
         "Liberation Sans",
+        "Liberation Serif",
+        "Noto Color Emoji",
         "Noto Sans",
+        "Noto Sans Mono",
+        "Noto Serif",
         "Times",
         "Times New Roman"
        ]
