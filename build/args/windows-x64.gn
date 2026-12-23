@@ -19,3 +19,6 @@ use_lld = true
 is_component_build = false
 use_remoteexec = false
 use_siso = false
+
+# The Widevine CDM checks its host, as in Google Chrome (patches/0205).
+enable_cdm_host_verification = true

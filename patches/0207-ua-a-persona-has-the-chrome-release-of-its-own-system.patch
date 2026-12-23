@@ -1,0 +1,131 @@
+Subject: [PATCH] ua: a persona has the Chrome release of its own system
+
+Sec-CH-UA-Full-Version-List and navigator.userAgentData give the exact
+version of the browser, and every persona gave the version of this build.
+Google does not ship one branch under the same patch number everywhere:
+159.0.8154.113 was a Windows and macOS release, and Linux was at .112. So a
+Linux persona named a release that no Chrome on Linux had, and any page
+could read it.
+
+base/apostate/chrome_release.h holds the current release for each system a
+persona can have. The build stops when the Windows number is not the
+version that is built, so a new Chromium version cannot keep old numbers.
+Without a persona the version is the build's own, as before.
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -1734,6 +1734,7 @@ component("base") {
+     "process/process_metrics.h",
+     "scoped_native_library.cc",
+     "scoped_native_library.h",
++    "apostate/chrome_release.h",
+     "apostate/media_devices.cc",
+     "apostate/media_devices.h",
+     "apostate/profile.cc",
+diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
+new file mode 100644
+--- /dev/null
++++ b/base/apostate/chrome_release.h
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Apostate Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_APOSTATE_CHROME_RELEASE_H_
++#define BASE_APOSTATE_CHROME_RELEASE_H_
++
++#include <string_view>
++
++#include "base/apostate/profile.h"
++
++namespace base::apostate {
++
++// AliasMode (0207): the Google Chrome release each system a persona can have
++// is on. Google does not give one branch the same patch number everywhere:
++// 159.0.8154.113 went to Windows and macOS, and Linux stayed at .112. Take
++// the numbers from Google's stable channel when CHROMIUM_VERSION moves.
++struct ChromeRelease {
++  std::string_view platform;  // As in Sec-CH-UA-Platform.
++  std::string_view version;
++};
++
++inline constexpr ChromeRelease kChromeReleases[] = {
++    {"Windows", "160.0.8195.83"},
++    {"macOS", "160.0.8195.83"},
++    {"Linux", "160.0.8195.83"},
++};
++
++// The release of the persona's system. Null without a persona.
++inline const ChromeRelease* GetChromeRelease() {
++  const Profile* profile = Profile::Get();
++  if (!profile || !profile->ua_platform().has_value()) {
++    return nullptr;
++  }
++  for (const ChromeRelease& release : kChromeReleases) {
++    if (release.platform == *profile->ua_platform()) {
++      return &release;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace base::apostate
++
++#endif  // BASE_APOSTATE_CHROME_RELEASE_H_
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -14,6 +14,7 @@
+ #include <vector>
+ 
+ #include "base/command_line.h"
++#include "base/apostate/chrome_release.h"
+ #include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/logging.h"
+@@ -151,6 +152,17 @@ const std::string& GetWindowsPlatformVersion() {
+ }
+ #endif  // BUILDFLAG(IS_WIN)
+ 
++// AliasMode (0207): the persona has the Chrome release of its own system.
++std::string GetClaimedVersionNumber() {
++  static_assert(::base::apostate::kChromeReleases[0].version ==
++                    version_info::GetVersionNumber(),
++                "a new Chromium version needs new values in "
++                "base/apostate/chrome_release.h");
++  const auto* release = ::base::apostate::GetChromeRelease();
++  return std::string(release ? release->version
++                             : version_info::GetVersionNumber());
++}
++
+ const blink::UserAgentBrandList GetUserAgentBrandList(
+     const std::string& major_version,
+     const std::string& full_version,
+@@ -183,7 +195,7 @@ const blink::UserAgentBrandList GetUserAgentBrandList(
+ const blink::UserAgentBrandList GetUserAgentBrandMajorVersionListInternal(
+     std::optional<blink::UserAgentBrandVersion> additional_brand_version) {
+   return GetUserAgentBrandList(version_info::GetMajorVersionNumber(),
+-                               std::string(version_info::GetVersionNumber()),
++                               GetClaimedVersionNumber(),
+                                blink::UserAgentBrandVersionType::kMajorVersion,
+                                additional_brand_version);
+ }
+@@ -205,7 +217,7 @@ bool ShouldSendUserAgentUnifiedPlatform() {
+ const blink::UserAgentBrandList GetUserAgentBrandFullVersionListInternal(
+     std::optional<blink::UserAgentBrandVersion> additional_brand_version) {
+   return GetUserAgentBrandList(version_info::GetMajorVersionNumber(),
+-                               std::string(version_info::GetVersionNumber()),
++                               GetClaimedVersionNumber(),
+                                blink::UserAgentBrandVersionType::kFullVersion,
+                                additional_brand_version);
+ }
+@@ -703,7 +715,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+   // High entropy client hints.
+   metadata.brand_full_version_list =
+       GetUserAgentBrandFullVersionListInternal(std::nullopt);
+-  metadata.full_version = std::string(version_info::GetVersionNumber());
++  metadata.full_version = GetClaimedVersionNumber();
+   metadata.architecture = GetCpuArchitecture();
+   metadata.model = BuildModelInfo();
+   metadata.form_factors = GetFormFactorsClientHint(metadata, metadata.mobile);

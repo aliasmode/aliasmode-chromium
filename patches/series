@@ -193,3 +193,8 @@
 0201-gl-skia-reads-the-names-of-the-driver-it-draws-with.patch
 0202-display-the-available-area-of-the-display-the-window-is-on.patch
 0203-display-win-a-forced-scale-divides-the-display-bounds-once.patch
+0204-dom-the-last-modified-time-is-in-the-profile-s-zone.patch
+0205-media-the-cdm-checks-its-host-as-in-google-chrome.patch
+0206-device-the-zone-stays-the-profile-s-when-the-computer-s-changes.patch
+0207-ua-a-persona-has-the-chrome-release-of-its-own-system.patch
+0208-net-the-four-headers-google-chrome-sends-to-google-s-sites.patch

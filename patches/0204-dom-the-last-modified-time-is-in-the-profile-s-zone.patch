@@ -1,0 +1,34 @@
+Subject: [PATCH] dom: document.lastModified is in the profile's time zone
+
+document.lastModified is a local time. For a page without a Last-Modified
+header it is the current time, so next to Date it shows which zone it is
+in. Blink asked the operating system for the zone, and Date and Intl use
+ICU's, which is the profile's (0011). On a computer in New York with a
+profile in Kolkata one line of script found both: a page that compares
+the two reads that the zone is not the computer's, and reads the
+computer's own.
+
+It now uses the zone Date uses.
+
+diff --git a/third_party/blink/renderer/core/dom/document.cc b/third_party/blink/renderer/core/dom/document.cc
+--- a/third_party/blink/renderer/core/dom/document.cc
++++ b/third_party/blink/renderer/core/dom/document.cc
+@@ -420,6 +420,7 @@
+ #include "third_party/blink/renderer/platform/weborigin/security_origin.h"
+ #include "third_party/blink/renderer/platform/widget/frame_widget.h"
+ #include "third_party/blink/renderer/platform/wtf/cross_thread_functional.h"
++#include "third_party/blink/renderer/platform/wtf/date_math.h"
+ #include "third_party/blink/renderer/platform/wtf/functional.h"
+ #include "third_party/blink/renderer/platform/wtf/hash_functions.h"
+ #include "third_party/blink/renderer/platform/wtf/text/character_names.h"
+@@ -7280,7 +7281,9 @@ std::optional<base::Time> Document::lastModifiedTime() const {
+ String Document::lastModified() const {
+   base::Time time = lastModifiedTime().value_or(base::Time::Now());
+   base::Time::Exploded exploded;
+-  time.LocalExplode(&exploded);
++  // AliasMode (0204): LocalExplode() asks the operating system for its zone.
++  // Date and Intl use ICU's, which is the profile's.
++  (base::Time::UnixEpoch() + ConvertToLocalTime(time)).UTCExplode(&exploded);
+   return String(base::StringPrintf(
+       "%02d/%02d/%04d %02d:%02d:%02d", exploded.month, exploded.day_of_month,
+       exploded.year, exploded.hour, exploded.minute, exploded.second));

@@ -49,6 +49,7 @@ third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*
 
 # ------------------------------------------------------------- chrome, device
 chrome/browser/browser_process_platform_part_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1823 adds it under `if (is_mac)` (line 1820)
+chrome/common/media/cdm_host_file_path.cc	linux-*	config	chrome/common/BUILD.gn:430 adds it under `if (enable_cdm_host_verification)`, which media/media_options.gni:288 allows on Windows and macOS only and their build/args set
 chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browser/BUILD.gn:1729 adds it under `if (is_win)` (line 1727)
 services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc	linux-*	platform	patches/0175-geolocation-a-switch-serves-the-profile-location.patch adds it under `if (os_level_geolocation_permission_supported)` in services/device/public/cpp/geolocation/BUILD.gn, which buildflags.gni sets to `is_chromeos || is_apple || is_win`
 
