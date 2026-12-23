@@ -34,7 +34,11 @@ The platform's furniture takes part of the screen, so the available area, `scree
 | macOS 15 | The same, with a shorter menu bar | 24 px at the top, plus the Dock |
 | Linux | GNOME top bar, a GNOME top bar with a dock, a KDE panel, or none | 32 px at the top, plus 72 px at the left with the dock; or 44 px at the bottom for KDE |
 
-A Windows persona always has a taskbar, so its `availHeight` is always less than its `height`. `screen.availTop` is the menu bar or top bar's height.
+A Windows persona has a taskbar, so its `availHeight` is less than its `height`. `screen.availTop` is the menu bar or top bar's height.
+
+The available area starts at the corner of the display the window is on. On a second display to the right of a 1920x1080 one, `screenX` is 1920 or more and `screen.availLeft` is 1920 plus the persona's own value, as in Chrome.
+
+On a headed Windows host, a Windows persona on a display of its own screen size reads that display's available area when no taskbar is at its bottom edge: the taskbar is hidden, or on another display. A maximized window covers the whole display there, and Chrome reads an `availHeight` equal to `height`.
 
 ## Where the window opens
 

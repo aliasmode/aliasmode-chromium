@@ -1,0 +1,170 @@
+Subject: [PATCH] display: the available area of the display the window is on
+
+screen.availLeft and screen.availTop are positions on the whole desktop,
+as screenX and screenY are. The profile's values are positions on its own
+screen, and they went to the page as they were. A window on a second
+display at x=1920 read screenX 1970 next to availLeft 0, so it was
+outside its own screen; stock Chrome reads availLeft 1920 there. The
+profile's area now starts from the corner of the display the window is
+on.
+
+On a Windows host, a Windows profile on a display of the claimed size
+that has no taskbar at the bottom reads that display's own available
+area, as stock Chrome does. The taskbar is hidden there, or it is on
+another display, which is the Windows 11 default. A maximized window is
+1080 px tall there, and the page read an availHeight of 1040 or 1032 for
+it. In every other case the size of the area stays the profile's.
+
+diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
+--- a/chrome/browser/ui/window_sizer/window_sizer.cc
++++ b/chrome/browser/ui/window_sizer/window_sizer.cc
+@@ -27,6 +27,7 @@
+ #include "ui/base/mojom/window_show_state.mojom.h"
+ #include "ui/base/ui_base_switches.h"
+ #include "ui/display/display.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -247,13 +248,12 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
+   const bool from_profile = !display.has_profile_geometry();
+   gfx::Rect work_area = display.work_area();
+   if (from_profile) {
+-    if (!profile->screen_avail_width() || !profile->screen_avail_height()) {
++    const std::optional<gfx::Rect> profile_area =
++        display::DisplayUtil::GetProfileWorkArea(display, *profile);
++    if (!profile_area) {
+       return std::nullopt;
+     }
+-    work_area = gfx::Rect(profile->screen_avail_left().value_or(work_area.x()),
+-                          profile->screen_avail_top().value_or(work_area.y()),
+-                          *profile->screen_avail_width(),
+-                          *profile->screen_avail_height());
++    work_area = *profile_area;
+   }
+   if (work_area.IsEmpty()) {
+     return std::nullopt;
+diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+--- a/ui/display/display_util.cc
++++ b/ui/display/display_util.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "ui/display/display_util.h"
+ 
++#include <cstdlib>
++
+ #include "base/apostate/profile.h"
+ 
+ #include "base/apostate/profile.h"
+@@ -17,6 +19,47 @@
+ 
+ namespace display {
+ 
++// static
++std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
++    const Display& display,
++    const base::apostate::Profile& profile) {
++  if (!profile.screen_avail_width() || !profile.screen_avail_height()) {
++    return std::nullopt;
++  }
++  const gfx::Rect& bounds = display.bounds();
++  const gfx::Rect& work_area = display.work_area();
++#if BUILDFLAG(IS_WIN)
++  // A Windows profile claims a taskbar at the bottom. A display of the claimed
++  // size can have none there: it is hidden, on another display, which is the
++  // Windows 11 default for a second one, or on another side. A maximized
++  // window is then larger than the claimed area, which no Chrome window is, so
++  // this display's own area is the answer, as in stock.
++  const Screen* screen = Screen::Get();
++  if (profile.ua_platform() == "Windows" && profile.screen_width() &&
++      profile.screen_height() && screen && !screen->IsHeadless() &&
++      work_area.bottom() == bounds.bottom() &&
++      std::abs(*profile.screen_width() - bounds.width()) <= 1 &&
++      std::abs(*profile.screen_height() - bounds.height()) <= 1) {
++    // At a fractional scale the display can be a pixel larger than the claim.
++    return gfx::IntersectRects(
++        work_area, gfx::Rect(bounds.x(), bounds.y(), *profile.screen_width(),
++                             *profile.screen_height()));
++  }
++#endif
++  // The origin matters as much as the size: screen.availTop is the height of
++  // the menu bar on macOS and of a top-docked taskbar on Windows, and it cannot
++  // be derived from the sizes: a 114px total inset says nothing about how it
++  // divides between space above and below. The profile's origin is a position
++  // on its own screen, and that screen stands where `display` stands. On a
++  // second display at x=1920 screenX is 1920 or more, and availLeft was 0.
++  const std::optional<int> left = profile.screen_avail_left();
++  const std::optional<int> top = profile.screen_avail_top();
++  return gfx::Rect(left ? bounds.x() + *left : work_area.x(),
++                   top ? bounds.y() + *top : work_area.y(),
++                   *profile.screen_avail_width(),
++                   *profile.screen_avail_height());
++}
++
+ // static
+ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+                                       const Display& display) {
+@@ -68,7 +111,6 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+   if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
+     if (!display.has_profile_geometry()) {
+       gfx::Rect rect = screen_info->rect;
+-      gfx::Rect available = screen_info->available_rect;
+ 
+       if (profile->screen_width().has_value() &&
+           profile->screen_height().has_value()) {
+@@ -76,17 +118,9 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+                          *profile->screen_height());
+         screen_info->rect = rect;
+       }
+-      if (profile->screen_avail_width().has_value() &&
+-          profile->screen_avail_height().has_value()) {
+-        // The origin matters as much as the size: screen.availTop is the height
+-        // of the menu bar on macOS and of a top-docked taskbar on Windows, and it
+-        // cannot be derived from the sizes — a 114px total inset says nothing
+-        // about how it divides between space above and below.
+-        const int left = profile->screen_avail_left().value_or(available.x());
+-        const int top = profile->screen_avail_top().value_or(available.y());
+-        available = gfx::Rect(left, top, *profile->screen_avail_width(),
+-                              *profile->screen_avail_height());
+-        screen_info->available_rect = available;
++      if (const std::optional<gfx::Rect> work_area =
++              GetProfileWorkArea(display, *profile)) {
++        screen_info->available_rect = *work_area;
+       }
+       // A forced scale factor is the scale the window is drawn at. The browser
+       // window, the compositor and the Sec-CH-DPR header already use it, so a
+diff --git a/ui/display/display_util.h b/ui/display/display_util.h
+--- a/ui/display/display_util.h
++++ b/ui/display/display_util.h
+@@ -5,11 +5,18 @@
+ #ifndef UI_DISPLAY_DISPLAY_UTIL_H_
+ #define UI_DISPLAY_DISPLAY_UTIL_H_
+ 
++#include <optional>
++
+ #include "ui/display/display.h"
+ #include "ui/display/display_export.h"
+ #include "ui/display/screen_info.h"
++#include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
++namespace base::apostate {
++class Profile;
++}  // namespace base::apostate
++
+ namespace display {
+ 
+ class DISPLAY_EXPORT DisplayUtil {
+@@ -17,6 +24,12 @@ class DISPLAY_EXPORT DisplayUtil {
+   static void DisplayToScreenInfo(display::ScreenInfo* screen_info,
+                                   const display::Display& display);
+ 
++  // AliasMode (0202): the work area pages read for a window on `display` under
++  // `profile`, or nullopt when the profile has none.
++  static std::optional<gfx::Rect> GetProfileWorkArea(
++      const display::Display& display,
++      const base::apostate::Profile& profile);
++
+   static void GetNativeViewScreenInfo(display::ScreenInfo* screen_info,
+                                       gfx::NativeView native_view);
+ 
