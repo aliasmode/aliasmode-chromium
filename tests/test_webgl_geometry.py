@@ -1,8 +1,9 @@
 """With --fingerprint-noise a WebGL vertex lands a fraction of a pixel off, per profile (0186).
 
-So two profiles on one computer draw the same scene a little differently. What is the same on every
-computer stays exact: a picture copied over the whole viewport, a shape on whole pixels, gl_Position
-as transform feedback captures it, and the shader text, uniforms and limits a page can read.
+So two profiles on one computer draw the same scene a little differently. What every computer draws
+alike stays exact: a picture copied over the whole viewport, tiles and parts of a texture, shapes on
+whole and half pixels, one shape at two places, gl_Position as transform feedback captures it, and
+the shader text, uniforms and limits a page can read.
 """
 
 from __future__ import annotations
@@ -13,113 +14,129 @@ import pytest
 
 import harness
 
-# On a Linux host the browser draws WebGL with OpenGL where there is a GPU. Vulkan (SwiftShader),
-# the fallback with no GPU, moves the viewport instead, and so does Metal.
+# On a Linux host the browser draws WebGL with OpenGL where there is a GPU. SwiftShader, the fallback
+# with no GPU, is a renderer no profile shows, and moves nothing.
 OPENGL = ("--use-gl=angle", "--use-angle=gl-egl")
 
 DRAW = """() => {
-    const W = 160, H = 96;
-    const make = (type, options) => {
+    const W = 160, H = 96, out = {exact: {}, grid: {}};
+    const open = (width, height, antialias) => {
         const canvas = document.createElement('canvas');
-        canvas.width = W; canvas.height = H;
-        return canvas.getContext(type, {antialias: false, preserveDrawingBuffer: true, ...options});
+        canvas.width = width; canvas.height = height;
+        return canvas.getContext('webgl2', {antialias, preserveDrawingBuffer: true});
     };
-    const link = (gl, vertex, fragment, capture) => {
+    const link = (gl, vertex, fragment, captured) => {
         const program = gl.createProgram();
         const shaders = [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]].map(([type, source]) => {
             const shader = gl.createShader(type);
-            gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
+            gl.shaderSource(shader, '#version 300 es\\n' + source); gl.compileShader(shader); gl.attachShader(program, shader);
             return shader;
         });
-        if (capture) gl.transformFeedbackVaryings(program, [capture], gl.SEPARATE_ATTRIBS);
+        if (captured) gl.transformFeedbackVaryings(program, [captured], gl.SEPARATE_ATTRIBS);
         gl.bindAttribLocation(program, 0, 'p'); gl.linkProgram(program); gl.useProgram(program);
         return {program, vertex: shaders[0], linked: gl.getProgramParameter(program, gl.LINK_STATUS)};
     };
-    const draw = (gl, mode, points) => {
+    const vertices = (gl, points) => {
         gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
         gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
         gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(mode, 0, points.length / 2);
     };
     const read = (gl) => {
-        const pixels = new Uint8Array(W * H * 4);
-        gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+        const {width, height} = gl.canvas, pixels = new Uint8Array(width * height * 4);
+        gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
         return pixels;
     };
+    const differs = (a, b) => a.filter((v, i) => v !== b[i]).length;
     const hash = (bytes) => { let h = 0x811c9dc5; for (const b of bytes) h = Math.imul(h ^ b, 0x01000193); return h >>> 0; };
-    if (!make('webgl')) return null;
+    if (!open(1, 1, false)) return null;
 
-    const VERTEX = 'attribute vec2 p; varying vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
-    const COPY = 'precision highp float; varying vec2 u; uniform sampler2D s; void main() { gl_FragColor = texture2D(s, u); }';
-    const COLOURS = 'precision mediump float; varying vec2 u; void main() { gl_FragColor = vec4(u, 0., 1.); }';
-    const FLAT = 'void main() { gl_FragColor = vec4(1., .4, .2, 1.); }';
+    const VERTEX = 'in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }';
+    const COPY = 'precision highp float; in vec2 u; uniform sampler2D s; out vec4 c; void main() { c = texture(s, u); }';
+    const COLOURS = 'precision highp float; in vec2 u; out vec4 c; void main() { c = vec4(u, .5, 1.); }';
+    const FLAT = 'precision highp float; out vec4 c; void main() { c = vec4(1., .4, .2, 1.); }';
     let seed = 7;
     const picture = new Uint8Array(W * H * 4).map((_, i) =>
         i % 4 === 3 ? 255 : (seed = (seed * 1103515245 + 12345) & 0x7fffffff) >> 16 & 255);
-    const out = {copies: {}, shapes: {}, scenes: {}};
-
-    const QUAD = [-1, -1, 1, -1, -1, 1, 1, 1], TRIANGLE = [-1, -1, 3, -1, -1, 3];
-    for (const antialias of [false, true]) for (const filter of ['NEAREST', 'LINEAR'])
-        for (const [name, points] of [['quad', QUAD], ['triangle', TRIANGLE]]) {
-            const gl = make('webgl', {antialias});
-            link(gl, VERTEX, COPY);
+    const scene = (width, height, antialias, vertex, fragment, points, mode, filter) => {
+        const gl = open(width, height, antialias);
+        link(gl, vertex, fragment);
+        if (filter) {
             gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
             gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, W, H, 0, gl.RGBA, gl.UNSIGNED_BYTE, picture);
             for (const [key, value] of [['MIN_FILTER', filter], ['MAG_FILTER', filter], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']])
                 gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${key}`], gl[value]);
-            draw(gl, points === QUAD ? gl.TRIANGLE_STRIP : gl.TRIANGLES, points);
-            out.copies[`${name} ${filter}${antialias ? ' antialias' : ''}`] = read(gl).filter((v, i) => v !== picture[i]).length;
+        }
+        vertices(gl, points);
+        gl.drawArrays(gl[mode], 0, points.length / 2);
+        return read(gl);
+    };
+
+    // A picture over the whole viewport.
+    const QUAD = [-1, -1, 1, -1, -1, 1, 1, 1], TRIANGLE = [-1, -1, 3, -1, -1, 3];
+    for (const antialias of [false, true]) for (const filter of ['NEAREST', 'LINEAR'])
+        for (const [name, points] of [['quad', QUAD], ['triangle', TRIANGLE]])
+            out.exact[`${name} ${filter}${antialias ? ' antialias' : ''}`] =
+                differs(scene(W, H, antialias, VERTEX, COPY, points, 'TRIANGLE_STRIP', filter), picture);
+
+    // Shapes on the pixel grid, their corners in pixels.
+    const box = (left, bottom, right, top) => [left, bottom, right, bottom, left, top, left, top, right, bottom, right, top];
+    const tiles = [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => box(i % 4 * 40, (i >> 2) * 48, i % 4 * 40 + 40, (i >> 2) * 48 + 48));
+    for (const antialias of [false, true])
+        for (const [name, width, height, fragment, points, filter] of [
+            ['tiles', W, H, COPY, tiles, 'LINEAR'],
+            ['part of a picture', W, H, COPY, box(37, 21, 101, 69), 'LINEAR'],
+            ['whole pixels', W, H, COLOURS, box(40, 24, 104, 72)],
+            ['half pixels', W, H, COLOURS, box(20.5, 10.5, 90.5, 60.5)],
+            ['rows through pixel centres', 300, 150, FLAT, box(15, 7.5, 285, 142.5)],
+            ['diagonals', W, H, FLAT, [16, 16, 80, 16, 16, 80, 90, 90, 150, 90, 90, 30]],
+        ]) {
+            const pixels = scene(width, height, antialias, VERTEX, fragment,
+                                 points.map((v, i) => v / (i % 2 ? height : width) * 2 - 1), 'TRIANGLES', filter);
+            out.grid[name + (antialias ? ' antialias' : '')] = hash(pixels);
+            if (name === 'tiles') out.exact[name + (antialias ? ' antialias' : '')] = differs(pixels, picture);
         }
 
-    // A flat rectangle on whole pixels, 40..120 by 24..72, covers those pixels and no other.
+    // One shape at two places a whole number of pixels apart.
     for (const antialias of [false, true]) {
-        const gl = make('webgl', {antialias});
-        link(gl, VERTEX, FLAT);
-        draw(gl, gl.TRIANGLE_STRIP, [-.5, -.5, .5, -.5, -.5, .5, .5, .5]);
-        const pixels = read(gl);
-        let off = 0;
-        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-            const inside = x >= 40 && x < 120 && y >= 24 && y < 72, i = (y * W + x) * 4;
-            if (pixels[i] !== (inside ? 255 : 0) || pixels[i + 1] !== (inside ? 102 : 0) || pixels[i + 3] !== (inside ? 255 : 0)) off++;
-        }
-        out.shapes[antialias ? 'antialias' : 'plain'] = off;
+        const [one, two] = [[5, 3], [78, 41]].map(([left, bottom]) => {
+            const pixels = scene(W, H, antialias,
+                `in vec2 p; out vec2 u; void main() { u = p / 48.; gl_Position = vec4((p + vec2(${left}., ${bottom}.)) / vec2(80., 48.) - 1., 0., 1.); }`,
+                COLOURS, [3.3, 2.71, 40.62, 9.12, 17.9, 37.45, 17.9, 37.45, 40.62, 9.12, 44.2, 44.9], 'TRIANGLES');
+            return Array.from({length: 48}, (_, y) => Array.from(pixels.subarray(((bottom + y) * W + left) * 4, ((bottom + y) * W + left + 48) * 4))).flat();
+        });
+        out.exact['one shape at two places' + (antialias ? ' antialias' : '')] = differs(one, two);
     }
 
-    for (const [name, points] of [['triangle', [-.2, -.9, .4, -.26, 0, .7321]], ['wide triangle', [-1, -1, 1, -1, 0, 1]]])
-        for (const antialias of [false, true]) {
-            const gl = make('webgl', {antialias});
-            link(gl, VERTEX, COLOURS);
-            draw(gl, gl.TRIANGLES, points);
-            out.scenes[name + (antialias ? ' antialias' : '')] = hash(read(gl));
-        }
+    // The scenes pages draw to tell computers apart, some with corners on whole pixels, and one in perspective.
+    const POINTS = [-.2, -.9, .4, -.26, 0, .732134444], LINES = [-.9, -.7, .8, -.7, 0, .5];
+    const FAN = [0, 0, ...Array.from({length: 60}, (_, i) => [.5 * Math.cos(i / 9), .5 * Math.sin(i / 9)]).flat()];
+    const PERSPECTIVE = 'in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p.x * 1.2, p.y * 2.4 + .1, .9, 1.9 + p.x * .7); }';
+    out.scenes = Object.fromEntries([
+        ['triangle', 300, 150, VERTEX, POINTS, 'TRIANGLE_STRIP'],
+        ['triangle on whole pixels', 300, 300, VERTEX, [-.2, -.9, .4, -.26, 0, .8], 'TRIANGLE_STRIP'],
+        ['wide triangle', W, H, VERTEX, [-1, -1, 1, -1, 0, 1], 'TRIANGLES'],
+        ['strip', 300, 150, VERTEX, LINES, 'TRIANGLE_STRIP'],
+        ['lines', 300, 150, VERTEX, LINES, 'LINE_LOOP'],
+        ['fan', 256, 128, VERTEX, FAN, 'TRIANGLE_FAN'],
+        ['perspective', 256, 256, PERSPECTIVE, QUAD.map((v) => v * .6), 'TRIANGLE_STRIP'],
+    ].map(([name, width, height, vertex, points, mode]) => [name, hash(scene(width, height, true, vertex, COLOURS, points, mode))]));
 
-    {
-        const gl = make('webgl'), {program, vertex} = link(gl, VERTEX, COPY), debug = gl.getExtension('WEBGL_debug_shaders');
-        draw(gl, gl.TRIANGLE_STRIP, QUAD);
-        out.uniforms = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
-        out.source = gl.getShaderSource(vertex) === VERTEX;
-        out.translated = debug ? debug.getTranslatedShaderSource(vertex) : '';
-        const vectors = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS);
-        out.full = link(gl, `attribute vec2 p; varying vec2 u; uniform vec4 a[${vectors}]; void main() { u = p; vec4 t = vec4(0.);
-            for (int i = 0; i < ${vectors}; i++) t += a[i]; gl_Position = vec4(p, 0., 1.) + t; }`, COLOURS).linked;
-    }
-    const gl = make('webgl2');
-    if (gl) {
-        const points = [-.2, -.9, .4, -.26, 0, .7321];
-        link(gl, '#version 300 es\\nin vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }',
-             '#version 300 es\\nprecision mediump float; out vec4 c; void main() { c = vec4(1.); }', 'gl_Position');
-        const target = gl.createBuffer();
-        gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, gl.createTransformFeedback());
-        gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, target);
-        gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 48, gl.STREAM_READ);
-        gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(points), gl.STATIC_DRAW);
-        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        gl.beginTransformFeedback(gl.TRIANGLES); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.endTransformFeedback();
-        const captured = new Float32Array(12);
-        gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, captured);
-        out.captured = points.filter((v, i) => captured[(i >> 1) * 4 + i % 2] !== Math.fround(v)).length;
-    }
+    // What a program tells about itself.
+    const gl = open(W, H, false), {program, vertex} = link(gl, VERTEX, FLAT, 'gl_Position');
+    out.uniforms = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS);
+    out.source = gl.getShaderSource(vertex) === '#version 300 es\\n' + VERTEX;
+    out.translated = gl.getExtension('WEBGL_debug_shaders')?.getTranslatedShaderSource(vertex) ?? '';
+    vertices(gl, POINTS);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, gl.createTransformFeedback());
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, gl.createBuffer());
+    gl.bufferData(gl.TRANSFORM_FEEDBACK_BUFFER, 48, gl.STREAM_READ);
+    gl.beginTransformFeedback(gl.TRIANGLES); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.endTransformFeedback();
+    const captured = new Float32Array(12);
+    gl.getBufferSubData(gl.TRANSFORM_FEEDBACK_BUFFER, 0, captured);
+    out.exact.captured = POINTS.filter((v, i) => captured[(i >> 1) * 4 + i % 2] !== Math.fround(v)).length;
+    const vectors = gl.getParameter(gl.MAX_VERTEX_UNIFORM_VECTORS);
+    out.full = link(gl, `in vec2 p; uniform vec4 a[${vectors}]; void main() { vec4 t = vec4(0.);
+        for (int i = 0; i < ${vectors}; i++) t += a[i]; gl_Position = vec4(p, 0., 1.) + t; }`, FLAT).linked;
     return out;
 }"""
 
@@ -147,13 +164,12 @@ def drawn(pytestconfig, binary):
 
 
 @pytest.mark.parametrize("profile", ["first", "second", "without"])
-def test_what_is_the_same_everywhere_stays_exact(drawn, profile, record):
+def test_what_every_computer_draws_alike_stays_exact(drawn, profile, record):
     result = drawn[profile]
     record.update({**result, "translated": len(result["translated"])})
-    assert not any(result["copies"].values())
-    assert not any(result["shapes"].values())
-    assert result["captured"] == 0
-    assert result["source"] and result["full"] and result["uniforms"] == 1
+    assert not {name: count for name, count in result["exact"].items() if count}
+    assert result["grid"] == drawn["without"]["grid"]
+    assert result["source"] and result["full"] and result["uniforms"] == 0
 
 
 def test_a_scene_varies_per_profile(drawn, record):

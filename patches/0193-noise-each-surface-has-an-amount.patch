@@ -161,14 +161,14 @@ index 775607f..8418f18 100644
 +enum class NoiseSurface {
 +  kCanvasCurves,     // "curves": the bend of 2D canvas curves.
 +  kCanvasGradients,  // "gradients": the stretch or turn of 2D canvas gradients.
-+  kWebGLRaster,      // "webgl": the shift of a WebGL viewport.
++  kWebGLRaster,      // "webgl": the move of WebGL vertices.
 +  kFontSize,         // "fonts": the size factor of a font family.
 +  kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
 +};
 +
 +// The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
 +// names the surface after the version, as in
-+// --fingerprint-noise=2,webgl=0.5,emoji=0 (half the WebGL shift, no emoji
++// --fingerprint-noise=2,webgl=0.5,emoji=0 (half the WebGL move, no emoji
 +// slant). Each surface multiplies its per-profile amount by this, so 0 gives
 +// what the browser draws with the switch off and every other value keeps one
 +// amount per profile. 0 when ProfileNoiseEnabled() is false.
@@ -288,7 +288,7 @@ index 8218e2e..720a20a 100644
  
  int32_t EnsureMinimumFontHeightIfNeeded(int32_t font_height) {
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index 2cf0dd7..0249660 100644
+index 6558576..f7454c1 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -4,6 +4,7 @@
@@ -299,22 +299,22 @@ index 2cf0dd7..0249660 100644
  #include <string_view>
  
  #include "base/apostate/profile.h"
-@@ -35,8 +36,9 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
-   // every vertex moves 1/128 to 5/128 of a pixel on each axis, and up to 1/64
-   // more by where it is, either way. Together that is under 1/16 of a pixel,
-   // the distance from a pixel's edge to the nearest sample of 8x MSAA, so
--  // shapes on whole pixels cover the same samples. No answer without
+@@ -33,8 +34,9 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+   // AliasMode: where a WebGL vertex lands, by a fraction of a pixel, is this
+   // profile's own, as it would be on another GPU (0186). In 1/65536 of a pixel:
+   // a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
+-  // 1/128 to 9/256, either way (GetWebGLPlacement in ANGLE). No answer without
 -  // --fingerprint-noise and a profile identity.
-+  // shapes on whole pixels cover the same samples. The switch value can scale
-+  // all four down ("webgl", ProfileNoiseScale). No answer without
++  // 1/128 to 9/256, either way (GetWebGLPlacement in ANGLE). The switch value
++  // can scale all four down ("webgl", ProfileNoiseScale). No answer without
 +  // --fingerprint-noise and a profile identity, or at an amount of 0.
    static constexpr struct {
      std::string_view name;
      uint64_t draw;
-@@ -54,14 +56,19 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+@@ -52,14 +54,19 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
        continue;
      }
-     const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v2");
+     const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v3");
 -    if (!bits) {
 +    const float scale = base::apostate::ProfileNoiseScale(
 +        base::apostate::NoiseSurface::kWebGLRaster);
@@ -325,8 +325,8 @@ index 2cf0dd7..0249660 100644
 -    const int64_t magnitude =
 +    const int64_t full =
          entry.smallest +
-         static_cast<int64_t>(draw % static_cast<uint64_t>(entry.largest -
-                                                           entry.smallest + 1));
+         static_cast<int64_t>(
+             draw % static_cast<uint64_t>(entry.largest - entry.smallest + 1));
 +    // Never 0 at a small amount, so the four answers stay a set.
 +    const int64_t magnitude = std::max<int64_t>(
 +        1, static_cast<int64_t>(static_cast<float>(full) * scale + 0.5f));

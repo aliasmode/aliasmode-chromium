@@ -1,13 +1,18 @@
-Subject: [PATCH] audio: oscillator tables and compressor gain per profile
+Subject: [PATCH] audio: oscillator tables per profile
 
 With --fingerprint-noise, each entry of an oscillator's band-limited wave
 tables moves by at most two units in the last place, in a pattern fixed
-per profile, and the compressor's makeup gain by one to three units.
-Profiles on one computer otherwise render identical OfflineAudioContext
-output and AnalyserNode data. The change is made in the signal path, so
-the rendered buffer and the analyser read from one graph agree, the same
-graph renders the same samples every time, and an AudioBuffer a page
-writes reads back exactly as written. Zeros and wave peaks stay exact.
+per profile. Profiles on one computer otherwise render identical
+OfflineAudioContext output and AnalyserNode data. The change is made in
+the signal path, so the rendered buffer and the analyser read from one
+graph agree, the same graph renders the same samples every time, and an
+AudioBuffer a page writes reads back exactly as written. Zeros and wave
+peaks stay exact.
+
+The makeup gain of the compressor moved as well at first. Every Chrome
+gives one value for a compressor that is set to change nothing, and
+0.499112129 in place of 0.499112189 named the browser. An oscillator in
+the same graph, which is how pages tell machines apart, still differs.
 
 diff --git a/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc b/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc
 index 1f58d88d56..dc1e7bc0e5 100644
@@ -71,54 +76,3 @@ index 1f58d88d56..dc1e7bc0e5 100644
    }
    return true;
  }
-diff --git a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
-index 68e4711..a11acb1 100644
---- a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
-+++ b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
-@@ -30,8 +30,10 @@
- 
- #include <algorithm>
- #include <cmath>
-+#include <limits>
- 
- #include "base/apostate/profile.h"
-+#include "base/apostate/profile_noise.h"
- #include "base/compiler_specific.h"
- #include "base/containers/span.h"
- #include "base/cpu.h"
-@@ -49,6 +51,25 @@ namespace blink {
- 
- namespace {
- 
-+// AliasMode: with --fingerprint-noise, the makeup gain moves by one to three
-+// units in the last place, fixed per profile -- the size of the difference
-+// between two C runtimes' powf. A compressor fed a buffer the page wrote then
-+// renders differently per profile, as an oscillator graph already does through
-+// its wave tables. Exactly 1 when the policy is off.
-+float ProfileMakeupGainScale() {
-+  static const float scale = [] {
-+    const uint64_t bits =
-+        base::apostate::ProfileNoiseBits("audio/compressor-makeup/v1");
-+    if (!bits) {
-+      return 1.0f;
-+    }
-+    const int units = 1 + static_cast<int>(bits % 3u);
-+    return 1.0f + ((bits >> 63) ? units : -units) *
-+                      std::numeric_limits<float>::epsilon();
-+  }();
-+  return scale;
-+}
-+
- // Metering hits peaks instantly, but releases this fast (in seconds).
- constexpr float kMeteringReleaseTimeConstant = 0.325f;
- 
-@@ -169,7 +190,8 @@ void DynamicsCompressor::Process(const AudioBus* source_bus,
-   const float k = UpdateStaticCurveParameters(db_threshold, db_knee, ratio);
- 
-   // Makeup gain with empirical/perceptual tuning.
--  const float linear_post_gain = fdlibm::powf(1 / Saturate(1, k), 0.6f);
-+  const float linear_post_gain =
-+      fdlibm::powf(1 / Saturate(1, k), 0.6f) * ProfileMakeupGainScale();
- 
-   // Attack parameters.
-   const float attack_frames = std::max(0.001f, attack_time) * sample_rate;

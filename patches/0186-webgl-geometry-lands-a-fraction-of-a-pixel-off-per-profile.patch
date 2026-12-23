@@ -7,34 +7,49 @@ pixel away: rasterised and anti-aliased edges and interpolated colours
 differ, while clears, scissors, texture uploads, copies, gl_FragCoord and
 every value a shader computes are the same.
 
-With --fingerprint-noise each vertex of a WebGL context moves by 1/128 to
-5/128 of a pixel on each axis, and by up to 1/64 more by where in the
-viewport it is. The amounts are fixed per profile. The move is linear in
-the position, so shared vertices stay shared and straight edges stay
-straight, and it is under 1/16 of a pixel, so shapes on whole pixels
-cover the same pixels and the same samples of 4x and 8x MSAA.
+With --fingerprint-noise each vertex of a WebGL context moves by at most
+an eighth of a pixel. The amounts are fixed per profile. The rule, at
+GetWebGLPlacement() in renderer_utils.h, keeps what every machine draws
+alike:
 
-A vertex at or past a corner of the viewport does not move. A quad or a
-triangle over the whole viewport is how pages copy a texture, filter an
-image and compute, and every machine gives one result for it. Moving the
-viewport, as this patch did at first, changed nearly every pixel of such
-a copy by a few levels where the GPU places vertices on a 1/256 grid
-(14,453 of 15,360 pixels with LINEAR filtering), and a page needs no
-reference data to see that.
+- A vertex on a whole pixel on both axes does not move, nor does one on
+  an axis where it is on a pixel's centre line. Textures copied 1:1,
+  tiles, sprites, passes that filter or compute, and shapes with edges
+  through pixel centres are exact, with and without MSAA.
+- How far a vertex moves depends only on where in its pixel it is.
+  Shared vertices stay shared, and one shape at two places a whole
+  number of pixels apart is one picture.
 
-Direct3D 11 changes the vertex shader it compiles and passes the amounts
-for the viewport in unused driver constants. OpenGL does the same with a
-uniform of its own. A page cannot see either: WEBGL_debug_shaders gives
-the text without them, the uniform is not in the program's list and is
-left out when the page's own uniforms fill the limit, and transform
-feedback captures the gl_Position the shader wrote. The amounts are not
-in the compiled program, so a cached one never carries another profile's.
+Moving the viewport, as this patch did at first, changed nearly every
+pixel of a copy by a few levels where the GPU places vertices on a 1/256
+grid (14,453 of 15,360 pixels with LINEAR filtering), and a page needs no
+reference data to see that. It also left two profiles with the same
+picture of a triangle now and then.
 
-Vulkan and Metal still move the viewport, by the same amounts.
+One triangle, or lines, is what the known checkers draw, and their
+vertices are often on such places: all three of BrowserScan's are on
+whole pixels. In such a draw every vertex moves, by where in the viewport
+it is, but for one at or past a corner. One triangle over the whole
+viewport is another way to copy and to compute. A scene in perspective
+moves as a whole.
+
+Direct3D 11 changes the vertex shader it compiles and passes the size of
+the viewport and the amounts in unused driver constants. OpenGL does the
+same with a uniform of its own. Metal still moves the viewport, by the
+same amounts.
+
+A page cannot see any of this: WEBGL_debug_shaders gives the text without
+it, the uniform is not in the program's list and is left out when the
+page's own uniforms fill the limit, and transform feedback captures the
+gl_Position the shader wrote. The amounts are not in the compiled
+program, so a cached one never carries another profile's.
+
+Vulkan moves nothing. The browser draws WebGL with it only through
+SwiftShader, on a computer with no GPU.
 
 ANGLE asks for the amounts once through the profile-caps callback of
-0039 (APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_LEAN_X/_Y, in 1/4096 of
-a pixel), and the GPU process now receives --fingerprint-noise so it
+0039 (APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_MORE_X/_Y, in 1/65536
+of a pixel), and the GPU process now receives --fingerprint-noise so it
 derives the same profile bits as the renderer. Without the switch nothing
 moves.
 
@@ -113,7 +128,7 @@ index c4bb186..ae82580 100644
      uint8_t clipDistanceSize;
      uint8_t cullDistanceSize;
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
-index d886213..4ee41cb 100644
+index d886213..6cacfaf 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
 @@ -18,6 +18,7 @@
@@ -124,34 +139,60 @@ index d886213..4ee41cb 100644
  #include "common/tls.h"
  #include "common/utilities.h"
  #include "libANGLE/Buffer.h"
-@@ -391,6 +392,36 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
+@@ -391,6 +392,62 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
      return angle::Result::Continue;
  }
  
-+// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
-+// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
-+// straight edges stay straight. Only the rasterised position moves: gl_Position, which transform
-+// feedback captures and gl_FragCoord comes from, stays. ShaderConstants11::onViewportChange() puts
-+// the amounts for the viewport where the driver constants have room. Returns an empty string for a
-+// text it does not know.
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them, by the
++// rule at GetWebGLPlacement(). Only the rasterised position moves: gl_Position, which transform
++// feedback captures and gl_FragCoord comes from, stays. ShaderConstants11 puts the amounts where
++// the driver constants have room. Returns an empty string for a text it does not know.
 +std::string PlaceVertices(const std::string &shaderHLSL)
 +{
 +    static constexpr char kConstants[] = "    float2 dx_ViewScale  : packoffset(c1);\n";
-+    static constexpr char kPosition[]  = "    output.dx_Position.w = gl_Position.w;\n";
++    static constexpr char kPositionX[] = "    output.dx_Position.x = gl_Position.x;\n";
++    static constexpr char kPositionY[] =
++        "    output.dx_Position.y = clipControlOrigin * gl_Position.y;\n";
++    static constexpr char kPlacement[] = R"(    float2 dx_Placed = gl_Position.xy;
++    float2 dx_Size = float2(dx_WebGLViewport & 0x7FFF, (dx_WebGLViewport >> 16) & 0x7FFF);
++    if (all(dx_Size > 0.0))
++    {
++        float2 move = (int2(dx_WebGLPlacement.x << 16, dx_WebGLPlacement.x) >> 16) / 65536.0;
++        if (gl_Position.w == 1.0)
++        {
++            float2 more = (int2(dx_WebGLPlacement.y << 16, dx_WebGLPlacement.y) >> 16) / 65536.0;
++            float2 at = gl_Position.xy;
++            if ((dx_WebGLViewport >> 31) == 0)
++            {
++                at = frac((at * 0.5 + 0.5) * dx_Size) - 0.5;
++                move = 4.0 * move * at * at + 16.0 * more * at * (0.5 - abs(at));
++                if (all(abs(at) > 0.498))
++                {
++                    move = float2(0.0, 0.0);
++                }
++            }
++            else if (any(abs(at) < 0.9999))
++            {
++                move += float2(dot(more, at), dot(float2(-more.y, more.x), at));
++            }
++            else
++            {
++                move = float2(0.0, 0.0);
++            }
++        }
++        dx_Placed += move * 2.0 / dx_Size * gl_Position.w;
++    }
++    output.dx_Position.x = dx_Placed.x;
++)";
 +
 +    std::string placed = shaderHLSL;
 +    if (!angle::ReplaceSubstring(&placed, kConstants,
 +                                 std::string(kConstants) +
-+                                     "    float dx_MoveX : packoffset(c0.w);\n"
-+                                     "    float2 dx_Lean : packoffset(c2.z);\n") ||
-+        !angle::ReplaceSubstring(
-+            &placed, kPosition,
-+            std::string(kPosition) +
-+                "    if (any(abs(gl_Position.xy) < 0.9999 * abs(gl_Position.w)))\n"
-+                "    {\n"
-+                "        output.dx_Position.xy += float2(dx_MoveX, dx_ViewScale.x) * "
-+                "gl_Position.w + dx_Lean * gl_Position.yx;\n"
-+                "    }\n"))
++                                     "    uint dx_WebGLViewport : packoffset(c0.w);\n"
++                                     "    uint2 dx_WebGLPlacement : packoffset(c2.z);\n") ||
++        !angle::ReplaceSubstring(&placed, kPositionX, kPlacement) ||
++        !angle::ReplaceSubstring(&placed, kPositionY,
++                                 "    output.dx_Position.y = clipControlOrigin * dx_Placed.y;\n"))
 +    {
 +        return std::string();
 +    }
@@ -161,7 +202,7 @@ index d886213..4ee41cb 100644
  }  // anonymous namespace
  
  Renderer11DeviceCaps::Renderer11DeviceCaps() = default;
-@@ -3183,10 +3214,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
+@@ -3183,10 +3240,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
  
      D3D_SHADER_MACRO loopMacros[] = {{"ANGLE_ENABLE_LOOP_FLATTEN", "1"}, {0, 0}};
  
@@ -186,7 +227,7 @@ index d886213..4ee41cb 100644
      // It's possible that binary is NULL if the compiler failed in all configurations.  Set the
      // executable to NULL and return GL_NO_ERROR to signify that there was a link error but the
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
-index fa0df22..7fc65d5 100644
+index fa0df22..f4c846b 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 @@ -32,6 +32,7 @@
@@ -197,29 +238,275 @@ index fa0df22..7fc65d5 100644
  
  namespace rx
  {
-@@ -377,6 +378,20 @@ void ShaderConstants11::onViewportChange(const gl::Rectangle &glViewport,
+@@ -239,6 +240,10 @@ void ShaderConstants11::init(const gl::Caps &caps)
+     {
+         mShaderSamplerMetadata[shaderType].resize(caps.maxShaderTextureImageUnits[shaderType]);
+     }
++
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    mVertex.webglPlacement[0]       = PackWebGLPlacement(placement.moveX, placement.moveY);
++    mVertex.webglPlacement[1]       = PackWebGLPlacement(placement.moreX, placement.moreY);
+ }
+ 
+ size_t ShaderConstants11::GetShaderConstantsStructSize(gl::ShaderType shaderType)
+@@ -377,6 +382,10 @@ void ShaderConstants11::onViewportChange(const gl::Rectangle &glViewport,
      mVertex.viewScale[0] = mPixel.viewScale[0];
      mVertex.viewScale[1] = mPixel.viewScale[1];
  
-+    // AliasMode: how far a WebGL vertex moves in this viewport (GetWebGLPlacement), in clip space.
-+    // Only the shaders PlaceVertices() changed read these, in Renderer11.cpp. No shader reads
-+    // viewScale[0], and the other three are padding.
-+    const WebGLPlacement &placement = GetWebGLPlacement();
-+    if (placement.any() && glViewport.width > 0 && glViewport.height > 0)
-+    {
-+        const float pixelX    = 2.0f / glViewport.width;
-+        const float pixelY    = 2.0f / glViewport.height;
-+        mVertex.depthRange[3] = placement.moveX * pixelX;
-+        mVertex.viewScale[0]  = placement.moveY * pixelY;
-+        mVertex.padding[0]    = placement.leanX * pixelX;
-+        mVertex.padding[1]    = placement.leanY * pixelY;
-+    }
++    mVertex.webglViewport =
++        (mVertex.webglViewport & kPlainWebGLDraw) |
++        PackWebGLPlacement(glViewport.width & 0x7FFF, glViewport.height & 0x7FFF);
 +
      mPixel.fragCoordOffset[0] = static_cast<float>(glFragCoordOffset.x);
      mPixel.fragCoordOffset[1] = static_cast<float>(glFragCoordOffset.y);
  }
+@@ -451,6 +460,17 @@ bool ShaderConstants11::onMultisamplingChange(bool multisampling)
+     return multisamplingDirty;
+ }
+ 
++bool ShaderConstants11::onPlainWebGLDrawChange(bool plain)
++{
++    const bool plainDirty = ((mVertex.webglViewport & kPlainWebGLDraw) != 0) != plain;
++    if (plainDirty)
++    {
++        mVertex.webglViewport ^= kPlainWebGLDraw;
++        mShaderConstantsDirty.set(gl::ShaderType::Vertex);
++    }
++    return plainDirty;
++}
++
+ angle::Result ShaderConstants11::updateBuffer(const gl::Context *context,
+                                               Renderer11 *renderer,
+                                               gl::ShaderType shaderType,
+@@ -2004,6 +2024,14 @@ angle::Result StateManager11::updateState(const gl::Context *context,
+         }
+     }
+ 
++    // AliasMode: the vertices of one triangle, or of lines, are placed by a rule of their own.
++    if (GetWebGLPlacement().any() && glState.isWebGL() &&
++        mShaderConstants.onPlainWebGLDrawChange(
++            IsPlainWebGLDraw(mode, vertexOrIndexCount, instanceCount)))
++    {
++        mInternalDirtyBits.set(DIRTY_BIT_DRIVER_UNIFORMS);
++    }
++
+     if (indexTypeOrInvalid != gl::DrawElementsType::InvalidEnum)
+     {
+         ANGLE_TRY(applyIndexBuffer(context, vertexOrIndexCount, indexTypeOrInvalid, indices));
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
+index 01a23aa..6d2a11b 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
+@@ -52,6 +52,7 @@ class ShaderConstants11 : angle::NonCopyable
+     bool onClipDepthModeChange(bool zeroToOne);
+     bool onClipDistancesEnabledChange(const uint32_t value);
+     bool onMultisamplingChange(bool multisampling);
++    bool onPlainWebGLDrawChange(bool plain);
+ 
+     angle::Result updateBuffer(const gl::Context *context,
+                                Renderer11 *renderer,
+@@ -64,15 +65,22 @@ class ShaderConstants11 : angle::NonCopyable
+     {
+         Vertex()
+             : depthRange{.0f},
++              webglViewport{0},
+               viewScale{.0f},
+               clipControlOrigin{-1.0f},
+               clipControlZeroToOne{.0f},
+               firstVertex{0},
+               clipDistancesEnabled{0},
+-              padding{.0f}
++              webglPlacement{0}
+         {}
+ 
+-        float depthRange[4];
++        float depthRange[3];
++
++        // AliasMode: the width of the viewport, its height in the upper half, and in the top bit
++        // whether the draw is one triangle or lines. Padding but for WebGL shaders, which read this
++        // and webglPlacement to place their vertices (PlaceVertices() in Renderer11.cpp).
++        uint32_t webglViewport;
++
+         float viewScale[2];
+ 
+         // EXT_clip_control
+@@ -85,9 +93,10 @@ class ShaderConstants11 : angle::NonCopyable
+ 
+         uint32_t clipDistancesEnabled;
+ 
+-        // Added here to manually pad the struct to 16 byte boundary
+-        float padding[2];
++        // Also pads the struct to 16 byte boundary
++        uint32_t webglPlacement[2];
+     };
++    static constexpr uint32_t kPlainWebGLDraw = 0x80000000;
+     static_assert(sizeof(Vertex) % 16u == 0,
+                   "D3D11 constant buffers must be multiples of 16 bytes");
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
+index 4aa71b2..92c5e8a 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
+@@ -291,11 +291,23 @@ angle::Result ContextGL::finish(const gl::Context *context)
+     return mRenderer->finish();
+ }
+ 
++ANGLE_INLINE void ContextGL::updateWebGLPlacement(gl::PrimitiveMode mode,
++                                                  GLsizei count,
++                                                  GLsizei instanceCount)
++{
++    GetImplAs<ProgramExecutableGL>(getState().getProgramExecutable())
++        ->updateWebGLPlacement(getState().getViewport(),
++                               IsPlainWebGLDraw(mode, count, instanceCount));
++}
++
+ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *context,
++                                                         gl::PrimitiveMode mode,
+                                                          GLint first,
+                                                          GLsizei count,
+                                                          GLsizei instanceCount)
+ {
++    updateWebGLPlacement(mode, count, instanceCount);
++
+     const angle::FeaturesGL &features = getFeaturesGL();
+     if (context->hasAnyActiveClientAttrib() ||
+         (features.shiftInstancedArrayDataWithOffset.enabled && first > 0))
+@@ -331,12 +343,15 @@ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *cont
+ }
+ 
+ ANGLE_INLINE angle::Result ContextGL::setDrawElementsState(const gl::Context *context,
++                                                           gl::PrimitiveMode mode,
+                                                            GLsizei count,
+                                                            gl::DrawElementsType type,
+                                                            const void *indices,
+                                                            GLsizei instanceCount,
+                                                            const void **outIndices)
+ {
++    updateWebGLPlacement(mode, count, instanceCount);
++
+     const gl::State &glState                = context->getState();
+     const gl::ProgramExecutable *executable = getState().getProgramExecutable();
+     const gl::VertexArray *vao              = glState.getVertexArray();
+@@ -385,7 +400,7 @@ angle::Result ContextGL::drawArrays(const gl::Context *context,
+ 
+     validateState(StateTypes{StateType::GlobalState});
+ 
+-    ANGLE_TRY(setDrawArraysState(context, first, count, instanceCount));
++    ANGLE_TRY(setDrawArraysState(context, mode, first, count, instanceCount));
+     if (!executable->usesMultiview())
+     {
+         ANGLE_GL_TRY(context, getFunctions()->drawArrays(ToGLenum(mode), first, count));
+@@ -410,7 +425,7 @@ angle::Result ContextGL::drawArraysInstanced(const gl::Context *context,
+     const GLsizei adjustedInstanceCount =
+         GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
+ 
+-    ANGLE_TRY(setDrawArraysState(context, first, count, adjustedInstanceCount));
++    ANGLE_TRY(setDrawArraysState(context, mode, first, count, adjustedInstanceCount));
+     ANGLE_GL_TRY(context, getFunctions()->drawArraysInstanced(ToGLenum(mode), first, count,
+                                                               adjustedInstanceCount));
+     mRenderer->markWorkSubmitted();
+@@ -507,7 +522,7 @@ angle::Result ContextGL::drawArraysInstancedBaseInstance(const gl::Context *cont
+     const GLsizei adjustedInstanceCount =
+         GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
+ 
+-    ANGLE_TRY(setDrawArraysState(context, first, count, adjustedInstanceCount));
++    ANGLE_TRY(setDrawArraysState(context, mode, first, count, adjustedInstanceCount));
+ 
+     const FunctionsGL *functions = getFunctions();
+ 
+@@ -552,7 +567,8 @@ angle::Result ContextGL::drawElements(const gl::Context *context,
+ 
+     validateState(StateTypes{StateType::GlobalState});
+ 
+-    ANGLE_TRY(setDrawElementsState(context, count, type, indices, instanceCount, &drawIndexPtr));
++    ANGLE_TRY(
++        setDrawElementsState(context, mode, count, type, indices, instanceCount, &drawIndexPtr));
+     if (!executable->usesMultiview())
+     {
+         ANGLE_GL_TRY(context, getFunctions()->drawElements(ToGLenum(mode), count, ToGLenum(type),
+@@ -583,7 +599,8 @@ angle::Result ContextGL::drawElementsBaseVertex(const gl::Context *context,
+ 
+     validateState(StateTypes{StateType::GlobalState});
+ 
+-    ANGLE_TRY(setDrawElementsState(context, count, type, indices, instanceCount, &drawIndexPtr));
++    ANGLE_TRY(
++        setDrawElementsState(context, mode, count, type, indices, instanceCount, &drawIndexPtr));
+     if (!executable->usesMultiview())
+     {
+         ANGLE_GL_TRY(context, getFunctions()->drawElementsBaseVertex(
+@@ -612,7 +629,7 @@ angle::Result ContextGL::drawElementsInstanced(const gl::Context *context,
+         GetInstancedDrawAdjustedInstanceCount(executable, instances);
+     const void *drawIndexPointer = nullptr;
+ 
+-    ANGLE_TRY(setDrawElementsState(context, count, type, indices, adjustedInstanceCount,
++    ANGLE_TRY(setDrawElementsState(context, mode, count, type, indices, adjustedInstanceCount,
+                                    &drawIndexPointer));
+     ANGLE_GL_TRY(context,
+                  getFunctions()->drawElementsInstanced(ToGLenum(mode), count, ToGLenum(type),
+@@ -634,7 +651,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertex(const gl::Context *cont
+         GetInstancedDrawAdjustedInstanceCount(executable, instances);
+     const void *drawIndexPointer = nullptr;
+ 
+-    ANGLE_TRY(setDrawElementsState(context, count, type, indices, adjustedInstanceCount,
++    ANGLE_TRY(setDrawElementsState(context, mode, count, type, indices, adjustedInstanceCount,
+                                    &drawIndexPointer));
+     ANGLE_GL_TRY(context, getFunctions()->drawElementsInstancedBaseVertex(
+                               ToGLenum(mode), count, ToGLenum(type), drawIndexPointer,
+@@ -658,7 +675,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertexBaseInstance(const gl::C
+         GetInstancedDrawAdjustedInstanceCount(executable, instances);
+     const void *drawIndexPointer = nullptr;
+ 
+-    ANGLE_TRY(setDrawElementsState(context, count, type, indices, adjustedInstanceCount,
++    ANGLE_TRY(setDrawElementsState(context, mode, count, type, indices, adjustedInstanceCount,
+                                    &drawIndexPointer));
+ 
+     const FunctionsGL *functions = getFunctions();
+@@ -701,8 +718,8 @@ angle::Result ContextGL::drawRangeElements(const gl::Context *context,
+     const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
+     const void *drawIndexPointer            = nullptr;
+ 
+-    ANGLE_TRY(
+-        setDrawElementsState(context, count, type, indices, instanceCount, &drawIndexPointer));
++    ANGLE_TRY(setDrawElementsState(context, mode, count, type, indices, instanceCount,
++                                   &drawIndexPointer));
+     if (!executable->usesMultiview())
+     {
+         ANGLE_GL_TRY(context, getFunctions()->drawRangeElements(ToGLenum(mode), start, end, count,
+@@ -732,8 +749,8 @@ angle::Result ContextGL::drawRangeElementsBaseVertex(const gl::Context *context,
+     const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
+     const void *drawIndexPointer            = nullptr;
+ 
+-    ANGLE_TRY(
+-        setDrawElementsState(context, count, type, indices, instanceCount, &drawIndexPointer));
++    ANGLE_TRY(setDrawElementsState(context, mode, count, type, indices, instanceCount,
++                                   &drawIndexPointer));
+     if (!executable->usesMultiview())
+     {
+         ANGLE_GL_TRY(context, getFunctions()->drawRangeElementsBaseVertex(
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
+index 143f251..8dc633d 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
++++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
+@@ -313,12 +313,17 @@ class ContextGL : public ContextImpl
+     using StateTypes = angle::BitSet<StateType::Count>;
+     void validateState(StateTypes statesToValidate);
+ 
++    // AliasMode: where the vertices of a WebGL draw land on this profile's GPU (GetWebGLPlacement).
++    void updateWebGLPlacement(gl::PrimitiveMode mode, GLsizei count, GLsizei instanceCount);
++
+     angle::Result setDrawArraysState(const gl::Context *context,
++                                     gl::PrimitiveMode mode,
+                                      GLint first,
+                                      GLsizei count,
+                                      GLsizei instanceCount);
+ 
+     angle::Result setDrawElementsState(const gl::Context *context,
++                                       gl::PrimitiveMode mode,
+                                        GLsizei count,
+                                        gl::DrawElementsType type,
+                                        const void *indices,
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
-index 445313e..ae0c005 100644
+index 445313e..06dbe40 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
 @@ -15,6 +15,9 @@
@@ -267,32 +554,36 @@ index 445313e..ae0c005 100644
      if (mExecutable->usesMultiview())
      {
          mMultiviewBaseViewLayerIndexUniformLocation =
-@@ -140,6 +157,31 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
+@@ -140,6 +157,35 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
      }
  }
  
-+void ProgramExecutableGL::updateWebGLPlacement(const gl::Rectangle &viewport) const
++void ProgramExecutableGL::updateWebGLPlacement(const gl::Rectangle &viewport, bool plain) const
 +{
-+    const gl::Extents size(viewport.width, viewport.height, 1);
-+    if (mWebGLPlacementUniformLocation == -1 || size.empty() || size == mWebGLPlacementViewport)
++    const gl::Extents drawn(viewport.width, viewport.height, plain ? 1 : 2);
++    if (mWebGLPlacementUniformLocation == -1 || drawn.empty() || drawn == mWebGLPlacementViewport)
 +    {
 +        return;
 +    }
-+    mWebGLPlacementViewport = size;
++    mWebGLPlacementViewport = drawn;
 +
 +    const WebGLPlacement &placement = GetWebGLPlacement();
-+    const float pixelX              = 2.0f / viewport.width;
-+    const float pixelY              = 2.0f / viewport.height;
-+    const GLfloat value[]           = {placement.moveX * pixelX, placement.moveY * pixelY,
-+                                       placement.leanX * pixelX, placement.leanY * pixelY};
++    const GLfloat values[]          = {static_cast<GLfloat>(viewport.width),
++                                       static_cast<GLfloat>(viewport.height),
++                                       plain ? 1.0f : 0.0f,
++                                       0.0f,
++                                       placement.moveX / 65536.0f,
++                                       placement.moveY / 65536.0f,
++                                       placement.moreX / 65536.0f,
++                                       placement.moreY / 65536.0f};
 +    if (mFunctions->programUniform4fv != nullptr)
 +    {
-+        mFunctions->programUniform4fv(mProgramID, mWebGLPlacementUniformLocation, 1, value);
++        mFunctions->programUniform4fv(mProgramID, mWebGLPlacementUniformLocation, 2, values);
 +    }
 +    else
 +    {
 +        mStateManager->useProgram(mProgramID);
-+        mFunctions->uniform4fv(mWebGLPlacementUniformLocation, 1, value);
++        mFunctions->uniform4fv(mWebGLPlacementUniformLocation, 2, values);
 +    }
 +}
 +
@@ -300,24 +591,25 @@ index 445313e..ae0c005 100644
  {
      ASSERT(mExecutable->usesMultiview());
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
-index 8393020..16af7a4 100644
+index 8393020..c35083a 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
 @@ -87,6 +87,9 @@ class ProgramExecutableGL : public ProgramExecutableImpl
  
      void updateEmulatedClipOrigin(gl::ClipOrigin origin) const;
  
-+    // AliasMode: gives the vertex shader the profile's placement for a viewport (ShaderGL.cpp).
-+    void updateWebGLPlacement(const gl::Rectangle &viewport) const;
++    // AliasMode: gives the vertex shader the profile's placement for a draw (ShaderGL.cpp).
++    void updateWebGLPlacement(const gl::Rectangle &viewport, bool plain) const;
 +
      void enableLayeredRenderingPath(int baseViewIndex) const;
  
      void syncUniformBlockBindings();
-@@ -117,6 +120,10 @@ class ProgramExecutableGL : public ProgramExecutableImpl
+@@ -117,6 +120,11 @@ class ProgramExecutableGL : public ProgramExecutableImpl
  
      GLint mClipOriginUniformLocation;
  
-+    // AliasMode: the uniform updateWebGLPlacement() sets, and the viewport size it was last set for.
++    // AliasMode: the uniform updateWebGLPlacement() sets, the size of the viewport it was last set
++    // for, and in the depth whether for one triangle or lines.
 +    GLint mWebGLPlacementUniformLocation;
 +    mutable gl::Extents mWebGLPlacementViewport;
 +
@@ -325,7 +617,7 @@ index 8393020..16af7a4 100644
  
      // Indiciates which uniform blocks have had their bindings changed since last sync.  These
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
-index cccc4ec..46af583 100644
+index cccc4ec..ef23f47 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
 @@ -9,11 +9,13 @@
@@ -342,32 +634,55 @@ index cccc4ec..46af583 100644
  #include "libANGLE/trace.h"
  #include "platform/autogen/FeaturesGL_autogen.h"
  
-@@ -23,15 +25,42 @@ namespace rx
+@@ -23,15 +25,65 @@ namespace rx
  {
  namespace
  {
-+// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
-+// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
-+// straight edges stay straight. ProgramExecutableGL::updateWebGLPlacement() gives the amounts for
-+// the viewport. The text a page reads through WEBGL_debug_shaders is the one without this. Returns
-+// an empty string when the page's own uniforms leave no room for one more.
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them, by the
++// rule at GetWebGLPlacement(). ProgramExecutableGL::updateWebGLPlacement() gives the values for a
++// draw. The text a page reads through WEBGL_debug_shaders is the one without this. Returns an empty
++// string when the page's own uniforms leave no room for two more vectors.
 +std::string PlaceVertices(const gl::CompiledShaderState &compiledState, int maxUniformVectors)
 +{
 +    std::string placed = *compiledState.translatedSource;
-+    if (!sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1, compiledState.uniforms) ||
++    if (!sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 2, compiledState.uniforms) ||
 +        angle::ReplaceAllSubstrings(&placed, "void main(", "void webgl_main(") == 0)
 +    {
 +        return std::string();
 +    }
-+    placed +=
-+        "\nuniform vec4 webgl_Placement;\n"
-+        "void main(){\n"
-+        "webgl_main();\n"
-+        "if (any(lessThan(abs(gl_Position.xy), vec2(0.9999 * abs(gl_Position.w))))) {\n"
-+        "gl_Position.xy += webgl_Placement.xy * gl_Position.w + "
-+        "webgl_Placement.zw * gl_Position.yx;\n"
-+        "}\n"
-+        "}\n";
++    placed += R"(
++uniform vec4 webgl_Placement[2];
++void main()
++{
++    webgl_main();
++    vec2 size = webgl_Placement[0].xy;
++    if (size.x > 0.0)
++    {
++        vec2 move = webgl_Placement[1].xy;
++        if (gl_Position.w == 1.0)
++        {
++            vec2 more = webgl_Placement[1].zw;
++            vec2 at = gl_Position.xy;
++            if (webgl_Placement[0].z == 0.0)
++            {
++                at = fract((at * 0.5 + 0.5) * size) - 0.5;
++                move = all(greaterThan(abs(at), vec2(0.498)))
++                           ? vec2(0.0)
++                           : 4.0 * move * at * at + 16.0 * more * at * (0.5 - abs(at));
++            }
++            else if (any(lessThan(abs(at), vec2(0.9999))))
++            {
++                move += vec2(dot(more, at), dot(vec2(-more.y, more.x), at));
++            }
++            else
++            {
++                move = vec2(0.0);
++            }
++        }
++        gl_Position.xy += move * 2.0 / size * gl_Position.w;
++    }
++}
++)";
 +    return placed;
 +}
 +
@@ -387,7 +702,7 @@ index cccc4ec..46af583 100644
      {}
      ~ShaderTranslateTaskGL() override = default;
  
-@@ -91,7 +120,11 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+@@ -91,7 +143,11 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
    private:
      void startCompile(const gl::CompiledShaderState &compiledState)
      {
@@ -400,7 +715,7 @@ index cccc4ec..46af583 100644
          mFunctions->shaderSource(mShaderID, 1, &source, nullptr);
          mFunctions->compileShader(mShaderID);
      }
-@@ -99,7 +132,17 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+@@ -99,7 +155,17 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
      const FunctionsGL *mFunctions;
      GLuint mShaderID;
      bool mHasNativeParallelCompile;
@@ -418,7 +733,7 @@ index cccc4ec..46af583 100644
  }  // anonymous namespace
  
  ShaderGL::ShaderGL(const gl::ShaderState &data, GLuint shaderID)
-@@ -282,7 +325,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
+@@ -282,7 +348,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
      }
  
      return std::shared_ptr<ShaderTranslateTask>(
@@ -428,7 +743,7 @@ index cccc4ec..46af583 100644
  }
  
  std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
-@@ -292,7 +336,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+@@ -292,7 +359,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
      const FunctionsGL *functions = GetFunctionsGL(context);
  
      return std::shared_ptr<ShaderTranslateTask>(
@@ -438,33 +753,8 @@ index cccc4ec..46af583 100644
  }
  
  std::string ShaderGL::getDebugInfo() const
-diff --git a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-index 86583eb..5451a6c 100644
---- a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-+++ b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-@@ -3620,6 +3620,10 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
-             {
-                 const gl::Rectangle &viewport = state.getViewport();
-                 setViewport(viewport);
-+                if (const gl::ProgramExecutable *executable = state.getProgramExecutable())
-+                {
-+                    GetImplAs<ProgramExecutableGL>(executable)->updateWebGLPlacement(viewport);
-+                }
-             }
-             break;
-             case gl::state::DIRTY_BIT_DEPTH_RANGE:
-@@ -3938,6 +3942,9 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
-                     {
-                         updateEmulatedClipOriginUniform(executable, state.getClipOrigin());
-                     }
-+
-+                    GetImplAs<ProgramExecutableGL>(executable)
-+                        ->updateWebGLPlacement(state.getViewport());
-                 }
- 
-                 if (!executable || !executable->hasLinkedShaderStage(gl::ShaderType::Compute))
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
-index 3b2b89e..08c7f0a 100644
+index 3b2b89e..2c0ddff 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 @@ -39,6 +39,7 @@
@@ -484,16 +774,16 @@ index 3b2b89e..08c7f0a 100644
 +    if (mState.isWebGL() && mViewport.width >= 1.0 && mViewport.height >= 1.0)
 +    {
 +        const WebGLPlacement &placement = GetWebGLPlacement();
-+        mViewport.originX += placement.moveX;
-+        mViewport.originY += placement.moveY;
-+        mViewport.width += placement.leanX;
-+        mViewport.height += placement.leanY;
++        mViewport.originX += placement.moveX / 65536.0;
++        mViewport.originY += placement.moveY / 65536.0;
++        mViewport.width += placement.moreX / 65536.0;
++        mViewport.height += placement.moreY / 65536.0;
 +    }
      mDirtyBits.set(DIRTY_BIT_VIEWPORT);
  
      invalidateDriverUniforms();
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-index 1bac6d2..08d863c 100644
+index 1bac6d2..e4670d5 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 @@ -27,6 +27,7 @@
@@ -517,21 +807,21 @@ index 1bac6d2..08d863c 100644
 +    static const WebGLPlacement placement = [] {
 +        angle::PlatformMethods *platform = ANGLEPlatformCurrent();
 +        WebGLPlacement read;
-+        const std::pair<const char *, float *> amounts[] = {
++        const std::pair<const char *, int16_t *> amounts[] = {
 +            {"APOSTATE_WEBGL_MOVE_X", &read.moveX},
 +            {"APOSTATE_WEBGL_MOVE_Y", &read.moveY},
-+            {"APOSTATE_WEBGL_LEAN_X", &read.leanX},
-+            {"APOSTATE_WEBGL_LEAN_Y", &read.leanY},
++            {"APOSTATE_WEBGL_MORE_X", &read.moreX},
++            {"APOSTATE_WEBGL_MORE_Y", &read.moreY},
 +        };
 +        for (const auto &[name, amount] : amounts)
 +        {
 +            int64_t value = 0;
 +            if (platform == nullptr || !platform->getProfileIntegerCapV1(platform, name, &value) ||
-+                value < -256 || value > 256)
++                value < -4096 || value > 4096)
 +            {
 +                return WebGLPlacement();
 +            }
-+            *amount = static_cast<float>(value) / 4096.0f;
++            *amount = static_cast<int16_t>(value);
 +        }
 +        return read;
 +    }();
@@ -539,73 +829,67 @@ index 1bac6d2..08d863c 100644
 +}
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-index cd66a78..4088cb4 100644
+index cd66a78..b7fc5b3 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-@@ -649,6 +649,27 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
+@@ -649,6 +649,55 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
      return static_cast<GLuint>(std::min<uint64_t>(adjusted, std::numeric_limits<GLuint>::max()));
  }
  
-+// AliasMode: where the vertices of a WebGL context land, a fraction of a pixel from where the
-+// shader puts them, as on a GPU or driver that rounds otherwise. In pixels: how far every vertex
-+// moves, and what a vertex at an edge of the viewport moves on top of that along the edge's other
-+// axis, so the vertices of one shape do not all move alike. The embedder answers the profile caps
-+// APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_LEAN_X/_Y in 1/4096 of a pixel; without them all
-+// four are 0 and nothing moves.
++// AliasMode: where the vertices of a WebGL context land, a fraction of a pixel, at most an eighth,
++// from where the shader puts them, as on a GPU or driver that rounds otherwise. The embedder
++// answers the profile caps APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_MORE_X/_Y in 1/65536 of a
++// pixel. Without them all four are 0 and nothing moves.
 +//
-+// Direct3D 11 and OpenGL move the vertices, except one at or past a corner of the viewport: a quad
-+// or a triangle over the whole viewport is how pages copy textures and compute, and gives one
-+// result on every machine. Vulkan and Metal move the viewport.
++// What every machine draws alike stays exact. A vertex on a whole pixel on both axes does not move,
++// nor does one on an axis where it is on the centre line of a pixel: textures copied 1:1, tiles,
++// sprites, passes that compute and shapes with edges through pixel centres keep every pixel. How
++// far a vertex moves depends only on where in its pixel it is, so one shape at two places is the
++// same picture.
++//
++// One triangle, or lines (IsPlainWebGLDraw), is what pages draw to tell machines apart, with
++// vertices on such places as often as not. There every vertex moves by its place in the viewport,
++// but for one at or past a corner: one triangle over the whole viewport also copies and computes.
++// A scene in perspective moves as a whole.
++//
++// The backends add this to the vertex shader, with `size` that of the viewport in pixels:
++//
++//     move = moveX, moveY; more = moreX, moreY; at = gl_Position.xy;
++//     if (gl_Position.w == 1 && !plain)
++//         at = fract((at * 0.5 + 0.5) * size) - 0.5;
++//         move = on a whole pixel ? 0 : 4 * move * at * at + 16 * more * at * (0.5 - abs(at));
++//     else if (gl_Position.w == 1)
++//         move = at a corner ? 0 : move + (dot(more, at), dot((-more.y, more.x), at));
++//     gl_Position.xy += move * 2 / size * gl_Position.w;
 +struct WebGLPlacement
 +{
-+    bool any() const { return moveX != 0.0f; }
++    bool any() const { return moveX != 0; }
 +
-+    float moveX = 0.0f;
-+    float moveY = 0.0f;
-+    float leanX = 0.0f;
-+    float leanY = 0.0f;
++    int16_t moveX = 0;
++    int16_t moveY = 0;
++    int16_t moreX = 0;
++    int16_t moreY = 0;
 +};
 +const WebGLPlacement &GetWebGLPlacement();
++
++// AliasMode: a draw of one triangle, or of lines.
++inline bool IsPlainWebGLDraw(gl::PrimitiveMode mode, GLsizei vertexCount, GLsizei instanceCount)
++{
++    return gl::IsLineMode(mode) ||
++           (mode != gl::PrimitiveMode::Points && vertexCount == 3 && instanceCount <= 1);
++}
++
++// AliasMode: two values of 16 bits in one constant of a driver.
++constexpr uint32_t PackWebGLPlacement(int x, int y)
++{
++    return (static_cast<uint32_t>(x) & 0xFFFF) | (static_cast<uint32_t>(y) << 16);
++}
 +
  }  // namespace rx
  
  // MultiDraw macro patterns
-diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
-index 5624d14..458dc04 100644
---- a/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
-+++ b/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
-@@ -43,6 +43,7 @@
- #include "libANGLE/renderer/vulkan/VertexArrayVk.h"
- #include "libANGLE/renderer/vulkan/vk_renderer.h"
- 
-+#include <cmath>
- #include <fstream>
- #include <iostream>
- #include <sstream>
-@@ -5055,6 +5056,21 @@ void ContextVk::updateViewport(FramebufferVk *framebufferVk,
-         // height for calculating the final viewport.
-         isRotatedAspectRatioForDrawFBO() ? fbDimensions.width : fbDimensions.height, &mViewport);
- 
-+    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this profile's
-+    // GPU would (GetWebGLPlacement). Kept well inside the smallest viewport bounds range Vulkan
-+    // allows, [-8192, 8191].
-+    if (mState.isWebGL() && std::fabs(mViewport.width) >= 1.0f &&
-+        std::fabs(mViewport.height) >= 1.0f &&
-+        std::fabs(mViewport.x) + std::fabs(mViewport.width) < 8000.0f &&
-+        std::fabs(mViewport.y) + std::fabs(mViewport.height) < 8000.0f)
-+    {
-+        const WebGLPlacement &placement = GetWebGLPlacement();
-+        mViewport.x += placement.moveX;
-+        mViewport.y += placement.moveY;
-+        mViewport.width += placement.leanX;
-+        mViewport.height += placement.leanY;
-+    }
-+
-     // Ensure viewport is within Vulkan requirements
-     vk::ClampViewport(&mViewport);
- 
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index a2f81b0..2cf0dd7 100644
+index a2f81b0..6558576 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -4,7 +4,10 @@
@@ -619,16 +903,14 @@ index a2f81b0..2cf0dd7 100644
  #include "base/compiler_specific.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback.h"
-@@ -27,6 +30,41 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+@@ -27,6 +30,39 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
    if (!name || !value) {
      return false;
    }
 +  // AliasMode: where a WebGL vertex lands, by a fraction of a pixel, is this
-+  // profile's own, as it would be on another GPU (0186). In 1/4096 of a pixel:
-+  // every vertex moves 1/128 to 5/128 of a pixel on each axis, and up to 1/64
-+  // more by where it is, either way. Together that is under 1/16 of a pixel,
-+  // the distance from a pixel's edge to the nearest sample of 8x MSAA, so
-+  // shapes on whole pixels cover the same samples. No answer without
++  // profile's own, as it would be on another GPU (0186). In 1/65536 of a pixel:
++  // a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
++  // 1/128 to 9/256, either way (GetWebGLPlacement in ANGLE). No answer without
 +  // --fingerprint-noise and a profile identity.
 +  static constexpr struct {
 +    std::string_view name;
@@ -636,25 +918,25 @@ index a2f81b0..2cf0dd7 100644
 +    int64_t smallest;
 +    int64_t largest;
 +  } kPlacement[] = {
-+      {"APOSTATE_WEBGL_MOVE_X", 1, 32, 160},
-+      {"APOSTATE_WEBGL_MOVE_Y", 2, 32, 160},
-+      {"APOSTATE_WEBGL_LEAN_X", 3, 16, 64},
-+      {"APOSTATE_WEBGL_LEAN_Y", 4, 16, 64},
++      {"APOSTATE_WEBGL_MOVE_X", 1, 512, 3584},
++      {"APOSTATE_WEBGL_MOVE_Y", 2, 512, 3584},
++      {"APOSTATE_WEBGL_MORE_X", 3, 512, 2304},
++      {"APOSTATE_WEBGL_MORE_Y", 4, 512, 2304},
 +  };
 +  const std::string_view requested(name);
 +  for (const auto& entry : kPlacement) {
 +    if (requested != entry.name) {
 +      continue;
 +    }
-+    const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v2");
++    const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v3");
 +    if (!bits) {
 +      return false;
 +    }
 +    const uint64_t draw = base::apostate::MixProfileNoise(bits, entry.draw);
 +    const int64_t magnitude =
 +        entry.smallest +
-+        static_cast<int64_t>(draw % static_cast<uint64_t>(entry.largest -
-+                                                          entry.smallest + 1));
++        static_cast<int64_t>(
++            draw % static_cast<uint64_t>(entry.largest - entry.smallest + 1));
 +    *value = (draw >> 63) ? magnitude : -magnitude;
 +    return true;
 +  }

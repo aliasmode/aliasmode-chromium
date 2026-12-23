@@ -27,6 +27,11 @@ MAX_SAMPLES then agree: with a claim of 4 on an 8-sample host,
 renderbufferStorageMultisample(8) is refused with INVALID_OPERATION, as
 on a 4-sample device, and Skia never asks for more than the claim.
 
+A claim below the backend's limit holds in the same place for varyings,
+fragment uniforms and the size of a renderbuffer. A page that read
+MAX_VARYING_VECTORS 30 could link a program with 31 on a backend that
+has 32, which a real device with 30 refuses.
+
 Profiles whose anchor claims more than the host backend reports read
 the lower value from the next launch.
 
@@ -51,10 +56,10 @@ index 3c09a77..71d8f78 100644
      composition.surfaces.push_back({
          .surface = "anchor",
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index dd067d5..7b34744 100644
+index dd067d5..e3f179d 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -128,6 +128,15 @@ void ApplyProfileIntegerCaps(Caps *caps)
+@@ -128,6 +128,35 @@ void ApplyProfileIntegerCaps(Caps *caps)
              static_cast<GLint>(std::min<int64_t>(caps->maxViewportHeight, height));
      }
  
@@ -67,10 +72,30 @@ index dd067d5..7b34744 100644
 +        caps->maxSamples = static_cast<GLint>(std::min<int64_t>(caps->maxSamples, samples));
 +    }
 +
++    // AliasMode (0187): a program or a renderbuffer above one of these claims is refused, as on
++    // the claimed device. MAX_VARYING_COMPONENTS is four times maxVaryingVectors.
++    const std::pair<const char *, GLint *> limits[] = {
++        {"MAX_FRAGMENT_INPUT_COMPONENTS", &caps->maxFragmentInputComponents},
++        {"MAX_FRAGMENT_UNIFORM_COMPONENTS",
++         &caps->maxShaderUniformComponents[ShaderType::Fragment]},
++        {"MAX_FRAGMENT_UNIFORM_VECTORS", &caps->maxFragmentUniformVectors},
++        {"MAX_RENDERBUFFER_SIZE", &caps->maxRenderbufferSize},
++        {"MAX_VARYING_VECTORS", &caps->maxVaryingVectors},
++        {"MAX_VERTEX_OUTPUT_COMPONENTS", &caps->maxVertexOutputComponents},
++    };
++    for (const auto &[name, limit] : limits)
++    {
++        int64_t claim = 0;
++        if (GetProfileIntegerCap(name, &claim))
++        {
++            *limit = static_cast<GLint>(std::min<int64_t>(*limit, claim));
++        }
++    }
++
      int64_t blockSize = 0;
      if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
      {
-@@ -4862,6 +4871,10 @@ void Context::updateCaps()
+@@ -4862,6 +4891,10 @@ void Context::updateCaps()
      caps->compressedTextureFormats.clear();
      textureCaps->clear();
  
@@ -81,7 +106,7 @@ index dd067d5..7b34744 100644
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
-@@ -4897,6 +4910,22 @@ void Context::updateCaps()
+@@ -4897,6 +4930,22 @@ void Context::updateCaps()
          }
          else
          {

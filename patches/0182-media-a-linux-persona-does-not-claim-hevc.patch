@@ -14,6 +14,11 @@ before, and the built-in decoder still plays what it claims. Without a
 profile (--fingerprint=host) the built-in decoder is no longer claimed
 and the answer is the host's own hardware, as in Chrome.
 
+WebCodecs asks for a software or a hardware decoder by name. Chrome has
+no software HEVC decoder on any system, so isConfigSupported() with
+prefer-software answers no and configure() fails, for every persona. The
+built-in decoder answered yes there, which stealthpilot.app reads.
+
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
 index bba3d92..3c28a43 100644
 --- a/media/base/supported_types.cc
@@ -56,3 +61,55 @@ index bba3d92..3c28a43 100644
    }
  #if BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
  #if BUILDFLAG(IS_CHROMEOS)
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
+index 12a8eaa..2e09f1b 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
+@@ -305,8 +305,12 @@ ScriptPromise<VideoDecoderSupport> VideoDecoder::isConfigSupported(
+   VideoDecoderSupport* support = VideoDecoderSupport::Create();
+   support->setConfig(config_copy);
+ 
++  // AliasMode: Chrome has no HEVC decoder of its own. The one built in here
++  // stands in for the hardware of the machine the profile claims, so a page
++  // that asks for a software decoder gets the answer Chrome gives.
+   if ((hw_pref == HardwarePreference::kPreferSoftware &&
+-       !media::IsDecoderBuiltInVideoCodec(video_type->codec)) ||
++       (video_type->codec == media::VideoCodec::kHEVC ||
++        !media::IsDecoderBuiltInVideoCodec(video_type->codec))) ||
+       !media::IsDecoderSupportedVideoType(*video_type)) {
+     support->setSupported(false);
+     return ToResolvedPromise<VideoDecoderSupport>(script_state, support);
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
+index cea453d..088bd4a 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
+@@ -114,6 +114,7 @@ class MediaVideoTaskWrapper {
+     DVLOG(2) << __func__;
+     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
++    is_hevc_ = config.codec() == media::VideoCodec::kHEVC;
+     selector_ = std::make_unique<WebCodecsVideoDecoderSelector>(
+         media_task_runner_,
+         // TODO(chcunningham): Its ugly that we don't use a WeakPtr here, but
+@@ -235,6 +236,13 @@ class MediaVideoTaskWrapper {
+ 
+     std::vector<std::unique_ptr<media::VideoDecoder>> video_decoders;
+ 
++    // AliasMode: Chrome has no software decoder for HEVC to offer a page that
++    // asks for one (VideoDecoder::isConfigSupported()).
++    if (is_hevc_ &&
++        hardware_preference_ == HardwarePreference::kPreferSoftware) {
++      return video_decoders;
++    }
++
+     // We can end up with a null |decoder_factory_| if
+     // |hardware_preference_| filtered out all available factories.
+     if (decoder_factory_) {
+@@ -320,6 +328,7 @@ class MediaVideoTaskWrapper {
+   gfx::ColorSpace target_color_space_;
+   HardwarePreference hardware_preference_ = HardwarePreference::kNoPreference;
+   bool decoder_factory_needs_update_ = true;
++  bool is_hevc_ = false;
+ 
+ #if BUILDFLAG(IS_FUCHSIA)
+   mojo::PendingRemote<media::mojom::FuchsiaMediaCodecProvider>

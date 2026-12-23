@@ -158,7 +158,7 @@
 0164-webrtc-gather-the-given-address-when-udp-cannot-be-used.patch
 0165-noise-one-profile-seed-for-every-noise-surface.patch
 0166-fonts-installed-families-scale-per-profile.patch
-0167-audio-oscillator-tables-and-compressor-gain-per-profile.patch
+0167-audio-oscillator-tables-per-profile.patch
 0168-canvas-noise-moves-a-pixel-inside-its-band.patch
 0169-webrtc-answer-the-given-address-after-a-proxy-round-trip.patch
 0170-devtools-a-keep-alive-switch-outlives-the-last-window.patch
