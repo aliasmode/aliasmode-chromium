@@ -11,8 +11,10 @@ answered "probably".
 
 A Linux persona now answers no. A Windows or macOS persona answers as
 before, and the built-in decoder still plays what it claims. Without a
-profile (--fingerprint=host) the built-in decoder is no longer claimed
-and the answer is the host's own hardware, as in Chrome.
+profile (--fingerprint=host) and with the host's own GPU
+(--fingerprint-gpu-host) the built-in decoder is no longer claimed and
+the answer is the host's own hardware, as in Chrome: a Windows computer
+that draws with the Basic Render Driver has no HEVC.
 
 WebCodecs asks for a software or a hardware decoder by name. Chrome has
 no software HEVC decoder on any system, so isConfigSupported() with
@@ -33,7 +35,7 @@ index bba3d92..3c28a43 100644
  #include "base/command_line.h"
  #include "base/feature_list.h"
  #include "base/logging.h"
-@@ -241,10 +244,23 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
+@@ -241,10 +244,24 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
    }
  
  #if BUILDFLAG(ENABLE_PLATFORM_HEVC)
@@ -45,10 +47,11 @@ index bba3d92..3c28a43 100644
 +  // machine the profile claims, so only a profile claims it. Chrome on Windows
 +  // and macOS decodes HEVC in hardware on every GPU a persona names. Chrome on
 +  // Linux decodes it only through VA-API, which the NVIDIA machines a Linux
-+  // persona names do not offer, and answers no there. Without a profile the
-+  // answer is the host's own, below, as in Chrome.
++  // persona names do not offer, and answers no there. Without a profile, and
++  // with the host's own GPU (--fingerprint-gpu-host), the answer is the
++  // host's, below, as in Chrome.
 +  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+      profile && profile->ua_platform()) {
++      profile && profile->ua_platform() && profile->gpu_renderer()) {
 +    const std::string& platform = *profile->ua_platform();
 +    if (platform != "Windows" && platform != "macOS") {
 +      return false;

@@ -6,7 +6,8 @@ llvmpipe, canvas.getContext("webgl") returns a SwiftShader context
 instead of null. Almost every real desktop browser has WebGL, so a null
 context identifies the browser more surely than any renderer string. The
 page console gets no deprecation warning about the fallback, and
---disable-features=AllowSwiftShaderFallback turns it off.
+--disable-features=AllowSwiftShaderFallback turns it off. On Windows it
+stays off: Chrome falls back to Direct3D's own software device there.
 
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 index cf844a4..c1b9e1e 100644
@@ -50,7 +51,7 @@ diff --git a/ui/gl/gl_features.cc b/ui/gl/gl_features.cc
 index b1067d2..cad0c3c 100644
 --- a/ui/gl/gl_features.cc
 +++ b/ui/gl/gl_features.cc
-@@ -287,6 +287,41 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -287,6 +287,51 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    return true;
  }
  #else
@@ -86,13 +87,23 @@ index b1067d2..cad0c3c 100644
 +// usable driver behind it, so that probe reports a hardware backend and would
 +// miss precisely this case.
 +//
++// Not on Windows: there Chrome falls back to Direct3D's own software device
++// (WARP), and only where SwiftShader is not allowed. Allowed, this build does
++// not start SwiftShader there either, and a page gets no WebGL at all.
++//
 +// --disable-features=AllowSwiftShaderFallback remains the way to turn it off.
-+BASE_FEATURE(kAllowSwiftShaderFallback, base::FEATURE_ENABLED_BY_DEFAULT);
++BASE_FEATURE(kAllowSwiftShaderFallback,
++#if BUILDFLAG(IS_WIN)
++             base::FEATURE_DISABLED_BY_DEFAULT
++#else
++             base::FEATURE_ENABLED_BY_DEFAULT
++#endif
++);
 +
  bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    // If the switch to opt-into unsafe SwiftShader is present, always allow
    // SwiftShader.
-@@ -303,7 +338,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -303,7 +348,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
      return true;
    }
  
