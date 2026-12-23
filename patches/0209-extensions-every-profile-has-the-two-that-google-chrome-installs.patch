@@ -8,7 +8,8 @@ branding, so a persona, whose browser is Google Chrome, had neither.
 With a persona both are installed the same way, by the same code and with
 the same store request: through the profile's own network and proxy, silent,
 marked as installed by default, and updated by the extension updater. The
-request names the product as Google Chrome's does. Without a persona
+request names the product as Google Chrome's does, and so does the
+component updater's request to the update server. Without a persona
 nothing changes, and --disable-default-apps turns it off as in Chrome.
 
 Chrome decides once, at the first start of a new profile. A profile that an
@@ -327,12 +328,16 @@ diff --git a/components/update_client/update_query_params.cc b/components/update
  #include "base/check.h"
  #include "base/system/sys_info.h"
  #include "build/branding_buildflags.h"
-@@ -97,7 +98,8 @@ const char* UpdateQueryParams::GetProdIdString(UpdateQueryParams::ProdId prod) {
+@@ -95,9 +96,11 @@ std::string UpdateQueryParams::Get(ProdId prod) {
+ const char* UpdateQueryParams::GetProdIdString(UpdateQueryParams::ProdId prod) {
+   switch (prod) {
      case UpdateQueryParams::CHROME:
-       return kChrome;
+-      return kChrome;
++      // AliasMode (0209): with a persona the browser is Google Chrome, here
++      // for the component updater and below for extension requests.
++      return ::base::apostate::GetChromeRelease() ? "chrome" : kChrome;
      case UpdateQueryParams::CRX:
 -      return kCrx;
-+      // AliasMode (0209): with a persona the browser is Google Chrome.
 +      return ::base::apostate::GetChromeRelease() ? "chromecrx" : kCrx;
      case UpdateQueryParams::WEBVIEW:
        return kWebView;

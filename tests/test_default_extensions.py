@@ -3,6 +3,9 @@
 They come from the Chrome Web Store, so this file needs the internet and runs with --live. The
 same steps run in Google Chrome when CHROME_BIN names one, or google-chrome is on the PATH.
 The browser starts without the package, because Playwright turns extensions off with a switch.
+
+The last test is of the name the component updater gives the browser in its update check, which a
+server on this computer records.
 """
 
 from __future__ import annotations
@@ -196,3 +199,32 @@ def test_disable_extensions_except_keeps_it(ours, site, tmp_path, pytestconfig, 
         record[start] = {"size": size, "marks": marks, "installed": sorted(installed(profile))}
         assert isinstance(size, int) and marks == ["listed"], record
         assert installed(profile) == {DOCS, PAYMENTS}, record
+
+
+def test_the_component_updater_names_google_chrome(command, tmp_path, pytestconfig, record):
+    checks = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            checks.append((self.headers["X-Goog-Update-Updater"], json.loads(body)["request"]["@updater"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    updater = f"--component-updater=fast-update,url-source=http://127.0.0.1:{server.server_port}/"
+    try:
+        with started(command, tmp_path, pytestconfig.getoption("--headed"), updater):
+            end = time.monotonic() + 90
+            while not checks and time.monotonic() < end:
+                time.sleep(0.5)
+    finally:
+        server.shutdown()
+    record["checks"] = checks[:2]
+    assert checks, "no update check in 90 s"
+    assert all(header.startswith("chrome-") and name == "chrome" for header, name in checks), record
