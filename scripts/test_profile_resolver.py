@@ -24,7 +24,7 @@ except ImportError:
 BASE_CONFIG = {
     "fingerprint": 12345,
     "fingerprint_platform": "windows",
-    "browser_build": "160.0.8195.19",
+    "browser_build": "160.0.8195.83",
     "host_platform": "windows",
     "host_backend": "ANGLE/D3D11",
     "host_logical_cores": 32,

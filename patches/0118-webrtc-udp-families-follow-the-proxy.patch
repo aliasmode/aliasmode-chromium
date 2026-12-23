@@ -574,9 +574,9 @@ diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
 index a04f4f6..5de4ec1 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager_test.cc
-@@ -29,6 +29,8 @@ class MockP2PSocketDispatcher
-   void RemoveNetworkListObserver(
-       blink::NetworkListObserver* network_list_observer) override {}
+@@ -35,6 +35,8 @@ class MockP2PSocketDispatcher
+ 
+   int ObserverCount() const { return observer_count_; }
  
 +  bool HasUdpEgress(int family) const override { return true; }
 +

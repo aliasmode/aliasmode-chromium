@@ -399,7 +399,7 @@
   "extensions",
   "locale"
  ],
- "browser_build": "160.0.8195.19",
+ "browser_build": "160.0.8195.83",
  "catalogue_id": "apostate",
  "catalogue_version": 2,
  "invariants": {
@@ -603,7 +603,7 @@
  "supported_browser_builds": [
   "155.0.8059.85",
   "159.0.8154.34",
-  "160.0.8195.19"
+  "160.0.8195.83"
  ],
  "version": 2
 }
