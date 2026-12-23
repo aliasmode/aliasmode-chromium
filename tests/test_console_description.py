@@ -40,6 +40,25 @@ globalThis.replaced = (object, name, body) => {
         if (old) Object.defineProperty(object, name, old); else delete object[name];
     }
 };
+// Logs make(element) while the element has no style yet, then starts a transition. One runs
+// only if something in between updated the style of the page.
+globalThis.styled = (make, log = console.debug) => {
+    const element = document.body.appendChild(document.createElement('div'));
+    element.style.cssText = 'opacity: 0; transition: opacity 1s';
+    log(make(element));
+    element.style.opacity = 1;
+    const running = element.getAnimations().length;
+    element.remove();
+    return [calls, running];
+};
+// Setting the property updates the style too, so it comes before styled().
+globalThis.plugin = (name) => {
+    const element = document.body.appendChild(document.createElement(name));
+    element.x = 1;
+    const result = styled(() => element);
+    element.remove();
+    return result;
+};
 globalThis.later = (ms) => new Promise((done) => setTimeout(done, ms));
 document.body.innerHTML = '<ul id=list><li>1<li>2</ul>';
 """
@@ -85,10 +104,7 @@ GETTERS = {
         console.debug(define(o, 'x', {get: Array.prototype.pop})); return [calls, o.length]; })()""",
     "click": """(() => { const b = document.createElement('button'); b.onclick = hit;
         console.debug(define(b, 'x', {get: HTMLElement.prototype.click})); return [calls]; })()""",
-    "layout": """(() => { const e = document.body.appendChild(document.createElement('div'));
-        define(e, 'x', {get: getter(HTMLElement.prototype, 'offsetWidth')});
-        e.style.cssText = 'opacity: 0; transition: opacity 1s'; console.debug(e); e.style.opacity = 1;
-        const running = e.getAnimations().length; e.remove(); return [calls, running]; })()""",
+    "layout": "styled((e) => define(e, 'x', {get: getter(HTMLElement.prototype, 'offsetWidth')}))",
     "Request": """(() => { const old = window.Request; window.Request = {[Symbol.hasInstance]: hit};
         console.debug(define({}, 'body', {get: Array.prototype.at})); window.Request = old; return [calls]; })()""",
     "a column of a table": "(replaced(Array.prototype, 0, () => console.table({a: 1}, 'a')), [calls])",
@@ -96,8 +112,22 @@ GETTERS = {
         console.table([{a: 1}], columns); return [calls]; })()""",
 }
 
+# Objects whose own properties the browser computes when they are listed or read.
+COMPUTED = {
+    "a computed style": "styled((e) => getComputedStyle(e))",
+    "the style of a pseudo-element": "styled((e) => getComputedStyle(e, '::before'))",
+    "a computed style behind a proxy": "styled((e) => new Proxy(getComputedStyle(e), {}))",
+    "a computed style in a map": "styled((e) => new Map([[1, getComputedStyle(e)]]))",
+    "a computed style in a table": "styled((e) => getComputedStyle(e), console.table)",
+    "a computed style map": "styled((e) => e.computedStyleMap())",
+    "the selection": "styled(() => getSelection())",
+    "an embed element": "plugin('embed')",
+    "an object element": "plugin('object')",
+}
+
 CASES = {**{f"stack: {name}": code for name, code in STACK.items()},
-         **{f"getter: {name}": code for name, code in GETTERS.items()}}
+         **{f"getter: {name}": code for name, code in GETTERS.items()},
+         **{f"computed: {name}": code for name, code in COMPUTED.items()}}
 
 
 def _stock() -> str | None:
@@ -186,7 +216,7 @@ def test_the_client_gets_useful_text(ours, server, record):
             const named = () => new TypeError('message', {cause: new RangeError('reason')});
             Error.prepareStackTrace = () => 'page';
             console.debug(named(), new DOMException('stopped', 'AbortError'), {a: 1, get b() { return 2; }}, [1, 'x'],
-                          list.children, document.querySelector('ul'));
+                          list.children, document.querySelector('ul'), getComputedStyle(list));
             delete Error.prepareStackTrace;
             setTimeout(() => { throw new Error('uncaught'); });
             await later(100);
@@ -196,7 +226,7 @@ def test_the_client_gets_useful_text(ours, server, record):
     finally:
         page.close()
     record.update(logged=[value.get("description") for value in logged], thrown=thrown)
-    error, dom_error, plain, array, collection, element = logged
+    error, dom_error, plain, array, collection, element, style = logged
     assert error["description"].startswith("TypeError: message\n    at named ("), error
     cause = {p["name"]: p.get("value", "") for p in error["preview"]["properties"]}["cause"]
     assert cause.startswith("RangeError: reason\n    at named ("), cause
@@ -206,6 +236,9 @@ def test_the_client_gets_useful_text(ours, server, record):
     assert collection["description"] == "HTMLCollection(2)"
     assert [p["value"] for p in collection["preview"]["properties"]] == ["li", "li"]
     assert element["description"] == "ul#list"
+    # Its properties are for a client that asks for them.
+    assert style["description"] == "CSSStyleDeclaration"
+    assert style["preview"]["overflow"] and style["preview"]["properties"] == [], style
     assert thrown[0]["description"].startswith("Error: uncaught\n    at "), thrown
 
 
