@@ -3,7 +3,7 @@ on: { push: { branches: [tmp/mac-text] } }
 permissions: { contents: read }
 jobs:
   text:
-    strategy: { fail-fast: false, matrix: { os: [macos-15-intel, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15-intel] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -17,8 +17,8 @@ jobs:
           git apply --directory= ../mac-text/skia.patch; git status --short
           python3 bin/fetch-gn; python3 bin/fetch-ninja || brew install ninja
           N=$(command -v ninja || ls third_party/ninja/ninja)
-          OFF=$(for f in skia_use_expat skia_use_fontconfig skia_use_freetype skia_use_harfbuzz skia_use_icu skia_use_libjpeg_turbo_decode skia_use_libjpeg_turbo_encode skia_use_libpng_decode skia_use_libpng_encode skia_use_libwebp_decode skia_use_libwebp_encode skia_use_piex skia_use_wuffs skia_use_xps skia_use_zlib skia_use_dng_sdk skia_enable_pdf skia_enable_skottie skia_enable_svg skia_enable_ganesh skia_enable_graphite skia_use_metal skia_use_gl skia_enable_skparagraph skia_enable_skshaper skia_enable_skunicode; do echo -n "$f=false "; done)
-          bin/gn gen out --args="is_official_build=true $OFF extra_cflags=[\"-DSK_GAMMA_SRGB\",\"-DSK_GAMMA_CONTRAST=0.0\"]"
+          OFF=$(for f in skia_use_expat skia_use_fontconfig skia_use_freetype skia_use_harfbuzz skia_use_icu skia_use_libjpeg_turbo_decode skia_use_libjpeg_turbo_encode skia_use_libpng_decode skia_use_libpng_encode skia_use_libwebp_decode skia_use_libwebp_encode skia_use_piex skia_use_wuffs skia_use_xps skia_use_zlib skia_use_dng_sdk skia_enable_pdf skia_enable_skottie skia_enable_svg skia_enable_ganesh skia_enable_graphite skia_use_metal skia_use_gl skia_enable_skparagraph skia_enable_skshaper skia_enable_skunicode skia_use_partition_alloc skia_use_perfetto skia_enable_precompile; do echo -n "$f=false "; done)
+          bin/gn gen out --args="is_official_build=true skia_use_no_jpeg_encode=true skia_use_no_png_encode=true skia_use_no_webp_encode=true $OFF extra_cflags=[\"-DSK_GAMMA_SRGB\",\"-DSK_GAMMA_CONTRAST=0.0\"]"
           "$N" -C out skia | tail -3
       - name: Draw
         run: |
