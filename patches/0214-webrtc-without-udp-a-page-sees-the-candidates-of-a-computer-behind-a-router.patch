@@ -300,7 +300,7 @@ index 0a51de3..6e83221 100644
  #include "third_party/webrtc/rtc_base/ip_address.h"
  
  namespace blink {
-@@ -39,9 +48,41 @@ void OnNameRemovedForAddress(
+@@ -39,9 +48,42 @@ void OnNameRemovedForAddress(
    callback(removed);
  }
  
@@ -308,7 +308,8 @@ index 0a51de3..6e83221 100644
 +// have a network thread each.
 +struct InProcessNames {
 +  base::Lock lock;
-+  std::map<std::string, net::IPAddress> addresses;
++  std::map<std::string, net::IPAddress> addresses
++      ALLOW_DISCOURAGED_TYPE("WebRTC looks names up as std::string");
 +};
 +
 +InProcessNames& GetInProcessNames() {
@@ -342,7 +343,7 @@ index 0a51de3..6e83221 100644
    mojo::PendingRemote<network::mojom::blink::MdnsResponder> client;
    auto receiver = client.InitWithNewPipeAndPassReceiver();
    shared_remote_client_ =
-@@ -50,10 +91,34 @@ MdnsResponderAdapter::MdnsResponderAdapter(MojoBindingContext& context) {
+@@ -50,10 +92,34 @@ MdnsResponderAdapter::MdnsResponderAdapter(MojoBindingContext& context) {
    context.GetBrowserInterfaceBroker().GetInterface(std::move(receiver));
  }
  
@@ -378,7 +379,7 @@ index 0a51de3..6e83221 100644
    shared_remote_client_->CreateNameForAddress(
        webrtc::RtcIPAddressToNetIPAddress(addr),
        BindOnce(&OnNameCreatedForAddress, callback, addr));
-@@ -61,6 +126,14 @@ void MdnsResponderAdapter::CreateNameForAddress(const webrtc::IPAddress& addr,
+@@ -61,6 +127,14 @@ void MdnsResponderAdapter::CreateNameForAddress(const webrtc::IPAddress& addr,
  
  void MdnsResponderAdapter::RemoveNameForAddress(const webrtc::IPAddress& addr,
                                                  NameRemovedCallback callback) {
@@ -397,7 +398,7 @@ diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h b/
 index 8944510..a56c03c 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-@@ -5,7 +5,12 @@
+@@ -5,7 +5,13 @@
  #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  
@@ -408,9 +409,10 @@ index 8944510..a56c03c 100644
  #include "mojo/public/cpp/bindings/shared_remote.h"
 +#include "net/base/ip_address.h"
  #include "services/network/public/mojom/mdns_responder.mojom-blink-forward.h"
++#include "third_party/blink/renderer/platform/allow_discouraged_type.h"
  #include "third_party/blink/renderer/platform/platform_export.h"
  #include "third_party/webrtc/rtc_base/ip_address.h"
-@@ -19,6 +24,12 @@ class MojoBindingContext;
+@@ -19,6 +25,12 @@ class MojoBindingContext;
  // worker threads. The MdnsResponderAdapter implements the WebRTC mDNS responder
  // interface via the MdnsResponder service in Chromium, and is used to register
  // and resolve mDNS hostnames to conceal local IP addresses.
@@ -423,7 +425,7 @@ index 8944510..a56c03c 100644
  class PLATFORM_EXPORT MdnsResponderAdapter
      : public webrtc::MdnsResponderInterface {
   public:
-@@ -35,7 +46,14 @@ class PLATFORM_EXPORT MdnsResponderAdapter
+@@ -35,7 +47,15 @@ class PLATFORM_EXPORT MdnsResponderAdapter
    void RemoveNameForAddress(const webrtc::IPAddress& addr,
                              NameRemovedCallback callback) override;
  
@@ -434,7 +436,8 @@ index 8944510..a56c03c 100644
 +
   private:
 +  // The names of this responder when they are kept in this process.
-+  std::map<webrtc::IPAddress, std::string> names_;
++  std::map<webrtc::IPAddress, std::string> names_
++      ALLOW_DISCOURAGED_TYPE("Keyed by a WebRTC type, a few entries");
    mojo::SharedRemote<network::mojom::blink::MdnsResponder>
        shared_remote_client_;
  };
