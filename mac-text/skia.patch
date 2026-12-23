@@ -1,0 +1,65 @@
+diff --git a/include/ports/SkTypeface_mac.h b/include/ports/SkTypeface_mac.h
+index ec68e05..7a3e2aa 100644
+--- a/include/ports/SkTypeface_mac.h
++++ b/include/ports/SkTypeface_mac.h
+@@ -40,5 +40,12 @@ SK_API extern sk_sp<SkTypeface> SkMakeTypefaceFromCTFont(CTFontRef);
+  */
+ SK_API extern CTFontRef SkTypeface_GetCTFontRef(const SkTypeface* face);
+ 
++/**
++ *  AliasMode: a contrast, and a scale of the gamma, for the anti-aliased glyph masks of every
++ *  CoreText typeface of this process, in place of those of the surface. Widths and bounds stay.
++ *  Call it before the first text is drawn.
++ */
++SK_API extern void SkTypeface_Mac_SetTextCurve(SkScalar contrast, SkScalar gammaScale);
++
+ #endif  // defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+ #endif  // SkTypeface_mac_DEFINED
+diff --git a/src/ports/SkTypeface_mac_ct.cpp b/src/ports/SkTypeface_mac_ct.cpp
+index c1b40e0..7deb260 100644
+--- a/src/ports/SkTypeface_mac_ct.cpp
++++ b/src/ports/SkTypeface_mac_ct.cpp
+@@ -63,10 +63,20 @@
+ #include <dlfcn.h>
+ #include <limits.h>
+ #include <string.h>
++#include <atomic>
+ #include <memory>
+ 
+ using namespace skia_private;
+ 
++// Set once per process, by SkTypeface_Mac_SetTextCurve(). A negative contrast is unset.
++static std::atomic<float> gTextContrast{-1.0f};
++static std::atomic<float> gTextGammaScale{1.0f};
++
++void SkTypeface_Mac_SetTextCurve(SkScalar contrast, SkScalar gammaScale) {
++    gTextGammaScale.store(gammaScale, std::memory_order_relaxed);
++    gTextContrast.store(contrast, std::memory_order_release);
++}
++
+ /** Assumes src and dst are not nullptr. */
+ void SkStringFromCFString(CFStringRef src, SkString* dst) {
+     // Reserve enough room for the worst-case string,
+@@ -984,6 +994,22 @@ void SkTypeface_Mac::onFilterRec(SkScalerContextRec* rec) const {
+         // CoreGraphics dialates smoothed text to provide contrast.
+         rec->setContrast(0);
+     }
++
++    // Here, and not in the surface properties, so that every surface of the process draws one
++    // text the same: some are made with the default properties.
++    const float contrast = gTextContrast.load(std::memory_order_acquire);
++    if (contrast >= 0.0f) {
++        float gamma = gTextGammaScale.load(std::memory_order_relaxed);
++        if (SkMask::kA8_Format == rec->fMaskFormat && SkFontHinting::kNone == rec->getHinting()) {
++            // Plain coverage has no curve of its own: a slight one, the same for every colour.
++            rec->setLuminanceColor(SK_ColorBLACK);
++        } else {
++            // The sRGB curve of the other masks is close to this gamma.
++            gamma *= 2.2f;
++        }
++        rec->setDeviceGamma(gamma);
++        rec->setContrast(contrast);
++    }
+ }
+ 
+ /** Takes ownership of the CFStringRef. */
