@@ -22,3 +22,6 @@ use_siso = false
 
 # The Widevine CDM checks its host, as in Google Chrome (patches/0205).
 enable_cdm_host_verification = true
+
+# PlayReady, a part of Windows 11, as in Google Chrome (patches/0216).
+enable_playready = true
