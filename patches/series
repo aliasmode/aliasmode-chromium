@@ -198,3 +198,5 @@
 0207-ua-a-persona-has-the-chrome-release-of-its-own-system.patch
 0208-net-the-four-headers-google-chrome-sends-to-google-s-sites.patch
 0214-webrtc-without-udp-a-page-sees-the-candidates-of-a-computer-behind-a-router.patch
+0215-net-certificates-are-checked-against-the-public-logs-as-in-google-chrome.patch
+0216-media-win-playready-as-in-google-chrome.patch

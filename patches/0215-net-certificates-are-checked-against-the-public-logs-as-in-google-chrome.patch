@@ -1,0 +1,73 @@
+Subject: [PATCH] net: certificates are checked against the public logs, and the
+ link scheme is google-chrome
+
+Two switches that only Google's own build turns on, both visible to a page:
+
+- Google Chrome refuses a public certificate that is in no certificate log.
+  Chromium loads such a page, so one image from a server with that kind of
+  certificate told the two apart. The check now is on in every build. It does
+  not concern a certificate authority that the user installed.
+- The scheme with which another program hands a link to the browser is
+  "google-chrome" and not "chromium". A page cannot open it: open() returns
+  null for this scheme and a window for any other one.
+
+---
+diff --git a/chrome/browser/browser_features.cc b/chrome/browser/browser_features.cc
+--- a/chrome/browser/browser_features.cc
++++ b/chrome/browser/browser_features.cc
+@@ -41,12 +41,13 @@ BASE_FEATURE(kBookmarkTriggerForPrefetch, base::FEATURE_DISABLED_BY_DEFAULT);
+ // should first reach out to chrome-certificate-transparency@google.com.
+ // On builds where CT is enabled, this flag is also used as an emergency kill
+ // switch.
++//
++// AliasMode (0215): on, as in Google Chrome. Without it a page loads from a
++// server whose certificate is in no public log, which Google Chrome refuses.
++// The component updater brings the list of logs (PKIMetadata), and a build
++// older than ten weeks without that update stops asking, as Google Chrome does.
+ BASE_FEATURE(kCertificateTransparencyAskBeforeEnabling,
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+              base::FEATURE_ENABLED_BY_DEFAULT);
+-#else
+-             base::FEATURE_DISABLED_BY_DEFAULT);
+-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+ 
+ // Enables using network time for certificate verification. If enabled, network
+ // time will be used to verify certificate validity, however certificates that
+diff --git a/chrome/browser/ui/startup/google_chrome_scheme_util.cc b/chrome/browser/ui/startup/google_chrome_scheme_util.cc
+--- a/chrome/browser/ui/startup/google_chrome_scheme_util.cc
++++ b/chrome/browser/ui/startup/google_chrome_scheme_util.cc
+@@ -52,12 +52,9 @@ bool TryStripSchemePrefix(base::FilePath::StringViewType& arg,
+ }  // namespace
+ 
+ bool StripGoogleChromeScheme(base::FilePath::StringViewType& arg) {
+-  const std::string direct_launch_scheme =
+-      shell_integration::GetDirectLaunchUrlScheme();
+-
+-  if (direct_launch_scheme.empty()) {
+-    return false;  // Direct launch not supported.
+-  }
++  // AliasMode (0215): the scheme that the renderer blocks. The browser ends the
++  // process of a page whose link with this scheme gets here all the same.
++  static constexpr std::string_view direct_launch_scheme = "google-chrome";
+ 
+   // Optimization: Check prefix first to avoid activating experiment
+   // unnecessarily.
+diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
+--- a/chrome/renderer/chrome_content_renderer_client.cc
++++ b/chrome/renderer/chrome_content_renderer_client.cc
+@@ -617,13 +617,10 @@ void ChromeContentRendererClient::RenderThreadStarted() {
+ #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
+     BUILDFLAG(IS_WIN)
+   if (base::FeatureList::IsEnabled(features::kGoogleChromeScheme)) {
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
++    // AliasMode (0215): the scheme of Google Chrome, not "chromium". A page
++    // cannot open a link with this scheme, so it could try both.
+     WebSecurityPolicy::RegisterURLSchemeAsDirectLaunch(
+         WebString::FromAscii("google-chrome"));
+-#else
+-    WebSecurityPolicy::RegisterURLSchemeAsDirectLaunch(
+-        WebString::FromAscii("chromium"));
+-#endif
+   }
+ #endif
+ 

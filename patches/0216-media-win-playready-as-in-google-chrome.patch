@@ -1,0 +1,46 @@
+Subject: [PATCH] media: PlayReady as in Google Chrome on Windows 11
+
+Google Chrome offers Microsoft's PlayReady on Windows 11 where the graphics
+card decodes protected video. Chromium has the same code behind
+enable_playready, now on in build/args/windows-x64.gn; the CDM itself is a part
+of Windows.
+
+A profile that claims Windows 10 or another system has no PlayReady, also on a
+Windows 11 computer.
+
+---
+diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
+--- a/chrome/common/media/cdm_registration.cc
++++ b/chrome/common/media/cdm_registration.cc
+@@ -52,6 +52,7 @@
+ #endif  // BUILDFLAG(IS_WIN)
+ 
+ #if BUILDFLAG(ENABLE_PLAYREADY)
++#include "base/apostate/profile.h"
+ #include "base/file_version_info_win.h"
+ #include "components/cdm/common/playready_cdm_common.h"
+ #include "media/base/win/mf_feature_checks.h"
+@@ -402,9 +403,23 @@ void AddExternalClearKey(std::vector<content::CdmInfo>* cdms) {
+ 
+ #if BUILDFLAG(IS_WIN)
+ #if BUILDFLAG(ENABLE_PLAYREADY)
++// AliasMode (0216): Google Chrome has PlayReady on Windows 11 only, so a
++// profile that claims Windows 10 or another system has none on Windows 11
++// either. Windows 11 begins at 13 in Sec-CH-UA-Platform-Version.
++bool ProfileClaimsWindows11() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform().has_value()) {
++    return true;
++  }
++  const base::Version version(profile->ua_platform_version().value_or(""));
++  return *profile->ua_platform() == "Windows" && version.IsValid() &&
++         version.components()[0] >= 13;
++}
++
+ void AddPlayReady(std::vector<content::CdmInfo>* cdms) {
+   DVLOG(1) << __func__;
+   if ((base::win::GetVersion() < base::win::Version::WIN11) ||
++      !ProfileClaimsWindows11() ||
+       !media::SupportMediaFoundationEncryptedPlayback()) {
+     DVLOG(1) << __func__ << ": Not adding PlayReady CdmInfo";
+     return;
