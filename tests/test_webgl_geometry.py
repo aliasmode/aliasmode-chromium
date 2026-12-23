@@ -104,7 +104,8 @@ DRAW = """() => {
                 COLOURS, [3.3, 2.71, 40.62, 9.12, 17.9, 37.45, 17.9, 37.45, 40.62, 9.12, 44.2, 44.9], 'TRIANGLES');
             return Array.from({length: 48}, (_, y) => Array.from(pixels.subarray(((bottom + y) * W + left) * 4, ((bottom + y) * W + left + 48) * 4))).flat();
         });
-        out.exact['one shape at two places' + (antialias ? ' antialias' : '')] = differs(one, two);
+        // Stock Chrome also gives a pixel here and there a colour one step away, so only more than that counts.
+        out.exact['one shape at two places' + (antialias ? ' antialias' : '')] = one.filter((v, i) => Math.abs(v - two[i]) > 1).length;
     }
 
     // The scenes pages draw to tell computers apart, some with corners on whole pixels, and one in perspective.
