@@ -195,3 +195,4 @@
 0203-display-win-a-forced-scale-divides-the-display-bounds-once.patch
 0204-dom-the-last-modified-time-is-in-the-profile-s-zone.patch
 0205-media-the-cdm-checks-its-host-as-in-google-chrome.patch
+0206-device-the-zone-stays-the-profile-s-when-the-computer-s-changes.patch

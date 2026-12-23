@@ -1,0 +1,40 @@
+Subject: [PATCH] device: the zone stays the profile's when the computer's changes
+
+The browser watches for a change of the computer's time zone, reads the new
+zone from the operating system, makes it ICU's default and sends it to every
+renderer. The profile sets the zone once, when ICU starts (0011), so the
+first change replaced it: on a laptop that moved to Tokyo a profile in
+Kolkata answered Asia/Tokyo in every open page and worker, and in every page
+opened later.
+
+On Linux no change is needed. The browser watches /etc/localtime and
+/etc/timezone, and a system update that writes them again was enough.
+
+A profile that names its zone now ignores the change. Without one the
+browser follows the computer, as Chrome does.
+
+diff --git a/services/device/time_zone_monitor/time_zone_monitor.cc b/services/device/time_zone_monitor/time_zone_monitor.cc
+--- a/services/device/time_zone_monitor/time_zone_monitor.cc
++++ b/services/device/time_zone_monitor/time_zone_monitor.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "services/device/time_zone_monitor/time_zone_monitor.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/logging.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/trace_event/trace_event.h"
+@@ -39,6 +40,13 @@ void TimeZoneMonitor::UpdateIcuAndNotifyClients(
+   DCHECK(thread_checker_.CalledOnValidThread());
+   TRACE_EVENT0("device", "TimeZoneMonitor::UpdateIcuAndNotifyClients");
+ 
++  // AliasMode (0206): the profile names the zone (0011), and it stays when the
++  // computer's own zone changes.
++  if (const auto* profile = ::base::apostate::Profile::Get();
++      profile && profile->timezone().has_value()) {
++    return;
++  }
++
+   // Do not notify clients if the timezone didn't change.
+   if (*timezone_ == *new_zone) {
+     return;
