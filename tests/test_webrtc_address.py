@@ -22,6 +22,7 @@ import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import urlencode
 
 import pytest
 
@@ -50,12 +51,12 @@ def own_address() -> str:
 
 
 class Network:
-    """A STUN server that answers with GIVEN, an HTTP proxy that hangs up when a TURN client has asked for an
-    allocation, and the mDNS traffic of the local network."""
+    """A STUN server that answers with GIVEN, an HTTP proxy that connects to TURN servers only and hangs up when
+    the client has asked for an allocation, and the mDNS traffic of the local network."""
 
     def __init__(self) -> None:
         self.stun_requests = 0
-        self.turn_requests = 0
+        self.turn_requests: list[str] = []
         self.mdns = bytearray()
         address = own_address()
         self._stun = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -95,10 +96,12 @@ class Network:
     def _serve(self, connection: socket.socket) -> None:
         with contextlib.suppress(OSError), connection:
             connection.settimeout(20)
-            if not connection.recv(4096).startswith(b"CONNECT 192.0.2.9:3478 "):
+            turn = re.match(rb"CONNECT (\S+):3478 ", connection.recv(4096))
+            if not turn:
                 return
             connection.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
-            self.turn_requests += connection.recv(4096).startswith(b"\x00\x03")
+            if connection.recv(4096).startswith(b"\x00\x03"):
+                self.turn_requests.append(turn[1].decode())
 
     def _listen(self) -> None:
         self.mdns += self._mdns.recv(9000)
@@ -110,13 +113,15 @@ class Network:
             each.close()
 
 
-def run(server, command: list[str], traits: set[str], proxy: bool) -> SimpleNamespace:
+def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path | None = None) -> SimpleNamespace:
     try:
         network = Network()
     except OSError as error:
         pytest.skip(f"no local network to listen on: {error}")
     token = secrets.token_hex(8)
     unknown = f"nobody-{token}.local"
+    # A STUN server, a TURN server and a remote candidate by name. No computer has these names.
+    names = {part: f"{part}-{token}.invalid" for part in ("stun", "turn", "remote")}
     user_data_dir = tempfile.mkdtemp(prefix="apostate-webrtc-")
     preferences: dict = {}
     if "microphone" in traits:
@@ -130,13 +135,18 @@ def run(server, command: list[str], traits: set[str], proxy: bool) -> SimpleName
                "--headless=new"]
     if "no-mdns" in traits:
         command.append("--disable-features=WebRtcHideLocalIpsWithMdns")
-    turn = ""
+    query = {"token": token, "stun": network.stun_url, "unknown": unknown, "remoteName": names["remote"],
+             "stunName": f"stun:{names['stun']}:3478", "turnName": f"turn:{names['turn']}:3478?transport=tcp"}
     if proxy:
         command.append(f"--proxy-server={network.proxy}")
-        turn = "&turn=turn:192.0.2.9:3478?transport=tcp".replace("?", "%3F")
+        query["turn"] = "turn:192.0.2.9:3478?transport=tcp"
     if harness._sandbox_unavailable():
         command.append("--no-sandbox")
-    command.append(f"{server.origin}/webrtc-address.html?token={token}&stun={network.stun_url}&unknown={unknown}{turn}")
+    command.append(f"{server.origin}/webrtc-address.html?{urlencode(query)}")
+    if trace:
+        # -D: strace is a child, so ending the process ends the browser.
+        command = ["strace", "-D", "-f", "-qq", "-s", "2048", "-e", "trace=sendto,sendmsg,sendmmsg",
+                   "-o", str(trace), *command]
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         result = server.wait(token, 90)
@@ -149,7 +159,7 @@ def run(server, command: list[str], traits: set[str], proxy: bool) -> SimpleName
         network.close()
         shutil.rmtree(user_data_dir, ignore_errors=True)
     assert "error" not in result, result.get("error")
-    return SimpleNamespace(result=result, network=network, unknown=unknown, traits=traits,
+    return SimpleNamespace(result=result, network=network, unknown=unknown, names=names, traits=traits,
                            shown=bool(traits & {"microphone", "no-mdns"}))
 
 
@@ -252,13 +262,15 @@ def test_a_stun_server_that_does_not_resolve(launch):
 
 
 def test_turn_through_the_proxy(launch):
-    """TURN over TCP still goes through the proxy, and the error names the address of the interface."""
+    """TURN over TCP still goes through the proxy, which gets the name of a server given by name. The error names
+    the address of the interface."""
     if launch.chrome:
         pytest.skip("runs without a proxy")
-    assert launch.network.turn_requests == 1
+    assert set(launch.network.turn_requests) == {"192.0.2.9", launch.names["turn"]}
     [error] = launch.result["turn"]["errors"]
-    assert error["code"] == 701
-    assert ipaddress.ip_address(error["address"].replace("x", "1")) in HOME
+    for error in (error, *launch.result["turnName"]["errors"]):
+        assert error["code"] == 701
+        assert ipaddress.ip_address(error["address"].replace("x", "1")) in HOME
 
 
 def test_nothing_is_sent_past_the_proxy(launch):
@@ -288,6 +300,24 @@ def test_two_connections_of_a_page_connect(launch):
         # A check that comes in before the other side's candidate makes one of its own, which Chrome shows without the address.
         remote = connected["pair"]["remote"]
         assert " typ host" in remote or " redacted-ip.invalid " in remote, connected["pair"]
+
+
+@pytest.mark.skipif(not shutil.which("strace"), reason="no strace")
+@pytest.mark.parametrize("chrome", [False, True], ids=["ours", "chrome"])
+def test_no_name_a_page_gives_is_looked_up(server, binary, tmp_path, chrome):
+    """A lookup comes from this computer, past the proxy, and the name server can be the page's. In a DNS query a
+    byte with its length precedes each label, so the CONNECT request for a TURN server does not count. Google Chrome
+    without a proxy looks up all three names."""
+    stock = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
+    if chrome and not stock:
+        pytest.skip("no Google Chrome: set CHROME_BIN")
+    trace = tmp_path / "trace"
+    launched = run(server, [stock] if chrome else ours(binary), set() if chrome else {"policy"}, proxy=not chrome,
+                   trace=trace)
+    sent = trace.read_text(errors="replace")
+    assert "sendto(" in sent or "sendmsg(" in sent
+    looked_up = {name for name in launched.names.values() if name.replace(".", r"\7") in sent}
+    assert looked_up == (set(launched.names.values()) if chrome else set())
 
 
 def test_a_profile_keeps_its_private_address(server, binary):
