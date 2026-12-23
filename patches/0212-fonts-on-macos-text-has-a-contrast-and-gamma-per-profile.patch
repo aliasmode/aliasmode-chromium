@@ -1,0 +1,189 @@
+Subject: [PATCH] fonts: on macOS text has a contrast and gamma per profile
+
+Text is as wide in every profile now, as in Google Chrome, so on macOS all
+profiles of a computer drew their text the same, pixel for pixel. 0200 solved
+that on Linux: the drawing of anti-aliased text gets a contrast and a gamma of
+the profile. This does the same on macOS.
+
+- The curve starts at the values Chrome is built with there: no contrast and
+  the sRGB curve, about gamma 2.2. The contrast goes up to 0.16, the gamma
+  from 2.0 to 2.4. On macOS 15, 37 to 40 of 40 profiles differ in every text
+  tested, and no pixel moves by more than about 20 of 255.
+- Fonts of the system go through CoreText. Smoothed text has a curve there
+  already. Text without smoothing (-webkit-font-smoothing: antialiased) has
+  none, and gets a slight one.
+- Web fonts are Fontations typefaces, as on Linux.
+- Widths, bounds and colour emoji do not change.
+
+The amount "text" of the noise switch sets how far the curve goes, and 0 is
+the drawing of Google Chrome.
+
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index 1f1c1c6..fb0c4cf 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -18,6 +18,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "build/build_config.h"
+ 
+ namespace base::apostate {
+ 
+@@ -126,13 +127,20 @@ std::optional<TextCurve> ProfileTextCurve() {
+     return std::nullopt;
+   }
+   // Two draws from -1 to 1. Skia keeps the contrast in steps of 1/255 and the
+-  // gamma in steps of 1/64, so there are about 2300 curves.
++  // gamma in steps of 1/64, so there are about 2300 curves on Linux and 1000 on
++  // macOS.
+   const uint64_t bits = ProfileNoiseBits("text-curve/v1");
+   const float contrast = static_cast<float>(bits & 0xffff) / 32767.5f - 1.0f;
+   const float gamma =
+       static_cast<float>((bits >> 16) & 0xffff) / 32767.5f - 1.0f;
++#if BUILDFLAG(IS_MAC)
++  // No contrast is the least there is, so the profiles start from it.
++  return TextCurve{0.08f * (1.0f + contrast) * scale,
++                   2.2f + 0.2f * gamma * scale};
++#else
+   return TextCurve{0.2f + 0.18f * contrast * scale,
+                    1.2f + 0.2f * gamma * scale};
++#endif
+ }
+ 
+ uint64_t ProfileNoiseBits(std::string_view domain) {
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index 5e7077f..2d49d78 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -38,7 +38,7 @@ enum class NoiseSurface {
+   kWebGLRaster,      // "webgl": the move of WebGL vertices.
+   kFontSize,         // "fonts": the size factor of a font family.
+   kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
+-  kTextCurve,        // "text": the contrast and gamma of text on Linux.
++  kTextCurve,        // "text": the contrast and gamma of text, on Linux and macOS.
+ };
+ 
+ // The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
+@@ -54,9 +54,10 @@ BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
+ // family, any letter case. 1 when ProfileNoiseEnabled() is false.
+ BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
+ 
+-// The contrast and gamma that anti-aliased text is drawn with on a Linux host,
+-// fixed per profile and spread around the values Chrome is built with there
+-// (0.2 and 1.2). The "text" surface.
++// The contrast and gamma that anti-aliased text is drawn with on a Linux or
++// macOS host, fixed per profile and close to the values Chrome is built with
++// there (0.2 and 1.2 on Linux, 0 and the sRGB curve, about 2.2, on macOS). The
++// "text" surface.
+ struct TextCurve {
+   float contrast;
+   float gamma;
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 2094e70..4e994e5 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -87,10 +87,14 @@
+ #include "third_party/skia/include/ports/SkTypeface_win.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_LINUX)
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+ #include "third_party/skia/include/ports/SkTypeface_fontations.h"
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++#include "third_party/skia/include/ports/SkTypeface_mac.h"
++#endif
++
+ namespace blink {
+ 
+ const char kColorEmojiLocale[] = "und-Zsye";
+@@ -394,14 +398,17 @@ FontCache& FontCache::Get() {
+ }
+ 
+ FontCache::FontCache() {
+-#if BUILDFLAG(IS_LINUX)
+-  // AliasMode: hinted text on Linux comes in steps of 1/64 px, so the size
+-  // factor of ProfileFontSizeScale() leaves only a few drawings of small text
+-  // and profiles share them. The curve sets them apart. Every thread that
+-  // draws text makes its FontCache first.
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  // AliasMode: text is as wide in every profile, and hinted text on Linux
++  // comes in steps of 1/64 px, so profiles would share their drawings of it.
++  // The curve sets them apart. Every thread that draws text makes its
++  // FontCache first. On macOS web fonts are the Fontations typefaces.
+   static const bool curve_set = [] {
+     if (const auto curve = base::apostate::ProfileTextCurve()) {
+       SkTypeface_Fontations_SetTextCurve(curve->contrast, curve->gamma);
++#if BUILDFLAG(IS_MAC)
++      SkTypeface_Mac_SetTextCurve(curve->contrast, curve->gamma / 2.2f);
++#endif
+     }
+     return true;
+   }();
+diff --git a/third_party/skia/include/ports/SkTypeface_mac.h b/third_party/skia/include/ports/SkTypeface_mac.h
+index ec68e05..7a3e2aa 100644
+--- a/third_party/skia/include/ports/SkTypeface_mac.h
++++ b/third_party/skia/include/ports/SkTypeface_mac.h
+@@ -40,5 +40,12 @@ SK_API extern sk_sp<SkTypeface> SkMakeTypefaceFromCTFont(CTFontRef);
+  */
+ SK_API extern CTFontRef SkTypeface_GetCTFontRef(const SkTypeface* face);
+ 
++/**
++ *  AliasMode: a contrast, and a scale of the gamma, for the anti-aliased glyph masks of every
++ *  CoreText typeface of this process, in place of those of the surface. Widths and bounds stay.
++ *  Call it before the first text is drawn.
++ */
++SK_API extern void SkTypeface_Mac_SetTextCurve(SkScalar contrast, SkScalar gammaScale);
++
+ #endif  // defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
+ #endif  // SkTypeface_mac_DEFINED
+diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+index c1b40e0..7deb260 100644
+--- a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
++++ b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
+@@ -63,10 +63,20 @@
+ #include <dlfcn.h>
+ #include <limits.h>
+ #include <string.h>
++#include <atomic>
+ #include <memory>
+ 
+ using namespace skia_private;
+ 
++// Set once per process, by SkTypeface_Mac_SetTextCurve(). A negative contrast is unset.
++static std::atomic<float> gTextContrast{-1.0f};
++static std::atomic<float> gTextGammaScale{1.0f};
++
++void SkTypeface_Mac_SetTextCurve(SkScalar contrast, SkScalar gammaScale) {
++    gTextGammaScale.store(gammaScale, std::memory_order_relaxed);
++    gTextContrast.store(contrast, std::memory_order_release);
++}
++
+ /** Assumes src and dst are not nullptr. */
+ void SkStringFromCFString(CFStringRef src, SkString* dst) {
+     // Reserve enough room for the worst-case string,
+@@ -984,6 +994,22 @@ void SkTypeface_Mac::onFilterRec(SkScalerContextRec* rec) const {
+         // CoreGraphics dialates smoothed text to provide contrast.
+         rec->setContrast(0);
+     }
++
++    // Here, and not in the surface properties, so that every surface of the process draws one
++    // text the same: some are made with the default properties.
++    const float contrast = gTextContrast.load(std::memory_order_acquire);
++    if (contrast >= 0.0f) {
++        float gamma = gTextGammaScale.load(std::memory_order_relaxed);
++        if (SkMask::kA8_Format == rec->fMaskFormat && SkFontHinting::kNone == rec->getHinting()) {
++            // Plain coverage has no curve of its own: a slight one, the same for every colour.
++            rec->setLuminanceColor(SK_ColorBLACK);
++        } else {
++            // The sRGB curve of the other masks is close to this gamma.
++            gamma *= 2.2f;
++        }
++        rec->setDeviceGamma(gamma);
++        rec->setContrast(contrast);
++    }
+ }
+ 
+ /** Takes ownership of the CFStringRef. */

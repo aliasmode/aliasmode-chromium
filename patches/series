@@ -200,6 +200,7 @@
 0209-extensions-every-profile-has-the-two-that-google-chrome-installs.patch
 0210-net-the-variations-seed-and-x-client-data-as-in-google-chrome.patch
 0211-devtools-describing-a-value-runs-no-code-of-the-page.patch
+0212-fonts-on-macos-text-has-a-contrast-and-gamma-per-profile.patch
 0214-webrtc-without-udp-a-page-sees-the-candidates-of-a-computer-behind-a-router.patch
 0215-net-certificates-are-checked-against-the-public-logs-as-in-google-chrome.patch
 0216-media-win-playready-as-in-google-chrome.patch
