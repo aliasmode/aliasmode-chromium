@@ -2,8 +2,8 @@
 
 Google Chrome runs the same steps when CHROME_BIN names one, or google-chrome is on the PATH.
 PlayReady is a part of Windows 11 and needs a graphics card that decodes protected video, so what
-a computer answers comes from Google Chrome on that computer. The certificate test needs the
-internet and runs with --live.
+a computer answers comes from Google Chrome on that computer. The certificate test and the test of
+push messages need the internet and run with --live.
 """
 
 from __future__ import annotations
@@ -29,6 +29,15 @@ PLAYREADY = """async () => {
                     videoCapabilities: [{contentType: `video/mp4; codecs="${codec}"`, robustness}],
                 }]).then(() => true, () => false);
     return answers;
+}"""
+
+PUSH = """async () => {
+    await navigator.serviceWorker.register('/sw.js');
+    const registration = await navigator.serviceWorker.ready;
+    const keys = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, true, ['sign']);
+    const subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: await crypto.subtle.exportKey('raw', keys.publicKey)});
+    return new URL(subscription.endpoint).host;
 }"""
 
 
@@ -139,3 +148,22 @@ def test_a_certificate_is_looked_up_in_the_public_logs(browser, record):
     compliance = answers[0]["securityDetails"]["certificateTransparencyCompliance"]
     record.update(compliance=compliance)
     assert compliance == "compliant"
+
+
+@pytest.mark.live
+def test_a_push_subscription_has_the_address_of_google_chrome(binary, pytestconfig, server, record, tmp_path):
+    """Chrome gives the address of a test server on every channel but the stable one (0218)."""
+    import apostate
+
+    context = apostate.launch_persistent_context(
+        tmp_path, fingerprint="42", geoip=False, locale=harness.LOCALE, timezone=harness.TIMEZONE,
+        headless=not pytestconfig.getoption("--headed"), binary_path=binary)
+    try:
+        context.grant_permissions(["notifications"], origin=server.origin)
+        page = context.new_page()
+        page.goto(f"{server.origin}/frame.html")
+        host = page.evaluate(PUSH)
+    finally:
+        context.close()
+    record.update(host=host)
+    assert host == "fcm.googleapis.com"

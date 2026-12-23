@@ -1,0 +1,189 @@
+Subject: [PATCH] channel: a build without Google's branding is on the stable
+ channel
+
+Without Google's branding a build has no channel. A page can read that: on
+every channel except stable a push subscription has the address of Google's
+test server, jmt17.google.com, and not fcm.googleapis.com. A site that keeps
+the address sees another browser than Google Chrome, and one that knows only
+Chrome's address sends no notification.
+
+The channel now is stable. Extensions have the functions of that channel, and
+requests that tell Google the channel say so.
+
+Two texts named the build: the registration for push messages the product
+("org.chromium.linux") and the computer's system, an image search the
+product, its version and the system. Both now say what Google Chrome says on
+the persona's system. A profile that registered before keeps its text.
+
+diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
+index 686e14a..d98b62d 100644
+--- a/base/apostate/chrome_release.h
++++ b/base/apostate/chrome_release.h
+@@ -44,6 +44,12 @@ inline const ChromeRelease* GetChromeRelease() {
+   return nullptr;
+ }
+ 
++// AliasMode (0218): the persona's system by its name in
++// version_info::GetOSType().
++inline std::string_view GetOSType(const ChromeRelease& release) {
++  return release.platform == "macOS" ? "Mac OS X" : release.platform;
++}
++
+ }  // namespace base::apostate
+ 
+ #endif  // BASE_APOSTATE_CHROME_RELEASE_H_
+diff --git a/chrome/browser/gcm/gcm_product_util.cc b/chrome/browser/gcm/gcm_product_util.cc
+index 86e1849..332a07c 100644
+--- a/chrome/browser/gcm/gcm_product_util.cc
++++ b/chrome/browser/gcm/gcm_product_util.cc
+@@ -6,8 +6,8 @@
+ 
+ #include <string_view>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/strings/string_util.h"
+-#include "chrome/common/chrome_version.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/prefs/pref_registry_simple.h"
+@@ -36,10 +36,12 @@ std::string GetProductCategoryForSubtypes(PrefService* prefs) {
+   if (!product_category_for_subtypes.empty())
+     return product_category_for_subtypes;
+ 
+-  std::string product = ToLowerAlphaNum(PRODUCT_SHORTNAME_STRING);
+-  std::string ns = product == "chromium" ? "org" : "com";
+-  std::string platform = ToLowerAlphaNum(version_info::GetOSType());
+-  product_category_for_subtypes = ns + '.' + product + '.' + platform;
++  // AliasMode (0218): as in Google Chrome on the persona's system.
++  const auto* release = base::apostate::GetChromeRelease();
++  product_category_for_subtypes =
++      "com.chrome." +
++      ToLowerAlphaNum(release ? base::apostate::GetOSType(*release)
++                              : version_info::GetOSType());
+ 
+   prefs->SetString(prefs::kGCMProductCategoryForSubtypes,
+                    product_category_for_subtypes);
+diff --git a/chrome/browser/search_engines/ui_thread_search_terms_data.cc b/chrome/browser/search_engines/ui_thread_search_terms_data.cc
+index 3d9ea98..03dd16c 100644
+--- a/chrome/browser/search_engines/ui_thread_search_terms_data.cc
++++ b/chrome/browser/search_engines/ui_thread_search_terms_data.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/search_engines/ui_thread_search_terms_data.h"
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/check.h"
+ #include "base/metrics/field_trial.h"
+ #include "base/strings/strcat.h"
+@@ -104,11 +105,15 @@ std::string UIThreadSearchTermsData::GoogleImageSearchSource() const {
+   // Do not distinguish extended from regular stable in image search queries.
+   const std::string channel_name =
+       chrome::GetChannelName(chrome::WithExtendedStable(false));
+-  return base::StrCat({version_info::GetProductName(), " ",
+-                       version_info::GetVersionNumber(),
+-                       version_info::IsOfficialBuild() ? " (Official) " : " ",
+-                       version_info::GetOSType(),
+-                       channel_name.empty() ? "" : " ", channel_name});
++  // AliasMode (0218): as in Google Chrome on the persona's system.
++  const auto* release = base::apostate::GetChromeRelease();
++  return base::StrCat(
++      {"Google Chrome ",
++       release ? release->version : version_info::GetVersionNumber(),
++       version_info::IsOfficialBuild() ? " (Official) " : " ",
++       release ? base::apostate::GetOSType(*release)
++               : version_info::GetOSType(),
++       channel_name.empty() ? "" : " ", channel_name});
+ }
+ 
+ size_t UIThreadSearchTermsData::EstimateMemoryUsage() const {
+diff --git a/chrome/common/channel_info_mac.mm b/chrome/common/channel_info_mac.mm
+index 8c65b85..ccd6ccc 100644
+--- a/chrome/common/channel_info_mac.mm
++++ b/chrome/common/channel_info_mac.mm
+@@ -151,8 +151,10 @@ version_info::Channel GetChannelByName(const std::string& channel) {
+     return version_info::Channel::DEV;
+   if (channel == "canary")
+     return version_info::Channel::CANARY;
+-#endif
+   return version_info::Channel::UNKNOWN;
++#else
++  return version_info::Channel::STABLE;  // AliasMode (0218).
++#endif
+ }
+ 
+ bool IsSideBySideCapable() {
+diff --git a/chrome/common/channel_info_posix.cc b/chrome/common/channel_info_posix.cc
+index ab5771c..7dcb87b 100644
+--- a/chrome/common/channel_info_posix.cc
++++ b/chrome/common/channel_info_posix.cc
+@@ -38,7 +38,7 @@ std::string GetChannelEnv() {
+ 
+ // Returns the channel state for the browser based on branding and the
+ // CHROME_VERSION_EXTRA environment variable. In unbranded (Chromium) builds,
+-// this function unconditionally returns `channel` = UNKNOWN and
++// this function unconditionally returns `channel` = STABLE (AliasMode, 0218) and
+ // `is_extended_stable` = false. In branded (Google Chrome) builds, this
+ // function returns `channel` = UNKNOWN and `is_extended_stable` = false for any
+ // unexpected $CHROME_VERSION_EXTRA value.
+@@ -48,7 +48,7 @@ ChannelState GetChannelImpl() {
+   return {version_info::nix::GetChannel(*env),
+           version_info::nix::IsExtendedStable(*env)};
+ #else
+-  return {version_info::Channel::UNKNOWN, /*is_extended_stable=*/false};
++  return {version_info::Channel::STABLE, /*is_extended_stable=*/false};
+ #endif
+ }
+ 
+diff --git a/chrome/install_static/install_util.cc b/chrome/install_static/install_util.cc
+index 0a8af7c..815bf3f 100644
+--- a/chrome/install_static/install_util.cc
++++ b/chrome/install_static/install_util.cc
+@@ -663,9 +663,11 @@ version_info::Channel GetChromeChannel() {
+   if (channel_name == L"canary") {
+     return version_info::Channel::CANARY;
+   }
+-#endif
+ 
+   return version_info::Channel::UNKNOWN;
++#else
++  return version_info::Channel::STABLE;  // AliasMode (0218).
++#endif
+ }
+ 
+ std::wstring GetChromeChannelName(bool with_extended_stable) {
+diff --git a/components/fcm/engine/chrome_build_info.cc b/components/fcm/engine/chrome_build_info.cc
+index 4fe8205..ed922d9 100644
+--- a/components/fcm/engine/chrome_build_info.cc
++++ b/components/fcm/engine/chrome_build_info.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "components/fcm/engine/chrome_build_info.h"
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/check.h"
+ #include "base/notreached.h"
+ #include "build/build_config.h"
+@@ -16,6 +17,12 @@ namespace fcm {
+ namespace {
+ 
+ ChromePlatform GetPlatform() {
++  // AliasMode (0218): the persona's system.
++  if (const auto* release = base::apostate::GetChromeRelease()) {
++    return release->platform == "Windows" ? ChromePlatform::kWin
++           : release->platform == "macOS" ? ChromePlatform::kMac
++                                          : ChromePlatform::kLinux;
++  }
+ #if BUILDFLAG(IS_WIN)
+   return ChromePlatform::kWin;
+ #elif BUILDFLAG(IS_APPLE)
+@@ -52,7 +59,9 @@ ChromeChannel GetChannel(version_info::Channel channel) {
+ }
+ 
+ std::string GetVersion() {
+-  return std::string(version_info::GetVersionNumber());
++  const auto* release = base::apostate::GetChromeRelease();  // (0218)
++  return std::string(release ? release->version
++                             : version_info::GetVersionNumber());
+ }
+ 
+ }  // namespace

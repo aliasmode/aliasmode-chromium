@@ -10,6 +10,7 @@ Windows 11 computer.
 
 ---
 diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
+index 9fc83b6..197cba0 100644
 --- a/chrome/common/media/cdm_registration.cc
 +++ b/chrome/common/media/cdm_registration.cc
 @@ -52,6 +52,7 @@

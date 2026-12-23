@@ -13,6 +13,7 @@ Two switches that only Google's own build turns on, both visible to a page:
 
 ---
 diff --git a/chrome/browser/browser_features.cc b/chrome/browser/browser_features.cc
+index 9eb9226..02928d7 100644
 --- a/chrome/browser/browser_features.cc
 +++ b/chrome/browser/browser_features.cc
 @@ -41,12 +41,13 @@ BASE_FEATURE(kBookmarkTriggerForPrefetch, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -34,6 +35,7 @@ diff --git a/chrome/browser/browser_features.cc b/chrome/browser/browser_feature
  // Enables using network time for certificate verification. If enabled, network
  // time will be used to verify certificate validity, however certificates that
 diff --git a/chrome/browser/ui/startup/google_chrome_scheme_util.cc b/chrome/browser/ui/startup/google_chrome_scheme_util.cc
+index dd31b97..5a29b4f 100644
 --- a/chrome/browser/ui/startup/google_chrome_scheme_util.cc
 +++ b/chrome/browser/ui/startup/google_chrome_scheme_util.cc
 @@ -52,12 +52,9 @@ bool TryStripSchemePrefix(base::FilePath::StringViewType& arg,
@@ -53,9 +55,10 @@ diff --git a/chrome/browser/ui/startup/google_chrome_scheme_util.cc b/chrome/bro
    // Optimization: Check prefix first to avoid activating experiment
    // unnecessarily.
 diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
+index 52f120d..95cbb50 100644
 --- a/chrome/renderer/chrome_content_renderer_client.cc
 +++ b/chrome/renderer/chrome_content_renderer_client.cc
-@@ -617,13 +617,10 @@ void ChromeContentRendererClient::RenderThreadStarted() {
+@@ -592,13 +592,10 @@ void ChromeContentRendererClient::RenderThreadStarted() {
  #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || \
      BUILDFLAG(IS_WIN)
    if (base::FeatureList::IsEnabled(features::kGoogleChromeScheme)) {

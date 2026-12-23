@@ -66,18 +66,18 @@ index d3ec60c..365770f 100644
      LOG(WARNING) << "Too many concurrent DNS requests";
      std::move(callback).Run(net::IPAddressList());
 diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-index 5728200..2891e5a 100644
+index f83376a..8671bf1 100644
 --- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 +++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-@@ -114,6 +114,7 @@
- #include "third_party/blink/renderer/platform/wtf/functional.h"
+@@ -115,6 +115,7 @@
+ #include "third_party/blink/renderer/platform/wtf/std_lib_extras.h"
  #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  #include "third_party/webrtc/api/async_dns_resolver.h"
 +#include "third_party/webrtc/api/candidate.h"
  #include "third_party/webrtc/api/create_modular_peer_connection_factory.h"
  #include "third_party/webrtc/api/enable_media.h"
  #include "third_party/webrtc/api/jsep.h"
-@@ -1161,7 +1162,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+@@ -1162,7 +1163,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
                     kDefaultPublicAndPrivateInterfaces);
            break;
          case mojom::blink::WebRtcIpHandlingPolicy::kDisableNonProxiedUdp:
@@ -165,7 +165,7 @@ index 201e071..d5d1498 100644
        blink::features::kWebRtcHideLocalIpsWithMdns);
    auto callback = blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
-index 8eddcfc..2a0139f 100644
+index 6c8cb35..9b302b5 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 @@ -4,6 +4,7 @@
@@ -184,7 +184,7 @@ index 8eddcfc..2a0139f 100644
  #include "third_party/webrtc/rtc_base/socket_address.h"
  
  namespace blink {
-@@ -128,6 +130,31 @@ void IpcNetworkManager::OnNetworkListChanged(
+@@ -122,6 +124,31 @@ void IpcNetworkManager::OnNetworkListChanged(
        !network_list_manager_ || network_list_manager_->HasUdpEgress(AF_INET6);
    const bool drop_families_without_egress = udp_egress_ipv4 != udp_egress_ipv6;
  
@@ -217,7 +217,7 @@ index 8eddcfc..2a0139f 100644
    // network addresses.
    bool use_default_ipv4_address = false;
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
-index 17774f7..a6f3dc5 100644
+index bd51bea..9182faf 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
 @@ -10,6 +10,7 @@
@@ -272,7 +272,7 @@ index 17774f7..a6f3dc5 100644
    state_ = kIsOpen;
    TraceSendThrottlingState();
 diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
-index 0a51de3..6e83221 100644
+index 0a51de3..0d9bc0d 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
 @@ -4,8 +4,15 @@
@@ -395,10 +395,10 @@ index 0a51de3..6e83221 100644
        webrtc::RtcIPAddressToNetIPAddress(addr),
        BindOnce(&OnNameRemovedForAddress, callback));
 diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-index 8944510..a56c03c 100644
+index 8944510..5ad7126 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-@@ -5,7 +5,13 @@
+@@ -5,8 +5,14 @@
  #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_P2P_MDNS_RESPONDER_ADAPTER_H_
  
@@ -412,6 +412,7 @@ index 8944510..a56c03c 100644
 +#include "third_party/blink/renderer/platform/allow_discouraged_type.h"
  #include "third_party/blink/renderer/platform/platform_export.h"
  #include "third_party/webrtc/rtc_base/ip_address.h"
+ #include "third_party/webrtc/rtc_base/mdns_responder_interface.h"
 @@ -19,6 +25,12 @@ class MojoBindingContext;
  // worker threads. The MdnsResponderAdapter implements the WebRTC mDNS responder
  // interface via the MdnsResponder service in Chromium, and is used to register

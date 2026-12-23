@@ -1,0 +1,66 @@
+Subject: [PATCH] display: the page request and the text have the profile's
+ pixel ratio
+
+0010 gives a page the pixel ratio of the profile. Two places still had the
+display's own:
+
+- Sec-CH-DPR on the request for a page. A profile with 1.5 on a display with 1
+  sent 1, while devicePixelRatio and every request of the page said 1.5.
+- The defaults for text on Linux. Chrome places glyphs at parts of a pixel and
+  drops hinting on a display above 1, and a profile with 1.5 laid out text as
+  on a display with 1. No Chrome measures text that way at 1.5.
+
+With --force-device-scale-factor both are the forced ratio, as before (0159).
+
+diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
+index dde100d..eb058b0 100644
+--- a/content/browser/client_hints/client_hints.cc
++++ b/content/browser/client_hints/client_hints.cc
+@@ -147,6 +147,12 @@ double GetDeviceScaleFactor() {
+     device_scale_factor =
+         display::Screen::Get()->GetPrimaryDisplay().device_scale_factor();
+   }
++  // AliasMode (0219): the ratio that the page reads (0010, 0159).
++  if (const auto* profile = base::apostate::Profile::Get();
++      profile && profile->device_scale_factor() &&
++      !display::Display::HasForceDeviceScaleFactor()) {
++    device_scale_factor = *profile->device_scale_factor();
++  }
+   CHECK_LT(0.0, device_scale_factor, base::NotFatalUntil::M160);
+   return device_scale_factor;
+ }
+diff --git a/content/public/browser/renderer_preferences_util.cc b/content/public/browser/renderer_preferences_util.cc
+index 2115ac4..562a125 100644
+--- a/content/public/browser/renderer_preferences_util.cc
++++ b/content/public/browser/renderer_preferences_util.cc
+@@ -4,19 +4,29 @@
+ 
+ #include "content/public/browser/renderer_preferences_util.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "build/build_config.h"
+ #include "content/public/common/content_switches.h"
+ #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
++#include "ui/display/display.h"
+ #include "ui/gfx/font_render_params.h"
+ 
+ namespace content {
+ 
+ void UpdateFontRendererPreferencesFromSystemSettings(
+     blink::RendererPreferences* prefs) {
++  // AliasMode (0219): for the ratio that the page reads (0010, 0159). Only
++  // Linux looks at it: above 1 it places glyphs at parts of a pixel.
++  gfx::FontRenderParamsQuery query;
++  if (const auto* profile = base::apostate::Profile::Get();
++      profile && profile->device_scale_factor() &&
++      !display::Display::HasForceDeviceScaleFactor()) {
++    query.device_scale_factor = *profile->device_scale_factor();
++  }
+   const gfx::FontRenderParams params =
+-      gfx::GetFontRenderParams(gfx::FontRenderParamsQuery(), nullptr);
++      gfx::GetFontRenderParams(query, nullptr);
+   prefs->should_antialias_text = params.antialiasing;
+   prefs->use_subpixel_positioning = params.subpixel_positioning;
+   prefs->hinting = params.hinting;

@@ -200,3 +200,5 @@
 0214-webrtc-without-udp-a-page-sees-the-candidates-of-a-computer-behind-a-router.patch
 0215-net-certificates-are-checked-against-the-public-logs-as-in-google-chrome.patch
 0216-media-win-playready-as-in-google-chrome.patch
+0218-channel-a-build-without-google-s-branding-is-on-the-stable-channel.patch
+0219-display-the-page-request-and-the-text-have-the-profile-s-pixel-ratio.patch
