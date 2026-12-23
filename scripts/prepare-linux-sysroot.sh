@@ -52,11 +52,25 @@ if data.get('extracted_tree_sha256') != actual:
     raise SystemExit(f'cached sysroot tree drift detected: {path}')
 PY
 fi
-python3 - "$receipt_path" "$target" "$arch" "$expected" "$actual_tree" "$sysroot" <<'PY'
+# gclient sync and install-sysroot.py each replace the other's copy, so every
+# run extracts the same files with new timestamps, and the next build compiles
+# everything again. A tree whose digest the receipt already holds gets the
+# timestamp of its first install back; a new tree keeps the current time.
+installed_at="$(python3 - "$receipt_path" "$actual_tree" <<'PY'
+import json, pathlib, sys, time
+path, actual = pathlib.Path(sys.argv[1]), sys.argv[2]
+data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+same = data.get('extracted_tree_sha256') == actual
+print(int(data.get('installed_at', 0)) if same and data.get('installed_at') else int(time.time()))
+PY
+)"
+find "$sysroot" -type f -exec touch -d "@$installed_at" {} +
+python3 - "$receipt_path" "$target" "$arch" "$expected" "$actual_tree" "$sysroot" "$installed_at" <<'PY'
 import json, pathlib, sys
-path, target, arch, expected, actual, sysroot = sys.argv[1:]
+path, target, arch, expected, actual, sysroot, installed_at = sys.argv[1:]
 data = {'target': target, 'arch': arch, 'expected_tarball_sha256': expected,
-        'extracted_tree_sha256': actual, 'sysroot': sysroot}
+        'extracted_tree_sha256': actual, 'sysroot': sysroot,
+        'installed_at': int(installed_at)}
 pathlib.Path(path).write_text(json.dumps(data, sort_keys=True, separators=(',', ':')) + '\n', encoding='utf-8')
 PY
 say "sysroot ready  target=$target expected_tarball_sha256=$expected extracted_tree_sha256=$actual_tree"
