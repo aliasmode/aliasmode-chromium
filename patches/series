@@ -184,7 +184,6 @@
 0191-css-a-macos-profile-has-chrome-160-s-dark-selection-colours.patch
 0192-fonts-on-macos-fallback-fonts-scale-and-colour-emoji-skew-per-profile.patch
 0193-noise-each-surface-has-an-amount.patch
-0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch
 0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
 0196-webrtc-a-local-candidate-carries-the-given-address-where-it-is-made.patch
 0198-extensions-the-launcher-can-turn-developer-mode-on.patch

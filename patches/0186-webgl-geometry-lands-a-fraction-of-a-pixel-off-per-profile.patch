@@ -2,37 +2,47 @@ Subject: [PATCH] webgl: geometry lands a fraction of a pixel off per profile
 
 With 0184 WebGL reads back exactly what was drawn, so without something
 else two profiles on one computer render the same WebGL image. Another
-GPU or driver places the same geometry a fraction of a pixel apart:
-anti-aliased and rasterised edges and interpolated colours differ, while
-clears, scissors, texture uploads, copies, gl_FragCoord and every value
-a shader computes are the same.
+GPU or driver rounds the same vertices to another place, a fraction of a
+pixel away: rasterised and anti-aliased edges and interpolated colours
+differ, while clears, scissors, texture uploads, copies, gl_FragCoord and
+every value a shader computes are the same.
 
-With --fingerprint-noise a WebGL context's viewport origin moves by 1/256
-to 1/64 of a pixel on each axis and its far edge by 1/256 to 1/32, so
-each vertex lands a little differently; the amounts are fixed per
-profile and the same on every backend:
-D3D11 (RSSetViewports; the shader constants keep the unshifted viewport),
-Vulkan, Metal, and desktop GL where glViewportIndexedf is available.
-Direct3D 11 also scissors to the viewport with each edge rounded down to
-a whole pixel, so there both edges only move up by the same amounts; an
-edge below its whole pixel would take a row or a column of pixels away. Only
-WebGL contexts move; the compositor, raster and Skia contexts do not. The
-amount is far from the pixel centres and the MSAA samples beside a
-pixel-aligned edge, so flat clears, fills and full-viewport quads stay
-exact, and a hardware-ID shader reads the same through every path. The
-VIEWPORT a page reads is unchanged.
+With --fingerprint-noise each vertex of a WebGL context moves by 1/128 to
+5/128 of a pixel on each axis, and by up to 1/64 more by where in the
+viewport it is. The amounts are fixed per profile. The move is linear in
+the position, so shared vertices stay shared and straight edges stay
+straight, and it is under 1/16 of a pixel, so shapes on whole pixels
+cover the same pixels and the same samples of 4x and 8x MSAA.
+
+A vertex at or past a corner of the viewport does not move. A quad or a
+triangle over the whole viewport is how pages copy a texture, filter an
+image and compute, and every machine gives one result for it. Moving the
+viewport, as this patch did at first, changed nearly every pixel of such
+a copy by a few levels where the GPU places vertices on a 1/256 grid
+(14,453 of 15,360 pixels with LINEAR filtering), and a page needs no
+reference data to see that.
+
+Direct3D 11 changes the vertex shader it compiles and passes the amounts
+for the viewport in unused driver constants. OpenGL does the same with a
+uniform of its own. A page cannot see either: WEBGL_debug_shaders gives
+the text without them, the uniform is not in the program's list and is
+left out when the page's own uniforms fill the limit, and transform
+feedback captures the gl_Position the shader wrote. The amounts are not
+in the compiled program, so a cached one never carries another profile's.
+
+Vulkan and Metal still move the viewport, by the same amounts.
 
 ANGLE asks for the amounts once through the profile-caps callback of
-0039 (APOSTATE_WEBGL_RASTER_SHIFT_X/_Y and _GROW_X/_Y, in 1/4096 of a
-pixel), and the GPU
-process now receives --fingerprint-noise so it derives the same profile
-bits as the renderer. Without the switch nothing moves.
+0039 (APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_LEAN_X/_Y, in 1/4096 of
+a pixel), and the GPU process now receives --fingerprint-noise so it
+derives the same profile bits as the renderer. Without the switch nothing
+moves.
 
 diff --git a/content/browser/gpu/gpu_process_host.cc b/content/browser/gpu/gpu_process_host.cc
-index b40f374..a00f19b 100644
+index 4da92c4..7084bff 100644
 --- a/content/browser/gpu/gpu_process_host.cc
 +++ b/content/browser/gpu/gpu_process_host.cc
-@@ -282,6 +282,9 @@ static const char* const kSwitchNames[] = {
+@@ -284,6 +284,9 @@ static const char* const kSwitchNames[] = {
      switches::kEnableGpuRasterization,
      switches::kEnableWebGLDraftExtensions,
      switches::kEnableSkiaGraphite,
@@ -42,8 +52,141 @@ index b40f374..a00f19b 100644
      switches::kEnableSkiaGraphitePrecompilation,
      switches::kDoubleBufferCompositing,
      switches::kHeadless,
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
+index aa65613..52790ff 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
+@@ -18,6 +18,7 @@
+ #include "libANGLE/renderer/ContextImpl.h"
+ #include "libANGLE/renderer/d3d/ProgramD3D.h"
+ #include "libANGLE/renderer/d3d/RendererD3D.h"
++#include "libANGLE/renderer/renderer_utils.h"
+ #include "libANGLE/trace.h"
+ 
+ namespace rx
+@@ -178,6 +179,7 @@ CompiledShaderStateD3D::CompiledShaderStateD3D()
+       usesDiscardRewriting(false),
+       usesNestedBreak(false),
+       requiresIEEEStrictCompiling(false),
++      placeVertices(false),
+       fragDepthUsage(FragDepthUsage::Unused),
+       clipDistanceSize(0),
+       cullDistanceSize(0),
+@@ -228,6 +230,8 @@ void CompiledShaderStateD3D::generateWorkarounds(CompilerWorkaroundsD3D *workaro
+         // IEEE Strictness for D3D compiler needs to be enabled for NaNs to work.
+         workarounds->enableIEEEStrictness = true;
+     }
++
++    workarounds->placeVertices = placeVertices;
+ }
+ 
+ unsigned int CompiledShaderStateD3D::getUniformRegister(const std::string &uniformName) const
+@@ -270,6 +274,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderD3D::compile(const gl::Context *conte
+     // Create a new compiled shader state.  Currently running program link jobs will use the
+     // previous state.
+     mCompiledState = std::make_shared<CompiledShaderStateD3D>();
++    mCompiledState->placeVertices = context->isWebGL() && GetWebGLPlacement().any() &&
++                                    mState.getShaderType() == gl::ShaderType::Vertex;
+ 
+     std::string sourcePath;
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
+index 0c3487c..b2895bd 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
++++ b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
+@@ -40,6 +40,9 @@ struct CompilerWorkaroundsD3D
+ 
+     // IEEE strictness needs to be enabled for NANs to work.
+     bool enableIEEEStrictness = false;
++
++    // AliasMode: a WebGL vertex shader, compiled with the profile's placement (GetWebGLPlacement).
++    bool placeVertices = false;
+ };
+ 
+ enum class FragDepthUsage
+@@ -91,6 +94,7 @@ struct CompiledShaderStateD3D : angle::NonCopyable
+     bool usesDiscardRewriting;
+     bool usesNestedBreak;
+     bool requiresIEEEStrictCompiling;
++    bool placeVertices;
+     FragDepthUsage fragDepthUsage;
+     uint8_t clipDistanceSize;
+     uint8_t cullDistanceSize;
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
+index f7f267a..ee509c3 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
+@@ -18,6 +18,7 @@
+ #include "anglebase/no_destructor.h"
+ #include "common/SimpleMutex.h"
+ #include "common/debug.h"
++#include "common/string_utils.h"
+ #include "common/tls.h"
+ #include "common/utilities.h"
+ #include "libANGLE/Buffer.h"
+@@ -391,6 +392,36 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
+     return angle::Result::Continue;
+ }
+ 
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
++// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
++// straight edges stay straight. Only the rasterised position moves: gl_Position, which transform
++// feedback captures and gl_FragCoord comes from, stays. ShaderConstants11::onViewportChange() puts
++// the amounts for the viewport where the driver constants have room. Returns an empty string for a
++// text it does not know.
++std::string PlaceVertices(const std::string &shaderHLSL)
++{
++    static constexpr char kConstants[] = "    float2 dx_ViewScale  : packoffset(c1);\n";
++    static constexpr char kPosition[]  = "    output.dx_Position.w = gl_Position.w;\n";
++
++    std::string placed = shaderHLSL;
++    if (!angle::ReplaceSubstring(&placed, kConstants,
++                                 std::string(kConstants) +
++                                     "    float dx_MoveX : packoffset(c0.w);\n"
++                                     "    float2 dx_Lean : packoffset(c2.z);\n") ||
++        !angle::ReplaceSubstring(
++            &placed, kPosition,
++            std::string(kPosition) +
++                "    if (any(abs(gl_Position.xy) < 0.9999 * abs(gl_Position.w)))\n"
++                "    {\n"
++                "        output.dx_Position.xy += float2(dx_MoveX, dx_ViewScale.x) * "
++                "gl_Position.w + dx_Lean * gl_Position.yx;\n"
++                "    }\n"))
++    {
++        return std::string();
++    }
++    return placed;
++}
++
+ }  // anonymous namespace
+ 
+ Renderer11DeviceCaps::Renderer11DeviceCaps() = default;
+@@ -3171,10 +3202,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
+ 
+     D3D_SHADER_MACRO loopMacros[] = {{"ANGLE_ENABLE_LOOP_FLATTEN", "1"}, {0, 0}};
+ 
++    const std::string placedHLSL =
++        workarounds.placeVertices ? PlaceVertices(shaderHLSL) : std::string();
++
+     angle::ComPtr<ID3DBlob> binary;
+     std::string debugInfo;
+-    ANGLE_TRY(mCompiler.compileToBinary(context, infoLog, shaderHLSL, profile, configs, loopMacros,
+-                                        &binary, &debugInfo));
++    ANGLE_TRY(mCompiler.compileToBinary(context, infoLog,
++                                        placedHLSL.empty() ? shaderHLSL : placedHLSL, profile,
++                                        configs, loopMacros, &binary, &debugInfo));
++
++    // AliasMode: a page reads this text through WEBGL_debug_shaders, so it is the one without the
++    // placement.
++    if (!placedHLSL.empty())
++    {
++        angle::ReplaceSubstring(&debugInfo, placedHLSL, shaderHLSL);
++    }
+ 
+     // It's possible that binary is NULL if the compiler failed in all configurations.  Set the
+     // executable to NULL and return GL_NO_ERROR to signify that there was a link error but the
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
-index 297ebe2..4834324 100644
+index c8edf65..7f53524 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 @@ -32,6 +32,7 @@
@@ -54,151 +197,274 @@ index 297ebe2..4834324 100644
  
  namespace rx
  {
-@@ -1244,6 +1245,32 @@ void StateManager11::syncViewport(const gl::Context *context)
-     dxViewport.MinDepth = actualZNear;
-     dxViewport.MaxDepth = actualZFar;
+@@ -377,6 +378,20 @@ void ShaderConstants11::onViewportChange(const gl::Rectangle &glViewport,
+     mVertex.viewScale[0] = mPixel.viewScale[0];
+     mVertex.viewScale[1] = mPixel.viewScale[1];
  
-+    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this
-+    // profile's GPU would (GetWebGLRasterShift). Only the rasteriser's viewport moves: the shader
-+    // constants below keep the unshifted one, so gl_FragCoord and the clamped-viewport adjustment
-+    // are as stock. A viewport at the bounds is left where it is.
-+    //
-+    // Direct3D 11 also scissors to the viewport, with each of its four edges rounded down to a
-+    // whole pixel (Direct3D 11.3 functional specification, 15.7). An edge moved below its whole
-+    // pixel takes a row or a column of pixels away: a 1x1 target is then never drawn. So here the
-+    // origin and the far edge only move up, by the size of each amount, and the rounded edges
-+    // stay the unshifted ones.
-+    if (context->isWebGL())
++    // AliasMode: how far a WebGL vertex moves in this viewport (GetWebGLPlacement), in clip space.
++    // Only the shaders PlaceVertices() changed read these, in Renderer11.cpp. No shader reads
++    // viewScale[0], and the other three are padding.
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    if (placement.any() && glViewport.width > 0 && glViewport.height > 0)
 +    {
-+        const WebGLRasterShift &shift = GetWebGLRasterShift();
-+        if (dxViewport.Width >= 1.0f && dxViewport.Height >= 1.0f &&
-+            dxViewportTopLeftX > dxMinViewportBoundsX &&
-+            dxViewportTopLeftX + dxViewportWidth < dxMaxViewportBoundsX &&
-+            dxViewportTopLeftY > dxMinViewportBoundsY &&
-+            dxViewportTopLeftY + dxViewportHeight < dxMaxViewportBoundsY)
-+        {
-+            dxViewport.TopLeftX += shift.x < 0.0f ? -shift.x : shift.x;
-+            dxViewport.TopLeftY += shift.y < 0.0f ? -shift.y : shift.y;
-+            dxViewport.Width += shift.width < 0.0f ? -shift.width : shift.width;
-+            dxViewport.Height += shift.height < 0.0f ? -shift.height : shift.height;
-+        }
++        const float pixelX    = 2.0f / glViewport.width;
++        const float pixelY    = 2.0f / glViewport.height;
++        mVertex.depthRange[3] = placement.moveX * pixelX;
++        mVertex.viewScale[0]  = placement.moveY * pixelY;
++        mVertex.padding[0]    = placement.leanX * pixelX;
++        mVertex.padding[1]    = placement.leanY * pixelY;
 +    }
 +
-     mRenderer->getDeviceContext()->RSSetViewports(1, &dxViewport);
- 
-     mCurViewport = viewport;
-diff --git a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-index 94a09bb..54bb42c 100644
---- a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-+++ b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
-@@ -35,6 +35,7 @@
- #include "libANGLE/renderer/gl/TextureGL.h"
- #include "libANGLE/renderer/gl/TransformFeedbackGL.h"
- #include "libANGLE/renderer/gl/VertexArrayGL.h"
+     mPixel.fragCoordOffset[0] = static_cast<float>(glFragCoordOffset.x);
+     mPixel.fragCoordOffset[1] = static_cast<float>(glFragCoordOffset.y);
+ }
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
+index 4ebd45d..4473ef8 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
+@@ -15,6 +15,9 @@
+ #include "libANGLE/renderer/gl/FunctionsGL.h"
+ #include "libANGLE/renderer/gl/RendererGL.h"
+ #include "libANGLE/renderer/gl/StateManagerGL.h"
 +#include "libANGLE/renderer/renderer_utils.h"
- #include "platform/PlatformMethods.h"
++
++#include <algorithm>
  
  namespace rx
-@@ -2743,10 +2744,44 @@ void StateManagerGL::setScissor(const gl::Rectangle &scissor)
- 
- void StateManagerGL::setViewport(const gl::Rectangle &viewport)
  {
--    if (viewport != mState.viewport)
-+    setViewportWithShift(viewport, 0.0f, 0.0f, 0.0f, 0.0f);
+@@ -22,6 +25,7 @@ ProgramExecutableGL::ProgramExecutableGL(const gl::ProgramExecutable *executable
+     : ProgramExecutableImpl(executable),
+       mClipDistanceEnabledUniformLocation(-1),
+       mClipOriginUniformLocation(-1),
++      mWebGLPlacementUniformLocation(-1),
+       mMultiviewBaseViewLayerIndexUniformLocation(-1),
+       mProgramID(0),
+       mFunctions(nullptr),
+@@ -39,6 +43,8 @@ void ProgramExecutableGL::reset()
+ 
+     mClipDistanceEnabledUniformLocation         = -1;
+     mClipOriginUniformLocation                  = -1;
++    mWebGLPlacementUniformLocation              = -1;
++    mWebGLPlacementViewport                     = gl::Extents();
+     mMultiviewBaseViewLayerIndexUniformLocation = -1;
+ }
+ 
+@@ -101,6 +107,17 @@ void ProgramExecutableGL::postLink(const FunctionsGL *functions,
+         mClipOriginUniformLocation = functions->getUniformLocation(programID, "angle_ClipOrigin");
+     }
+ 
++    // AliasMode: a program that captures gl_Position never gets the amounts, so nothing moves and
++    // the page reads back what its shader wrote.
++    const auto &captured = mExecutable->getLinkedTransformFeedbackVaryings();
++    if (GetWebGLPlacement().any() &&
++        std::none_of(captured.begin(), captured.end(),
++                     [](const auto &varying) { return varying.name == "gl_Position"; }))
++    {
++        mWebGLPlacementUniformLocation =
++            functions->getUniformLocation(programID, "webgl_Placement");
++    }
++
+     if (mExecutable->usesMultiview())
+     {
+         mMultiviewBaseViewLayerIndexUniformLocation =
+@@ -139,6 +156,31 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
+     }
+ }
+ 
++void ProgramExecutableGL::updateWebGLPlacement(const gl::Rectangle &viewport) const
++{
++    const gl::Extents size(viewport.width, viewport.height, 1);
++    if (mWebGLPlacementUniformLocation == -1 || size.empty() || size == mWebGLPlacementViewport)
++    {
++        return;
++    }
++    mWebGLPlacementViewport = size;
++
++    const WebGLPlacement &placement = GetWebGLPlacement();
++    const float pixelX              = 2.0f / viewport.width;
++    const float pixelY              = 2.0f / viewport.height;
++    const GLfloat value[]           = {placement.moveX * pixelX, placement.moveY * pixelY,
++                                       placement.leanX * pixelX, placement.leanY * pixelY};
++    if (mFunctions->programUniform4fv != nullptr)
++    {
++        mFunctions->programUniform4fv(mProgramID, mWebGLPlacementUniformLocation, 1, value);
++    }
++    else
++    {
++        mStateManager->useProgram(mProgramID);
++        mFunctions->uniform4fv(mWebGLPlacementUniformLocation, 1, value);
++    }
 +}
 +
-+void StateManagerGL::setViewportWithShift(const gl::Rectangle &viewport,
-+                                          float shiftX,
-+                                          float shiftY,
-+                                          float growX,
-+                                          float growY)
-+{
-+    // AliasMode: glViewportIndexedf (GL 4.1, ARB_viewport_array, OES_viewport_array) is the only
-+    // entry point that takes a fractional viewport. Without it, or for a viewport under a pixel,
-+    // nothing moves and the viewport is as stock.
-+    if (mFunctions->viewportIndexedf == nullptr || viewport.width < 1 || viewport.height < 1)
-+    {
-+        shiftX = 0.0f;
-+        shiftY = 0.0f;
-+        growX  = 0.0f;
-+        growY  = 0.0f;
-+    }
-+    if (viewport != mState.viewport || shiftX != mViewportShiftX || shiftY != mViewportShiftY ||
-+        growX != mViewportGrowX || growY != mViewportGrowY)
-     {
-         mState.viewport = viewport;
--        mFunctions->viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-+        mViewportShiftX = shiftX;
-+        mViewportShiftY = shiftY;
-+        mViewportGrowX  = growX;
-+        mViewportGrowY  = growY;
-+        if (shiftX != 0.0f || shiftY != 0.0f || growX != 0.0f || growY != 0.0f)
-+        {
-+            mFunctions->viewportIndexedf(0, static_cast<GLfloat>(viewport.x) + shiftX,
-+                                         static_cast<GLfloat>(viewport.y) + shiftY,
-+                                         static_cast<GLfloat>(viewport.width) + growX,
-+                                         static_cast<GLfloat>(viewport.height) + growY);
-+        }
-+        else
-+        {
-+            mFunctions->viewport(viewport.x, viewport.y, viewport.width, viewport.height);
-+        }
+ void ProgramExecutableGL::enableLayeredRenderingPath(int baseViewIndex) const
+ {
+     ASSERT(mExecutable->usesMultiview());
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
+index 9b507dc..5a29b56 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
++++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
+@@ -87,6 +87,9 @@ class ProgramExecutableGL : public ProgramExecutableImpl
  
-         mLocalDirtyBits.set(gl::state::DIRTY_BIT_VIEWPORT);
+     void updateEmulatedClipOrigin(gl::ClipOrigin origin) const;
+ 
++    // AliasMode: gives the vertex shader the profile's placement for a viewport (ShaderGL.cpp).
++    void updateWebGLPlacement(const gl::Rectangle &viewport) const;
++
+     void enableLayeredRenderingPath(int baseViewIndex) const;
+ 
+     void syncUniformBlockBindings();
+@@ -115,6 +118,10 @@ class ProgramExecutableGL : public ProgramExecutableImpl
+ 
+     GLint mClipOriginUniformLocation;
+ 
++    // AliasMode: the uniform updateWebGLPlacement() sets, and the viewport size it was last set for.
++    GLint mWebGLPlacementUniformLocation;
++    mutable gl::Extents mWebGLPlacementViewport;
++
+     GLint mMultiviewBaseViewLayerIndexUniformLocation;
+ 
+     // Indiciates which uniform blocks have had their bindings changed since last sync.  These
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
+index fea1a5a..632845b 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
+@@ -9,11 +9,13 @@
+ #include "libANGLE/renderer/gl/ShaderGL.h"
+ 
+ #include "common/debug.h"
++#include "common/string_utils.h"
+ #include "libANGLE/Compiler.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/renderer/ContextImpl.h"
+ #include "libANGLE/renderer/gl/ContextGL.h"
+ #include "libANGLE/renderer/gl/FunctionsGL.h"
++#include "libANGLE/renderer/renderer_utils.h"
+ #include "libANGLE/trace.h"
+ #include "platform/autogen/FeaturesGL_autogen.h"
+ 
+@@ -23,15 +25,42 @@ namespace rx
+ {
+ namespace
+ {
++// AliasMode: a WebGL vertex shader whose vertices land where the profile's GPU puts them
++// (GetWebGLPlacement). The move is linear in the position, so shared vertices stay shared and
++// straight edges stay straight. ProgramExecutableGL::updateWebGLPlacement() gives the amounts for
++// the viewport. The text a page reads through WEBGL_debug_shaders is the one without this. Returns
++// an empty string when the page's own uniforms leave no room for one more.
++std::string PlaceVertices(const gl::CompiledShaderState &compiledState, int maxUniformVectors)
++{
++    std::string placed = *compiledState.translatedSource;
++    if (!sh::CheckVariablesWithinPackingLimits(maxUniformVectors - 1, compiledState.uniforms) ||
++        angle::ReplaceAllSubstrings(&placed, "void main(", "void webgl_main(") == 0)
++    {
++        return std::string();
++    }
++    placed +=
++        "\nuniform vec4 webgl_Placement;\n"
++        "void main(){\n"
++        "webgl_main();\n"
++        "if (any(lessThan(abs(gl_Position.xy), vec2(0.9999 * abs(gl_Position.w))))) {\n"
++        "gl_Position.xy += webgl_Placement.xy * gl_Position.w + "
++        "webgl_Placement.zw * gl_Position.yx;\n"
++        "}\n"
++        "}\n";
++    return placed;
++}
++
+ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+ {
+   public:
+     ShaderTranslateTaskGL(const FunctionsGL *functions,
+                           GLuint shaderID,
+-                          bool hasNativeParallelCompile)
++                          bool hasNativeParallelCompile,
++                          int placedUniformVectors)
+         : mFunctions(functions),
+           mShaderID(shaderID),
+-          mHasNativeParallelCompile(hasNativeParallelCompile)
++          mHasNativeParallelCompile(hasNativeParallelCompile),
++          mPlacedUniformVectors(placedUniformVectors)
+     {}
+     ~ShaderTranslateTaskGL() override = default;
+ 
+@@ -91,7 +120,11 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+   private:
+     void startCompile(const gl::CompiledShaderState &compiledState)
+     {
+-        const char *source = compiledState.translatedSource->c_str();
++        const std::string placed = mPlacedUniformVectors
++                                       ? PlaceVertices(compiledState, mPlacedUniformVectors)
++                                       : std::string();
++        const char *source =
++            placed.empty() ? compiledState.translatedSource->c_str() : placed.c_str();
+         mFunctions->shaderSource(mShaderID, 1, &source, nullptr);
+         mFunctions->compileShader(mShaderID);
      }
-@@ -3558,7 +3593,18 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
-             case gl::state::DIRTY_BIT_VIEWPORT:
+@@ -99,7 +132,17 @@ class ShaderTranslateTaskGL final : public ShaderTranslateTask
+     const FunctionsGL *mFunctions;
+     GLuint mShaderID;
+     bool mHasNativeParallelCompile;
++    // AliasMode: how many uniform vectors a vertex shader can have here, or 0 for a shader that is
++    // compiled as it is.
++    int mPlacedUniformVectors;
+ };
++
++int GetPlacedUniformVectors(const gl::Context *context, gl::ShaderType shaderType)
++{
++    return context->isWebGL() && shaderType == gl::ShaderType::Vertex && GetWebGLPlacement().any()
++               ? GetImplAs<ContextGL>(context)->getNativeCaps().maxVertexUniformVectors
++               : 0;
++}
+ }  // anonymous namespace
+ 
+ ShaderGL::ShaderGL(const gl::ShaderState &data, GLuint shaderID)
+@@ -300,7 +343,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
+     }
+ 
+     return std::shared_ptr<ShaderTranslateTask>(
+-        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile()));
++        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile(),
++                                  GetPlacedUniformVectors(context, mState.getShaderType())));
+ }
+ 
+ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+@@ -310,7 +354,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+     const FunctionsGL *functions = GetFunctionsGL(context);
+ 
+     return std::shared_ptr<ShaderTranslateTask>(
+-        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile()));
++        new ShaderTranslateTaskGL(functions, mShaderID, contextGL->hasNativeParallelCompile(),
++                                  GetPlacedUniformVectors(context, mState.getShaderType())));
+ }
+ 
+ std::string ShaderGL::getDebugInfo() const
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
+index 088c805..383e2d8 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.cpp
+@@ -3653,6 +3653,10 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
              {
                  const gl::Rectangle &viewport = state.getViewport();
--                setViewport(viewport);
-+                // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as
-+                // this profile's GPU would (GetWebGLRasterShift). Internal blits keep calling
-+                // setViewport(), which takes the shift off again.
-+                if (context->isWebGL())
+                 setViewport(viewport);
++                if (const gl::ProgramExecutable *executable = state.getProgramExecutable())
 +                {
-+                    const WebGLRasterShift &shift = GetWebGLRasterShift();
-+                    setViewportWithShift(viewport, shift.x, shift.y, shift.width, shift.height);
-+                }
-+                else
-+                {
-+                    setViewport(viewport);
++                    GetImplAs<ProgramExecutableGL>(executable)->updateWebGLPlacement(viewport);
 +                }
              }
              break;
              case gl::state::DIRTY_BIT_DEPTH_RANGE:
-diff --git a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.h b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.h
-index d3860eb..b18481e 100644
---- a/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.h
-+++ b/third_party/angle/src/libANGLE/renderer/gl/StateManagerGL.h
-@@ -290,6 +290,13 @@ class StateManagerGL final : angle::NonCopyable
-     void setScissor(const gl::Rectangle &scissor);
+@@ -3971,6 +3975,9 @@ angle::Result StateManagerGL::syncState(const gl::Context *context,
+                     {
+                         updateEmulatedClipOriginUniform(executable, state.getClipOrigin());
+                     }
++
++                    GetImplAs<ProgramExecutableGL>(executable)
++                        ->updateWebGLPlacement(state.getViewport());
+                 }
  
-     void setViewport(const gl::Rectangle &viewport);
-+    // AliasMode: the viewport with its origin and size moved by fractions of a pixel, for a
-+    // WebGL context (GetWebGLRasterShift in renderer_utils.h).
-+    void setViewportWithShift(const gl::Rectangle &viewport,
-+                              float shiftX,
-+                              float shiftY,
-+                              float growX,
-+                              float growY);
-     void setDepthRange(float near, float far);
-     void setClipControl(gl::ClipOrigin origin, gl::ClipDepthMode depth);
- 
-@@ -472,6 +479,12 @@ class StateManagerGL final : angle::NonCopyable
- 
-     ContextStateGLCaps mCaps;
-     ContextStateGL mState;
-+    // AliasMode: the fractions of a pixel the native viewport's origin and size are moved by, set
-+    // by setViewportWithShift().
-+    float mViewportShiftX = 0.0f;
-+    float mViewportShiftY = 0.0f;
-+    float mViewportGrowX  = 0.0f;
-+    float mViewportGrowY  = 0.0f;
- 
-     const bool mSupportsVertexArrayObjects;
- 
+                 if (!executable || !executable->hasLinkedShaderStage(gl::ShaderType::Compute))
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
-index 3b2b89e..ec569cc 100644
+index 2392dd0..f78d434 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 @@ -39,6 +39,7 @@
@@ -209,25 +475,25 @@ index 3b2b89e..ec569cc 100644
  #include "libANGLE/trace.h"
  
  namespace rx
-@@ -2072,6 +2073,16 @@ void ContextMtl::updateViewport(FramebufferMtl *framebufferMtl,
+@@ -2071,6 +2072,16 @@ void ContextMtl::updateViewport(FramebufferMtl *framebufferMtl,
  {
      mViewport = mtl::GetViewport(viewport, framebufferMtl->getState().getDimensions().height,
                                   framebufferMtl->getFlipY(), nearPlane, farPlane);
-+    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this
-+    // profile's GPU would (GetWebGLRasterShift).
++    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this profile's
++    // GPU would (GetWebGLPlacement).
 +    if (mState.isWebGL() && mViewport.width >= 1.0 && mViewport.height >= 1.0)
 +    {
-+        const WebGLRasterShift &shift = GetWebGLRasterShift();
-+        mViewport.originX += shift.x;
-+        mViewport.originY += shift.y;
-+        mViewport.width += shift.width;
-+        mViewport.height += shift.height;
++        const WebGLPlacement &placement = GetWebGLPlacement();
++        mViewport.originX += placement.moveX;
++        mViewport.originY += placement.moveY;
++        mViewport.width += placement.leanX;
++        mViewport.height += placement.leanY;
 +    }
      mDirtyBits.set(DIRTY_BIT_VIEWPORT);
  
      invalidateDriverUniforms();
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-index 1bac6d2..379b984 100644
+index 090354b..da2f127 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 @@ -27,6 +27,7 @@
@@ -238,77 +504,74 @@ index 1bac6d2..379b984 100644
  
  #include <cctype>
  #include <cstring>
-@@ -2545,4 +2546,39 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+@@ -2394,4 +2395,33 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
          (*redefinedLevels)[face] &= ~levelsMask;
      }
  }
 +
-+const WebGLRasterShift &GetWebGLRasterShift()
++const WebGLPlacement &GetWebGLPlacement()
 +{
 +    // Asked once, of the embedder's profile, through the same callback as the profile's GL caps.
-+    // Each value comes in 1/4096 of a pixel; anything past a sixteenth of a pixel is not a value
-+    // the embedder sends and leaves all four at 0.
-+    static const WebGLRasterShift shift = [] {
-+        WebGLRasterShift read;
++    // Anything past a sixteenth of a pixel is not a value the embedder sends, and leaves all four
++    // at 0.
++    static const WebGLPlacement placement = [] {
 +        angle::PlatformMethods *platform = ANGLEPlatformCurrent();
-+        if (platform == nullptr)
-+        {
-+            return read;
-+        }
-+        const auto query = [platform](const char *name, float *out) {
-+            int64_t value = 0;
-+            if (!platform->getProfileIntegerCapV1(platform, name, &value) || value < -256 ||
-+                value > 256)
-+            {
-+                return false;
-+            }
-+            *out = static_cast<float>(value) / 4096.0f;
-+            return true;
++        WebGLPlacement read;
++        const std::pair<const char *, float *> amounts[] = {
++            {"APOSTATE_WEBGL_MOVE_X", &read.moveX},
++            {"APOSTATE_WEBGL_MOVE_Y", &read.moveY},
++            {"APOSTATE_WEBGL_LEAN_X", &read.leanX},
++            {"APOSTATE_WEBGL_LEAN_Y", &read.leanY},
 +        };
-+        WebGLRasterShift queried;
-+        if (query("APOSTATE_WEBGL_RASTER_SHIFT_X", &queried.x) &&
-+            query("APOSTATE_WEBGL_RASTER_SHIFT_Y", &queried.y) &&
-+            query("APOSTATE_WEBGL_RASTER_GROW_X", &queried.width) &&
-+            query("APOSTATE_WEBGL_RASTER_GROW_Y", &queried.height))
++        for (const auto &[name, amount] : amounts)
 +        {
-+            read = queried;
++            int64_t value = 0;
++            if (platform == nullptr || !platform->getProfileIntegerCapV1(platform, name, &value) ||
++                value < -256 || value > 256)
++            {
++                return WebGLPlacement();
++            }
++            *amount = static_cast<float>(value) / 4096.0f;
 +        }
 +        return read;
 +    }();
-+    return shift;
++    return placement;
 +}
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-index cd66a78..130d2ec 100644
+index ecd61f2..0c728db 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-@@ -649,6 +649,24 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
+@@ -635,6 +635,27 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
      return static_cast<GLuint>(std::min<uint64_t>(adjusted, std::numeric_limits<GLuint>::max()));
  }
  
-+// AliasMode: where a WebGL context's geometry lands, a fraction of a pixel off the grid, as
-+// another GPU or driver would place it. Each backend adds this to the viewport of a WebGL context
-+// only: the origin moves and the far edge moves by a different amount, so every vertex lands a
-+// little differently. Rasterised edges and interpolated values differ per profile, while clears,
-+// scissors, uploads, copies, gl_FragCoord and shader results stay exact. The embedder answers the
-+// profile caps APOSTATE_WEBGL_RASTER_SHIFT_X/_Y and APOSTATE_WEBGL_RASTER_GROW_X/_Y in 1/4096 of
-+// a pixel; without them everything is 0 and nothing moves.
-+struct WebGLRasterShift
++// AliasMode: where the vertices of a WebGL context land, a fraction of a pixel from where the
++// shader puts them, as on a GPU or driver that rounds otherwise. In pixels: how far every vertex
++// moves, and what a vertex at an edge of the viewport moves on top of that along the edge's other
++// axis, so the vertices of one shape do not all move alike. The embedder answers the profile caps
++// APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_LEAN_X/_Y in 1/4096 of a pixel; without them all
++// four are 0 and nothing moves.
++//
++// Direct3D 11 and OpenGL move the vertices, except one at or past a corner of the viewport: a quad
++// or a triangle over the whole viewport is how pages copy textures and compute, and gives one
++// result on every machine. Vulkan and Metal move the viewport.
++struct WebGLPlacement
 +{
-+    // Added to the viewport origin, in pixels.
-+    float x = 0.0f;
-+    float y = 0.0f;
-+    // Added to the viewport size, in pixels.
-+    float width  = 0.0f;
-+    float height = 0.0f;
++    bool any() const { return moveX != 0.0f; }
++
++    float moveX = 0.0f;
++    float moveY = 0.0f;
++    float leanX = 0.0f;
++    float leanY = 0.0f;
 +};
-+const WebGLRasterShift &GetWebGLRasterShift();
++const WebGLPlacement &GetWebGLPlacement();
 +
  }  // namespace rx
  
  // MultiDraw macro patterns
 diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
-index 5624d14..b506955 100644
+index 0b9a01d..83885eb 100644
 --- a/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/vulkan/ContextVk.cpp
 @@ -43,6 +43,7 @@
@@ -319,31 +582,30 @@ index 5624d14..b506955 100644
  #include <fstream>
  #include <iostream>
  #include <sstream>
-@@ -5055,6 +5056,22 @@ void ContextVk::updateViewport(FramebufferVk *framebufferVk,
+@@ -5306,6 +5307,21 @@ void ContextVk::updateViewport(FramebufferVk *framebufferVk,
          // height for calculating the final viewport.
          isRotatedAspectRatioForDrawFBO() ? fbDimensions.width : fbDimensions.height, &mViewport);
  
-+    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this
-+    // profile's GPU would (GetWebGLRasterShift). Kept well inside the smallest viewport bounds
-+    // range Vulkan allows, [-8192, 8191]. A flipped viewport has a negative height; moving its
-+    // far edge either way is the same variation.
++    // AliasMode: a WebGL context rasterises a fraction of a pixel off the grid, as this profile's
++    // GPU would (GetWebGLPlacement). Kept well inside the smallest viewport bounds range Vulkan
++    // allows, [-8192, 8191].
 +    if (mState.isWebGL() && std::fabs(mViewport.width) >= 1.0f &&
 +        std::fabs(mViewport.height) >= 1.0f &&
 +        std::fabs(mViewport.x) + std::fabs(mViewport.width) < 8000.0f &&
 +        std::fabs(mViewport.y) + std::fabs(mViewport.height) < 8000.0f)
 +    {
-+        const WebGLRasterShift &shift = GetWebGLRasterShift();
-+        mViewport.x += shift.x;
-+        mViewport.y += shift.y;
-+        mViewport.width += shift.width;
-+        mViewport.height += shift.height;
++        const WebGLPlacement &placement = GetWebGLPlacement();
++        mViewport.x += placement.moveX;
++        mViewport.y += placement.moveY;
++        mViewport.width += placement.leanX;
++        mViewport.height += placement.leanY;
 +    }
 +
      // Ensure viewport is within Vulkan requirements
      vk::ClampViewport(&mViewport);
  
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index a2f81b0..10ec36f 100644
+index a2f81b0..2cf0dd7 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -4,7 +4,10 @@
@@ -357,40 +619,42 @@ index a2f81b0..10ec36f 100644
  #include "base/compiler_specific.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback.h"
-@@ -27,6 +30,39 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+@@ -27,6 +30,41 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
    if (!name || !value) {
      return false;
    }
-+  // AliasMode: where a WebGL context's geometry lands, by a fraction of a
-+  // pixel, is this profile's own, as it would be on another GPU (0186). The
-+  // viewport origin moves 1/256 to 1/64 of a pixel on each axis and its far
-+  // edge 1/256 to 1/32, either way, in 1/4096 of a pixel. That is far from the
-+  // pixel centres and the MSAA samples beside a pixel-aligned edge, so clears,
-+  // flat fills and full-viewport quads stay exact. No answer without
++  // AliasMode: where a WebGL vertex lands, by a fraction of a pixel, is this
++  // profile's own, as it would be on another GPU (0186). In 1/4096 of a pixel:
++  // every vertex moves 1/128 to 5/128 of a pixel on each axis, and up to 1/64
++  // more by where it is, either way. Together that is under 1/16 of a pixel,
++  // the distance from a pixel's edge to the nearest sample of 8x MSAA, so
++  // shapes on whole pixels cover the same samples. No answer without
 +  // --fingerprint-noise and a profile identity.
 +  static constexpr struct {
 +    std::string_view name;
 +    uint64_t draw;
++    int64_t smallest;
 +    int64_t largest;
-+  } kRasterShift[] = {
-+      {"APOSTATE_WEBGL_RASTER_SHIFT_X", 1, 64},
-+      {"APOSTATE_WEBGL_RASTER_SHIFT_Y", 2, 64},
-+      {"APOSTATE_WEBGL_RASTER_GROW_X", 3, 128},
-+      {"APOSTATE_WEBGL_RASTER_GROW_Y", 4, 128},
++  } kPlacement[] = {
++      {"APOSTATE_WEBGL_MOVE_X", 1, 32, 160},
++      {"APOSTATE_WEBGL_MOVE_Y", 2, 32, 160},
++      {"APOSTATE_WEBGL_LEAN_X", 3, 16, 64},
++      {"APOSTATE_WEBGL_LEAN_Y", 4, 16, 64},
 +  };
 +  const std::string_view requested(name);
-+  for (const auto& entry : kRasterShift) {
++  for (const auto& entry : kPlacement) {
 +    if (requested != entry.name) {
 +      continue;
 +    }
-+    const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v1");
++    const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v2");
 +    if (!bits) {
 +      return false;
 +    }
 +    const uint64_t draw = base::apostate::MixProfileNoise(bits, entry.draw);
 +    const int64_t magnitude =
-+        16 +
-+        static_cast<int64_t>(draw % static_cast<uint64_t>(entry.largest - 15));
++        entry.smallest +
++        static_cast<int64_t>(draw % static_cast<uint64_t>(entry.largest -
++                                                          entry.smallest + 1));
 +    *value = (draw >> 63) ? magnitude : -magnitude;
 +    return true;
 +  }
