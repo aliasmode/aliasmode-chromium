@@ -1,0 +1,250 @@
+Subject: [PATCH] net: the variations seed and X-Client-Data as in Google Chrome
+
+Google Chrome gets a seed from clientservices.googleapis.com in its first
+start. From the second start on, the profile is in the groups of the seed's
+studies, and requests to Google's sites name those groups in X-Client-Data.
+Without Google's branding the seed is not asked for, so this browser had no
+groups and sent no header.
+
+With a persona the browser now asks for the seed as stable Google Chrome on
+the persona's system. The studies are filtered for the same system, for the
+stable channel and for the version of that system's release (0207).
+--disable-variations-seed-fetch stops the request, as in Google Chrome. The
+request uses the browser's own network context, so it follows
+--proxy-server. Without a persona nothing changes.
+
+Groups are drawn from the numbers that a profile keeps in Local State. With
+a persona they are made from its identity: the groups stay when the same
+persona gets a new user data directory, and a copied directory does not
+give its groups to another persona.
+
+The studies apply as in Google Chrome. One feature stays off: a study can
+replace the toolbar with the WebUI one, which has no profile label (0179).
+The profile is still in that study's group. --enable-features and
+--disable-features win over the seed and over this.
+
+diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
+--- a/chrome/browser/metrics/chrome_feature_list_creator.cc
++++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/metrics/chrome_feature_list_creator.h"
+ 
++#include <functional>
+ #include <memory>
+ #include <string>
+ #include <utility>
+@@ -31,6 +32,7 @@
+ #include "components/variations/variations_ids_provider.h"
+ #include "components/webui/flags/flags_state.h"
+ #include "components/webui/flags/flags_storage.h"
++#include "content/public/common/content_features.h"
+ #include "content/public/common/content_switch_dependent_feature_overrides.h"
+ #include "ui/base/resource/resource_bundle.h"
+ 
+@@ -246,5 +248,12 @@ ChromeFeatureListCreator::GetPlatformFieldTrials() {
+ std::vector<base::FeatureList::FeatureOverrideInfo>
+ ChromeFeatureListCreator::GetExtraFeatureOverrides(
+     const base::CommandLine& command_line) {
+-  return content::GetSwitchDependentFeatureOverrides(command_line);
++  std::vector<base::FeatureList::FeatureOverrideInfo> overrides =
++      content::GetSwitchDependentFeatureOverrides(command_line);
++  // AliasMode (0210): the seed's studies apply as in Google Chrome, but a study
++  // does not replace the toolbar with the WebUI one, which has no profile label
++  // (0179). The switches still win: they are registered before these.
++  overrides.emplace_back(std::cref(features::kInitialWebUI),
++                         base::FeatureList::OVERRIDE_DISABLE_FEATURE);
++  return overrides;
+ }
+diff --git a/chrome/browser/metrics/variations/chrome_variations_service_client.cc b/chrome/browser/metrics/variations/chrome_variations_service_client.cc
+--- a/chrome/browser/metrics/variations/chrome_variations_service_client.cc
++++ b/chrome/browser/metrics/variations/chrome_variations_service_client.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <utility>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/check.h"
+ #include "base/feature_list.h"
+ #include "base/path_service.h"
+@@ -164,5 +165,9 @@ bool ChromeVariationsServiceClient::ShouldDelayRuntimeMutability(
+ }
+ 
+ version_info::Channel ChromeVariationsServiceClient::GetChannel() {
++  // AliasMode (0210): a persona is a stable Google Chrome.
++  if (base::apostate::GetChromeRelease()) {
++    return version_info::Channel::STABLE;
++  }
+   return chrome::GetChannel();
+ }
+diff --git a/components/metrics/entropy_state.cc b/components/metrics/entropy_state.cc
+--- a/components/metrics/entropy_state.cc
++++ b/components/metrics/entropy_state.cc
+@@ -4,16 +4,25 @@
+ 
+ #include "components/metrics/entropy_state.h"
+ 
++#include <stdint.h>
++
++#include <array>
++
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
++#include "base/containers/span.h"
+ #include "base/logging.h"
+ #include "base/metrics/histogram_functions.h"
++#include "base/numerics/byte_conversions.h"
+ #include "base/rand_util.h"
++#include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/token.h"
+ #include "base/unguessable_token.h"
+ #include "components/metrics/metrics_pref_names.h"
+ #include "components/metrics/metrics_switches.h"
+ #include "components/prefs/pref_service.h"
++#include "crypto/hash.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ #include "base/android/jni_android.h"
+@@ -59,6 +68,35 @@ int GeneratePseudoLowEntropySource() {
+ #endif  // BUILDFLAG(IS_ANDROID)
+ }
+ 
++// AliasMode (0210): puts the persona's own sources in `local_state`, where the
++// code below reads them. They are made from its identity and not drawn, so they
++// belong to the persona as its hardware does: they do not change when the same
++// persona gets a new user data directory, and another persona that gets a copy
++// of this one does not have them.
++void StorePersonaSources(PrefService* local_state) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || profile->source_id().empty()) {
++    return;
++  }
++  const std::array<uint8_t, 32> digest = crypto::hash::Sha256(
++      base::StrCat({"variations-sources-v1 ", profile->source_id()}));
++  const auto bytes = base::span(digest);
++  const auto low_entropy_value = [](uint64_t value) {
++    return static_cast<int>(value % EntropyState::kMaxLowEntropySize);
++  };
++  local_state->SetInteger(
++      prefs::kMetricsLowEntropySource,
++      low_entropy_value(base::U64FromBigEndian(bytes.subspan<0, 8>())));
++  local_state->SetInteger(
++      prefs::kMetricsPseudoLowEntropySource,
++      low_entropy_value(base::U64FromBigEndian(bytes.subspan<8, 8>())));
++  local_state->SetString(
++      prefs::kMetricsLimitedEntropyRandomizationSource,
++      base::Token(base::U64FromBigEndian(bytes.subspan<16, 8>()),
++                  base::U64FromBigEndian(bytes.subspan<24, 8>()))
++          .ToString());
++}
++
+ }  // namespace
+ 
+ EntropyState::EntropyState(PrefService* local_state)
+@@ -148,6 +186,8 @@ void EntropyState::UpdateLimitedEntropyRandomizationSource() {
+     return;
+   }
+ 
++  StorePersonaSources(local_state_);
++
+   auto* pref_name = prefs::kMetricsLimitedEntropyRandomizationSource;
+   const auto* command_line = base::CommandLine::ForCurrentProcess();
+   // Load the previously set value from prefs, unless the reset variations state
+@@ -179,6 +219,8 @@ void EntropyState::UpdateLowEntropySources() {
+     return;
+   }
+ 
++  StorePersonaSources(local_state_);
++
+   const base::CommandLine* command_line(base::CommandLine::ForCurrentProcess());
+   // Only try to load the value from prefs if the user did not request a reset.
+   // Otherwise, skip to generating a new value. We would have already returned
+diff --git a/components/variations/client_filterable_state.cc b/components/variations/client_filterable_state.cc
+--- a/components/variations/client_filterable_state.cc
++++ b/components/variations/client_filterable_state.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "components/variations/client_filterable_state.h"
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/command_line.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+@@ -123,6 +124,14 @@ Study::Platform ClientFilterableState::GetCurrentPlatform() {
+     DVLOG(1) << "Invalid platform provided: " << forced_platform;
+   }
+ 
++  // AliasMode (0210): studies are for the persona's system, like the seed.
++  if (const base::apostate::ChromeRelease* release =
++          base::apostate::GetChromeRelease()) {
++    return release->platform == "Windows" ? Study::PLATFORM_WINDOWS
++           : release->platform == "macOS" ? Study::PLATFORM_MAC
++                                          : Study::PLATFORM_LINUX;
++  }
++
+ #if BUILDFLAG(IS_WIN)
+   return Study::PLATFORM_WINDOWS;
+ #elif BUILDFLAG(IS_IOS)
+diff --git a/components/variations/service/variations_field_trial_creator.cc b/components/variations/service/variations_field_trial_creator.cc
+--- a/components/variations/service/variations_field_trial_creator.cc
++++ b/components/variations/service/variations_field_trial_creator.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/base64.h"
+ #include "base/base_switches.h"
+ #include "base/command_line.h"
+@@ -428,7 +429,11 @@ VariationsFieldTrialCreator::GetClientFilterableStateForVersion(
+   state->locale = application_locale_;
+   state->reference_date = GetSeedStore()->GetTimeForStudyDateChecks(
+       /*is_safe_seed=*/false);
+-  state->version = version;
++  // AliasMode (0210): the version that the persona's system is on. Only the
++  // patch number can differ from the build's own.
++  const base::apostate::ChromeRelease* release =
++      base::apostate::GetChromeRelease();
++  state->version = release ? base::Version(release->version) : version;
+   state->os_version = ClientFilterableState::GetOSVersion();
+   state->channel =
+       ConvertProductChannelToStudyChannel(client_->GetChannelForVariations());
+diff --git a/components/variations/service/variations_service.cc b/components/variations/service/variations_service.cc
+--- a/components/variations/service/variations_service.cc
++++ b/components/variations/service/variations_service.cc
+@@ -16,6 +16,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/base64.h"
+ #include "base/command_line.h"
+ #include "base/containers/fixed_flat_set.h"
+@@ -150,6 +151,14 @@ std::string GetPlatformString() {
+     }
+   }
+ 
++  // AliasMode (0210): the seed of the persona's system.
++  if (const base::apostate::ChromeRelease* release =
++          base::apostate::GetChromeRelease()) {
++    return release->platform == "Windows" ? "win"
++           : release->platform == "macOS" ? "mac"
++                                          : "linux";
++  }
++
+ #if BUILDFLAG(IS_WIN)
+   return "win";
+ #elif BUILDFLAG(IS_IOS)
+@@ -290,6 +299,11 @@ bool GetInstanceManipulations(const net::HttpResponseHeaders* headers,
+ // Variations seed fetching is only enabled in official Chrome builds, if a URL
+ // is specified on the command line, and for testing.
+ bool IsFetchingEnabled() {
++  // AliasMode (0210): and with a persona, which is Google Chrome.
++  if (base::apostate::GetChromeRelease()) {
++    return !base::CommandLine::ForCurrentProcess()->HasSwitch(
++        switches::kDisableVariationsSeedFetch);
++  }
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(
+           switches::kDisableVariationsSeedFetch)) {
