@@ -8,7 +8,9 @@ the address sees another browser than Google Chrome, and one that knows only
 Chrome's address sends no notification.
 
 The channel now is stable. Extensions have the functions of that channel, and
-requests that tell Google the channel say so.
+requests that tell Google the channel say so. Chrome's own pages ended the
+browser when a build without the branding had a channel outside of a test; that
+check is gone.
 
 Two texts named the build: the registration for push messages the product
 ("org.chromium.linux") and the computer's system, an image search the
@@ -96,6 +98,20 @@ index 3d9ea98..03dd16c 100644
  }
  
  size_t UIThreadSearchTermsData::EstimateMemoryUsage() const {
+diff --git a/chrome/browser/ui/webui/current_channel_logo.cc b/chrome/browser/ui/webui/current_channel_logo.cc
+index 70f983e..7debd1e 100644
+--- a/chrome/browser/ui/webui/current_channel_logo.cc
++++ b/chrome/browser/ui/webui/current_channel_logo.cc
+@@ -29,8 +29,7 @@ int CurrentChannelLogoResourceId() {
+     case version_info::Channel::DEV:
+     case version_info::Channel::BETA:
+     case version_info::Channel::STABLE:
+-      CHECK_IS_TEST();
+-      [[fallthrough]];
++      // AliasMode (0218): stable, so no check that this is a test.
+ #endif
+     case version_info::Channel::UNKNOWN:
+       return IDR_PRODUCT_LOGO_32;
 diff --git a/chrome/common/channel_info_mac.mm b/chrome/common/channel_info_mac.mm
 index 8c65b85..ccd6ccc 100644
 --- a/chrome/common/channel_info_mac.mm

@@ -136,6 +136,27 @@ def test_windows_11_has_the_playready_of_google_chrome(binary, pytestconfig, ser
     assert ours == chrome
 
 
+def test_chromes_own_pages_open(binary, pytestconfig, record, tmp_path):
+    """A build without Google's branding that has a channel (0218) ended the browser at the logo of these pages."""
+    import apostate
+
+    context = apostate.launch_persistent_context(
+        tmp_path, fingerprint="42", geoip=False, locale=harness.LOCALE, timezone=harness.TIMEZONE,
+        headless=not pytestconfig.getoption("--headed"), binary_path=binary)
+    titles = {}
+    try:
+        for name in ("version", "settings/searchEngines", "settings/help", "history", "downloads", "extensions", "bookmarks"):
+            page = context.new_page()
+            page.goto(f"chrome://{name}", wait_until="domcontentloaded")
+            page.wait_for_timeout(200)
+            titles[name] = page.title()
+            page.close()
+    finally:
+        context.close()
+    record.update(titles=titles)
+    assert all(titles.values())
+
+
 @pytest.mark.live
 def test_a_certificate_is_looked_up_in_the_public_logs(browser, record):
     page = browser.new_page()
