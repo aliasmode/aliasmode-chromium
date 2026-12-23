@@ -1,0 +1,50 @@
+Subject: [PATCH] gl: Skia reads the names of the driver it draws with
+
+GL_VENDOR and GL_RENDERER answer with the profile's card at gl::GLApi
+(0007), and Skia's OpenGL backend read them there too. Skia picks driver
+workarounds by these names, so it picked them for a driver that is not
+there. With a Direct3D 11 name from NVIDIA or AMD it stops using dynamic
+MSAA, and on a Linux computer one drawing at two places of a canvas then
+differed by 96 to 99 bytes. Stock Chrome and a Linux profile give 0 to 2.
+
+Skia now reads the driver's own two names. WebGL, GPUInfo and the
+blocklist read the profile's card as before.
+
+diff --git a/ui/gl/init/create_gr_gl_interface.cc b/ui/gl/init/create_gr_gl_interface.cc
+--- a/ui/gl/init/create_gr_gl_interface.cc
++++ b/ui/gl/init/create_gr_gl_interface.cc
+@@ -255,6 +255,16 @@
+   }
+ };
+ 
++// AliasMode (0201): Skia chooses its driver workarounds by GL_VENDOR and
++// GL_RENDERER, and gl::GLApi answers those two with the profile's card (0007).
++// Skia draws with this machine's driver, so it reads the driver's own names.
++const GLubyte* GetDriverString(gl::GLApi* api, GLenum name) {
++  if (name == GL_VENDOR || name == GL_RENDERER) {
++    return gl::g_current_gl_driver->fn.glGetStringFn(name);
++  }
++  return api->glGetStringFn(name);
++}
++
+ const GLubyte* GetStringHook(const char* gl_version_string,
+                              const char* glsl_version_string,
+                              GLenum name) {
+@@ -264,7 +274,7 @@
+     case GL_SHADING_LANGUAGE_VERSION:
+       return reinterpret_cast<const GLubyte*>(glsl_version_string);
+     default:
+-      return glGetString(name);
++      return GetDriverString(gl::g_current_gl_context, name);
+   }
+ }
+ 
+@@ -314,7 +324,7 @@
+       return GetStringHook(version.gl_version, version.glsl_version, name);
+     };
+   } else {
+-    get_string = bind_with_api(&gl::GLApi::glGetStringFn, api);
++    get_string = [api](GLenum name) { return GetDriverString(api, name); };
+   }
+ 
+   auto get_stringi = bind_with_api(&gl::GLApi::glGetStringiFn, api);

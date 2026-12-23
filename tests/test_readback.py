@@ -110,6 +110,18 @@ def test_a_shape_is_the_same_by_every_route(persona_seed, gpu_canvas, probes, re
         assert not different, canvas
 
 
+@pytest.mark.parametrize("seed", ["1", "2", "3"])
+def test_the_claimed_card_does_not_move_a_shape(seed, probes, record):
+    """Skia picks its driver workarounds by the card's name, and has to pick them for this machine's (0201).
+
+    The three seeds claim an NVIDIA or AMD card on Windows. Read as this machine's, those names gave
+    96 to 98 bytes between two places on a Linux host.
+    """
+    checks = probes("windows", seed, "bare", args=["--fingerprint-noise=2"]).values["page"]["routes"]["ordinary"]
+    record.update(checks)
+    assert checks["twoPlaces"] <= 2 * TWO_PLACES
+
+
 def test_gl_limits_are_usable(case, record):
     limits = _checks(case.values["page"])["glLimits"]
     if limits is None:
