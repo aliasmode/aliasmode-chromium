@@ -4,6 +4,7 @@
 #include "include/core/SkFont.h"
 #include "include/core/SkFontMetrics.h"
 #include "include/core/SkFontMgr.h"
+#include "include/core/SkGraphics.h"
 #include "include/core/SkTypeface.h"
 #include "include/ports/SkFontMgr_mac_ct.h"
 #include "include/ports/SkTypeface_mac.h"
@@ -28,6 +29,9 @@ static SkBitmap draw(const Case& c, float widths[4]) {
   return b;
 }
 
+// A profile has a process of its own. The cache of glyphs does not know the curve, so it is emptied.
+static void set(float contrast, float gamma) { SkTypeface_Mac_SetTextCurve(contrast, gamma); SkGraphics::PurgeFontCache(); }
+
 static uint64_t hash(const SkBitmap& b) {
   uint64_t h = 1469598103934665603ull; const uint8_t* p = (const uint8_t*)b.getPixels();
   for (size_t i = 0; i < b.computeByteSize(); ++i) h = (h ^ p[i]) * 1099511628211ull;
@@ -49,16 +53,16 @@ int main() {
   struct Out { SkBitmap stock; float w[4]; std::set<uint64_t> seen; int most = 0; bool widths = true; }; std::vector<Out> out(cs.size());
   for (size_t i = 0; i < cs.size(); ++i) out[i].stock = draw(cs[i], out[i].w);
   auto far = [&](size_t i, const SkBitmap& b) { const uint8_t *p = (const uint8_t*)b.getPixels(), *q = (const uint8_t*)out[i].stock.getPixels(); int d = 0; for (size_t j = 0; j < b.computeByteSize(); ++j) d = std::max(d, abs(p[j] - q[j])); return d; };
-  SkTypeface_Mac_SetTextCurve(0, 1); std::map<int, int> base; for (size_t i = 0; i < cs.size(); ++i) { float w[4]; base[far(i, draw(cs[i], w))]++; }
+  set(0, 1); std::map<int, int> base; for (size_t i = 0; i < cs.size(); ++i) { float w[4]; base[far(i, draw(cs[i], w))]++; }
   printf("curve 0/1 against stock, largest step of a pixel -> cases:"); for (auto& [d, n] : base) printf(" %d->%d", d, n); printf("\n");
   uint64_t s = 7; const int kProfiles = 40;
   for (int k = 0; k < kProfiles; ++k) {
-    uint64_t v = next(s); float c = (v & 0xffff) / 32767.5f - 1, g = ((v >> 16) & 0xffff) / 32767.5f - 1; SkTypeface_Mac_SetTextCurve(0.08f * (1 + c), (2.2f + 0.2f * g) / 2.2f);
+    uint64_t v = next(s); float c = (v & 0xffff) / 32767.5f - 1, g = ((v >> 16) & 0xffff) / 32767.5f - 1; set(0.08f * (1 + c), (2.2f + 0.2f * g) / 2.2f);
     for (size_t i = 0; i < cs.size(); ++i) { float w[4]; SkBitmap b = draw(cs[i], w); out[i].seen.insert(hash(b)); out[i].most = std::max(out[i].most, far(i, b)); out[i].widths &= !memcmp(w, out[i].w, sizeof w); }
   }
   bool ok = true;
   for (size_t i = 0; i < cs.size(); ++i) {
-    bool emoji = cs[i].name.find("Emoji") != std::string::npos; bool good = out[i].widths && (emoji ? out[i].seen.size() == 1 && out[i].most == 0 : out[i].most <= 20);
+    bool emoji = cs[i].name.find("Emoji") != std::string::npos; bool good = out[i].widths && (emoji ? out[i].seen.size() == 1 && out[i].most == 0 : out[i].seen.size() >= 10 && out[i].most <= 20);
     ok &= good; printf("%-34s different %2zu of %d, largest step %2d, widths %s%s\n", cs[i].name.c_str(), out[i].seen.size(), kProfiles, out[i].most, out[i].widths ? "as stock" : "CHANGED", good ? "" : "  BAD");
   }
   size_t a = 0, b = 0; for (size_t i = 0; i + 3 < cs.size(); i += 6) { a++; b += hash(out[i].stock) != hash(out[i + 3].stock); } printf("smoothing changes the drawing in %zu of %zu cases\n%s\n", b, a, ok ? "ALL GOOD" : "NOT GOOD"); return !ok;
