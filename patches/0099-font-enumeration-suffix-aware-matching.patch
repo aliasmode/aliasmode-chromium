@@ -83,10 +83,10 @@ index e6452b4..eaeaed2 100644
  
  }  // namespace
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 9085577..255c9a4 100644
+index 36cc5f5..b58d3f2 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
-@@ -33,14 +33,19 @@
+@@ -33,13 +33,18 @@
  
  #include <limits>
  #include <memory>
@@ -98,7 +98,6 @@ index 9085577..255c9a4 100644
 +#include "base/containers/span.h"
  #include "base/debug/alias.h"
  #include "base/feature_list.h"
- #include "base/no_destructor.h"
  #include "base/notreached.h"
  #include "base/numerics/safe_conversions.h"
  #include "base/strings/escape.h"
@@ -106,7 +105,7 @@ index 9085577..255c9a4 100644
  #include "base/system/sys_info.h"
  #include "base/timer/elapsed_timer.h"
  #include "base/trace_event/process_memory_dump.h"
-@@ -84,6 +89,107 @@ namespace blink {
+@@ -83,6 +88,107 @@ namespace blink {
  const char kColorEmojiLocale[] = "und-Zsye";
  const char kMonoEmojiLocale[] = "und-Zsym";
  
@@ -215,10 +214,10 @@ index 9085577..255c9a4 100644
  extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index 3d9d8cc..359ef85 100644
+index a939838..5334f6b 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -131,6 +131,21 @@ class PLATFORM_EXPORT FontCache final {
+@@ -132,6 +132,21 @@ class PLATFORM_EXPORT FontCache final {
        const FontDescription&,
        const AtomicString& unique_font_name);
  
@@ -241,7 +240,7 @@ index 3d9d8cc..359ef85 100644
  
    void AddClient(FontCacheClient*);
 diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
-index 16f91b9..1836368 100644
+index f358715..2485df7 100644
 --- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 @@ -28,7 +28,6 @@
@@ -249,10 +248,10 @@ index 16f91b9..1836368 100644
  #include "third_party/blink/renderer/platform/fonts/font_fallback_list.h"
  
 -#include "base/apostate/profile.h"
- #include "base/logging.h"
  #include "base/timer/elapsed_timer.h"
  #include "third_party/blink/renderer/platform/font_family_names.h"
-@@ -68,11 +67,7 @@ bool ProfileHidesPageNamedFamily(const FontFamily& family) {
+ #include "third_party/blink/renderer/platform/fonts/alternate_font_family.h"
+@@ -65,11 +64,7 @@ bool ProfileHidesPageNamedFamily(const FontFamily& family) {
    if (family.FamilyIsGeneric()) {
      return false;
    }

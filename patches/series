@@ -172,6 +172,7 @@
 0178-extensions-no-install-event-for-a-load-extension-restart.patch
 0179-window-profile-label-in-the-toolbar-and-a-taskbar-badge.patch
 0180-profile-a-long-profile-reaches-child-processes-on-windows.patch
+0181-colours-the-windows-selection-colour-follows-the-windows-version.patch
 0182-media-a-linux-persona-does-not-claim-hevc.patch
 0183-noise-version-2-keeps-grey-pixels-grey-and-scales-fonts-on-linux-and-macos.patch
 0184-canvas-readback-returns-what-was-drawn.patch
@@ -181,7 +182,6 @@
 0188-text-native-line-endings-follow-the-claimed-platform.patch
 0189-eme-widevine-answers-as-in-google-chrome-before-its-cdm-arrives.patch
 0190-webrtc-a-stun-server-that-never-resolves-fails-as-in-stock-chrome.patch
-0191-css-a-macos-profile-has-chrome-160-s-dark-selection-colours.patch
 0192-fonts-on-macos-fallback-fonts-scale-and-colour-emoji-skew-per-profile.patch
 0193-noise-each-surface-has-an-amount.patch
 0194-webgl-on-direct3d-11-the-viewport-origin-moves-either-way.patch

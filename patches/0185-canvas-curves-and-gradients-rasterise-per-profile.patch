@@ -77,7 +77,7 @@ A matrix with perspective is drawn as it is. isPointInPath keeps the
 page's own path, at most 1/32 of a pixel away.
 
 diff --git a/cc/paint/BUILD.gn b/cc/paint/BUILD.gn
-index 36d859f..ab4451f 100644
+index db9af3f..112ca79 100644
 --- a/cc/paint/BUILD.gn
 +++ b/cc/paint/BUILD.gn
 @@ -10,6 +10,8 @@ cc_component("paint") {
@@ -91,7 +91,7 @@ index 36d859f..ab4451f 100644
      "color_filter.cc",
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
 new file mode 100644
-index 0000000..8af24c6
+index 0000000..732815e
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.cc
 @@ -0,0 +1,809 @@
@@ -1095,7 +1095,7 @@ index 0000000..234aa1a
 +
 +#endif  // CC_PAINT_APOSTATE_RASTER_VARIATION_H_
 diff --git a/cc/paint/paint_image.cc b/cc/paint/paint_image.cc
-index e5091c7..5bc0ba8 100644
+index 0b320e0..57e8445 100644
 --- a/cc/paint/paint_image.cc
 +++ b/cc/paint/paint_image.cc
 @@ -14,6 +14,7 @@
@@ -1106,7 +1106,7 @@ index e5091c7..5bc0ba8 100644
  #include "cc/paint/paint_image_builder.h"
  #include "cc/paint/paint_image_generator.h"
  #include "cc/paint/paint_record.h"
-@@ -237,6 +238,10 @@ void PaintImage::CreateSkImage() {
+@@ -241,6 +242,10 @@ void PaintImage::CreateSkImage() {
    if (sk_image_) {
      cached_sk_image_ = sk_image_;
    } else if (paint_record_) {
@@ -1118,7 +1118,7 @@ index e5091c7..5bc0ba8 100644
          paint_record_->ToSkPicture(gfx::RectToSkRect(paint_record_rect_)),
          SkISize::Make(paint_record_rect_.width(), paint_record_rect_.height()),
 diff --git a/cc/paint/paint_op.cc b/cc/paint/paint_op.cc
-index a6adfe9..4c49c43 100644
+index 6d4dbd5..7fa4739 100644
 --- a/cc/paint/paint_op.cc
 +++ b/cc/paint/paint_op.cc
 @@ -22,6 +22,7 @@
@@ -1129,7 +1129,7 @@ index a6adfe9..4c49c43 100644
  #include "cc/paint/decoded_draw_image.h"
  #include "cc/paint/display_item_list.h"
  #include "cc/paint/image_provider.h"
-@@ -1254,6 +1255,12 @@ void AnnotateOp::Raster(const AnnotateOp* op,
+@@ -1250,6 +1251,12 @@ void AnnotateOp::Raster(const AnnotateOp* op,
  void ClipPathOp::Raster(const ClipPathOp* op,
                          SkCanvas* canvas,
                          const PlaybackParams& params) {
@@ -1142,7 +1142,7 @@ index a6adfe9..4c49c43 100644
    canvas->clipPath(op->path, op->op, op->antialias);
  }
  
-@@ -1266,6 +1273,11 @@ void ClipRectOp::Raster(const ClipRectOp* op,
+@@ -1262,6 +1269,11 @@ void ClipRectOp::Raster(const ClipRectOp* op,
  void ClipRRectOp::Raster(const ClipRRectOp* op,
                           SkCanvas* canvas,
                           const PlaybackParams& params) {
@@ -1154,7 +1154,7 @@ index a6adfe9..4c49c43 100644
    canvas->clipRRect(op->rrect, op->op, op->antialias);
  }
  
-@@ -1294,6 +1306,10 @@ void DrawDRRectOp::RasterWithFlags(const DrawDRRectOp* op,
+@@ -1290,6 +1302,10 @@ void DrawDRRectOp::RasterWithFlags(const DrawDRRectOp* op,
                                     SkCanvas* canvas,
                                     const PlaybackParams& params) {
    flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
@@ -1165,7 +1165,7 @@ index a6adfe9..4c49c43 100644
      c->drawDRRect(op->outer, op->inner, p);
    });
  }
-@@ -1605,6 +1621,14 @@ void DrawArcImpl(SkCanvas* canvas,
+@@ -1601,6 +1617,14 @@ void DrawArcImpl(SkCanvas* canvas,
                   float sweep_angle_degrees,
                   const SkPaint& paint,
                   const PaintFlags& flags) {
@@ -1180,7 +1180,7 @@ index a6adfe9..4c49c43 100644
    if (!flags.isArcClosed()) {
      // drawArc can only handle open arcs.
      canvas->drawArc(oval, start_angle_degrees, sweep_angle_degrees, false,
-@@ -1655,6 +1679,10 @@ void DrawOvalOp::RasterWithFlags(const DrawOvalOp* op,
+@@ -1651,6 +1675,10 @@ void DrawOvalOp::RasterWithFlags(const DrawOvalOp* op,
                                   SkCanvas* canvas,
                                   const PlaybackParams& params) {
    flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
@@ -1191,7 +1191,7 @@ index a6adfe9..4c49c43 100644
      c->drawOval(op->oval, p);
    });
  }
-@@ -1664,6 +1692,13 @@ void DrawPathOp::RasterWithFlags(const DrawPathOp* op,
+@@ -1660,6 +1688,13 @@ void DrawPathOp::RasterWithFlags(const DrawPathOp* op,
                                   SkCanvas* canvas,
                                   const PlaybackParams& params) {
    flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
@@ -1205,7 +1205,7 @@ index a6adfe9..4c49c43 100644
      c->drawPath(op->path, p);
    });
  }
-@@ -1689,6 +1724,10 @@ void DrawRRectOp::RasterWithFlags(const DrawRRectOp* op,
+@@ -1685,6 +1720,10 @@ void DrawRRectOp::RasterWithFlags(const DrawRRectOp* op,
                                    SkCanvas* canvas,
                                    const PlaybackParams& params) {
    flags->DrawToSk(canvas, [op](SkCanvas* c, const SkPaint& p) {
@@ -1217,7 +1217,7 @@ index a6adfe9..4c49c43 100644
    });
  }
 diff --git a/cc/paint/paint_op_buffer_serializer.cc b/cc/paint/paint_op_buffer_serializer.cc
-index 6d1dd16..3894a07 100644
+index aa372b6..685eb6c 100644
 --- a/cc/paint/paint_op_buffer_serializer.cc
 +++ b/cc/paint/paint_op_buffer_serializer.cc
 @@ -6,13 +6,17 @@
@@ -1238,7 +1238,7 @@ index 6d1dd16..3894a07 100644
  #include "cc/paint/clear_for_opaque_raster.h"
  #include "cc/paint/display_item_list.h"
  #include "cc/paint/paint_op.h"
-@@ -398,6 +402,105 @@ void PaintOpBufferSerializer::SerializeBufferWithParams(
+@@ -396,6 +400,105 @@ void PaintOpBufferSerializer::SerializeBufferWithParams(
    }
  }
  
@@ -1344,7 +1344,7 @@ index 6d1dd16..3894a07 100644
  bool PaintOpBufferSerializer::SerializeOp(SkCanvas* canvas,
                                            const PaintOp& op,
                                            const PaintFlags* flags_to_serialize,
-@@ -409,11 +512,26 @@ bool PaintOpBufferSerializer::SerializeOp(SkCanvas* canvas,
+@@ -407,11 +510,26 @@ bool PaintOpBufferSerializer::SerializeOp(SkCanvas* canvas,
    if (op.GetType() == PaintOpType::kDrawTextBlob) {
      text_slugs_op.emplace(static_cast<const DrawTextBlobOp&>(op));
    }
@@ -1374,7 +1374,7 @@ index 6d1dd16..3894a07 100644
    size_t bytes = serialize_cb_(callback_data_, op_to_serialize, options_,
                                 flags_to_serialize, canvas->getLocalToDevice(),
 diff --git a/cc/paint/paint_op_writer.cc b/cc/paint/paint_op_writer.cc
-index e7db45f..5cd0dfe 100644
+index b6e1151..6fa6d17 100644
 --- a/cc/paint/paint_op_writer.cc
 +++ b/cc/paint/paint_op_writer.cc
 @@ -13,6 +13,7 @@
@@ -1385,7 +1385,7 @@ index e7db45f..5cd0dfe 100644
  #include "cc/paint/color_filter.h"
  #include "cc/paint/draw_image.h"
  #include "cc/paint/draw_looper.h"
-@@ -751,25 +752,33 @@ void PaintOpWriter::Write(const PaintShader* shader,
+@@ -748,25 +749,33 @@ void PaintOpWriter::Write(const PaintShader* shader,
    // TODO(vmpstr): This could be optimized to only serialize fields relevant to
    // the specific shader type. If done, then corresponding reading and tests
    // would have to also be updated.
@@ -1426,7 +1426,7 @@ index e7db45f..5cd0dfe 100644
    WriteSimple(shader->end_degrees_);
    Write(shader->gradient_interpolation_);
 diff --git a/cc/paint/paint_shader.cc b/cc/paint/paint_shader.cc
-index 9c0cd06..ad28f53 100644
+index 05dfb07..67d547e 100644
 --- a/cc/paint/paint_shader.cc
 +++ b/cc/paint/paint_shader.cc
 @@ -14,6 +14,7 @@
@@ -1437,7 +1437,7 @@ index 9c0cd06..ad28f53 100644
  #include "cc/paint/image_provider.h"
  #include "cc/paint/paint_cache.h"
  #include "cc/paint/paint_image_builder.h"
-@@ -530,6 +531,15 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+@@ -528,6 +529,15 @@ sk_sp<SkShader> PaintShader::GetSkShader(
      PaintFlags::FilterQuality quality) const {
    SkSamplingOptions sampling(PaintFlags::FilterQualityToSkSamplingOptions(
        quality, PaintFlags::ScalingOperation::kUnknown));
@@ -1453,7 +1453,7 @@ index 9c0cd06..ad28f53 100644
  
    switch (shader_type_) {
      case Type::kEmpty:
-@@ -538,7 +548,7 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+@@ -536,7 +546,7 @@ sk_sp<SkShader> PaintShader::GetSkShader(
        // This will be handled by the fallback check below.
        break;
      case Type::kLinearGradient: {
@@ -1462,7 +1462,7 @@ index 9c0cd06..ad28f53 100644
        points[0].fX = gfx::ClampFloatGeometry(points[0].fX);
        points[0].fY = gfx::ClampFloatGeometry(points[0].fY);
        points[1].fX = gfx::ClampFloatGeometry(points[1].fX);
-@@ -549,18 +559,20 @@ sk_sp<SkShader> PaintShader::GetSkShader(
+@@ -547,18 +557,20 @@ sk_sp<SkShader> PaintShader::GetSkShader(
      }
      case Type::kRadialGradient:
        return SkShaders::RadialGradient(
@@ -1487,7 +1487,7 @@ index 9c0cd06..ad28f53 100644
        if (sk_cached_image_) {
          return sk_cached_image_->makeShader(tx_, ty_, sampling,
 diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
-index 6008d93..f9c4713 100644
+index 98a0271..923ec92 100644
 --- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 +++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 @@ -12,6 +12,7 @@
@@ -1498,7 +1498,7 @@ index 6008d93..f9c4713 100644
  #include "gpu/command_buffer/client/shared_image_interface.h"
  #include "gpu/command_buffer/common/shared_image_usage.h"
  #include "gpu/config/gpu_feature_info.h"
-@@ -598,6 +599,10 @@ void ImageBitmap::RasterizeImageOnBackgroundThread(
+@@ -594,6 +595,10 @@ void ImageBitmap::RasterizeImageOnBackgroundThread(
    sk_sp<SkSurface> surface = SkSurfaces::Raster(info, &props);
    sk_sp<SkImage> skia_image;
    if (surface) {
@@ -1510,18 +1510,18 @@ index 6008d93..f9c4713 100644
      skia_image = surface->makeImageSnapshot();
    }
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 2ac9d2a..f1e5545 100644
+index 6973ac3..180da0a 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -39,6 +39,7 @@
+@@ -36,6 +36,7 @@
+ #include "base/trace_event/memory_dump_manager.h"
  #include "base/trace_event/process_memory_dump.h"
  #include "build/build_config.h"
- #include "cc/base/math_util.h"
 +#include "cc/paint/apostate_raster_variation.h"
  #include "cc/paint/paint_canvas.h"
  #include "cc/paint/paint_flags.h"
  #include "cc/paint/paint_image.h"
-@@ -984,6 +985,10 @@ void BaseRenderingContext2D::RasterRecordToSharedImage(
+@@ -868,6 +869,10 @@ void BaseRenderingContext2D::RasterRecordToSharedImage(
              &BaseRenderingContext2D::ApplyAnimatedImageFrameIndexesForId,
              WrapWeakPersistent(this));
  
@@ -1530,9 +1530,9 @@ index 2ac9d2a..f1e5545 100644
 +    // process (cc/paint/apostate_raster_variation.h).
 +    cc::apostate_raster_variation::Scope vary;
      gpu::SyncToken sync_token = RasterInterface()->RasterSharedImage(
-         resource_->GetSharedImage(), resource_->acquire_sync_token(),
-         std::move(last_recording), image_provider, needs_clear,
-@@ -1022,6 +1027,9 @@ void BaseRenderingContext2D::RasterRecordToSoftwareSurface(
+         shared_image_provider_->resource()->GetSharedImage(),
+         shared_image_provider_->resource()->acquire_sync_token(),
+@@ -902,6 +907,9 @@ void BaseRenderingContext2D::RasterRecordToSoftwareSurface(
      if (!last_recording.has_discardable_images()) {
        excluded.emplace();
      }
@@ -1543,7 +1543,7 @@ index 2ac9d2a..f1e5545 100644
    }
    canvas_image_provider_->ReleaseLockedImages();
 diff --git a/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc b/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
-index 0237d21..aa4f5df 100644
+index af4ad82..644b87a 100644
 --- a/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
 +++ b/third_party/blink/renderer/platform/graphics/video_frame_image_util.cc
 @@ -8,6 +8,7 @@
@@ -1554,7 +1554,7 @@ index 0237d21..aa4f5df 100644
  #include "cc/paint/skia_paint_canvas.h"
  #include "cc/raster/playback_image_provider.h"
  #include "components/viz/common/gpu/raster_context_provider.h"
-@@ -384,7 +385,12 @@ scoped_refptr<StaticBitmapImage> DrawAndSnapshotToImage(
+@@ -441,7 +442,12 @@ scoped_refptr<StaticBitmapImage> DrawAndSnapshotToImage(
    ImageProviderImpl image_provider(
        info.format == viz::SinglePlaneFormat::kRGBA_F16, info.color_space);
    cc::SkiaPaintCanvas canvas(surface->getCanvas(), &image_provider);
