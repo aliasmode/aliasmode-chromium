@@ -1,0 +1,76 @@
+Subject: [PATCH] media: the CDM checks its host, as in Google Chrome
+
+On Windows and macOS Google Chrome hands the Widevine CDM its own files to
+check (enable_cdm_host_verification). The CDM then keeps its client data
+private, and the first message a page gets is a 2-byte request for a
+service certificate. Without the check the first message is a complete
+licence request of about 1,745 bytes with the CDM's client identification
+in readable form, the same in every profile. A page sees both with a few
+lines of script, and scanbrowser.net reports it (#13).
+
+The build arguments of Windows and macOS turn the check on. The files are
+found by Google Chrome's own code, which only a Google Chrome build
+compiled. Our files have no Widevine signature, so services that ask for a
+verified browser still refuse a licence, as before. Measured with Google
+Chrome 159 on Windows: with its signature files removed or replaced the
+first message is 2 bytes, as with them.
+
+Only Google Chrome's own build can sign, so the signing steps of the build
+stay off.
+
+diff --git a/chrome/common/media/cdm_host_file_path.cc b/chrome/common/media/cdm_host_file_path.cc
+--- a/chrome/common/media/cdm_host_file_path.cc
++++ b/chrome/common/media/cdm_host_file_path.cc
+@@ -7,10 +7,8 @@
+ #include "base/check.h"
+ #include "base/files/file_path.h"
+ #include "base/logging.h"
+-#include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "base/path_service.h"
+-#include "build/branding_buildflags.h"
+ #include "build/build_config.h"
+ #include "chrome/common/chrome_constants.h"
+ #include "chrome/common/chrome_version.h"
+@@ -19,8 +17,9 @@
+ #include "base/apple/bundle_locations.h"
+ #endif
+ 
+-#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+-
++// AliasMode (0205): this browser has the same files in the same places as
++// Google Chrome, so Google Chrome's code finds them. Their signature files are
++// not there: the CDM is told so, and it still starts as in Google Chrome.
+ namespace {
+ 
+ // TODO(xhwang): Move this to a common place if needed.
+@@ -104,13 +103,3 @@ void AddCdmHostFilePaths(
+ 
+ #endif  // BUILDFLAG(IS_WIN)
+ }
+-
+-#else  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+-
+-void AddCdmHostFilePaths(
+-    std::vector<media::CdmHostFilePath>* cdm_host_file_paths) {
+-  NOTIMPLEMENTED() << "CDM host file paths need to be provided for the CDM to "
+-                      "verify the host.";
+-}
+-
+-#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
+diff --git a/third_party/widevine/cdm/widevine.gni b/third_party/widevine/cdm/widevine.gni
+--- a/third_party/widevine/cdm/widevine.gni
++++ b/third_party/widevine/cdm/widevine.gni
+@@ -55,8 +55,11 @@ declare_args() {
+ 
+ # Enable Widevine CDM host verification, which will sign additional binaries
+ # with Widevine certs and copy signature files as needed.
++#
++# AliasMode (0205): only Google Chrome's own build can sign.
+ enable_widevine_cdm_host_verification =
+-    enable_library_widevine_cdm && enable_cdm_host_verification
++    enable_library_widevine_cdm && enable_cdm_host_verification &&
++    is_chrome_branded
+ 
+ declare_args() {
+   # If set, and Widevine CDM host verification signing failed due to no signing
