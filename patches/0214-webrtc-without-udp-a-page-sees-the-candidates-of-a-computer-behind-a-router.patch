@@ -15,6 +15,9 @@ a socket that never sends. Their form was not Chrome's:
   server-reflexive candidate had a port of its own.
 - With the default policy, the mDNS responder announced each name on the local
   network, and a .local name in a remote candidate was asked for there.
+- Behind a proxy, the computer's own resolver looked up the name of a TURN
+  server, of a remote candidate and of a STUN server under .invalid, .test or
+  .example, past the proxy.
 
 Now, with the switch and no egress in either address family:
 
@@ -33,8 +36,35 @@ With the switch, mDNS names stay in the renderer process: none is announced or
 asked for on the network. Connections of one renderer process find each other by
 name. An unknown name fails after the 3 seconds that a query takes in Chrome.
 
-Without the switch nothing changes.
+Where the proxy carries no datagram, the network service looks up no name for
+WebRTC and answers that it has no address. A TURN client over TCP or TLS then
+gives the name to the proxy, as WebRTC does where DNS is blocked. This does not
+depend on the switch. Behind a SOCKS5 proxy, which carries datagrams, names are
+looked up as before.
 
+Nothing else changes without the switch.
+
+diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
+index d3ec60c..365770f 100644
+--- a/services/network/p2p/socket_manager.cc
++++ b/services/network/p2p/socket_manager.cc
+@@ -692,6 +692,16 @@ void P2PSocketManager::GetHostAddress(
+     std::optional<net::AddressFamily> address_family,
+     bool enable_mdns,
+     mojom::P2PSocketManager::GetHostAddressCallback callback) {
++  // AliasMode: behind a proxy that carries no datagram, a lookup would come
++  // from this computer, past the proxy, and the name server can be the page's.
++  // A TURN client over TCP or TLS that gets no address gives the name to the
++  // proxy. No datagram is sent to any address, so only a remote TCP candidate
++  // with a host name is lost.
++  net::HostPortPair proxy;
++  if (GetUdpEgress(&proxy) == UdpEgress::kBlocked) {
++    std::move(callback).Run(net::IPAddressList());
++    return;
++  }
+   if (dns_requests_.size() >= kMaxSimultaneousDnsRequests) {
+     LOG(WARNING) << "Too many concurrent DNS requests";
+     std::move(callback).Run(net::IPAddressList());
 diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 index 5728200..2891e5a 100644
 --- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc

@@ -15,7 +15,7 @@ WebRTC opens UDP sockets outside the page's HTTP connections. A page can read th
 
 Behind SOCKS5, the relay needs a proxy that supports UDP ASSOCIATE. A SOCKS5 proxy that refuses it gets no UDP, as an HTTP proxy does. The browser logs each refusal with its reason.
 
-With UDP relayed through SOCKS5, host candidates carry the relay's address, and a peer receives packets from the proxy's exit. With no UDP socket, the page gets no UDP candidates and ICE gathering still completes. QUIC traffic takes the same route through a SOCKS5 proxy.
+With UDP relayed through SOCKS5, host candidates carry the relay's address, and a peer receives packets from the proxy's exit. With no UDP socket, the page gets no UDP candidates and ICE gathering still completes. The browser then looks up no host name for WebRTC: a TURN server over TCP or TLS is reached by its name through the proxy, and a remote candidate with a host name gets no address. QUIC traffic takes the same route through a SOCKS5 proxy.
 
 ## The switches
 
