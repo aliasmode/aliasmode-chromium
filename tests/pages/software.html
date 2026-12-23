@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>software</title>
+<script>
+// WebGL, WebGPU and HEVC as a computer without a graphics card gives them, for test_host_mode.py.
+(async () => {
+  const context = (type, attributes) => document.createElement("canvas").getContext(type, attributes);
+  const gl = context("webgl"), info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+  const adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+  await fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify({
+    renderer: gl && gl.getParameter(info.UNMASKED_RENDERER_WEBGL),
+    extensions: gl && gl.getSupportedExtensions(),
+    slow: Boolean(context("webgl", { failIfMajorPerformanceCaveat: true })),
+    adapter: Boolean(adapter),
+    hevc: document.createElement("video").canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"'),
+  }) });
+})();
+</script>
