@@ -1,0 +1,27 @@
+Subject: [PATCH] display/win: a forced scale divides the display bounds once
+
+With --force-device-scale-factor, display::Display's constructor takes
+the bounds it gets for pixels and divides them by the scale. On Windows
+the caller has divided them already. At 1.5 a 3840 px wide display was
+1707 wide instead of 2560, and a second display started at x=1707, on top
+of the first. The app menu, the context menu and select lists of a window
+right of that line opened on the other display. Google Chrome does the
+same with this switch, but the AliasMode app passes it on every Windows
+launch, to keep a profile's pixel ratio.
+
+The bounds are now set again after the constructor, so they are the ones
+Chrome has without the switch.
+
+diff --git a/ui/display/win/screen_win.cc b/ui/display/win/screen_win.cc
+--- a/ui/display/win/screen_win.cc
++++ b/ui/display/win/screen_win.cc
+@@ -293,6 +293,9 @@ Display CreateDisplayFromDisplayInfo(
+   const gfx::Rect bounds = gfx::ScaleToEnclosingRect(display_info.screen_rect(),
+                                                      1.0f / scale_factor);
+   Display display(display_info.id(), bounds);
++  // AliasMode (0203): with --force-device-scale-factor the constructor above
++  // takes `bounds` for pixels and divides them by the scale again.
++  display.set_bounds(bounds);
+   display.set_device_scale_factor(scale_factor);
+   display.set_text_scale_multiplier(display_info.text_scale_multiplier());
+   display.set_work_area(gfx::ScaleToEnclosingRect(
