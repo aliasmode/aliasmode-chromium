@@ -242,6 +242,25 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 600, 480, 600 - width, 480 - popup_height)
 
 
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_the_first_script_sees_the_window_or_nothing(binary, server, tmp_path, record, system):
+    """The place of the window can come a moment after the first script. Until then every Chrome says 0."""
+    from playwright.sync_api import sync_playwright
+
+    record["seen"] = []
+    with sync_playwright() as playwright:
+        for start in range(4):
+            context = playwright.chromium.launch_persistent_context(
+                str(tmp_path / str(start)), executable_path=binary, headless=True, no_viewport=True,
+                args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700"])
+            page = context.pages[0]
+            page.goto(f"{server.origin}/window-size.html")
+            page.wait_for_function("outerWidth > 0 && outerWidth < 1000")
+            record["seen"].append(page.evaluate("[first, [outerWidth, outerHeight, screenX, screenY]]"))
+            context.close()
+    assert all(first in ([0, 0, 0, 0], last) for first, last in record["seen"])
+
+
 def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
     system, page = opened
     mac = system == "macos"
