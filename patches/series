@@ -220,3 +220,4 @@
 0231-events-the-command-key-is-the-one-of-the-claimed-system.patch
 0232-v8-math-pow-has-the-last-bit-of-the-claimed-windows.patch
 0233-gl-the-translated-shader-is-the-one-of-the-claimed-direct3d.patch
+0234-webgpu-geometry-lands-a-fraction-of-a-pixel-off-per-profile.patch

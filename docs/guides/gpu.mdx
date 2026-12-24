@@ -246,9 +246,9 @@ Personas of one platform on one host draw the same canvas image unless their fon
 
 ## Profile variation
 
-`--fingerprint-noise` makes personas on one host draw differently where real devices differ: curved edges and gradients in a 2D canvas, and the sub-pixel placement of WebGL geometry. The change depends only on the seed and the drawing, so the same seed draws the same pixels every time. Nothing a page reads back is changed: `getImageData()`, `toDataURL()`, `toBlob()` and WebGL `readPixels()` return what was drawn, and solid areas, clears and pixels written with `putImageData()` read back exactly.
+`--fingerprint-noise` makes personas on one host draw differently where real devices differ: curved edges and gradients in a 2D canvas, and the sub-pixel placement of WebGL and WebGPU geometry. The change depends only on the seed and the drawing, so the same seed draws the same pixels every time. Nothing a page reads back is changed: `getImageData()`, `toDataURL()`, `toBlob()` and WebGL `readPixels()` return what was drawn, and solid areas, clears and pixels written with `putImageData()` read back exactly.
 
-It is off by default and does nothing in host mode. Turn it on when canvas and WebGL hashes must differ between personas on one host.
+It is off by default and does nothing in host mode. Turn it on when canvas, WebGL and WebGPU hashes must differ between personas on one host.
 
 The switch takes no value. `--fingerprint-noise=false` turns noise on, so the packages refuse it and any other value that reads as off.
 

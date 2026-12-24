@@ -1,0 +1,1207 @@
+Subject: [PATCH] webgpu: geometry lands a fraction of a pixel off per profile
+
+What WebGPU draws was the same in every profile on one computer, while
+WebGL has had its own picture per profile since 0186. A page that hashes a
+WebGPU canvas could link them.
+
+With --fingerprint-noise each vertex of a page's render pipeline now moves
+as a WebGL vertex does, by the rule of 0186 and the same amounts, so one
+shape is the same picture in both. Vertices on whole pixels, copies,
+passes over the whole viewport, compute shaders, and every value a shader
+computes stay as they are.
+
+Tint adds the move where the vertex shader returns its position. The size
+of the viewport, and whether the draw is lines or one triangle, come in
+one more internal immediate of the render pipeline, next to those Dawn has
+for the first vertex and the depth range. The amounts are constants in the
+compiled shader and in its cache key. A page cannot see any of this: the
+messages, limits and inputs of its shader are the same.
+
+Direct3D 12, Metal and Vulkan do this, the ones that a page can get. Skia
+Graphite uses Dawn too and is not touched: only the WebGPU instance of the
+GPU process gives Dawn the amounts.
+
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index fb0c4cf..6615f0c 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -143,6 +143,25 @@ std::optional<TextCurve> ProfileTextCurve() {
+ #endif
+ }
+ 
++VertexPlacement ProfileVertexPlacement() {
++  const uint64_t bits = ProfileNoiseBits("webgl-raster/v3");
++  const float scale = ProfileNoiseScale(NoiseSurface::kWebGLRaster);
++  if (!bits || !scale) {
++    return {};
++  }
++  const auto amount = [&](uint64_t draw, int smallest, int largest) {
++    const uint64_t value = MixProfileNoise(bits, draw);
++    const int full = smallest + static_cast<int>(value % static_cast<uint64_t>(
++                                                             largest - smallest + 1));
++    // Never 0 at a small amount, so the four stay a set.
++    const int magnitude =
++        std::max(1, static_cast<int>(static_cast<float>(full) * scale + 0.5f));
++    return (value >> 63) ? magnitude : -magnitude;
++  };
++  return {amount(1, 512, 3584), amount(2, 512, 3584), amount(3, 512, 2304),
++          amount(4, 512, 2304)};
++}
++
+ uint64_t ProfileNoiseBits(std::string_view domain) {
+   const std::string& identity = Identity();
+   if (identity.empty()) {
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index 2d49d78..f15fff9 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -35,7 +35,7 @@ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
+ enum class NoiseSurface {
+   kCanvasCurves,     // "curves": the bend of 2D canvas curves.
+   kCanvasGradients,  // "gradients": the stretch or turn of 2D canvas gradients.
+-  kWebGLRaster,      // "webgl": the move of WebGL vertices.
++  kWebGLRaster,      // "webgl": the move of WebGL and WebGPU vertices.
+   kFontSize,         // "fonts": the size factor of a font family.
+   kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
+   kTextCurve,        // "text": the contrast and gamma of text, on Linux and macOS.
+@@ -66,6 +66,19 @@ struct TextCurve {
+ // 2 or the amount of the "text" surface is 0.
+ BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
+ 
++// How far the vertices that a page draws with WebGL or WebGPU land from where
++// its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):
++// a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
++// 1/128 to 9/256, either way. All 0 when ProfileNoiseEnabled() is false or the
++// amount of the "webgl" surface is 0, else none is 0.
++struct VertexPlacement {
++  int move_x = 0;
++  int move_y = 0;
++  int more_x = 0;
++  int more_y = 0;
++};
++BASE_EXPORT VertexPlacement ProfileVertexPlacement();
++
+ // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
+ // one ProfileNoiseBits() value.
+ BASE_EXPORT uint64_t MixProfileNoise(uint64_t bits, uint64_t value);
+diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
+index dfaf708..13a7107 100644
+--- a/gpu/command_buffer/service/dawn_instance.cc
++++ b/gpu/command_buffer/service/dawn_instance.cc
+@@ -58,11 +58,13 @@ DawnInstance::~DawnInstance() {
+ scoped_refptr<DawnInstance> DawnInstance::CreateForWebGPU(
+     const GpuPreferences& gpu_preferences,
+     dawn::native::DawnInstanceDescriptor* dawn_instance_descriptor) {
+-  return Create(std::make_unique<DawnPlatform>(
+-                    /*progress_reporter=*/nullptr,
+-                    /*uma_prefix=*/"GPU.WebGPU.",
+-                    /*record_cache_count_uma=*/false),
+-                gpu_preferences, GetWebGPUSafetyLevel(gpu_preferences),
++  auto platform = std::make_unique<DawnPlatform>(
++      /*progress_reporter=*/nullptr,
++      /*uma_prefix=*/"GPU.WebGPU.",
++      /*record_cache_count_uma=*/false);
++  platform->PlaceVerticesOfProfile();
++  return Create(std::move(platform), gpu_preferences,
++                GetWebGPUSafetyLevel(gpu_preferences),
+                 dawn_instance_descriptor);
+ }
+ 
+diff --git a/gpu/command_buffer/service/dawn_platform.cc b/gpu/command_buffer/service/dawn_platform.cc
+index d8d80ed..bcc7f65 100644
+--- a/gpu/command_buffer/service/dawn_platform.cc
++++ b/gpu/command_buffer/service/dawn_platform.cc
+@@ -7,6 +7,7 @@
+ #include <mutex>
+ #include <string_view>
+ 
++#include "base/apostate/profile_noise.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/metrics/histogram.h"
+@@ -338,6 +339,17 @@ bool DawnPlatform::IsFeatureEnabled(dawn::platform::Features feature) {
+   }
+ }
+ 
++void DawnPlatform::PlaceVerticesOfProfile() {
++  constexpr float kPixels = 1.0f / 65536.0f;
++  const auto placement = base::apostate::ProfileVertexPlacement();
++  vertex_placement_ = {placement.move_x * kPixels, placement.move_y * kPixels,
++                       placement.more_x * kPixels, placement.more_y * kPixels};
++}
++
++dawn::platform::VertexPlacement DawnPlatform::GetVertexPlacement() {
++  return vertex_placement_;
++}
++
+ void DawnPlatform::ReportProgress() {
+   if (progress_reporter_) {
+     progress_reporter_->ReportProgress();
+diff --git a/gpu/command_buffer/service/dawn_platform.h b/gpu/command_buffer/service/dawn_platform.h
+index 88a0651..3c50188 100644
+--- a/gpu/command_buffer/service/dawn_platform.h
++++ b/gpu/command_buffer/service/dawn_platform.h
+@@ -28,6 +28,11 @@ class GPU_GLES2_EXPORT DawnPlatform : public dawn::platform::Platform {
+                         bool record_cache_count_uma);
+   ~DawnPlatform() override;
+ 
++  // AliasMode (0234): from now on the vertices that this platform's devices draw
++  // land where the profile's do.
++  void PlaceVerticesOfProfile();
++  dawn::platform::VertexPlacement GetVertexPlacement() override;
++
+   double MonotonicallyIncreasingTime() override;
+ 
+   void HistogramCustomCounts(const char* name,
+@@ -91,6 +96,7 @@ class GPU_GLES2_EXPORT DawnPlatform : public dawn::platform::Platform {
+   scoped_refptr<CacheCountsMap> cache_map_;
+   base::TimeTicks startup_time_;
+   bool did_report_1st_present_cache_stats_ = false;
++  dawn::platform::VertexPlacement vertex_placement_;
+ };
+ 
+ }  // namespace gpu::webgpu
+diff --git a/third_party/dawn/include/dawn/platform/DawnPlatform.h b/third_party/dawn/include/dawn/platform/DawnPlatform.h
+index 94b27a1..cf12115 100644
+--- a/third_party/dawn/include/dawn/platform/DawnPlatform.h
++++ b/third_party/dawn/include/dawn/platform/DawnPlatform.h
+@@ -144,6 +144,16 @@ enum class Features {
+     kWebGPUUseSpirvSubgroupUniformControlFlow,
+ };
+ 
++// AliasMode (0234): how far the vertices of a render pipeline land from where its shader puts them,
++// in pixels, as on a GPU that rounds otherwise. The rule is at PlaceVertices in Tint. All 0: nothing
++// moves.
++struct VertexPlacement {
++    float moveX = 0.0f;
++    float moveY = 0.0f;
++    float moreX = 0.0f;
++    float moreY = 0.0f;
++};
++
+ class DAWN_PLATFORM_EXPORT Platform {
+   public:
+     Platform();
+@@ -201,6 +211,9 @@ class DAWN_PLATFORM_EXPORT Platform {
+     // stuck.
+     virtual void ReportProgress();
+ 
++    // AliasMode (0234). Read whenever a render pipeline is made; all of a platform's life the same.
++    virtual VertexPlacement GetVertexPlacement();
++
+   private:
+     Platform(const Platform&) = delete;
+     Platform& operator=(const Platform&) = delete;
+diff --git a/third_party/dawn/src/dawn/native/BUILD.gn b/third_party/dawn/src/dawn/native/BUILD.gn
+index 2c0f1d7..a7ead0f 100644
+--- a/third_party/dawn/src/dawn/native/BUILD.gn
++++ b/third_party/dawn/src/dawn/native/BUILD.gn
+@@ -444,6 +444,7 @@ source_set("sources") {
+     "UsageValidationMode.h",
+     "ValidationUtils.cpp",
+     "ValidationUtils.h",
++    "VertexPlacement.h",
+     "VisitableMembers.h",
+     "WaitAnySystemEvent.cpp",
+     "WaitAnySystemEvent.h",
+diff --git a/third_party/dawn/src/dawn/native/ImmediatesLayout.h b/third_party/dawn/src/dawn/native/ImmediatesLayout.h
+index 9291753..b508765 100644
+--- a/third_party/dawn/src/dawn/native/ImmediatesLayout.h
++++ b/third_party/dawn/src/dawn/native/ImmediatesLayout.h
+@@ -61,6 +61,13 @@ struct NonConstantZero {
+     uint32_t zero = 0;
+ };
+ 
++// AliasMode (0234): what the PlaceVertices Tint transform reads of a draw: the size of the viewport
++// in pixels (the width in bits 0 to 14, the height in bits 16 to 30), and in bit 31 whether the draw
++// is lines or one triangle.
++struct VertexPlacementArgs {
++    uint32_t draw = 1u << 16 | 1u;
++};
++
+ DAWN_DISABLE_STRUCT_PADDING_WARNINGS
+ 
+ // Convert byte sizes and offsets into immediate indices and offsets
+diff --git a/third_party/dawn/src/dawn/native/VertexPlacement.h b/third_party/dawn/src/dawn/native/VertexPlacement.h
+new file mode 100644
+index 0000000..ba705e8
+--- /dev/null
++++ b/third_party/dawn/src/dawn/native/VertexPlacement.h
+@@ -0,0 +1,91 @@
++// Copyright 2026 The AliasMode Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef SRC_DAWN_NATIVE_VERTEXPLACEMENT_H_
++#define SRC_DAWN_NATIVE_VERTEXPLACEMENT_H_
++
++#include <algorithm>
++#include <cstddef>
++#include <optional>
++
++#include "dawn/platform/DawnPlatform.h"
++#include "src/dawn/native/Device.h"
++#include "src/dawn/native/ImmediatesLayout.h"
++#include "src/dawn/native/ImmediatesTracker.h"
++#include "src/dawn/native/RenderPipeline.h"
++#include "tint/tint.h"
++
++// AliasMode (0234): where the vertices of a render pipeline land, a fraction of a pixel from where
++// its shader puts them, is the profile's own. The platform gives the amounts, Tint's PlaceVertices
++// adds them, and these parts give it the size of the viewport and the kind of the draw. `Immediates`
++// is the RenderImmediates of the backend, with a member `vertexPlacement`.
++
++namespace dawn::native {
++
++// The bits of the immediate in the mask of a pipeline. None when nothing moves.
++template <typename Immediates>
++ImmediateMask GetVertexPlacementMask(DeviceBase* device) {
++    if (device->GetPlatform()->GetVertexPlacement().moveX == 0.0f) {
++        return ImmediateMask(0);
++    }
++    return GetImmediateBlockBits(offsetof(Immediates, vertexPlacement),
++                                 sizeof(VertexPlacementArgs));
++}
++
++// The options for the vertex shader of a pipeline with that mask.
++template <typename Immediates>
++std::optional<tint::VertexPlacementOptions> GetVertexPlacementOptions(DeviceBase* device,
++                                                                      const ImmediateMask& mask) {
++    std::optional<uint32_t> offset =
++        GetImmediateByteOffsetInPipelineIfAny(&Immediates::vertexPlacement, mask);
++    if (!offset) {
++        return std::nullopt;
++    }
++    const dawn::platform::VertexPlacement by = device->GetPlatform()->GetVertexPlacement();
++    return tint::VertexPlacementOptions{.immediate_offset = *offset,
++                                        .move_x = by.moveX,
++                                        .move_y = by.moveY,
++                                        .more_x = by.moreX,
++                                        .more_y = by.moreY};
++}
++
++// The immediates of a render pass.
++template <typename Immediates>
++class VertexPlacementTracker : public UserImmediatesTrackerBase<Immediates, RenderPipelineBase> {
++  public:
++    void SetViewportSize(float width, float height) {
++        auto Pixels = [](float size) {
++            return static_cast<uint32_t>(std::clamp(size + 0.5f, 1.0f, 32767.0f));
++        };
++        Update((mArgs.draw & kPlain) | Pixels(height) << 16 | Pixels(width));
++    }
++
++    // The counts of the next draw. An indirect draw has none, 0.
++    void SetDrawCounts(uint32_t vertexCount, uint32_t instanceCount) {
++        if (this->mLastPipeline == nullptr) {
++            return;
++        }
++        const wgpu::PrimitiveTopology topology = this->mLastPipeline->GetPrimitiveTopology();
++        const bool plain =
++            topology == wgpu::PrimitiveTopology::LineList ||
++            topology == wgpu::PrimitiveTopology::LineStrip ||
++            (topology != wgpu::PrimitiveTopology::PointList && vertexCount == 3 &&
++             instanceCount <= 1);
++        Update((mArgs.draw & ~kPlain) | (plain ? kPlain : 0u));
++    }
++
++  private:
++    static constexpr uint32_t kPlain = 1u << 31;
++
++    void Update(uint32_t draw) {
++        mArgs.draw = draw;
++        this->UpdateImmediates(offsetof(Immediates, vertexPlacement), mArgs);
++    }
++
++    VertexPlacementArgs mArgs;
++};
++
++}  // namespace dawn::native
++
++#endif  // SRC_DAWN_NATIVE_VERTEXPLACEMENT_H_
+diff --git a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
+index 63f2640..e0bbab5 100644
+--- a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
++++ b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
+@@ -42,6 +42,7 @@
+ #include "src/dawn/native/ImmediatesTracker.h"
+ #include "src/dawn/native/Queue.h"
+ #include "src/dawn/native/RenderBundle.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/d3d12/BindGroupD3D12.h"
+ #include "src/dawn/native/d3d12/BindGroupLayoutD3D12.h"
+ #include "src/dawn/native/d3d12/ComputePipelineD3D12.h"
+@@ -379,7 +380,7 @@ MaybeError TransitionAndClearForSyncScope(CommandRecordingContext* commandContex
+     return {};
+ }
+ 
+-using RenderImmediatesTracker = UserImmediatesTrackerBase<RenderImmediates, RenderPipelineBase>;
++using RenderImmediatesTracker = VertexPlacementTracker<RenderImmediates>;
+ using ComputeImmediatesTracker = UserImmediatesTrackerBase<ComputeImmediates, ComputePipelineBase>;
+ 
+ template <typename T>
+@@ -1887,6 +1888,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+     RenderPipeline* lastPipeline = nullptr;
+     VertexBufferTracker vertexBufferTracker = {};
+     ImmediateTracker<RenderImmediatesTracker> immediates = {};
++    immediates.SetViewportSize(static_cast<float>(renderPass->width),
++                               static_cast<float>(renderPass->height));
+     IndirectDrawBatcher indirectDrawBatcher(
+         commandContext, mRecordIndirectDrawBatches ? &mIndirectDrawBatchCounts : nullptr);
+ 
+@@ -1895,6 +1898,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+         if (type != Command::DrawIndirect && type != Command::DrawIndexedIndirect) {
+             indirectDrawBatcher.Flush();
+         }
++        // AliasMode (0234): only Draw and DrawIndexed below know the counts.
++        immediates.SetDrawCounts(0, 0);
+         switch (type) {
+             case Command::Draw: {
+                 DrawCmd* draw = iter->NextCommand<DrawCmd>();
+@@ -1902,6 +1907,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+                 DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
+                 vertexBufferTracker.Apply(commandList, lastPipeline);
+                 immediates.SetFirstVertexAndInstanceIndex(draw->firstVertex, draw->firstInstance);
++                immediates.SetDrawCounts(draw->vertexCount, draw->instanceCount);
+                 immediates.Apply(commandContext);
+                 commandList->DrawInstanced(draw->vertexCount, draw->instanceCount,
+                                            draw->firstVertex, draw->firstInstance);
+@@ -1915,6 +1921,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+                 vertexBufferTracker.Apply(commandList, lastPipeline);
+                 immediates.SetFirstVertexAndInstanceIndex(static_cast<uint32_t>(draw->baseVertex),
+                                                           draw->firstInstance);
++                immediates.SetDrawCounts(draw->indexCount, draw->instanceCount);
+                 immediates.Apply(commandContext);
+                 commandList->DrawIndexedInstanced(draw->indexCount, draw->instanceCount,
+                                                   draw->firstIndex, draw->baseVertex,
+@@ -2170,6 +2177,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+                 viewport.MaxDepth = cmd->maxDepth;
+ 
+                 commandList->RSSetViewports(1, &viewport);
++                immediates.SetViewportSize(cmd->width, cmd->height);
+                 break;
+             }
+ 
+diff --git a/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h b/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
+index d7f4533..4877c3d 100644
+--- a/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
++++ b/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
+@@ -61,6 +61,9 @@ struct RenderImmediates {
+     DynamicStorageBufferLengths storageBufferDynamicLengths{};
+ 
+     DynamicStorageBufferOffsets storageBufferDynamicOffsets{};
++
++    // AliasMode (0234)
++    VertexPlacementArgs vertexPlacement;
+ };
+ 
+ // Define compute pipeline immediates layout. Append members to expand the layout.
+diff --git a/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
+index 0baf6a9..4354761 100644
+--- a/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
++++ b/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
+@@ -35,6 +35,7 @@
+ 
+ #include "src/dawn/native/CreatePipelineAsyncEvent.h"
+ #include "src/dawn/native/Instance.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/d3d/BlobD3D.h"
+ #include "src/dawn/native/d3d/D3DError.h"
+ #include "src/dawn/native/d3d12/DeviceD3D12.h"
+@@ -335,6 +336,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
+             offsetof(RenderImmediates, storageBufferDynamicOffsets), memberByteSize);
+     }
+ 
++    mImmediateMask |= GetVertexPlacementMask<RenderImmediates>(GetDevice());
++
+     // Create PipelineLayoutHandle after setup internal immediates.
+     DAWN_TRY_ASSIGN(mPipelineLayoutHandle,
+                     ToBackend(GetLayout())->GetOrCreatePipelineLayoutHandle(GetImmediateMask()));
+diff --git a/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
+index a47c836..dbd6f0f 100644
+--- a/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
++++ b/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
+@@ -37,6 +37,7 @@
+ #include "src/dawn/native/Pipeline.h"
+ #include "src/dawn/native/ResourceTableDefaultResources.h"
+ #include "src/dawn/native/TintUtils.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/d3d/D3DCompilationRequest.h"
+ #include "src/dawn/native/d3d/D3DError.h"
+ #include "src/dawn/native/d3d12/BackendD3D12.h"
+@@ -346,6 +347,9 @@ ResultOrUnknownError<d3d::CompiledShader> ShaderModule::Compile(
+         }
+ 
+         req.hlsl.tintOptions.truncate_interstage_variables = true;
++
++        req.hlsl.tintOptions.vertex_placement =
++            GetVertexPlacementOptions<RenderImmediates>(device, pipelineImmediateMask);
+     }
+ 
+     req.hlsl.tintOptions.workarounds.scalarize_max_min_clamp =
+diff --git a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
+index 0fd79b6..e065a1f 100644
+--- a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
++++ b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
+@@ -1007,12 +1007,17 @@ MaybeError CommandBuffer::RecordRenderPass(
+ 
+     // Apply default frag depth
+     immediates.SetClampFragDepth(0.0, 1.0);
++    immediates.SetViewportSize(static_cast<float>(renderPassCmd->width),
++                               static_cast<float>(renderPassCmd->height));
+ 
+     auto EncodeRenderBundleCommand = [&](CommandIterator* iter, Command type) {
++        // AliasMode (0234): only Draw and DrawIndexed below know the counts.
++        immediates.SetDrawCounts(0, 0);
+         switch (type) {
+             case Command::Draw: {
+                 DrawCmd* draw = iter->NextCommand<DrawCmd>();
+ 
++                immediates.SetDrawCounts(draw->vertexCount, draw->instanceCount);
+                 bindGroups.Apply(encoder);
+                 storageBufferLengths.Apply(lastPipeline);
+                 immediates.Apply(encoder, &storageBufferLengths);
+@@ -1041,6 +1046,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+             case Command::DrawIndexed: {
+                 DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
+ 
++                immediates.SetDrawCounts(draw->indexCount, draw->instanceCount);
+                 bindGroups.Apply(encoder);
+                 storageBufferLengths.Apply(lastPipeline);
+                 immediates.Apply(encoder, &storageBufferLengths);
+@@ -1311,6 +1317,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+                 // Try applying the immediate data that contain min/maxDepth immediately. This can
+                 // be deferred if no pipeline is currently bound.
+                 immediates.SetClampFragDepth(cmd->minDepth, cmd->maxDepth);
++                immediates.SetViewportSize(cmd->width, cmd->height);
+ 
+                 [encoder setViewport:viewport];
+                 break;
+diff --git a/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h b/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
+index 5729784..93183eb 100644
+--- a/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
++++ b/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
+@@ -43,6 +43,9 @@ struct RenderImmediates {
+ 
+     ClampFragDepthArgs clampFragDepth;
+     NonConstantZero nonConstantZero;
++
++    // AliasMode (0234)
++    VertexPlacementArgs vertexPlacement;
+ };
+ 
+ // Define compute pipeline immediates layout. Append members to expand the layout.
+diff --git a/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h b/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
+index 9e285fb..4a6dfaf 100644
+--- a/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
++++ b/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
+@@ -30,13 +30,13 @@
+ 
+ #include "src/dawn/native/ImmediatesTracker.h"
+ #include "src/dawn/native/RenderPipeline.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
+ #include "src/dawn/native/metal/StorageBufferLengthTrackerMTL.h"
+ 
+ namespace dawn::native::metal {
+ 
+-class RenderImmediatesTracker
+-    : public UserImmediatesTrackerBase<RenderImmediates, RenderPipelineBase> {
++class RenderImmediatesTracker : public VertexPlacementTracker<RenderImmediates> {
+   public:
+     RenderImmediatesTracker() = default;
+ 
+diff --git a/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm b/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
+index 55bc197..393ca1c 100644
+--- a/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
++++ b/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
+@@ -31,6 +31,7 @@
+ #include "src/dawn/native/CreatePipelineAsyncEvent.h"
+ #include "src/dawn/native/Instance.h"
+ #include "src/dawn/native/Toggles.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/metal/BackendMTL.h"
+ #include "src/dawn/native/metal/DeviceMTL.h"
+ #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
+@@ -390,6 +391,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
+     mImmediateMask |=
+         GetImmediateBlockBits(offsetof(RenderImmediates, nonConstantZero), sizeof(NonConstantZero));
+ 
++    mImmediateMask |= GetVertexPlacementMask<RenderImmediates>(GetDevice());
++
+     const PerStage<ProgrammableStage>& allStages = GetAllStages();
+     const ProgrammableStage& vertexStage = allStages[wgpu::ShaderStage::Vertex];
+     ShaderModule::MetalFunctionData vertexData;
+diff --git a/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm b/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
+index 8db325e..c234eb3 100644
+--- a/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
++++ b/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
+@@ -40,6 +40,7 @@
+ #include "src/dawn/native/ResourceTableDefaultResources.h"
+ #include "src/dawn/native/Serializable.h"
+ #include "src/dawn/native/TintUtils.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/metal/BindGroupLayoutMTL.h"
+ #include "src/dawn/native/metal/DeviceMTL.h"
+ #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
+@@ -305,6 +306,10 @@ ResultOrUnknownError<CacheResult<MslCompilation>> TranslateToMSL(
+         req.tintOptions.depth_range_offsets = {offsetStartBytes,
+                                                offsetStartBytes + kImmediateElementByteSize};
+     }
++    if (stage == SingleShaderStage::Vertex) {
++        req.tintOptions.vertex_placement =
++            GetVertexPlacementOptions<RenderImmediates>(device, pipelineImmediateMask);
++    }
+     if (stage == SingleShaderStage::Compute) {
+         req.tintOptions.non_constant_zero_offset = GetImmediateByteOffsetInPipeline(
+             &ComputeImmediates::nonConstantZero, pipelineImmediateMask);
+diff --git a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
+index 5856e44..a6481fd 100644
+--- a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
++++ b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
+@@ -48,6 +48,7 @@
+ #include "src/dawn/native/ImmediatesTracker.h"
+ #include "src/dawn/native/IntegerTypes.h"
+ #include "src/dawn/native/RenderBundle.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/vulkan/BindGroupVk.h"
+ #include "src/dawn/native/vulkan/BufferVk.h"
+ #include "src/dawn/native/vulkan/CommandRecordingContextVk.h"
+@@ -367,8 +368,7 @@ class DescriptorSetTracker : public BindGroupTrackerBase<true> {
+     uint32_t mImmediateSize = 0;
+ };
+ 
+-class RenderImmediatesTracker
+-    : public UserImmediatesTrackerBase<RenderImmediates, RenderPipelineBase> {
++class RenderImmediatesTracker : public VertexPlacementTracker<RenderImmediates> {
+   public:
+     RenderImmediatesTracker() = default;
+ 
+@@ -1803,17 +1803,22 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+ 
+         // Apply default frag depth
+         state.immediates.SetClampFragDepth(0.0, 1.0);
++        state.immediates.SetViewportSize(static_cast<float>(renderPassCmd->width),
++                                         static_cast<float>(renderPassCmd->height));
+     }
+ 
+     // Tracks the number of commands that do significant GPU work (a draw or query write) this pass.
+     uint32_t workCommandCount = 0;
+ 
+     auto EncodeRenderBundleCommand = [&](CommandIterator* iter, Command type) -> MaybeError {
++        // AliasMode (0234): only Draw and DrawIndexed below know the counts.
++        state.immediates.SetDrawCounts(0, 0);
+         switch (type) {
+             case Command::Draw: {
+                 DrawCmd* draw = iter->NextCommand<DrawCmd>();
+ 
+                 if (draw->vertexCount > 0 && draw->instanceCount > 0) {
++                    state.immediates.SetDrawCounts(draw->vertexCount, draw->instanceCount);
+                     DAWN_TRY(
+                         state.SyncAndRun([&](const VulkanFunctions& vk, VkCommandBuffer commands) {
+                             vk.CmdDraw(commands, draw->vertexCount, draw->instanceCount,
+@@ -1828,6 +1833,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+                 DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
+ 
+                 if (draw->indexCount > 0 && draw->instanceCount > 0) {
++                    state.immediates.SetDrawCounts(draw->indexCount, draw->instanceCount);
+                     DAWN_TRY(state.SyncAndRun([&](const VulkanFunctions& vk,
+                                                   VkCommandBuffer commands) {
+                         vk.CmdDrawIndexed(commands, draw->indexCount, draw->instanceCount,
+@@ -2109,6 +2115,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+                 // Try applying the immediate data that contain min/maxDepth immediately. This can
+                 // be deferred if no pipeline is currently bound.
+                 state.immediates.SetClampFragDepth(viewport.minDepth, viewport.maxDepth);
++                state.immediates.SetViewportSize(cmd->width, cmd->height);
+                 break;
+             }
+ 
+diff --git a/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h b/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
+index 6548e21..90d1c81 100644
+--- a/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
++++ b/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
+@@ -43,6 +43,9 @@ struct RenderImmediates {
+ 
+     ClampFragDepthArgs clampFragDepth;
+     NonConstantZero nonConstantZero;
++
++    // AliasMode (0234)
++    VertexPlacementArgs vertexPlacement;
+ };
+ 
+ // Define compute pipeline immediates layout. Append members to expand the layout.
+diff --git a/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp b/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
+index 6da5711..1b4222f 100644
+--- a/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
++++ b/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
+@@ -32,6 +32,7 @@
+ #include <vector>
+ 
+ #include "src/dawn/native/CreatePipelineAsyncEvent.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/vulkan/DeviceVk.h"
+ #include "src/dawn/native/vulkan/FencedDeleter.h"
+ #include "src/dawn/native/vulkan/ImmediatesLayoutVk.h"
+@@ -406,6 +407,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
+                                                 sizeof(NonConstantZero));
+     }
+ 
++    mImmediateMask |= GetVertexPlacementMask<RenderImmediates>(GetDevice());
++
+     if (GetDevice()->NeedsStaticSamplerForExternalTexture() && GetLayout()->HasExternalTextures()) {
+         DAWN_ASSERT(!GetLayout()->HasAPIStaticSamplers());
+         mRequiresSpecialization = true;
+diff --git a/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp b/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
+index 559a441..36e8069 100644
+--- a/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
++++ b/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
+@@ -51,6 +51,7 @@
+ #include "src/dawn/native/ResourceTableDefaultResources.h"
+ #include "src/dawn/native/Serializable.h"
+ #include "src/dawn/native/TintUtils.h"
++#include "src/dawn/native/VertexPlacement.h"
+ #include "src/dawn/native/utils/NativeHelpers.h"
+ #include "src/dawn/native/vulkan/BindGroupLayoutVk.h"
+ #include "src/dawn/native/vulkan/DeviceVk.h"
+@@ -404,6 +405,10 @@ ResultOrUnknownError<ShaderModule::ModuleAndSpirv> ShaderModule::GetHandleAndSpi
+         req.tintOptions.depth_range_offsets = {offsetStartBytes,
+                                                offsetStartBytes + kImmediateElementByteSize};
+     }
++    if (req.stage == SingleShaderStage::Vertex) {
++        req.tintOptions.vertex_placement =
++            GetVertexPlacementOptions<RenderImmediates>(GetDevice(), in.immediateMask);
++    }
+     if (GetDevice()->IsToggleEnabled(Toggle::VulkanGuardControlFlowConditions)) {
+         req.tintOptions.workarounds.guard_control_flow_conditions = true;
+         if (req.stage == SingleShaderStage::Compute) {
+diff --git a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
+index b07af63..a5b20ab 100644
+--- a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
++++ b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
+@@ -126,4 +126,8 @@ bool Platform::IsFeatureEnabled(Features feature) {
+ 
+ void Platform::ReportProgress() {}
+ 
++VertexPlacement Platform::GetVertexPlacement() {
++    return {};
++}
++
+ }  // namespace dawn::platform
+diff --git a/third_party/dawn/src/tint/api/common/BUILD.gn b/third_party/dawn/src/tint/api/common/BUILD.gn
+index 43ea82d..a94c013 100644
+--- a/third_party/dawn/src/tint/api/common/BUILD.gn
++++ b/third_party/dawn/src/tint/api/common/BUILD.gn
+@@ -52,6 +52,7 @@ libtint_source_set("common") {
+     "resource_type.h",
+     "subgroup_matrix.h",
+     "substitute_overrides_config.h",
++    "vertex_placement_options.h",
+     "vertex_pulling_config.cc",
+     "vertex_pulling_config.h",
+     "workgroup_info.h",
+diff --git a/third_party/dawn/src/tint/api/common/vertex_placement_options.h b/third_party/dawn/src/tint/api/common/vertex_placement_options.h
+new file mode 100644
+index 0000000..a29070e
+--- /dev/null
++++ b/third_party/dawn/src/tint/api/common/vertex_placement_options.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 The AliasMode Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef SRC_TINT_API_COMMON_VERTEX_PLACEMENT_OPTIONS_H_
++#define SRC_TINT_API_COMMON_VERTEX_PLACEMENT_OPTIONS_H_
++
++#include <cstdint>
++
++#include "src/tint/utils/reflection/reflection.h"
++
++namespace tint {
++
++/// AliasMode (0234): options of the PlaceVertices transform.
++struct VertexPlacementOptions {
++    /// The offset in the immediate data of a u32 with the viewport's width (bits 0 to 14) and height
++    /// (bits 16 to 30) in pixels, and in bit 31 whether the draw is lines or one triangle.
++    uint32_t immediate_offset = 0;
++
++    /// How far a vertex moves, in pixels, and what its place adds to that.
++    float move_x = 0.0f;
++    float move_y = 0.0f;
++    float more_x = 0.0f;
++    float more_y = 0.0f;
++
++    TINT_REFLECT(VertexPlacementOptions, immediate_offset, move_x, move_y, more_x, more_y);
++    TINT_REFLECT_HASH_CODE(VertexPlacementOptions);
++
++    bool operator==(const VertexPlacementOptions&) const = default;
++};
++
++}  // namespace tint
++
++#endif  // SRC_TINT_API_COMMON_VERTEX_PLACEMENT_OPTIONS_H_
+diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn b/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
+index c2ae187..d819098 100644
+--- a/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
++++ b/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
+@@ -78,6 +78,8 @@ libtint_source_set("transform") {
+     "multiplanar_external_texture.cc",
+     "multiplanar_external_texture.h",
+     "multiplanar_options.h",
++    "place_vertices.cc",
++    "place_vertices.h",
+     "polyfill_bool_vector_dynamic_loads.cc",
+     "polyfill_bool_vector_dynamic_loads.h",
+     "polyfill_bool_vector_dynamic_stores.cc",
+diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc
+new file mode 100644
+index 0000000..3f3521c
+--- /dev/null
++++ b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc
+@@ -0,0 +1,148 @@
++// Copyright 2026 The AliasMode Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#include "src/tint/lang/core/ir/transform/place_vertices.h"
++
++#include <utility>
++
++#include "src/tint/lang/core/ir/builder.h"
++#include "src/tint/lang/core/ir/module.h"
++#include "src/tint/lang/core/type/struct.h"
++
++using namespace tint::core::number_suffixes;  // NOLINT
++
++namespace tint::core::ir::transform {
++
++namespace {
++
++/// PIMPL state for the transform.
++struct State {
++    /// The amounts.
++    const VertexPlacementOptions& options;
++
++    /// The immediate data.
++    const ImmediateDataLayout& immediate_data;
++
++    /// The IR module.
++    Module& ir;
++
++    /// The IR builder.
++    Builder b{ir};
++
++    /// The type manager.
++    core::type::Manager& ty{ir.Types()};
++
++    /// Process the module.
++    void Process() {
++        for (auto& func : ir.functions) {
++            if (func->IsVertex()) {
++                PlaceReturns(func);
++            }
++        }
++    }
++
++    /// Moves the position in every return of a vertex shader.
++    /// @param func the entry point
++    void PlaceReturns(Function* func) {
++        // The position is what the function returns, or a member of it.
++        auto* structure = func->ReturnType()->As<core::type::Struct>();
++        const core::type::StructMember* position = nullptr;
++        if (structure) {
++            for (auto* member : structure->Members()) {
++                if (member->Attributes().builtin == core::BuiltinValue::kPosition) {
++                    position = member;
++                }
++            }
++        }
++        if (!position && func->ReturnBuiltin() != core::BuiltinValue::kPosition) {
++            return;
++        }
++
++        Vector<Return*, 4> returns;
++        func->ForEachUseUnsorted([&](Usage use) {
++            if (auto* ret = use.instruction->As<Return>()) {
++                returns.Push(ret);
++            }
++        });
++        for (auto* ret : returns) {
++            b.InsertBefore(ret, [&] {
++                if (!position) {
++                    ret->SetValue(Place(ret->Value()));
++                    return;
++                }
++                Vector<Value*, 8> members;
++                for (auto* member : structure->Members()) {
++                    auto* value = b.Access(member->Type(), ret->Value(), u32(member->Index()));
++                    members.Push(member == position ? Place(value) : value);
++                }
++                ret->SetValue(b.Construct(structure, std::move(members)));
++            });
++        }
++    }
++
++    /// @param position a position in clip space
++    /// @returns the position, moved
++    Value* Place(Value* position) {
++        auto* vec2f = ty.vec2f();
++        auto* zero = b.Zero(vec2f);
++        auto* half = b.Splat(vec2f, 0.5_f);
++        auto* move = Pair(options.move_x, options.move_y);
++
++        // The size of the viewport in pixels. Bit 31: lines, or one triangle.
++        auto* draw = immediate_data.GetValue(b, InternalImmediate::kVertexPlacement);
++        auto* size = b.Convert(
++            vec2f, b.Construct(ty.vec2u(), b.And(draw, 0x7fff_u),
++                               b.And(b.ShiftRight(draw, 16_u), 0x7fff_u)));
++        auto* plain = b.GreaterThan(draw, 0x7fffffff_u);
++
++        auto* at = b.Swizzle(vec2f, position, Vector{0u, 1u});
++        auto* z = b.Access(ty.f32(), position, 2_u);
++        auto* w = b.Access(ty.f32(), position, 3_u);
++
++        // By where in its pixel the vertex is, from the centre. Nothing on a whole pixel.
++        auto* pixels = b.Multiply(b.Add(b.Multiply(at, half), half), size);
++        auto* off = b.Subtract(b.Call(vec2f, core::BuiltinFn::kFract, pixels), half);
++        auto* reach = b.Call(vec2f, core::BuiltinFn::kAbs, off);
++        auto* bend = b.Multiply(
++            b.Multiply(Pair(4 * options.move_x, 4 * options.move_y), off), off);
++        auto* lean = b.Multiply(
++            b.Multiply(Pair(16 * options.more_x, 16 * options.more_y), off), b.Subtract(half, reach));
++        auto* whole = b.Call(ty.bool_(), core::BuiltinFn::kAll,
++                             b.GreaterThan(reach, b.Splat(vec2f, 0.498_f)));
++        auto* by_pixel =
++            b.Call(vec2f, core::BuiltinFn::kSelect, b.Add(bend, lean), zero, whole);
++
++        // By where in the viewport the vertex is. Nothing at or past a corner.
++        auto* across = b.Multiply(Pair(options.more_x, -options.more_y),
++                                  b.Swizzle(vec2f, at, Vector{0u, 0u}));
++        auto* along = b.Multiply(Pair(options.more_y, options.more_x),
++                                 b.Swizzle(vec2f, at, Vector{1u, 1u}));
++        auto* corner = b.Call(ty.bool_(), core::BuiltinFn::kAll,
++                              b.GreaterThanEqual(b.Call(vec2f, core::BuiltinFn::kAbs, at),
++                                                 b.Splat(vec2f, 0.9999_f)));
++        auto* by_viewport = b.Call(vec2f, core::BuiltinFn::kSelect,
++                                   b.Add(move, b.Add(across, along)), zero, corner);
++
++        auto* flat = b.Call(vec2f, core::BuiltinFn::kSelect, by_pixel, by_viewport, plain);
++        auto* moved =
++            b.Call(vec2f, core::BuiltinFn::kSelect, move, flat, b.Equal(w, 1_f));
++        auto* clip = b.Multiply(b.Divide(b.Multiply(moved, b.Splat(vec2f, 2_f)), size),
++                                b.Construct(vec2f, w, w));
++        return b.Construct(position->Type(), b.Add(at, clip), z, w);
++    }
++
++    /// @returns a vec2f constant
++    Value* Pair(float x, float y) { return b.Composite(ty.vec2f(), f32(x), f32(y)); }
++};
++
++}  // namespace
++
++Result<SuccessType> PlaceVertices(Module& module,
++                                  const VertexPlacementOptions& options,
++                                  const ImmediateDataLayout& immediate_data) {
++    State{options, immediate_data, module}.Process();
++    return Success;
++}
++
++}  // namespace tint::core::ir::transform
+diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h
+new file mode 100644
+index 0000000..5ac5b37
+--- /dev/null
++++ b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h
+@@ -0,0 +1,43 @@
++// Copyright 2026 The AliasMode Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef SRC_TINT_LANG_CORE_IR_TRANSFORM_PLACE_VERTICES_H_
++#define SRC_TINT_LANG_CORE_IR_TRANSFORM_PLACE_VERTICES_H_
++
++#include "src/tint/api/common/vertex_placement_options.h"
++#include "src/tint/lang/core/ir/transform/prepare_immediate_data.h"
++#include "src/tint/utils/result.h"
++
++// Forward declarations.
++namespace tint::core::ir {
++class Module;
++}
++
++namespace tint::core::ir::transform {
++
++/// AliasMode (0234): PlaceVertices adds a fraction of a pixel to the position that a vertex shader
++/// returns. The rule is the one WebGL has (0186, GetWebGLPlacement in ANGLE's renderer_utils.h), so
++/// one shape is the same picture in both:
++///
++///     at = position.xy
++///     lines, or one triangle:
++///         move = at or past a corner ? 0 : move + (dot(more, at), dot((-more.y, more.x), at))
++///     any other draw:
++///         at = fract((at * 0.5 + 0.5) * size) - 0.5
++///         move = on a whole pixel ? 0 : 4 * move * at * at + 16 * more * at * (0.5 - abs(at))
++///     a vertex in perspective (w is not 1) keeps move
++///     position.xy += move * 2 / size * position.w
++///
++/// Must run after PrepareImmediateData, and before any transform that lowers what a page can write.
++/// @param module the module to transform
++/// @param options the amounts
++/// @param immediate_data the layout of the immediate data, with InternalImmediate::kVertexPlacement
++/// @returns success or failure
++Result<SuccessType> PlaceVertices(Module& module,
++                                  const VertexPlacementOptions& options,
++                                  const ImmediateDataLayout& immediate_data);
++
++}  // namespace tint::core::ir::transform
++
++#endif  // SRC_TINT_LANG_CORE_IR_TRANSFORM_PLACE_VERTICES_H_
+diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h b/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
+index 309489f..4517130 100644
+--- a/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
++++ b/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
+@@ -57,6 +57,7 @@ enum InternalImmediate {
+     kFragDepthMin,
+     kFragDepthMax,
+     kNonConstantZero,
++    kVertexPlacement,
+ };
+ 
+ namespace ir::transform {
+diff --git a/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h b/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
+index e0858af..eaa2f17 100644
+--- a/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
++++ b/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
+@@ -38,6 +38,7 @@
+ #include "src/tint/api/common/bindings.h"
+ #include "src/tint/api/common/resource_table_config.h"
+ #include "src/tint/api/common/substitute_overrides_config.h"
++#include "src/tint/api/common/vertex_placement_options.h"
+ #include "src/tint/lang/core/enums.h"
+ #include "src/tint/utils/math/hash.h"
+ #include "src/tint/utils/reflection/reflection.h"
+@@ -263,9 +264,13 @@ struct Options {
+     // Configuration for substitute overrides
+     SubstituteOverridesConfig substitute_overrides_config = {};
+ 
++    /// AliasMode (0234): where the vertices that this vertex shader places land.
++    std::optional<VertexPlacementOptions> vertex_placement{};
++
+     /// Reflect the fields of this class so that it can be used by tint::ForeachField()
+     TINT_REFLECT(Options,
+                  entry_point_name,
++                 vertex_placement,
+                  remapped_entry_point_name,
+                  strip_all_names,
+                  disable_robustness,
+diff --git a/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
+index f2c264a..b5cb000 100644
+--- a/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
++++ b/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
+@@ -44,6 +44,7 @@
+ #include "src/tint/lang/core/ir/transform/demote_to_helper.h"
+ #include "src/tint/lang/core/ir/transform/direct_variable_access.h"
+ #include "src/tint/lang/core/ir/transform/multiplanar_external_texture.h"
++#include "src/tint/lang/core/ir/transform/place_vertices.h"
+ #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
+ #include "src/tint/lang/core/ir/transform/prevent_infinite_loops.h"
+ #include "src/tint/lang/core/ir/transform/propagate_buffer_sizes.h"
+@@ -176,9 +177,21 @@ Result<RaiseResult> Raise(core::ir::Module& module, const Options& options) {
+             module.Types().array(module.Types().u32(), buffer_offsets_array_elements_num)));
+     }
+ 
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
++            core::InternalImmediate::kVertexPlacement, options.vertex_placement->immediate_offset,
++            module.symbols.New("tint_vertex_placement"), module.Types().u32()));
++    }
+     TINT_CHECK_RESULT_UNWRAP(immediate_data_layout, core::ir::transform::PrepareImmediateData(
+                                                         module, immediate_data_config));
+ 
++    // AliasMode (0234). Right after PrepareImmediateData, so that all that follows treats what this
++    // adds as code of the page.
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(core::ir::transform::PlaceVertices(module, *options.vertex_placement,
++                                                             immediate_data_layout));
++    }
++
+     TINT_CHECK_RESULT(core::ir::transform::BindingRemapper(module, remapper_data));
+     TINT_CHECK_RESULT(core::ir::transform::MultiplanarExternalTexture(module, multiplanar_map));
+ 
+diff --git a/third_party/dawn/src/tint/lang/msl/writer/common/options.h b/third_party/dawn/src/tint/lang/msl/writer/common/options.h
+index a8e441b..a9ba66b 100644
+--- a/third_party/dawn/src/tint/lang/msl/writer/common/options.h
++++ b/third_party/dawn/src/tint/lang/msl/writer/common/options.h
+@@ -38,6 +38,7 @@
+ #include "src/tint/api/common/resource_table_config.h"
+ #include "src/tint/api/common/resource_type.h"
+ #include "src/tint/api/common/substitute_overrides_config.h"
++#include "src/tint/api/common/vertex_placement_options.h"
+ #include "src/tint/api/common/vertex_pulling_config.h"
+ #include "src/tint/utils/reflection/reflection.h"
+ 
+@@ -280,9 +281,13 @@ struct Options {
+     // Substitute Overrides
+     SubstituteOverridesConfig substitute_overrides_config = {};
+ 
++    /// AliasMode (0234): where the vertices that this vertex shader places land.
++    std::optional<VertexPlacementOptions> vertex_placement{};
++
+     /// Reflect the fields of this class so that it can be used by tint::ForeachField()
+     TINT_REFLECT(Options,
+                  entry_point_name,
++                 vertex_placement,
+                  remapped_entry_point_name,
+                  strip_all_names,
+                  disable_robustness,
+diff --git a/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
+index 29f84f2..868eb0c 100644
+--- a/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
++++ b/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
+@@ -41,6 +41,7 @@
+ #include "src/tint/lang/core/ir/transform/conversion_polyfill.h"
+ #include "src/tint/lang/core/ir/transform/demote_to_helper.h"
+ #include "src/tint/lang/core/ir/transform/multiplanar_external_texture.h"
++#include "src/tint/lang/core/ir/transform/place_vertices.h"
+ #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
+ #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_stores.h"
+ #include "src/tint/lang/core/ir/transform/prepare_immediate_data.h"
+@@ -143,8 +144,20 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
+         core::InternalImmediate::kNonConstantZero, options.non_constant_zero_offset,
+         module.symbols.New("tint_non_constant_zero"), module.Types().u32()));
+ 
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
++            core::InternalImmediate::kVertexPlacement, options.vertex_placement->immediate_offset,
++            module.symbols.New("tint_vertex_placement"), module.Types().u32()));
++    }
+     TINT_CHECK_RESULT_UNWRAP(immediate_data_layout, core::ir::transform::PrepareImmediateData(
+                                                         module, immediate_data_config));
++
++    // AliasMode (0234). Right after PrepareImmediateData, so that all that follows treats what this
++    // adds as code of the page.
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(core::ir::transform::PlaceVertices(module, *options.vertex_placement,
++                                                             immediate_data_layout));
++    }
+     TINT_CHECK_RESULT(core::ir::transform::BindingRemapper(module, remapper_data));
+ 
+     // Must come before robustness.
+diff --git a/third_party/dawn/src/tint/lang/spirv/writer/common/options.h b/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
+index 126eb5b..d59569f 100644
+--- a/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
++++ b/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
+@@ -37,6 +37,7 @@
+ #include "src/tint/api/common/bindings.h"
+ #include "src/tint/api/common/resource_table_config.h"
+ #include "src/tint/api/common/substitute_overrides_config.h"
++#include "src/tint/api/common/vertex_placement_options.h"
+ #include "src/tint/utils/reflection/reflection.h"
+ 
+ namespace tint::spirv::writer {
+@@ -375,9 +376,13 @@ struct Options {
+     /// user-defined. Used to size the decomposed immediate array.
+     uint32_t minimum_immediate_size = 0;
+ 
++    /// AliasMode (0234): where the vertices that this vertex shader places land.
++    std::optional<VertexPlacementOptions> vertex_placement{};
++
+     /// Reflect the fields of this class so that it can be used by tint::ForeachField()
+     TINT_REFLECT(Options,
+                  entry_point_name,
++                 vertex_placement,
+                  remapped_entry_point_name,
+                  bindings,
+                  statically_paired_texture_binding_points,
+diff --git a/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
+index bfc4d0d..e592e66 100644
+--- a/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
++++ b/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
+@@ -41,6 +41,7 @@
+ #include "src/tint/lang/core/ir/transform/demote_to_helper.h"
+ #include "src/tint/lang/core/ir/transform/direct_variable_access.h"
+ #include "src/tint/lang/core/ir/transform/multiplanar_external_texture.h"
++#include "src/tint/lang/core/ir/transform/place_vertices.h"
+ #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
+ #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_stores.h"
+ #include "src/tint/lang/core/ir/transform/prepare_immediate_data.h"
+@@ -130,9 +131,21 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
+             core::InternalImmediate::kNonConstantZero, options.non_constant_zero_offset.value(),
+             module.symbols.New("tint_non_constant_zero"), module.Types().u32()));
+     }
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
++            core::InternalImmediate::kVertexPlacement, options.vertex_placement->immediate_offset,
++            module.symbols.New("tint_vertex_placement"), module.Types().u32()));
++    }
+     TINT_CHECK_RESULT_UNWRAP(immediate_data_layout, core::ir::transform::PrepareImmediateData(
+                                                         module, immediate_data_config));
+ 
++    // AliasMode (0234). Right after PrepareImmediateData, so that all that follows treats what this
++    // adds as code of the page.
++    if (options.vertex_placement) {
++        TINT_CHECK_RESULT(core::ir::transform::PlaceVertices(module, *options.vertex_placement,
++                                                             immediate_data_layout));
++    }
++
+     // GuardControlFlowConditions runs right after PrepareImmediateData so it guards user control
+     // flow without guarding synthetic fixed-count loops introduced by later transforms such as
+     // ZeroInitWorkgroupMemory, PreservePadding, and DecomposeAccess (which should remain
+diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
+index 89ee593..0f66b4d 100644
+--- a/ui/gl/angle_platform_impl.cc
++++ b/ui/gl/angle_platform_impl.cc
+@@ -33,43 +33,24 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+     return false;
+   }
+   // AliasMode: where a WebGL vertex lands, by a fraction of a pixel, is this
+-  // profile's own, as it would be on another GPU (0186). In 1/65536 of a pixel:
+-  // a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
+-  // 1/128 to 9/256, either way (GetWebGLPlacement in ANGLE). The switch value
+-  // can scale all four down ("webgl", ProfileNoiseScale). No answer without
+-  // --fingerprint-noise and a profile identity, or at an amount of 0.
++  // profile's own, as it would be on another GPU (0186, and GetWebGLPlacement
++  // in ANGLE). No answer when nothing moves.
++  using Placement = base::apostate::VertexPlacement;
+   static constexpr struct {
+     std::string_view name;
+-    uint64_t draw;
+-    int64_t smallest;
+-    int64_t largest;
++    int Placement::* amount;
+   } kPlacement[] = {
+-      {"APOSTATE_WEBGL_MOVE_X", 1, 512, 3584},
+-      {"APOSTATE_WEBGL_MOVE_Y", 2, 512, 3584},
+-      {"APOSTATE_WEBGL_MORE_X", 3, 512, 2304},
+-      {"APOSTATE_WEBGL_MORE_Y", 4, 512, 2304},
++      {"APOSTATE_WEBGL_MOVE_X", &Placement::move_x},
++      {"APOSTATE_WEBGL_MOVE_Y", &Placement::move_y},
++      {"APOSTATE_WEBGL_MORE_X", &Placement::more_x},
++      {"APOSTATE_WEBGL_MORE_Y", &Placement::more_y},
+   };
+   const std::string_view requested(name);
+   for (const auto& entry : kPlacement) {
+-    if (requested != entry.name) {
+-      continue;
++    if (requested == entry.name) {
++      *value = base::apostate::ProfileVertexPlacement().*entry.amount;
++      return *value != 0;
+     }
+-    const uint64_t bits = base::apostate::ProfileNoiseBits("webgl-raster/v3");
+-    const float scale = base::apostate::ProfileNoiseScale(
+-        base::apostate::NoiseSurface::kWebGLRaster);
+-    if (!bits || !scale) {
+-      return false;
+-    }
+-    const uint64_t draw = base::apostate::MixProfileNoise(bits, entry.draw);
+-    const int64_t full =
+-        entry.smallest +
+-        static_cast<int64_t>(
+-            draw % static_cast<uint64_t>(entry.largest - entry.smallest + 1));
+-    // Never 0 at a small amount, so the four answers stay a set.
+-    const int64_t magnitude = std::max<int64_t>(
+-        1, static_cast<int64_t>(static_cast<float>(full) * scale + 0.5f));
+-    *value = (draw >> 63) ? magnitude : -magnitude;
+-    return true;
+   }
+   const auto* profile = base::apostate::Profile::Get();
+   if (!profile) {

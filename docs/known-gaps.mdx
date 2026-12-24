@@ -63,7 +63,7 @@ A persona never claims more cores or memory than the host has. On a small server
 
 Canvas, WebGL and WebGPU pixels, and rendering speed, come from the host's GPU, or from a software renderer when there is none. A page that times rendering or compares images with real hardware can see this. Personas of one platform on one host draw the same canvas image unless their fonts differ. WebGL extensions that add methods, such as `WEBGL_provoking_vertex`, are missing when the host GPU lacks them. A WebGPU compute shader runs at the host GPU's subgroup size, whatever sizes `adapter.info` reports for the persona.
 
-**What to do.** Run a persona on a host whose GPU matches its family where you can. When canvas and WebGL hashes must differ between personas on one host, add `--fingerprint-noise`. [GPU](/guides/gpu) covers both.
+**What to do.** Run a persona on a host whose GPU matches its family where you can. When canvas, WebGL and WebGPU hashes must differ between personas on one host, add `--fingerprint-noise`. [GPU](/guides/gpu) covers both.
 
 ### WebGL and WebGPU limits on Apple silicon
 
