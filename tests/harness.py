@@ -53,7 +53,8 @@ ACCEPT_CH = ", ".join((
 
 #: Names a Windows persona answers to on top of its list, with the family
 #: Windows uses for them (docs/guides/fonts).
-WINDOWS_ALIASES = {"Courier", "MS Sans Serif", "MS Serif", "Times", "Helvetica", "Franklin Gothic", "Arial Narrow"}
+WINDOWS_ALIASES = {"Courier", "MS Sans Serif", "MS Serif", "Times", "Helvetica", "Franklin Gothic", "Arial Narrow",
+                   "Franklin Gothic Heavy"}
 
 #: Fonts a host commonly has that no persona lists.
 CANARY_FONTS = [

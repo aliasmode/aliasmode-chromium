@@ -841,7 +841,7 @@ index 3b77755..ba5e1dd 100644
    // On Windows, 'Courier New' (truetype font) is always present and
    // 'Courier' is a bitmap font. On Mac on the other hand 'Courier' is
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 4515240..6c45d5f 100644
+index 4515240..fa8140c 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -93,7 +93,7 @@
@@ -862,18 +862,19 @@ index 4515240..6c45d5f 100644
  #endif
  }
  
-@@ -293,8 +293,8 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -293,8 +293,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
    // Weight is tried first and precludes stretch, one level only, because that
    // is the order and the depth of the else-if chain being mirrored.
  #if BUILDFLAG(IS_WIN)
 -  const bool strip_weight = true;
 -  const bool strip_stretch = true;
-+  const bool strip_weight = !UsesMacFonts();
-+  const bool strip_stretch = !UsesMacFonts();
++  // For a profile of Windows only: no other system does this.
++  const bool strip_weight = ClaimsWindows(*profile);
++  const bool strip_stretch = strip_weight;
  #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
    // The Linux path emulates only the stretch table, and only for a Windows
    // persona. There is no weight emulation to mirror, unless the fonts of
-@@ -344,6 +344,12 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+@@ -344,6 +345,12 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
      const AtomicString english = WindowsFamilyName(family);
      return !english.IsNull() && ProfileListsFamily(english);
    }
@@ -886,7 +887,7 @@ index 4515240..6c45d5f 100644
  #endif
    if (const auto it = reaches_listed_family_.find(family);
        it != reaches_listed_family_.end()) {
-@@ -461,7 +467,7 @@ FontCache& FontCache::Get() {
+@@ -461,7 +468,7 @@ FontCache& FontCache::Get() {
  }
  
  FontCache::FontCache() {
@@ -895,7 +896,7 @@ index 4515240..6c45d5f 100644
    // AliasMode: text is as wide in every profile, and hinted text on Linux
    // comes in steps of 1/64 px, so profiles would share their drawings of it.
    // The curve sets them apart. Every thread that draws text makes its
-@@ -471,6 +477,12 @@ FontCache::FontCache() {
+@@ -471,6 +478,12 @@ FontCache::FontCache() {
    // letters as its font library does.
    static const bool curve_set = [] {
      const FontMetrics::System system = FontMetrics::ClaimedSystem();
@@ -908,7 +909,7 @@ index 4515240..6c45d5f 100644
      if (const auto curve = base::apostate::ProfileTextCurve()) {
        SkTypeface_Fontations_SetTextCurve(curve->contrast, curve->gamma);
  #if BUILDFLAG(IS_MAC)
-@@ -482,7 +494,7 @@ FontCache::FontCache() {
+@@ -482,7 +495,7 @@ FontCache::FontCache() {
        SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kDirectWrite);
      }
@@ -917,7 +918,7 @@ index 4515240..6c45d5f 100644
      if (system == FontMetrics::System::kMac) {
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
      }
-@@ -547,7 +559,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -547,7 +560,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
                                   AlternateFontName::kNoAlternate);
      }
  #if !BUILDFLAG(IS_MAC)
@@ -928,7 +929,7 @@ index 4515240..6c45d5f 100644
  #endif
    }
  
-@@ -624,6 +638,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+@@ -624,6 +639,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
        }
        return family.GetString();
      }
@@ -943,7 +944,7 @@ index 4515240..6c45d5f 100644
  #endif
      shown.emplace_back(name);
    }
-@@ -674,6 +696,9 @@ void FontCache::Invalidate() {
+@@ -674,6 +697,9 @@ void FontCache::Invalidate() {
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
    reaches_listed_family_.clear();
