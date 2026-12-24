@@ -16,8 +16,13 @@ import harness
 
 
 @pytest.fixture(params=["ours", "google-chrome"])
-def chrome(request, binary):
-    path = binary if request.param == "ours" else os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome")
+def chrome(request, binary, monkeypatch):
+    if request.param == "ours":
+        # As an application starts this build: without a value for each key the first tab has a bar about them.
+        for name in ("GOOGLE_API_KEY", "GOOGLE_DEFAULT_CLIENT_ID", "GOOGLE_DEFAULT_CLIENT_SECRET"):
+            monkeypatch.setenv(name, "no")
+        return binary
+    path = os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome")
     if not path:
         pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
     return path

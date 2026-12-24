@@ -26,10 +26,10 @@ index c1b55f0..faaac12 100644
        <include name="IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST_MV3" file="resources\network_speech_synthesis\mv3\manifest.json" type="BINDATA" />
        <include name="IDR_READING_MODE_GDOCS_HELPER_MANIFEST" file="resources\reading_mode_gdocs_helper\manifest.json" type="BINDATA" />
 diff --git a/chrome/browser/language_detection/BUILD.gn b/chrome/browser/language_detection/BUILD.gn
-index 839c828..c18ebf0 100644
+index 839c828..b8c310e 100644
 --- a/chrome/browser/language_detection/BUILD.gn
 +++ b/chrome/browser/language_detection/BUILD.gn
-@@ -15,8 +15,12 @@ source_set("impl") {
+@@ -15,8 +15,11 @@ source_set("impl") {
    sources = [ "language_detection_model_service_factory.cc" ]
    deps = [
      ":language_detection",
@@ -37,13 +37,12 @@ index 839c828..c18ebf0 100644
      "//chrome/browser/optimization_guide",
 +    "//chrome/common",
      "//components/translate/core/common",
-+    "//google_apis",
 +    "//ui/base",
    ]
  }
  
 diff --git a/chrome/browser/language_detection/language_detection_model_service_factory.cc b/chrome/browser/language_detection/language_detection_model_service_factory.cc
-index 20523ac..829f105 100644
+index 20523ac..b75364a 100644
 --- a/chrome/browser/language_detection/language_detection_model_service_factory.cc
 +++ b/chrome/browser/language_detection/language_detection_model_service_factory.cc
 @@ -4,18 +4,106 @@
@@ -77,7 +76,6 @@ index 20523ac..829f105 100644
  #include "components/language_detection/core/browser/language_detection_model_service.h"
  #include "components/optimization_guide/core/optimization_guide_features.h"
  #include "components/translate/core/common/translate_util.h"
-+#include "google_apis/google_api_keys.h"
 +#include "ui/base/resource/resource_bundle.h"
 +
 +namespace {
@@ -129,7 +127,8 @@ index 20523ac..829f105 100644
 +// build with Google's API key only. Without it the API said "downloadable" for
 +// ever. The same model is in this build: a first launch puts it into the user
 +// data directory at the time it would arrive in Google Chrome, and a later one
-+// finds it there.
++// finds it there. google_apis::HasAPIKeyConfigured() says nothing here: the
++// usual launch sets GOOGLE_API_KEY=no against the bar about missing keys.
 +void ProvideModelOfThisBuild(
 +    base::WeakPtr<LanguageDetectionModelProvider> provider,
 +    scoped_refptr<base::SequencedTaskRunner> task_runner) {
@@ -153,7 +152,7 @@ index 20523ac..829f105 100644
  
  // static
  language_detection::LanguageDetectionModelService*
-@@ -69,9 +157,14 @@ LanguageDetectionModelServiceFactory::BuildServiceInstanceForBrowserContext(
+@@ -69,9 +157,12 @@ LanguageDetectionModelServiceFactory::BuildServiceInstanceForBrowserContext(
      scoped_refptr<base::SequencedTaskRunner> background_task_runner =
          base::ThreadPool::CreateSequencedTaskRunner(
              {base::MayBlock(), base::TaskPriority::BEST_EFFORT});
@@ -164,9 +163,7 @@ index 20523ac..829f105 100644
 +        std::make_unique<language_detection::LanguageDetectionModelService>(
 +            &global_state_service->GetGlobalState().model_provider(),
 +            background_task_runner);
-+    if (!google_apis::HasAPIKeyConfigured()) {
-+      ProvideModelOfThisBuild(service->AsWeakPtr(), background_task_runner);
-+    }
++    ProvideModelOfThisBuild(service->AsWeakPtr(), background_task_runner);
 +    return service;
    }
    return nullptr;
