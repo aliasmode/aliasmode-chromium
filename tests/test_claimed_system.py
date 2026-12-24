@@ -301,3 +301,23 @@ def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
         cdp.send("Input.dispatchMouseEvent", {**held, "type": kind, "x": 300, "y": 30, "button": "left", "clickCount": 1})
     record["again"] = page.evaluate("again()")
     assert record["again"] == [down[:2], down[:2], False]
+
+
+@pytest.mark.skipif(HOST == "macos", reason="Playwright sends no editing commands of macOS to a browser of another system")
+def test_a_shortcut_of_a_script_does_what_it_does_on_this_computer(opened, record):
+    """Playwright adds the editing command of macOS to each key where the user agent is a Mac's (patch 0237)."""
+    system, page = opened
+    page.evaluate("""() => { document.body.insertAdjacentHTML("afterbegin", "<input id=shortcut value='one two'>");
+        shortcut.focus(); shortcut.setSelectionRange(5, 5); }""")
+    selection = "[shortcut.selectionStart, shortcut.selectionEnd]"
+    page.keyboard.press("Control+A")
+    record["Control+A"] = page.evaluate(selection)
+    assert record["Control+A"] == [0, 7]
+    page.evaluate("shortcut.setSelectionRange(7, 7)")
+    page.keyboard.press("Control+Backspace")
+    record["Control+Backspace"] = page.evaluate("shortcut.value")
+    assert record["Control+Backspace"] == "one "
+    if system == "macos":
+        page.keyboard.press("Meta+A")
+        record["Meta+A"] = page.evaluate(selection)
+        assert record["Meta+A"] == [0, 4]

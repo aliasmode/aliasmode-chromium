@@ -1,0 +1,39 @@
+Subject: [PATCH] input: a shortcut of a script with Control works in a macOS
+ profile
+
+Playwright takes a browser for one on a Mac by its user agent and sends the
+editing command of macOS along with a key: Control+A goes to the start of the
+paragraph, Control+Backspace deletes one character. On Windows and Linux a
+script means "select all" and "delete the word", and "ControlOrMeta+A" is
+Control+A there too, so in a macOS profile the script typed next to the old
+text instead of over it.
+
+On these systems a press with Control now does what it does here, whatever
+command came with it, as for a user at the keyboard. A press with Command keeps
+its command, so scripts written for a Mac work as well.
+
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index f2e37ea..f9e1a42 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -1349,6 +1349,20 @@ void InputHandler::DispatchKeyEvent(
+   else
+     event.skip_if_unhandled = true;
+ 
++#if !BUILDFLAG(IS_MAC)
++  // AliasMode (0237): Playwright sends the editing commands of macOS to a
++  // browser with the user agent of a Mac. Control has the shortcuts of this
++  // system.
++  if (commands &&
++      (event.GetModifiers() & blink::WebInputEvent::kControlKey) &&
++      !(event.GetModifiers() & blink::WebInputEvent::kMetaKey)) {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    if (profile && profile->ua_platform() == "macOS") {
++      commands.reset();
++    }
++  }
++#endif
++
+   EnsureInjector(widget_host)
+       ->InjectKeyboardEvent(event, std::move(commands), std::move(callback));
+ }
