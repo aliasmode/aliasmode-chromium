@@ -11,6 +11,8 @@ on. They now follow the platform the profile claims, on every host:
   are light blue with black text on macOS, dark blue with white text
   elsewhere. On a Mac they also no longer show the highlight colour the
   user chose for the computer, and on Linux not the one of its theme.
+- A drop-down list is grey on Linux and white elsewhere, and a slider has
+  another text colour there.
 - A thin scroll bar is 11 px wide on macOS and 10 px elsewhere.
 - Text editing: moving by a word stops behind the space on Windows, a
   double click there also takes the space, and macOS has its own rules for
@@ -20,8 +22,7 @@ on. They now follow the platform the profile claims, on every host:
 - Windows sends contextmenu when the right button goes up, the others when
   it goes down. A click with Control still opens the menu on a Mac.
 
-Nothing changes when the profile claims no platform. The keys a user
-presses for a command stay those of the computer.
+Nothing changes when the profile claims no platform.
 
 diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
 index 4361aa8..8e93496 100644
@@ -147,10 +148,18 @@ index c2567e3..16436fe 100644
    return result;
  }
 diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index d39e114..34250c6 100644
+index d39e114..2444a14 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme.cc
-@@ -179,6 +179,16 @@ bool SystemAccentColorAllowed() {
+@@ -73,6 +73,7 @@
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/text/writing_mode.h"
+ #include "third_party/blink/renderer/platform/theme/web_theme_engine_helper.h"
++#include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider.h"
+@@ -179,6 +180,16 @@ bool SystemAccentColorAllowed() {
           RuntimeEnabledFeatures::CSSAccentColorKeywordEnabled();
  }
  
@@ -167,7 +176,31 @@ index d39e114..34250c6 100644
  // Apostate: Highlight is the one CSS system colour a platform's theme adjusts
  // after reading it from the colour provider. Adjust it the way the platform
  // the profile claims does, not the way this build's platform does: macOS gives
-@@ -426,6 +436,13 @@ Color LayoutTheme::InactiveSelectionForegroundColor(
+@@ -386,10 +397,19 @@ String LayoutTheme::ExtraDefaultStyleSheet() {
+   // If you want to add something depending on a runtime flag here, please
+   // consider using `@supports blink-feature(flag-name)` in a stylesheet
+   // resource file.
+-  return RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled()
+-             ? UncompressResourceAsASCIIString(
+-                   IDR_UASTYLE_THEME_INPUT_MULTIPLE_FIELDS_CSS)
+-             : String();
++  const String style = RuntimeEnabledFeatures::InputMultipleFieldsUIEnabled()
++                           ? UncompressResourceAsASCIIString(
++                                 IDR_UASTYLE_THEME_INPUT_MULTIPLE_FIELDS_CSS)
++                           : String();
++#if !BUILDFLAG(IS_LINUX)
++  // Apostate: a drop-down list and a slider have other colours on Linux.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "Linux") {
++    return StrCat({style, UncompressResourceAsASCIIString(
++                              IDR_UASTYLE_THEME_CHROMIUM_LINUX_CSS)});
++  }
++#endif
++  return style;
+ }
+ 
+ String LayoutTheme::ExtraFullscreenStyleSheet() {
+@@ -426,6 +446,13 @@ Color LayoutTheme::InactiveSelectionForegroundColor(
  
  Color LayoutTheme::ActiveListBoxSelectionBackgroundColor(
      mojom::blink::ColorScheme color_scheme) const {
@@ -181,7 +214,7 @@ index d39e114..34250c6 100644
    return PlatformActiveListBoxSelectionBackgroundColor(color_scheme);
  }
  
-@@ -436,6 +453,11 @@ Color LayoutTheme::InactiveListBoxSelectionBackgroundColor(
+@@ -436,6 +463,11 @@ Color LayoutTheme::InactiveListBoxSelectionBackgroundColor(
  
  Color LayoutTheme::ActiveListBoxSelectionForegroundColor(
      mojom::blink::ColorScheme color_scheme) const {
@@ -193,7 +226,7 @@ index d39e114..34250c6 100644
    return PlatformActiveListBoxSelectionForegroundColor(color_scheme);
  }
  
-@@ -959,8 +981,27 @@ void LayoutTheme::SetCustomFocusRingColor(const Color& c) {
+@@ -959,8 +991,27 @@ void LayoutTheme::SetCustomFocusRingColor(const Color& c) {
    Page::PlatformColorsChanged();
  }
  
@@ -233,6 +266,30 @@ index 79c2187..46cc498 100644
  
    Color DefaultSystemColor(CSSValueID, const ColorThemeInfo& theme_info) const;
    Color SystemColorFromColorProvider(CSSValueID,
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_linux.cc b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+index 9614ac9..fc98c7f 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_linux.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_linux.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/layout/layout_theme_linux.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/no_destructor.h"
+ #include "third_party/blink/public/resources/grit/blink_resources.h"
+ #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
+@@ -22,6 +23,11 @@ LayoutTheme& LayoutTheme::NativeTheme() {
+ }
+ 
+ String LayoutThemeLinux::ExtraDefaultStyleSheet() {
++  // Apostate: not with a profile that claims another system.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() && *profile->ua_platform() != "Linux") {
++    return LayoutThemeDefault::ExtraDefaultStyleSheet();
++  }
+   String stylesheet = StrCat(
+       {LayoutThemeDefault::ExtraDefaultStyleSheet(),
+        UncompressResourceAsASCIIString(IDR_UASTYLE_THEME_CHROMIUM_LINUX_CSS)});
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_mac.mm b/third_party/blink/renderer/core/layout/layout_theme_mac.mm
 index dec4eec..26b84a9 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_mac.mm

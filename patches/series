@@ -216,3 +216,5 @@
 0226-fonts-a-font-shows-under-its-name-in-every-language.patch
 0227-fonts-the-fonts-of-windows-in-a-folder.patch
 0229-fonts-the-default-fonts-and-the-smallest-text-of-the-claimed-system.patch
+0230-window-a-window-has-the-frame-of-the-claimed-system.patch
+0231-events-the-command-key-is-the-one-of-the-claimed-system.patch

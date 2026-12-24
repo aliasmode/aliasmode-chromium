@@ -1,0 +1,349 @@
+Subject: [PATCH] window: a window has the frame of the claimed system
+
+On Windows the border by which a window is resized is part of the window,
+though nothing shows it: outerWidth is innerWidth + 16 and outerHeight is
+innerHeight + 95, or + 74 in a popup with its title bar of 31 px. On macOS
+and Linux nothing is beside the page: + 0 and + 87, and in a popup + 63 on
+macOS (stock Chrome 159). A page of a Windows profile on a Mac read + 0 and
++ 87 in a window that was not maximized, which no Windows computer has.
+
+Chrome 160 keeps apart what the system calls the window and what the widget
+draws, for the shadows of X11. The frame of the claimed system goes through
+the same place, so moveTo, resizeTo, window.open, the windows API of
+extensions, DevTools and the saved place count with the window that the
+page reads. A maximized window and a fullscreen one have no frame.
+
+A page may place a window only on the claimed part of the work area. At the
+edge of the real one the numbers of a popup told the size of this
+computer's screen, the same for every profile on it.
+
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+index 234e7a3..a5a9422 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
+@@ -336,6 +336,14 @@ int BrowserDesktopWindowTreeHostWin::GetInitialShowState() const {
+   return si.wShowWindow;
+ }
+ 
++// AliasMode (0230): as on Linux, for the frame of the claimed system.
++gfx::Insets BrowserDesktopWindowTreeHostWin::GetInvisibleFrameInsetsInDIP()
++    const {
++  return browser_widget_
++             ? browser_widget_->GetInvisibleFrameInsets(/*restored=*/false)
++             : gfx::Insets();
++}
++
+ bool BrowserDesktopWindowTreeHostWin::GetClientAreaInsets(
+     gfx::Insets* insets,
+     int frame_thickness) const {
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+index 2f5e7d4..62ceabd 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
+@@ -62,6 +62,7 @@ class BrowserDesktopWindowTreeHostWin
+             const gfx::Rect& restore_bounds) override;
+   std::string GetWorkspace() const override;
+   int GetInitialShowState() const override;
++  gfx::Insets GetInvisibleFrameInsetsInDIP() const override;
+   bool GetClientAreaInsets(gfx::Insets* insets,
+                            int frame_thickness) const override;
+   bool GetDwmFrameInsetsInPixels(gfx::Insets* insets) const override;
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 27d2638..31d26ff 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -331,6 +331,7 @@
+ #include "ui/compositor/layer.h"
+ #include "ui/compositor/paint_recorder.h"
+ #include "ui/content_accelerators/accelerator_util.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/display/types/display_constants.h"
+ #include "ui/events/event_utils.h"
+@@ -4002,8 +4003,9 @@ bool BrowserView::GetSavedWindowPlacement(
+     // Constrain the final bounds to the target screen's available area. Bounds
+     // enforcement applied earlier does not know the specific frame dimensions,
+     // but generally yields bounds on the appropriate screen.
++    // AliasMode (0230): that is the area the page reads.
+     auto display = display::Screen::Get()->GetDisplayMatching(rect);
+-    rect.AdjustToFit(display.work_area());
++    rect.AdjustToFit(display::DisplayUtil::GetPageWorkArea(display));
+ 
+     *bounds = rect;
+     *show_state = ui::mojom::WindowShowState::kNormal;
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index 9cf7eea..69317fb 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/frame/browser_widget.h"
+ 
+ #include <memory>
++#include <optional>
+ #include <utility>
+ 
+ #include "base/command_line.h"
+@@ -40,6 +41,9 @@
+ #include "ui/base/mojom/window_show_state.mojom.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/display/display.h"
++#include "ui/display/display_util.h"
++#include "ui/display/screen.h"
+ #include "ui/views/controls/menu/menu_runner.h"
+ #include "ui/views/input_protection/widget_stationarity_monitor.h"
+ #include "ui/views/widget/native_widget.h"
+@@ -495,9 +499,35 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
+ }
+ 
+ gfx::Insets BrowserWidget::GetInvisibleFrameInsets(bool restored) const {
+-  return browser_native_widget_
+-             ? browser_native_widget_->GetInvisibleFrameInsets(restored)
+-             : gfx::Insets();
++  const gfx::Insets insets =
++      browser_native_widget_
++          ? browser_native_widget_->GetInvisibleFrameInsets(restored)
++          : gfx::Insets();
++  // AliasMode (0230): the window that pages, extensions and clients read and
++  // place has the frame of the claimed system around it.
++  if (!browser_native_widget_ || !browser_view_ || !browser_view_->browser() ||
++      (!restored && IsFullscreen())) {
++    return insets;
++  }
++  gfx::Rect window;
++  if (!restored) {
++    window = GetWindowBoundsInScreen();
++    window.Inset(insets);
++  }
++  std::optional<int> title_bar;
++  if (browser_view_->browser()->GetType() ==
++          BrowserWindowInterface::Type::TYPE_POPUP &&
++      non_client_view()) {
++    constexpr gfx::Rect kClient(1000, 1000, 500, 400);
++    title_bar =
++        kClient.y() -
++        non_client_view()->GetWindowBoundsForClientBounds(kClient).y() -
++        insets.top();
++  }
++  return insets - display::DisplayUtil::GetClaimedFrame(
++                      display::Screen::Get()->GetDisplayNearestWindow(
++                          GetNativeWindow()),
++                      window, title_bar);
+ }
+ 
+ void BrowserWidget::SetTabDragKind(TabDragKind tab_drag_kind) {
+diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
+index bb45975..cff0c7a 100644
+--- a/chrome/browser/ui/window_sizer/window_sizer.cc
++++ b/chrome/browser/ui/window_sizer/window_sizer.cc
+@@ -262,6 +262,10 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
+   const std::string platform = profile->ua_platform().value_or(std::string());
+   *fills_work_area = platform == "Windows";
+   if (*fills_work_area) {
++    // The page's window is one with the frame of Windows (0230). The real one
++    // is to fill the area.
++    work_area.Inset(-display::DisplayUtil::GetClaimedFrame(
++        display, gfx::Rect(), /*title_bar=*/std::nullopt));
+     return work_area;
+   }
+ 
+diff --git a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
+index 9329875..978c73c 100644
+--- a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
++++ b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
+@@ -196,7 +196,12 @@ TEST(WindowSizerTest, WindowsPersonaFillsTheClaimedWorkArea) {
+   constexpr char kWindows[] =
+       R"({"platform":{"name":"Windows"},"screen":{"width":1536,"height":864,)"
+       R"("avail_left":0,"avail_top":48,"avail_width":1536,"avail_height":816}})";
++#if BUILDFLAG(IS_WIN)
+   const gfx::Rect claimed(0, 48, 1536, 816);
++#else
++  // With the frame that a window has only on Windows (0230).
++  const gfx::Rect claimed(-8, 48, 1552, 824);
++#endif
+ 
+   {  // The first window.
+     EXPECT_EQ(claimed, WindowSizerTestUtil()
+diff --git a/content/browser/renderer_host/render_widget_host_view_aura.cc b/content/browser/renderer_host/render_widget_host_view_aura.cc
+index dc2a10a..23983c0 100644
+--- a/content/browser/renderer_host/render_widget_host_view_aura.cc
++++ b/content/browser/renderer_host/render_widget_host_view_aura.cc
+@@ -1483,6 +1483,8 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+     // Pixels come back from GetWindowHost, so we need to convert those back to
+     // DIPs here.
+     bounds = display::Screen::Get()->ScreenToDIPRectInWindow(top_level, bounds);
++    // AliasMode (0230): the frame of the claimed system.
++    bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
+   }
+ 
+ #endif
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+index 71a351a..e5e9644 100644
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -1564,7 +1564,21 @@ void RenderWidgetHostViewMac::TransformPointToRootSurface(gfx::PointF* point) {
+ }
+ 
+ gfx::Rect RenderWidgetHostViewMac::GetBoundsInScreen() {
+-  return window_frame_in_screen_dip_;
++  // AliasMode (0230): with the frame of the claimed system, by the same rule as
++  // BrowserWidget::GetInvisibleFrameInsets(). Only a popup has a title bar of
++  // the system.
++  NSWindow* window = GetInProcessNSView().window;
++  if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) {
++    return window_frame_in_screen_dip_;
++  }
++  const int title_bar =
++      NSHeight(window.frame) -
++      NSHeight([window contentRectForFrameRect:window.frame]);
++  gfx::Rect bounds = window_frame_in_screen_dip_;
++  bounds.Inset(-display::DisplayUtil::GetClaimedFrame(
++      display::Screen::Get()->GetDisplayMatching(bounds), bounds,
++      title_bar ? std::optional<int>(title_bar) : std::nullopt));
++  return bounds;
+ }
+ 
+ blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index 2765c34..8b9ce05 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -234,6 +234,7 @@
+ #include "ui/color/color_provider_manager.h"
+ #include "ui/color/color_provider_utils.h"
+ #include "ui/compositor/compositor.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/display/types/display_constants.h"
+ #include "ui/events/base_event_utils.h"
+@@ -567,7 +568,8 @@ int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHost* host) {
+     gfx::NativeView view = host->GetOutermostMainFrame()->GetNativeView();
+     display = screen->GetDisplayNearestView(view);
+   }
+-  rect->AdjustToFit(display.work_area());
++  // AliasMode (0230): the work area that the page reads.
++  rect->AdjustToFit(display::DisplayUtil::GetPageWorkArea(display));
+   return display.id();
+ }
+ 
+diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+index ba9beb3..c61cf77 100644
+--- a/ui/display/display_util.cc
++++ b/ui/display/display_util.cc
+@@ -4,7 +4,10 @@
+ 
+ #include "ui/display/display_util.h"
+ 
++#include <cmath>
+ #include <cstdlib>
++#include <string>
++#include <string_view>
+ 
+ #include "base/apostate/profile.h"
+ 
+@@ -60,6 +63,73 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+                    *profile.screen_avail_height());
+ }
+ 
++// static
++gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && !display.has_profile_geometry()) {
++    // The rest of a display that is larger than the claimed one is not there
++    // for a page. One on a smaller display stays where the user sees it.
++    const gfx::Rect area = gfx::IntersectRects(
++        display.work_area(),
++        GetProfileWorkArea(display, *profile).value_or(gfx::Rect()));
++    if (!area.IsEmpty()) {
++      return area;
++    }
++  }
++  return display.work_area();
++}
++
++// static
++gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
++                                         const gfx::Rect& window,
++                                         std::optional<int> title_bar) {
++  constexpr bool kOnWindows = !!BUILDFLAG(IS_WIN);
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kSystem = "macOS";
++#else
++  constexpr std::string_view kSystem = "Linux";
++#endif
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const std::string claimed =
++      profile ? profile->ua_platform().value_or(std::string()) : std::string();
++  if (claimed.empty() || claimed == kSystem) {
++    return gfx::Insets();
++  }
++  ScreenInfo screen_info;
++  DisplayToScreenInfo(&screen_info, display);
++  // Maximized, or the first window of a Windows profile, which fills the claimed
++  // work area (0145).
++  if (window == screen_info.available_rect || window == display.work_area()) {
++    return gfx::Insets();
++  }
++
++  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
++  // SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%.
++  const float scale = screen_info.device_scale_factor;
++  const float border = 3 + std::round(scale) + std::round(4 * scale);
++  const int windows_title_bar =
++      std::lround((border + 1 + std::round(22 * scale)) / scale);
++  const bool to_windows = claimed == "Windows";
++  gfx::Insets frame;
++  if (to_windows || kOnWindows) {
++    const int sides = std::lround(2 * border / scale);
++    frame = gfx::Insets::TLBR(0, sides / 2, std::lround(border / scale),
++                              sides - sides / 2);
++    if (kOnWindows) {
++      frame = -frame;
++    }
++  }
++  if (title_bar) {
++    frame.set_top((to_windows           ? windows_title_bar
++                   : claimed == "macOS" ? 28
++                                        : 0) -
++                  (kOnWindows ? windows_title_bar : *title_bar));
++  }
++  return frame;
++}
++
+ // static
+ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+                                       const Display& display) {
+diff --git a/ui/display/display_util.h b/ui/display/display_util.h
+index af1f984..68b9908 100644
+--- a/ui/display/display_util.h
++++ b/ui/display/display_util.h
+@@ -10,6 +10,7 @@
+ #include "ui/display/display.h"
+ #include "ui/display/display_export.h"
+ #include "ui/display/screen_info.h"
++#include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rect.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+@@ -30,6 +31,19 @@ class DISPLAY_EXPORT DisplayUtil {
+       const display::Display& display,
+       const base::apostate::Profile& profile);
+ 
++  // AliasMode (0230): where a page may place a window on `display`: the part of
++  // its work area that the profile claims.
++  static gfx::Rect GetPageWorkArea(const display::Display& display);
++
++  // AliasMode (0230): the frame, in DIP, that a window of the claimed system has
++  // and one of this system does not; negative where this system's is the larger
++  // one. `window` is the real window, empty for the restored state of any.
++  // `title_bar` is the height of the title bar over a popup's toolbar here; a
++  // window with tabs has none.
++  static gfx::Insets GetClaimedFrame(const display::Display& display,
++                                     const gfx::Rect& window,
++                                     std::optional<int> title_bar);
++
+   static void GetNativeViewScreenInfo(display::ScreenInfo* screen_info,
+                                       gfx::NativeView native_view);
+ 

@@ -27,6 +27,7 @@ READ = """() => {
     r[scheme] = ["-webkit-focus-ring-color", "SelectedItem", "SelectedItemText"].map((c) => {
       $("colour").style.outline = `1px solid ${c}`; return getComputedStyle($("colour")).outlineColor; });
   }
+  r.forms = [getComputedStyle($("list")).backgroundColor, getComputedStyle($("slider")).color];
   const text = $("text").firstChild;  // "one two  three four"
   const at = (...steps) => { select.collapse(text, steps.shift()); for (const s of steps) select.modify(...s); return [select.anchorOffset, select.focusOffset]; };
   r.word = at(0, ["move", "forward", "word"])[1];
@@ -64,20 +65,21 @@ METRICS = """async (fonts) => {
 }"""
 PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
 <p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
+<select id=list></select><input id=slider type=range>
 <textarea id=area>abcdef</textarea><div id=rich contenteditable><b>one</b> two</div>
 <div id=thin style="width:100px;height:50px;overflow:scroll;scrollbar-width:thin"></div>
 <script>window.log = []; for (const t of ["mousedown", "mouseup", "contextmenu"]) addEventListener(t, (e) => log.push(t));</script>"""
 
 LIGHT, DARK = ["rgb(16, 16, 16)", "rgb(25, 103, 210)", "rgb(255, 255, 255)"], ["rgb(238, 238, 238)", "rgb(153, 200, 255)", "rgb(59, 59, 59)"]
 WINDOWS = {
-    "image": True, "share": True, "thin": 10, "light": LIGHT, "dark": DARK, "word": 4, "backThenForward": [5, 8],
+    "image": True, "share": True, "thin": 10, "light": LIGHT, "dark": DARK, "forms": ["rgb(255, 255, 255)", "rgb(16, 16, 16)"], "word": 4, "backThenForward": [5, 8],
     "toTheStart": [5, 0], "direction": "forward", "bold": False, "deleted": "one three",
 }
 SYSTEMS = {
     "windows": WINDOWS,
-    "linux": {**WINDOWS, "share": False, "word": 3, "backThenForward": [5, 7], "deleted": "one  three"},
+    "linux": {**WINDOWS, "share": False, "forms": ["rgb(239, 239, 239)", "rgb(157, 150, 142)"], "word": 3, "backThenForward": [5, 7], "deleted": "one  three"},
     "macos": {
-        "image": False, "share": True, "thin": 11,
+        "image": False, "share": True, "thin": 11, "forms": WINDOWS["forms"],
         "light": ["rgb(0, 95, 204)", "rgb(179, 215, 255)", "rgb(0, 0, 0)"], "dark": ["rgb(153, 200, 255)", *DARK[1:]],
         "word": 3, "backThenForward": [5, 5], "toTheStart": [0, 6], "direction": "none", "bold": True, "deleted": "one  three",
     },
@@ -90,6 +92,8 @@ NUMBERS = {
               "old": [812, 1062, 485, 8045], "smallest": 6},
     "macos": {**{font: [812, 1062, 473, 10700] for font in ("plain", "typo", "low", "old")}, "smallest": 9},
 }
+# What a window has beside its page: the border and the toolbars, and the height of a popup's bars.
+FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 63)}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -103,7 +107,7 @@ def opened(request, binary, server, tmp_path):
         pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(tmp_path), executable_path=path, headless=True, viewport=None,
+            str(tmp_path), executable_path=path, headless=True, no_viewport=True,
             args=harness.switches(harness.Launch(request.param, "42")) if ours else [],
             ignore_default_args=["--hide-scrollbars", "--disable-features"])
         page = context.pages[0]
@@ -156,3 +160,60 @@ def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
     record.update(page.evaluate(METRICS, {
         "plain": font(), "typo": font(fsSelection=1 << 7), "low": font(usWinAscent=800, usWinDescent=200), "old": font(sxHeight=0)}))
     assert record["plain"] and {k: record[k] for k in NUMBERS[system]} == NUMBERS[system]
+
+
+def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
+    system, page = opened
+    (width, height), popup_height = FRAMES[system]
+    cdp = page.context.new_cdp_session(page)
+    window = cdp.send("Browser.getWindowForTarget")["windowId"]
+    cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
+    with page.expect_popup() as opening:
+        page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=120,top=60')")
+    popup = opening.value
+
+    def read(view, *expected):
+        name = f"{len(record)}"
+        for _ in range(50):
+            record[name] = view.evaluate("[screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight]")
+            if record[name] == [*expected]:
+                break
+            view.wait_for_timeout(100)
+        assert record[name] == [*expected]
+
+    read(page, 60, 40, 700, 500, 700 - width, 500 - height)
+    read(popup, 120, 60, 500 + width, 349 + popup_height, 500, 349)  # Chrome makes the page one pixel lower than asked
+    popup.evaluate("moveTo(150, 80)")
+    read(popup, 150, 80, 500 + width, 349 + popup_height, 500, 349)
+    popup.evaluate("resizeTo(600, 480)")
+    read(popup, 150, 80, 600, 480, 600 - width, 480 - popup_height)
+
+
+def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
+    system, page = opened
+    mac = system == "macos"
+    record["made"] = page.evaluate("""() => ["ctrlKey", "metaKey"].map((k) => {
+        const e = new KeyboardEvent("x", { [k]: true }); return [e.ctrlKey, e.metaKey, e.getModifierState("Accel")]; })""")
+    assert record["made"] == [[True, False, not mac], [False, True, mac]]
+
+    page.evaluate("""() => { window.keys = []; for (const t of ["keydown", "keypress", "keyup", "click"]) addEventListener(t, (e) => {
+        keys.push([t, e.key, e.code, e.keyCode, e.ctrlKey, e.metaKey, e.getModifierState("Accel"), e.getModifierState(mac ? "Meta" : "Control")]);
+    }); }""".replace("mac", str(mac).lower()))
+    here, code = ("Meta", 91) if HOST == "macos" else ("Control", 17)
+    cdp, held = page.context.new_cdp_session(page), {"modifiers": 4 if HOST == "macos" else 2}
+    press = {**held, "key": here, "code": f"{here}Left", "windowsVirtualKeyCode": code}
+    enter = {**held, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r"}
+    letter = {"modifiers": held["modifiers"] | 8, "key": "Z", "code": "KeyZ", "windowsVirtualKeyCode": 90}
+    for event in ({"type": "rawKeyDown", **press}, {"type": "rawKeyDown", "autoRepeat": True, **press}, {"type": "rawKeyDown", **letter},
+                  {"type": "keyUp", **letter}, {"type": "keyDown", **enter}, {"type": "keyUp", **press, "modifiers": 0}):
+        cdp.send("Input.dispatchKeyEvent", event)
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.send("Input.dispatchMouseEvent", {**held, "type": kind, "x": 300, "y": 30, "button": "left", "clickCount": 1})
+    record["keys"] = page.evaluate("keys")
+    key = ["Meta", "MetaLeft", 91] if mac else ["Control", "ControlLeft", 17]
+    down, letter = [not mac, mac, True, True], ["z" if mac and HOST != "macos" else "Z", "KeyZ", 90]
+    repeats = [] if mac and HOST != "macos" else [["keydown", *key, *down]]
+    keypress = [] if mac else [["keypress", "Enter", "Enter", 13, *down]]
+    assert record["keys"] == [
+        ["keydown", *key, *down], *repeats, ["keydown", *letter, *down], ["keyup", *letter, *down], ["keydown", "Enter", "Enter", 13, *down],
+        *keypress, ["keyup", *key, False, False, False, False], ["click", None, None, None, *down]]
