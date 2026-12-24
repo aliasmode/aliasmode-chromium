@@ -27,7 +27,7 @@ def test_a_scripted_wheel_step_is_a_wheel_step_of_the_claimed_system(persona, bi
     tick, glides = SYSTEMS[persona]
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(tmp_path), executable_path=binary, headless=True,
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
             args=harness.switches(harness.Launch(persona, "42")))
         page = context.pages[0]
         page.set_content(PAGE)
@@ -53,7 +53,7 @@ def test_a_scripted_press_is_the_press_of_a_mouse(binary, record, tmp_path, rati
 
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(tmp_path), executable_path=binary, headless=True, viewport=None,
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
             args=[*harness.switches(harness.Launch("windows", "42")), f"--force-device-scale-factor={ratio}"])
         page = context.pages[0]
         page.set_content("""<!doctype html><script>window.log = [];

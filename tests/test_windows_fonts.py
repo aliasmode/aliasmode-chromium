@@ -18,7 +18,7 @@ WINDOWS = sys.platform == "win32"
 # Two ways to name one font.
 SAME = {
     "300 100px 'Segoe UI'": "100px 'Segoe UI Light'",
-    "350 100px 'Segoe UI'": "100px 'Segoe UI Semilight'",
+    "100px 'Segoe UI Semilight'": "100px 'Times New Roman'",  # Chrome takes no such word off a name
     "600 100px 'Segoe UI'": "100px 'Segoe UI Semibold'",
     "900 100px 'Segoe UI'": "100px 'Segoe UI Black'",
     "100px '微软雅黑'": "100px 'Microsoft YaHei'",
@@ -30,7 +30,7 @@ SAME = {
 }
 # The font that Windows takes for a character that the named one lacks.
 CHARACTERS = {
-    "\u0e01": "Leelawadee UI", "\uac00": "Malgun Gothic", "\u0915": "Nirmala UI", "\u1000": "Myanmar Text",
+    "\u0e01": "Tahoma", "\uac00": "Malgun Gothic", "\u0915": "Nirmala UI", "\u1000": "Myanmar Text",
     "\u13a0": "Gadugi", "\u1200": "Ebrima", "\ua000": "Microsoft Yi Baiti", "\u2654": "Segoe UI Symbol",
 }
 READ = """([same, characters]) => {

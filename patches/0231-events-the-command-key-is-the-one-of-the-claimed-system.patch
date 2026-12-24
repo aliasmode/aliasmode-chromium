@@ -287,29 +287,40 @@ index 7d5e535..1cb971a 100644
  };
  
 diff --git a/third_party/blink/renderer/core/input/keyboard_event_manager.cc b/third_party/blink/renderer/core/input/keyboard_event_manager.cc
-index f81137f..d27d265 100644
+index f81137f..468b832 100644
 --- a/third_party/blink/renderer/core/input/keyboard_event_manager.cc
 +++ b/third_party/blink/renderer/core/input/keyboard_event_manager.cc
-@@ -341,6 +341,19 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
+@@ -341,6 +341,21 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
      const int kDomKeyNeverSend = 0x00200309;
      send_key_event = initial_key_event.dom_key != kDomKeyNeverSend;
    }
++  bool send_keypress = send_key_event;
 +#if !BUILDFLAG(IS_MAC)
 +  // AliasMode (0231): macOS repeats no modifier key, and a press with Command
 +  // has no keypress there.
 +  if (UIEventWithKeyState::HasOtherCommandKey(
-+          frame_->GetDocument()->domWindow()) &&
-+      (is_modifier
-+           ? initial_key_event.GetModifiers() & WebInputEvent::kIsAutoRepeat
-+           : initial_key_event.GetType() == WebInputEvent::Type::kChar &&
-+                 initial_key_event.GetModifiers() &
-+                     WebInputEvent::kControlKey)) {
-+    send_key_event = false;
++          frame_->GetDocument()->domWindow())) {
++    const int modifiers = initial_key_event.GetModifiers();
++    if (is_modifier && (modifiers & WebInputEvent::kIsAutoRepeat)) {
++      send_key_event = false;
++    }
++    if (modifiers & WebInputEvent::kControlKey) {
++      send_keypress = false;
++    }
 +  }
 +#endif
  
    DispatchEventResult dispatch_result = DispatchEventResult::kNotCanceled;
    switch (initial_key_event.GetType()) {
+@@ -434,7 +449,7 @@ WebInputEventResult KeyboardEventManager::KeyEvent(
+       KeyboardEvent* event = KeyboardEvent::Create(
+           char_event, frame_->GetDocument()->domWindow(), event_cancellable);
+       event->SetTarget(node);
+-      event->SetStopPropagation(!send_key_event);
++      event->SetStopPropagation(!send_keypress);
+ 
+       dispatch_result = node->DispatchEvent(*event);
+       break;
 diff --git a/ui/events/keycodes/keyboard_code_conversion_mac.mm b/ui/events/keycodes/keyboard_code_conversion_mac.mm
 index 5f2bb13..d4f8689 100644
 --- a/ui/events/keycodes/keyboard_code_conversion_mac.mm

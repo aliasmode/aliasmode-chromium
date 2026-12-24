@@ -24,7 +24,7 @@ on the three systems, with fonts in which every number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b5829..f03bf79 100644
+index 76b5829..64d88af 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,12 @@
@@ -48,7 +48,7 @@ index 76b5829..f03bf79 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  namespace blink {
-@@ -47,6 +54,122 @@ namespace blink {
+@@ -47,6 +54,128 @@ namespace blink {
  static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
  #endif
  
@@ -165,13 +165,19 @@ index 76b5829..f03bf79 100644
 +    metrics.fXHeight = height(86, 'x', units_per_em / 2);
 +    metrics.fCapHeight = height(88, 'H', units_per_em * 7 / 10);
 +  }
++  // On macOS, 1ex is the top of the letter "x" as it is drawn there.
++  if (system == System::kMac) {
++    if (const float top = LetterTop(font, 'x', units_per_em); top > 0) {
++      metrics.fXHeight = top * scale;
++    }
++  }
 +  return metrics;
 +}
 +
  void FontMetrics::AscentDescentWithHacks(
      float& ascent,
      float& descent,
-@@ -58,8 +181,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -58,8 +187,7 @@ void FontMetrics::AscentDescentWithHacks(
    SkTypeface* face = font.getTypeface();
    DCHECK(face);
  
@@ -181,7 +187,7 @@ index 76b5829..f03bf79 100644
  
    if (ascent_override)
      metrics.fAscent = -platform_data.size() * ascent_override.value();
-@@ -77,7 +199,8 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -77,7 +205,8 @@ void FontMetrics::AscentDescentWithHacks(
    static const uint32_t kVdmxTag = SkSetFourByteTag('V', 'D', 'M', 'X');
    int pixel_size = ClampTo<int>(platform_data.size() + 0.5);
    // TODO(xiaochengh): How do we support ascent/descent override with VDMX?
@@ -191,7 +197,7 @@ index 76b5829..f03bf79 100644
        (font.getHinting() == SkFontHinting::kFull ||
         font.getHinting() == SkFontHinting::kNormal)) {
      size_t vdmx_size = face->getTableSize(kVdmxTag);
-@@ -126,7 +249,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -126,7 +255,7 @@ void FontMetrics::AscentDescentWithHacks(
      // the descent part of the glyph may be truncated when displayed in a
      // 'overflow: hidden' container.  To avoid that, borrow 1 unit from the
      // ascent when possible.
@@ -200,7 +206,7 @@ index 76b5829..f03bf79 100644
          platform_data.GetFontRenderStyle().use_subpixel_positioning &&
          ascent >= 1) {
        ++descent;
-@@ -144,9 +267,10 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -144,9 +273,10 @@ void FontMetrics::AscentDescentWithHacks(
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
    String family_name = platform_data.FontFamilyName();
@@ -243,7 +249,7 @@ index 2a72b80..7c6cb23 100644
    friend class SimpleFontData;
  
 diff --git a/third_party/blink/renderer/platform/fonts/simple_font_data.cc b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
-index e218d85..5b1a603 100644
+index e218d85..5a7f1f5 100644
 --- a/third_party/blink/renderer/platform/fonts/simple_font_data.cc
 +++ b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
 @@ -123,9 +123,9 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
@@ -259,13 +265,7 @@ index e218d85..5b1a603 100644
  
    float ascent;
    float descent;
-@@ -147,19 +147,19 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
-   float x_height;
-   if (metrics.fXHeight) {
-     x_height = metrics.fXHeight;
--#if BUILDFLAG(IS_APPLE)
-     // Mac OS CTFontGetXHeight reports the bounding box height of x,
-     // including parts extending below the baseline and apparently no x-height
+@@ -153,7 +153,9 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
      // value from the OS/2 table. However, the CSS ex unit
      // expects only parts above the baseline, hence measuring the glyph:
      // http://www.w3.org/TR/css3-values/#ex-unit
@@ -276,13 +276,7 @@ index e218d85..5b1a603 100644
      if (x_glyph) {
        gfx::RectF glyph_bounds(BoundsForGlyph(x_glyph));
        // SkGlyph bounds, y down, based on rendering at (0,0).
-       x_height = -glyph_bounds.y();
-     }
--#endif
-     font_metrics_.SetXHeight(x_height);
-   } else {
-     x_height = ascent * 0.56;  // Best guess from Windows font metrics.
-@@ -179,40 +179,40 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
+@@ -179,40 +181,40 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
  // In WebKit/WebCore/platform/graphics/SimpleFontData.cpp, m_spaceWidth is
  // calculated for us, but we need to calculate m_maxCharWidth and
  // m_avgCharWidth in order for text entry widgets to be sized correctly.
@@ -306,9 +300,6 @@ index e218d85..5b1a603 100644
 -  max_char_width_ = SkScalarRoundToInt(metrics.fXMax - metrics.fXMin);
 -
 -#endif
--
--#if !BUILDFLAG(IS_APPLE)
--  if (metrics.fAvgCharWidth) {
 +  switch (system) {
 +    case FontMetrics::System::kWindows:
 +      max_char_width_ = SkScalarRoundToInt(metrics.fMaxCharWidth);
@@ -333,7 +324,9 @@ index e218d85..5b1a603 100644
 +      max_char_width_ = SkScalarRoundToInt(metrics.fXMax - metrics.fXMin);
 +      break;
 +  }
-+
+ 
+-#if !BUILDFLAG(IS_APPLE)
+-  if (metrics.fAvgCharWidth) {
 +  if (metrics.fAvgCharWidth && system != FontMetrics::System::kMac) {
      avg_char_width_ = metrics.fAvgCharWidth;
    } else {
