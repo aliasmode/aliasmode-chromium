@@ -36,6 +36,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--aliasmode-window-badge`](#aliasmode-window-badge) | short text | none |
 | [`--aliasmode-keep-alive`](#aliasmode-keep-alive) | none | off |
 | [`--aliasmode-closed-loopback-ports`](#aliasmode-closed-loopback-ports) | ports and port ranges | none |
+| [`--aliasmode-windows-fonts`](#aliasmode-windows-fonts) | folder | none |
 
 The Python and Node packages refuse a switch that starts with `--fingerprint` and is not in this table, and a switch within two edits of one in it, such as `--fingeprint-platform`. The browser itself ignores an unknown switch, as Chromium does.
 
@@ -365,6 +366,17 @@ Makes ports on this computer's loopback addresses answer a web page as closed po
 - It covers `fetch`, `XMLHttpRequest`, subresources, frames, CORS preflights, WebSockets and TURN over TCP and TLS.
 - It changes only requests from an `http` or `https` page on a public or local network address. Requests from the browser itself, from extensions and from pages served from loopback reach the listed ports as usual. TURN connections carry no page address, so every page's TURN connection to a listed port is refused.
 - The local network access prompt is unchanged.
+
+## Fonts of Windows
+
+### `--aliasmode-windows-fonts`
+
+Gives a Windows persona on Linux or macOS the fonts of Windows from a folder, and shows them as Windows does: under the same names, in the same weights and slants, as wide, and the same font for each character.
+
+- **Value.** A folder with the font files of Windows: `.ttf`, `.ttc` and `.otf`. Other files are ignored.
+- **Default.** None. Without the switch the persona gets its fonts from the computer.
+- The persona's list still decides which families a page sees. A family that is in neither the list nor the folder is missing, as on a computer without it.
+- A Windows host and the other personas ignore the switch.
 
 ## Precedence
 

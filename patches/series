@@ -136,8 +136,7 @@
 0140-mac-helper-signed-to-load-the-widevine-cdm.patch
 0141-media-name-the-communications-device-on-every-host.patch
 0142-webgpu-serve-the-two-float32-features-the-profile-claims.patch
-0143-fonts-windows-win-metrics.patch
-0144-fonts-windows-line-gap.patch
+0143-fonts-the-metrics-of-a-font-are-those-of-the-claimed-system.patch
 0145-window-first-window-fills-the-claimed-work-area.patch
 0146-fonts-windows-family-aliases.patch
 0147-speech-persona-voices-without-a-host-engine.patch
@@ -214,3 +213,6 @@
 0223-input-a-choice-by-a-client-s-script-is-the-choice-of-a-person.patch
 0224-ai-the-model-of-languagedetector-is-in-the-build.patch
 0225-dom-what-a-page-can-try-follows-the-claimed-system.patch
+0226-fonts-a-font-shows-under-its-name-in-every-language.patch
+0227-fonts-the-fonts-of-windows-in-a-folder.patch
+0229-fonts-the-default-fonts-and-the-smallest-text-of-the-claimed-system.patch

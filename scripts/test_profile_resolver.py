@@ -76,8 +76,13 @@ WINDOWS_11_FONTS_REPO = frozenset({
 })
 # Windows system families the repo does not ship. A Windows pack may allow
 # them, since real machines have them, but may not require them. Windows also
-# answers "Franklin Gothic" with the Franklin Gothic Medium face.
-WINDOWS_FAMILIES_NOT_IN_REPO = frozenset({"Franklin Gothic", "Marlett"})
+# answers "Franklin Gothic" with the Franklin Gothic Medium face. The repo is
+# older than the Cascadia fonts in Windows 11 and than the Nirmala Text and
+# MingLiU_MSCS-ExtB of 24H2.
+WINDOWS_FAMILIES_NOT_IN_REPO = frozenset({
+    "Cascadia Code", "Cascadia Mono", "Franklin Gothic", "Marlett", "MingLiU_MSCS-ExtB",
+    "Nirmala Text",
+})
 
 
 def _mirror_catalogue(destination: Path) -> Path:

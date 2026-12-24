@@ -1,0 +1,266 @@
+Subject: [PATCH] fonts: the default fonts and the smallest text of the claimed system
+
+Chrome has other default fonts on each system, by the script of the text
+and the language of its interface, and never draws text below 6 px, or 9 px
+on a Mac with an interface in American English. A page saw those of the
+computer: for a profile that claims Windows on Linux or macOS the fonts of
+Japanese, Chinese, Korean and nine more scripts, and "math".
+
+Such a profile now has the defaults of Chrome on Windows, from
+locale_settings_win.grd and its translations, with Consolas for text of
+fixed width as on every screen with ClearType. The smallest text follows
+the claimed system on every host. A list of fonts, such as "Noto Sans JP,
+Meiryo, Yu Gothic", gives the first font that the profile shows, not one
+that only the computer has.
+
+A Windows profile no longer needs a generic_family_map: that of the
+personas held the fonts of an English interface, also for a Japanese one.
+
+diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+index 593e5de..401402a 100644
+--- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
++++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
+@@ -8,15 +8,19 @@
+ #include <stdint.h>
+ 
+ #include <array>
++#include <map>
++#include <optional>
+ #include <string>
+ #include <string_view>
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/command_line.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/flat_set.h"
++#include "base/containers/span.h"
+ #include "base/functional/bind.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_util.h"
+@@ -275,6 +279,113 @@ UScriptCode GetScriptOfFontPref(const char* pref_name) {
+   return static_cast<UScriptCode>(code);
+ }
+ 
++#if !BUILDFLAG(IS_WIN)
++// Apostate: the defaults of Chrome on Windows, for a profile that claims it on
++// another system. They are those of locale_settings_win.grd and of
++// platform_locale_settings/locale_settings_win_<language>.xtb.
++struct WindowsFontDefault {
++  const char* pref_name;
++  const char* fonts;
++  const char* locale = nullptr;
++};
++
++constexpr auto kWindowsFontDefaults = std::to_array<WindowsFontDefault>({
++    {"webkit.webprefs.fonts.standard.Zyyy", "Times New Roman"},
++    {"webkit.webprefs.fonts.fixed.Zyyy", "Consolas"},
++    {"webkit.webprefs.fonts.serif.Zyyy", "Times New Roman"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy", "Arial"},
++    {"webkit.webprefs.fonts.cursive.Zyyy", "Comic Sans MS"},
++    {"webkit.webprefs.fonts.fantasy.Zyyy", "Impact"},
++    {"webkit.webprefs.fonts.math.Zyyy", "Cambria Math"},
++    {"webkit.webprefs.fonts.standard.Jpan",
++     ",Noto Sans JP,Noto Sans CJK JP,Meiryo,Yu Gothic"},
++    {"webkit.webprefs.fonts.fixed.Jpan", ",BIZ UDGothic,MS Gothic"},
++    {"webkit.webprefs.fonts.serif.Jpan",
++     ",Noto Serif JP,Noto Serif CJK JP,Yu Mincho,MS PMincho"},
++    {"webkit.webprefs.fonts.sansserif.Jpan",
++     ",Noto Sans JP,Noto Sans CJK JP,Meiryo,Yu Gothic"},
++    {"webkit.webprefs.fonts.standard.Hang",
++     ",Noto Sans KR,Noto Sans CJK KR,Malgun Gothic"},
++    {"webkit.webprefs.fonts.serif.Hang",
++     ",Noto Serif KR,Noto Serif CJK KR,Batang"},
++    {"webkit.webprefs.fonts.sansserif.Hang",
++     ",Noto Sans KR,Noto Sans CJK KR,Malgun Gothic"},
++    {"webkit.webprefs.fonts.standard.Hans",
++     ",Noto Sans SC,Noto Sans CJK SC,Microsoft YaHei"},
++    {"webkit.webprefs.fonts.serif.Hans",
++     ",Noto Serif SC,Noto Serif CJK SC,Simsun"},
++    {"webkit.webprefs.fonts.sansserif.Hans",
++     ",Noto Sans SC,Noto Sans CJK SC,Microsoft YaHei"},
++    {"webkit.webprefs.fonts.standard.Hant",
++     ",Noto Sans TC,Noto Sans CJK TC,Microsoft JhengHei"},
++    {"webkit.webprefs.fonts.serif.Hant",
++     ",Noto Serif TC,Noto Serif CJK TC,PMingLiU"},
++    {"webkit.webprefs.fonts.sansserif.Hant",
++     ",Noto Sans TC,Noto Sans CJK TC,Microsoft JhengHei"},
++    {"webkit.webprefs.fonts.standard.Deva", "Nirmala UI"},
++    {"webkit.webprefs.fonts.fixed.Deva", "Consolas"},
++    {"webkit.webprefs.fonts.serif.Deva", "Nirmala UI"},
++    {"webkit.webprefs.fonts.sansserif.Deva", "Nirmala UI"},
++    {"webkit.webprefs.fonts.standard.Aran",
++     ",Noto Nastaliq Urdu,Aldhabi,Urdu Typesetting,Segoe UI"},
++    {"webkit.webprefs.fonts.serif.Aran",
++     ",Noto Nastaliq Urdu,Aldhabi,Urdu Typesetting,Segoe UI"},
++    {"webkit.webprefs.fonts.sansserif.Aran",
++     ",Noto Nastaliq Urdu,Aldhabi,Urdu Typesetting,Segoe UI"},
++    {"webkit.webprefs.fonts.cursive.Hans", "KaiTi"},
++    {"webkit.webprefs.fonts.cursive.Hant", "DFKai-SB"},
++    {"webkit.webprefs.fonts.fixed.Arab", "Courier New"},
++    {"webkit.webprefs.fonts.sansserif.Arab", "Segoe UI"},
++    {"webkit.webprefs.fonts.standard.Cyrl", "Times New Roman"},
++    {"webkit.webprefs.fonts.fixed.Cyrl", "Courier New"},
++    {"webkit.webprefs.fonts.serif.Cyrl", "Times New Roman"},
++    {"webkit.webprefs.fonts.sansserif.Cyrl", "Arial"},
++    {"webkit.webprefs.fonts.standard.Grek", "Times New Roman"},
++    {"webkit.webprefs.fonts.fixed.Grek", "Courier New"},
++    {"webkit.webprefs.fonts.serif.Grek", "Times New Roman"},
++    {"webkit.webprefs.fonts.sansserif.Grek", "Arial"},
++    {"webkit.webprefs.fonts.fixed.Hang", "Gulimche"},
++    {"webkit.webprefs.fonts.cursive.Hang", "Gungsuh"},
++    {"webkit.webprefs.fonts.fixed.Hans", "NSimsun"},
++    {"webkit.webprefs.fonts.fixed.Hant", "MingLiU"},
++    // An interface in one of these languages has other defaults.
++    {"webkit.webprefs.fonts.standard.Zyyy",
++     ",Noto Sans JP,Noto Sans CJK JP,Meiryo,Yu Gothic", "ja"},
++    {"webkit.webprefs.fonts.standard.Zyyy",
++     ",Noto Sans KR,Noto Sans CJK KR,Malgun Gothic", "ko"},
++    {"webkit.webprefs.fonts.standard.Zyyy",
++     ",Noto Sans SC,Noto Sans CJK SC,Microsoft YaHei", "zh-CN"},
++    {"webkit.webprefs.fonts.fixed.Zyyy", ",BIZ UDGothic,MS Gothic", "ja"},
++    {"webkit.webprefs.fonts.fixed.Zyyy", "Gulimche", "ko"},
++    {"webkit.webprefs.fonts.fixed.Zyyy", "Tahoma", "th"},
++    {"webkit.webprefs.fonts.fixed.Zyyy", "NSimsun", "zh-CN"},
++    {"webkit.webprefs.fonts.serif.Zyyy",
++     ",Noto Serif JP,Noto Serif CJK JP,Yu Mincho,MS PMincho", "ja"},
++    {"webkit.webprefs.fonts.serif.Zyyy",
++     ",Noto Serif KR,Noto Serif CJK KR,Batang", "ko"},
++    {"webkit.webprefs.fonts.serif.Zyyy", "Tahoma", "th"},
++    {"webkit.webprefs.fonts.serif.Zyyy",
++     ",Noto Serif SC,Noto Serif CJK SC,Simsun", "zh-CN"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy", "Vrinda", "bn"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy",
++     ",Noto Sans JP,Noto Sans CJK JP,Meiryo,Yu Gothic", "ja"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy",
++     ",Noto Sans KR,Noto Sans CJK KR,Malgun Gothic", "ko"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy", "Tahoma", "th"},
++    {"webkit.webprefs.fonts.sansserif.Zyyy",
++     ",Noto Sans SC,Noto Sans CJK SC,Microsoft YaHei", "zh-CN"},
++    {"webkit.webprefs.fonts.cursive.Zyyy", "Gungsuh", "ko"},
++    {"webkit.webprefs.fonts.cursive.Zyyy", "KaiTi", "zh-CN"},
++    {"webkit.webprefs.fonts.cursive.Zyyy", "DFKai-SB", "zh-TW"},
++});
++#endif
++
++// Apostate: the system that the profile claims, if it claims one.
++std::optional<std::string> ClaimedSystem() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile ? profile->ua_platform() : std::nullopt;
++}
++
+ // Returns the primary script used by the browser's UI locale.  For example, if
+ // the locale is "ru", the function returns USCRIPT_CYRILLIC, and if the locale
+ // is "en", the function returns USCRIPT_LATIN.
+@@ -345,6 +456,20 @@ void RegisterLocalizedFontPref(user_prefs::PrefRegistrySyncable* registry,
+   CHECK(success, base::NotFatalUntil::M162);
+   registry->RegisterIntegerPref(path, val);
+ }
++
++// Apostate: the smallest text. Only macOS has 9 px, for the languages without
++// a translation of its settings; all others are the same on every system.
++void RegisterMinimumLogicalFontSize(user_prefs::PrefRegistrySyncable* registry,
++                                    const std::string& locale) {
++  const std::optional<std::string> claimed = ClaimedSystem();
++  if (claimed && (locale == "en-US" || locale == "af" || locale == "ur")) {
++    registry->RegisterIntegerPref(prefs::kWebKitMinimumLogicalFontSize,
++                                  claimed == "macOS" ? 9 : 6);
++    return;
++  }
++  RegisterLocalizedFontPref(registry, prefs::kWebKitMinimumLogicalFontSize,
++                            IDS_MINIMUM_LOGICAL_FONT_SIZE);
++}
+ #endif
+ 
+ // Returns the profile whose prefs `contents` uses. For a WebContents in
+@@ -466,7 +591,27 @@ void PrefsTabHelper::RegisterProfilePrefs(
+       base::FeatureList::IsEnabled(features::kDeferScriptFontPrefResolution);
+ #endif
+   UScriptCode browser_script = GetScriptOfBrowserLocale(locale);
+-  for (FontDefault pref : kFontDefaults) {
++  base::span<const FontDefault> font_defaults = kFontDefaults;
++#if !BUILDFLAG(IS_WIN)
++  if (ClaimedSystem() == "Windows") {
++    font_defaults = {};
++    std::map<std::string_view, std::string_view> windows_fonts;
++    for (const WindowsFontDefault& font : kWindowsFontDefaults) {
++      if (!font.locale || locale == font.locale) {
++        windows_fonts[font.pref_name] = font.fonts;
++      }
++    }
++    for (const auto& [pref_name, fonts] : windows_fonts) {
++      if (browser_script != GetScriptOfFontPref(pref_name.data())) {
++        // The renderer finds the first font of a list.
++        registry->RegisterStringPref(std::string(pref_name),
++                                     std::string(fonts));
++        fonts_with_defaults.push_back(pref_name);
++      }
++    }
++  }
++#endif
++  for (FontDefault pref : font_defaults) {
+ #if BUILDFLAG(IS_WIN)
+     if (pref.pref_name == prefs::kWebKitFixedFontFamily) {
+       if (ShouldUseAlternateDefaultFixedFont(
+@@ -515,8 +660,7 @@ void PrefsTabHelper::RegisterProfilePrefs(
+   registry->RegisterIntegerPref(prefs::kWebKitDefaultFontSize, 16);
+   registry->RegisterIntegerPref(prefs::kWebKitDefaultFixedFontSize, 13);
+   registry->RegisterIntegerPref(prefs::kWebKitMinimumFontSize, 0);
+-  RegisterLocalizedFontPref(registry, prefs::kWebKitMinimumLogicalFontSize,
+-                            IDS_MINIMUM_LOGICAL_FONT_SIZE);
++  RegisterMinimumLogicalFontSize(registry, locale);
+ #endif
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 5af5f7a..ab039cc 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -36,6 +36,7 @@
+ #include <memory>
+ #include <string>
+ #include <string_view>
++#include <vector>
+ 
+ #include "base/apostate/profile.h"
+ #include "base/apostate/profile_noise.h"
+@@ -48,6 +49,7 @@
+ #include "base/numerics/safe_conversions.h"
+ #include "base/strings/escape.h"
+ #include "base/strings/strcat.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/system/sys_info.h"
+ #include "base/timer/elapsed_timer.h"
+@@ -575,8 +577,27 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+   // For now we prefer shared code over the cost because a) inputs are
+   // only from grd/xtb and all ASCII, and b) at most only a few times per
+   // setting change/script.
+-  return String::FromUtf8(
+-      gfx::FontList::FirstAvailableOrFirst(families.Utf8()));
++  // Apostate: without the fonts that the profile hides.
++  std::vector<std::string> shown;
++  const std::string all = families.Utf8();
++  for (const std::string_view name : base::SplitStringPiece(
++           all, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    const AtomicString family = AtomicString::FromUtf8(name);
++    if (ProfileHidesFamily(family)) {
++      continue;
++    }
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++    if (UsesWindowsFonts()) {
++      if (WindowsFamilyName(family).IsNull()) {
++        continue;
++      }
++      return family.GetString();
++    }
++#endif
++    shown.emplace_back(name);
++  }
++  return String::FromUtf8(gfx::FontList::FirstAvailableOrFirst(
++      shown.empty() ? all : base::JoinString(shown, ",")));
+ }
+ 
+ const SimpleFontData* FontCache::FallbackFontForCharacter(

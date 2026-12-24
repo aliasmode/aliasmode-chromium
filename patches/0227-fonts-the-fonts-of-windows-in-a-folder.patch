@@ -1,0 +1,1583 @@
+Subject: [PATCH] fonts: the fonts of Windows in a folder
+
+A profile that claims Windows on Linux or macOS got its fonts through
+fontconfig or CoreText. Both know a font by the names in its file and
+choose among its styles in their own way, so a page saw other fonts,
+weights and slants than on Windows, other fonts for the characters that
+no named font has, and on a Mac the fonts of the Mac.
+
+--aliasmode-windows-fonts=<folder> gives such a profile the font files of
+Windows. Without the switch nothing changes.
+
+skia::WindowsFontCollection reads the names of the files and answers like
+DirectWrite and SkFontMgr_DirectWrite: families without the style words of
+their fonts, the instances of a variable font as fonts of their own, the
+names in every language, the nearest style by the distance that
+DirectWrite uses, and its own bold and slant for a font without that face.
+The files are opened once: on Linux in the zygote before the sandbox, on a
+Mac through the COMPONENT_PATH parameter of the sandbox, which has no
+other use outside a component build.
+
+In Blink, windows_fonts.cc is win/font_cache_skia_win.cc over this
+collection: CreateFontPlatformData() with the weight and stretch suffixes,
+src: local() by full and PostScript names, and the font for a character:
+Chrome's own lists for a script (win/font_fallback_win.cc, now also built
+on Linux and macOS), then the one order in which DirectWrite asks its
+families.
+
+SkTypeface_Make_Fontations() takes the bold and the slant that DirectWrite
+simulates: bold adds a fiftieth of an em to a glyph and to its width, the
+slant is a third.
+
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 71d17e6..2f53e21 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3257,6 +3257,9 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+       // AliasMode: read in the network service, where it closes the listed
+       // loopback ports to web pages.
+       "aliasmode-closed-loopback-ports",
++      // AliasMode: on Linux and macOS, a folder with the fonts of Windows for
++      // a profile that claims it (skia/ext/windows_font_collection.h).
++      "aliasmode-windows-fonts",
+   };
+   command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
+ 
+diff --git a/content/app/content_main_runner_impl.cc b/content/app/content_main_runner_impl.cc
+index 1f4d6fe..335f6e8 100644
+--- a/content/app/content_main_runner_impl.cc
++++ b/content/app/content_main_runner_impl.cc
+@@ -179,6 +179,7 @@
+ #include "base/rand_util.h"
+ #include "content/public/common/zygote/sandbox_support_linux.h"
+ #include "sandbox/policy/linux/sandbox_linux.h"
++#include "skia/ext/windows_font_collection.h"
+ #include "third_party/boringssl/src/include/openssl/crypto.h"
+ #include "third_party/webrtc_overrides/init_webrtc.h"  // nogncheck
+ 
+@@ -444,6 +445,11 @@ void PreSandboxInit() {
+   // allowed by the sandbox.
+   base::GetMaxNumberOfInotifyWatches();
+ 
++#if BUILDFLAG(IS_LINUX)
++  // AliasMode: the font files of a profile that claims Windows.
++  skia::WindowsFontCollection::Get();
++#endif
++
+ #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
+   // Ensure access to the library CDMs before the sandbox is turned on.
+   PreloadLibraryCdms();
+diff --git a/content/browser/sandbox_parameters_mac.mm b/content/browser/sandbox_parameters_mac.mm
+index d06e884..5a857d0 100644
+--- a/content/browser/sandbox_parameters_mac.mm
++++ b/content/browser/sandbox_parameters_mac.mm
+@@ -139,6 +139,17 @@ void SetupCommonSandboxParameters(
+       sandbox::policy::GetCanonicalPath(component_path).value();
+   CHECK(serializer->SetParameter(sandbox::policy::kParamComponentPath,
+                                  component_path_canonical));
++#else
++  // AliasMode: a folder with the fonts of Windows, for a profile that claims it
++  // (skia/ext/windows_font_collection.h). The policy lets every process read
++  // the folder of this parameter, which has no other use in this build.
++  const base::FilePath windows_fonts =
++      target_command_line.GetSwitchValuePath("aliasmode-windows-fonts");
++  if (!windows_fonts.empty()) {
++    CHECK(serializer->SetParameter(
++        sandbox::policy::kParamComponentPath,
++        sandbox::policy::GetCanonicalPath(windows_fonts).value()));
++  }
+ #endif
+ 
+   CHECK(serializer->SetParameter(sandbox::policy::kParamOsVersion,
+diff --git a/skia/BUILD.gn b/skia/BUILD.gn
+index 5650652..0e3f6ab 100644
+--- a/skia/BUILD.gn
++++ b/skia/BUILD.gn
+@@ -325,6 +325,10 @@ component("skia") {
+     public += [ "ext/skia_utils_win.h" ]
+     sources += [ "ext/skia_utils_win.cc" ]
+   }
++  if (is_linux || is_mac) {
++    public += [ "ext/windows_font_collection.h" ]
++    sources += [ "ext/windows_font_collection.cc" ]
++  }
+ 
+   if (use_blink) {
+     public += [ "ext/platform_canvas.h" ]
+diff --git a/skia/ext/windows_font_collection.cc b/skia/ext/windows_font_collection.cc
+new file mode 100644
+index 0000000..09c0dac
+--- /dev/null
++++ b/skia/ext/windows_font_collection.cc
+@@ -0,0 +1,584 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "skia/ext/windows_font_collection.h"
++
++#include <stdint.h>
++
++#include <algorithm>
++#include <cmath>
++#include <memory>
++#include <set>
++#include <tuple>
++#include <utility>
++
++#include "base/apostate/profile.h"
++#include "base/command_line.h"
++#include "base/files/file_enumerator.h"
++#include "base/files/file_path.h"
++#include "base/no_destructor.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "build/build_config.h"
++#include "skia/ext/skia_utils_base.h"
++#include "third_party/skia/include/ports/SkTypeface_fontations.h"
++
++namespace skia {
++
++namespace {
++
++constexpr char kFontsSwitch[] = "aliasmode-windows-fonts";
++
++constexpr uint16_t kEnglish = 0x409;
++
++// Ids of the "name" table.
++constexpr uint16_t kFamilyName = 1;
++constexpr uint16_t kSubfamilyName = 2;
++constexpr uint16_t kFullName = 4;
++constexpr uint16_t kPostScriptName = 6;
++constexpr uint16_t kTypographicFamilyName = 16;
++constexpr uint16_t kTypographicSubfamilyName = 17;
++constexpr uint16_t kVariationsPostScriptPrefix = 25;
++
++// Big-endian numbers at an offset; 0 where the data ends.
++class Reader {
++ public:
++  Reader() = default;
++  explicit Reader(base::span<const uint8_t> data) : data_(data) {}
++
++  size_t size() const { return data_.size(); }
++  uint32_t U8(size_t at) const { return at < data_.size() ? data_[at] : 0u; }
++  uint32_t U16(size_t at) const { return U8(at) << 8 | U8(at + 1); }
++  uint32_t U32(size_t at) const { return U16(at) << 16 | U16(at + 2); }
++  float Fixed(size_t at) const {
++    return static_cast<float>(static_cast<int32_t>(U32(at))) / 65536.0f;
++  }
++  Reader At(size_t at, size_t size) const {
++    if (at >= data_.size()) {
++      return Reader();
++    }
++    return Reader(data_.subspan(at, std::min(size, data_.size() - at)));
++  }
++  std::string Utf16(size_t at, size_t size) const {
++    std::u16string text;
++    for (size_t i = 0; i + 1 < size; i += 2) {
++      text.push_back(static_cast<char16_t>(U16(at + i)));
++    }
++    return base::UTF16ToUTF8(text);
++  }
++
++ private:
++  base::span<const uint8_t> data_;
++};
++
++constexpr uint32_t Tag(char a, char b, char c, char d) {
++  return static_cast<uint32_t>(a) << 24 | static_cast<uint32_t>(b) << 16 |
++         static_cast<uint32_t>(c) << 8 | static_cast<uint32_t>(d);
++}
++
++constexpr uint32_t kWeightAxis = Tag('w', 'g', 'h', 't');
++constexpr uint32_t kWidthAxis = Tag('w', 'd', 't', 'h');
++
++// The tables of one font of a file.
++class Tables {
++ public:
++  Tables(base::span<const uint8_t> file, int index) : file_(file) {
++    size_t start = 0;
++    if (file_.U32(0) == Tag('t', 't', 'c', 'f')) {
++      start = file_.U32(12 + 4 * static_cast<size_t>(index));
++    }
++    const size_t count = file_.U16(start + 4);
++    for (size_t i = 0; i < count; ++i) {
++      const size_t record = start + 12 + 16 * i;
++      tables_[file_.U32(record)] =
++          file_.At(file_.U32(record + 8), file_.U32(record + 12));
++    }
++  }
++
++  static int CountIn(base::span<const uint8_t> file) {
++    const Reader reader(file);
++    return reader.U32(0) == Tag('t', 't', 'c', 'f')
++               ? static_cast<int>(std::min(reader.U32(8), 64u))
++               : 1;
++  }
++
++  Reader Get(uint32_t tag) const {
++    const auto it = tables_.find(tag);
++    return it == tables_.end() ? Reader() : it->second;
++  }
++
++ private:
++  const Reader file_;
++  std::map<uint32_t, Reader> tables_;
++};
++
++// The strings of the "name" table that Windows reads, by language.
++class Names {
++ public:
++  explicit Names(const Reader& table) {
++    const size_t count = table.U16(2);
++    const size_t strings = table.U16(4);
++    for (size_t i = 0; i < count; ++i) {
++      const size_t record = 6 + 12 * i;
++      constexpr uint32_t kWindows = 3;
++      if (table.U16(record) != kWindows) {
++        continue;
++      }
++      std::string text = table.Utf16(strings + table.U16(record + 10),
++                                     table.U16(record + 8));
++      if (!text.empty()) {
++        by_language_[static_cast<uint16_t>(table.U16(record + 4))].emplace(
++            static_cast<uint16_t>(table.U16(record + 6)), std::move(text));
++      }
++    }
++  }
++
++  std::string Get(uint16_t language, uint16_t id) const {
++    const auto names = by_language_.find(language);
++    if (names == by_language_.end()) {
++      return std::string();
++    }
++    const auto name = names->second.find(id);
++    return name == names->second.end() ? std::string() : name->second;
++  }
++  std::string Family(uint16_t language) const {
++    std::string family = Get(language, kTypographicFamilyName);
++    return family.empty() ? Get(language, kFamilyName) : family;
++  }
++  std::string Subfamily(uint16_t language) const {
++    return Get(language, Get(language, kTypographicFamilyName).empty()
++                             ? kSubfamilyName
++                             : kTypographicSubfamilyName);
++  }
++  std::vector<uint16_t> Languages() const {
++    std::vector<uint16_t> languages;
++    for (const auto& [language, names] : by_language_) {
++      languages.push_back(language);
++    }
++    return languages;
++  }
++
++ private:
++  std::map<uint16_t, std::map<uint16_t, std::string>> by_language_;
++};
++
++// The style that the words of a font name say. DirectWrite files a font under
++// its name without these words.
++struct NamedStyle {
++  int weight = 0;
++  int width = 0;
++  bool slanted = false;
++};
++
++bool ReadStyleWord(std::string_view word, NamedStyle& style) {
++  struct Word {
++    std::string_view text;
++    int weight;
++    int width;
++    bool slanted;
++  };
++  static constexpr Word kWords[] = {
++      {"regular", 0, 0, false},        {"normal", 0, 0, false},
++      {"thin", 100, 0, false},         {"extralight", 200, 0, false},
++      {"ultralight", 200, 0, false},   {"light", 300, 0, false},
++      {"semilight", 350, 0, false},    {"demilight", 350, 0, false},
++      {"medium", 500, 0, false},       {"semibold", 600, 0, false},
++      {"demibold", 600, 0, false},     {"bold", 700, 0, false},
++      {"extrabold", 800, 0, false},    {"ultrabold", 800, 0, false},
++      {"black", 900, 0, false},        {"heavy", 900, 0, false},
++      {"extrablack", 950, 0, false},   {"ultrablack", 950, 0, false},
++      {"ultracondensed", 0, 1, false}, {"extracondensed", 0, 2, false},
++      {"condensed", 0, 3, false},      {"narrow", 0, 3, false},
++      {"semicondensed", 0, 4, false},  {"semiexpanded", 0, 6, false},
++      {"expanded", 0, 7, false},       {"extraexpanded", 0, 8, false},
++      {"ultraexpanded", 0, 9, false},  {"italic", 0, 0, true},
++      {"oblique", 0, 0, true}};
++  for (const Word& known : kWords) {
++    if (base::EqualsCaseInsensitiveASCII(word, known.text)) {
++      style.weight = known.weight ? known.weight : style.weight;
++      style.width = known.width ? known.width : style.width;
++      style.slanted = style.slanted || known.slanted;
++      return true;
++    }
++  }
++  return false;
++}
++
++// `name` without the style words at its end, which go into `style`.
++std::string StripStyleWords(std::string_view name, NamedStyle& style) {
++  while (true) {
++    const size_t space = name.rfind(' ');
++    if (space == std::string_view::npos || space == 0 ||
++        !ReadStyleWord(name.substr(space + 1), style)) {
++      return std::string(name);
++    }
++    name = base::TrimWhitespaceASCII(name.substr(0, space), base::TRIM_TRAILING);
++  }
++}
++
++// The words of `name` that are not about the style, which go into `style`.
++std::string OtherWords(std::string_view name, NamedStyle& style) {
++  std::vector<std::string_view> others;
++  for (std::string_view word : base::SplitStringPiece(
++           name, " ", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
++    if (!ReadStyleWord(word, style)) {
++      others.push_back(word);
++    }
++  }
++  return base::JoinString(others, " ");
++}
++
++int WidthClass(float percent) {
++  static constexpr float kPercents[] = {50, 62.5, 75, 87.5, 100,
++                                        112.5, 125, 150, 200};
++  int nearest = SkFontStyle::kNormal_Width;
++  float distance = 1000;
++  int width = 0;
++  for (float value : kPercents) {
++    ++width;
++    if (std::abs(value - percent) < distance) {
++      distance = std::abs(value - percent);
++      nearest = width;
++    }
++  }
++  return nearest;
++}
++
++std::unique_ptr<WindowsFontCollection> Load() {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  const base::FilePath folder =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kFontsSwitch);
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (folder.empty() || !profile || !profile->ua_platform() ||
++      *profile->ua_platform() != "Windows") {
++    return nullptr;
++  }
++  std::set<base::FilePath> paths;
++  base::FileEnumerator enumerator(folder, /*recursive=*/false,
++                                  base::FileEnumerator::FILES);
++  for (base::FilePath path = enumerator.Next(); !path.empty();
++       path = enumerator.Next()) {
++    if (path.MatchesExtension(".ttf") || path.MatchesExtension(".ttc") ||
++        path.MatchesExtension(".otf")) {
++      paths.insert(path);
++    }
++  }
++  std::vector<sk_sp<const SkData>> files;
++  for (const base::FilePath& path : paths) {
++    if (sk_sp<SkData> data = SkData::MakeFromFileName(path.value().c_str())) {
++      files.push_back(std::move(data));
++    }
++  }
++  if (files.empty()) {
++    return nullptr;
++  }
++  return std::make_unique<WindowsFontCollection>(std::move(files));
++#else
++  return nullptr;
++#endif
++}
++
++}  // namespace
++
++// static
++const WindowsFontCollection* WindowsFontCollection::Get() {
++  static const base::NoDestructor<std::unique_ptr<WindowsFontCollection>>
++      collection(Load());
++  return collection->get();
++}
++
++WindowsFontCollection::WindowsFontCollection(
++    std::vector<sk_sp<const SkData>> files)
++    : files_(std::move(files)) {
++  for (size_t file = 0; file < files_.size(); ++file) {
++    const base::span<const uint8_t> data = as_byte_span(*files_[file]);
++    const int count = Tables::CountIn(data);
++    for (int index = 0; index < count; ++index) {
++      AddFont(file, index, data);
++    }
++  }
++}
++
++WindowsFontCollection::~WindowsFontCollection() = default;
++
++void WindowsFontCollection::AddFont(size_t file,
++                                    int index,
++                                    base::span<const uint8_t> data) {
++  const Tables tables(data, index);
++  const Names names(tables.Get(Tag('n', 'a', 'm', 'e')));
++  const Reader os2 = tables.Get(Tag('O', 'S', '/', '2'));
++  const std::string english = names.Family(kEnglish);
++  if (english.empty() || !os2.size()) {
++    return;
++  }
++
++  Face face;
++  face.file = file;
++  face.index = index;
++  face.has_bitmap_strikes = tables.Get(Tag('E', 'B', 'D', 'T')).size() > 0;
++  const int weight_class = static_cast<int>(os2.U16(4));
++  const int width_class = static_cast<int>(os2.U16(6));
++  const uint32_t selection = os2.U16(62);
++  constexpr uint32_t kItalicBit = 1;
++  constexpr uint32_t kObliqueBit = 1 << 9;
++  face.slanted = selection & (kItalicBit | kObliqueBit);
++
++  NamedStyle style;
++  const std::string family = StripStyleWords(english, style);
++  std::vector<std::string> other_names;
++  for (uint16_t language : names.Languages()) {
++    if (language == kEnglish) {
++      continue;
++    }
++    NamedStyle unused;
++    other_names.push_back(StripStyleWords(names.Family(language), unused));
++  }
++
++  const auto index_name = [this](auto& map, std::string_view name) {
++    if (!name.empty()) {
++      map.emplace(base::ToLowerASCII(name), faces_.size());
++    }
++  };
++
++  const Reader variations = tables.Get(Tag('f', 'v', 'a', 'r'));
++  if (!variations.size()) {
++    StripStyleWords(base::StrCat({"- ", names.Subfamily(kEnglish)}), style);
++    // Few fonts leave the weight of the file at 400 and say another in their
++    // name.
++    face.weight = weight_class == SkFontStyle::kNormal_Weight && style.weight
++                      ? style.weight
++                      : weight_class;
++    face.width = width_class >= 1 && width_class <= 9
++                     ? width_class
++                     : static_cast<int>(SkFontStyle::kNormal_Width);
++    for (uint16_t language : names.Languages()) {
++      index_name(face_by_postscript_name_,
++                 names.Get(language, kPostScriptName));
++      index_name(face_by_full_name_, names.Get(language, kFullName));
++    }
++    AddFace(std::move(face), family, other_names);
++    return;
++  }
++
++  // Windows shows each named instance of a variable font as a font of its own.
++  // Those that differ in more than the style are families of their own:
++  // "Small" and "Semibold Small" of Sitka are the family Sitka Small.
++  const size_t axes = variations.U16(4);
++  const size_t axis_count = variations.U16(8);
++  const size_t axis_size = variations.U16(10);
++  const size_t instance_count = variations.U16(12);
++  const size_t instance_size = variations.U16(14);
++  const size_t instances = axes + axis_count * axis_size;
++  struct Instance {
++    Face face;
++    std::string words;
++    NamedStyle style;
++    std::vector<float> other_axes;
++  };
++  std::vector<Instance> found;
++  for (size_t i = 0; i < instance_count; ++i) {
++    const size_t at = instances + i * instance_size;
++    Instance instance;
++    instance.face = face;
++    instance.face.index = index | static_cast<int>(i + 1) << 16;
++    instance.words = OtherWords(
++        names.Get(kEnglish, static_cast<uint16_t>(variations.U16(at))),
++        instance.style);
++    instance.face.weight = instance.style.weight
++                               ? instance.style.weight
++                               : static_cast<int>(SkFontStyle::kNormal_Weight);
++    instance.face.width = instance.style.width
++                              ? instance.style.width
++                              : static_cast<int>(SkFontStyle::kNormal_Width);
++    for (size_t axis = 0; axis < axis_count; ++axis) {
++      const uint32_t tag = variations.U32(axes + axis * axis_size);
++      const float value = variations.Fixed(at + 4 + 4 * axis);
++      if (tag == kWeightAxis) {
++        instance.face.weight = static_cast<int>(std::lround(value));
++      } else if (tag == kWidthAxis) {
++        instance.face.width = WidthClass(value);
++      } else {
++        instance.other_axes.push_back(value);
++      }
++    }
++    found.push_back(std::move(instance));
++  }
++  for (Instance& instance : found) {
++    if (instance.words.empty()) {
++      // The usual one of several, "Regular" beside "Light Text".
++      for (const Instance& other : found) {
++        if (!other.words.empty() && other.other_axes == instance.other_axes) {
++          instance.words = other.words;
++          break;
++        }
++      }
++    }
++    const auto with_words = [&instance](std::string_view name) {
++      return instance.words.empty() ? std::string(name)
++                                    : base::StrCat({name, " ", instance.words});
++    };
++    const std::string instance_family = with_words(family);
++    static constexpr std::pair<int, std::string_view> kWeights[] = {
++        {100, " Thin"},     {200, " ExtraLight"}, {300, " Light"},
++        {350, " SemiLight"}, {500, " Medium"},     {600, " SemiBold"},
++        {700, " Bold"},     {800, " ExtraBold"},  {900, " Black"}};
++    static constexpr std::pair<int, std::string_view> kWidths[] = {
++        {1, " UltraCondensed"}, {2, " ExtraCondensed"}, {3, " Condensed"},
++        {4, " SemiCondensed"},  {6, " SemiExpanded"},   {7, " Expanded"},
++        {8, " ExtraExpanded"},  {9, " UltraExpanded"}};
++    std::string style_words;
++    for (const auto& [weight, word] : kWeights) {
++      if (instance.face.weight == weight) {
++        base::StrAppend(&style_words, {word});
++      }
++    }
++    for (const auto& [width, word] : kWidths) {
++      if (instance.face.width == width) {
++        base::StrAppend(&style_words, {word});
++      }
++    }
++    if (face.slanted) {
++      style_words += " Italic";
++    }
++    const std::string full_name = base::StrCat({instance_family, style_words});
++    index_name(face_by_full_name_, full_name);
++    std::string postscript_name;
++    const std::string prefix = names.Get(kEnglish, kVariationsPostScriptPrefix);
++    if (prefix.empty()) {
++      base::ReplaceChars(full_name, " ", "-", &postscript_name);
++    } else {
++      base::RemoveChars(style_words, " ", &postscript_name);
++      postscript_name = postscript_name.empty()
++                            ? prefix
++                            : base::StrCat({prefix, "-", postscript_name});
++    }
++    index_name(face_by_postscript_name_, postscript_name);
++    std::vector<std::string> instance_names;
++    for (const std::string& name : other_names) {
++      instance_names.push_back(with_words(name));
++    }
++    AddFace(std::move(instance.face), instance_family, instance_names);
++  }
++}
++
++void WindowsFontCollection::AddFace(
++    Face face,
++    std::string_view family,
++    const std::vector<std::string>& other_names) {
++  const auto [it, is_new] =
++      family_by_name_.emplace(base::ToLowerASCII(family), families_.size());
++  if (is_new) {
++    families_.push_back({std::string(family), {}});
++  }
++  const size_t family_index = it->second;
++  for (const std::string& name : other_names) {
++    if (!name.empty()) {
++      family_by_name_.emplace(base::ToLowerASCII(name), family_index);
++    }
++  }
++  face.family = family_index;
++  families_[family_index].faces.push_back(faces_.size());
++  faces_.push_back(std::move(face));
++}
++
++std::string_view WindowsFontCollection::FamilyName(
++    std::string_view name) const {
++  const auto it = family_by_name_.find(base::ToLowerASCII(name));
++  return it == family_by_name_.end() ? std::string_view()
++                                     : families_[it->second].name;
++}
++
++size_t WindowsFontCollection::NearestFace(const Family& family,
++                                          int weight,
++                                          int width,
++                                          bool italic) const {
++  // The distance is DirectWrite's: a step of width counts 11, the wrong slant
++  // 7 and 100 of weight 5. Of two fonts at one distance it takes the one in
++  // the direction of the request: the bolder one from 400 up, the lighter one
++  // below.
++  size_t nearest = 0;
++  std::tuple<float, float> nearest_key;
++  for (size_t index : family.faces) {
++    const Face& face = faces_[index];
++    const float x = 11.0f * (face.width - width);
++    const float y = face.slanted == italic ? 0.0f : 7.0f;
++    const float z = 5.0f * (face.weight - weight) / 100.0f;
++    const float along =
++        11.0f * (face.width - SkFontStyle::kNormal_Width) * 11.0f *
++            (width - SkFontStyle::kNormal_Width) +
++        (face.slanted && italic ? 7.0f * 7.0f : 0.0f) +
++        (face.weight - SkFontStyle::kNormal_Weight) *
++            (weight - SkFontStyle::kNormal_Weight) / 400.0f;
++    const std::tuple<float, float> key(x * x + y * y + z * z, -along);
++    if (index == family.faces.front() || key < nearest_key) {
++      nearest = index;
++      nearest_key = key;
++    }
++  }
++  return nearest;
++}
++
++sk_sp<SkTypeface> WindowsFontCollection::MatchFamily(
++    std::string_view name,
++    const SkFontStyle& style) const {
++  const auto it = family_by_name_.find(base::ToLowerASCII(name));
++  if (it == family_by_name_.end()) {
++    return nullptr;
++  }
++
++  // FirstMatchingFontWithoutSimulations() of SkFontMgr_win_dw.cpp. DirectWrite
++  // itself makes a font bold that is lighter than medium when the request is
++  // over 550, and slants an upright one. Skia refuses both and asks again
++  // without that style, except for a font with bitmap strikes. For an oblique
++  // request DirectWrite takes an upright font to slant, not an italic one.
++  int weight = style.weight();
++  SkFontStyle::Slant slant = style.slant();
++  size_t index = 0;
++  bool bold = false;
++  bool slanted = false;
++  while (true) {
++    index = NearestFace(families_[it->second], weight, style.width(),
++                        slant == SkFontStyle::kItalic_Slant);
++    const Face& face = faces_[index];
++    bold = weight > 550 && face.weight < SkFontStyle::kMedium_Weight;
++    slanted = slant != SkFontStyle::kUpright_Slant && !face.slanted;
++    if (face.has_bitmap_strikes || (!bold && !slanted)) {
++      break;
++    }
++    if (bold) {
++      weight = SkFontStyle::kNormal_Weight;
++    } else {
++      slant = SkFontStyle::kUpright_Slant;
++    }
++  }
++
++  base::AutoLock lock(lock_);
++  sk_sp<SkTypeface>& typeface = typefaces_[TypefaceKey(index, bold, slanted)];
++  if (!typeface) {
++    const Face& face = faces_[index];
++    typeface = SkTypeface_Make_Fontations(
++        files_[face.file], SkFontArguments().setCollectionIndex(face.index),
++        {.fBold = bold, .fOblique = slanted});
++  }
++  return typeface;
++}
++
++WindowsFontCollection::LocalFont WindowsFontCollection::MatchUniqueName(
++    std::string_view name) const {
++  const std::string lower = base::ToLowerASCII(name);
++  for (const auto* names : {&face_by_postscript_name_, &face_by_full_name_}) {
++    if (const auto it = names->find(lower); it != names->end()) {
++      const Face& face = faces_[it->second];
++      return {SkTypeface_Make_Fontations(
++                  files_[face.file],
++                  SkFontArguments().setCollectionIndex(face.index & 0xFFFF)),
++              families_[face.family].name};
++    }
++  }
++  return {};
++}
++
++}  // namespace skia
+diff --git a/skia/ext/windows_font_collection.h b/skia/ext/windows_font_collection.h
+new file mode 100644
+index 0000000..90afb7b
+--- /dev/null
++++ b/skia/ext/windows_font_collection.h
+@@ -0,0 +1,109 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef SKIA_EXT_WINDOWS_FONT_COLLECTION_H_
++#define SKIA_EXT_WINDOWS_FONT_COLLECTION_H_
++
++#include <stddef.h>
++
++#include <functional>
++#include <map>
++#include <string>
++#include <string_view>
++#include <tuple>
++#include <vector>
++
++#include "base/containers/span.h"
++#include "base/synchronization/lock.h"
++#include "base/thread_annotations.h"
++#include "third_party/skia/include/core/SkData.h"
++#include "third_party/skia/include/core/SkFontArguments.h"
++#include "third_party/skia/include/core/SkFontStyle.h"
++#include "third_party/skia/include/core/SkRefCnt.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++
++namespace skia {
++
++// The fonts of Windows in a folder, for a profile that claims Windows on
++// another system. A family name, a weight, a width and a slant reach the font
++// that DirectWrite and SkFontMgr_DirectWrite give for them on Windows.
++//
++// fontconfig and CoreText know a font by the names in its file and choose
++// among its styles in their own way: they give Segoe UI Semibold for a weight
++// of 500 where Windows gives Segoe UI, know "Sitka" but not "Sitka Small", and
++// "Franklin Gothic Medium" but not "Franklin Gothic".
++class SK_API WindowsFontCollection {
++ public:
++  struct LocalFont {
++    sk_sp<SkTypeface> typeface;
++    // The name of its family in Windows, in English.
++    std::string_view family;
++  };
++
++  // The fonts of --aliasmode-windows-fonts, or null when this process does not
++  // use such a folder. The first call reads the names of all fonts, on Linux
++  // before the sandbox starts.
++  static const WindowsFontCollection* Get();
++
++  explicit WindowsFontCollection(std::vector<sk_sp<const SkData>> files);
++  WindowsFontCollection(const WindowsFontCollection&) = delete;
++  WindowsFontCollection& operator=(const WindowsFontCollection&) = delete;
++  ~WindowsFontCollection();
++
++  // The English name of the family that `name` names in any language, or an
++  // empty string.
++  std::string_view FamilyName(std::string_view name) const;
++
++  // SkFontMgr::matchFamilyStyle(), as Windows answers it: null when no family
++  // has the name.
++  sk_sp<SkTypeface> MatchFamily(std::string_view name,
++                                const SkFontStyle& style) const;
++
++  // The font with this PostScript name or full name, for src: local().
++  // Windows gives the file of a variable font at its default position.
++  LocalFont MatchUniqueName(std::string_view name) const;
++
++ private:
++  struct Face {
++    size_t file = 0;
++    // SkFontArguments::setCollectionIndex(): the font of a collection, and in
++    // the upper half the named instance of a variable font, from 1.
++    int index = 0;
++    size_t family = 0;
++    int weight = SkFontStyle::kNormal_Weight;
++    int width = SkFontStyle::kNormal_Width;
++    bool slanted = false;
++    bool has_bitmap_strikes = false;
++  };
++  struct Family {
++    std::string name;
++    std::vector<size_t> faces;
++  };
++  // A face, and whether it is drawn bold and slanted.
++  using TypefaceKey = std::tuple<size_t, bool, bool>;
++
++  void AddFont(size_t file, int index, base::span<const uint8_t> data);
++  void AddFace(Face face,
++               std::string_view family,
++               const std::vector<std::string>& other_names);
++  size_t NearestFace(const Family& family,
++                     int weight,
++                     int width,
++                     bool italic) const;
++
++  const std::vector<sk_sp<const SkData>> files_;
++  std::vector<Face> faces_;
++  std::vector<Family> families_;
++  // By lower-case name.
++  std::map<std::string, size_t, std::less<>> family_by_name_;
++  std::map<std::string, size_t, std::less<>> face_by_postscript_name_;
++  std::map<std::string, size_t, std::less<>> face_by_full_name_;
++
++  mutable base::Lock lock_;
++  mutable std::map<TypefaceKey, sk_sp<SkTypeface>> typefaces_ GUARDED_BY(lock_);
++};
++
++}  // namespace skia
++
++#endif  // SKIA_EXT_WINDOWS_FONT_COLLECTION_H_
+diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
+index f388c9f..692e89e 100644
+--- a/third_party/blink/renderer/core/css/local_font_face_source.cc
++++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
+@@ -52,7 +52,9 @@ bool ProfileHidesResolvedFace(const AtomicString& font_name,
+   if (AdjustFamilyNameToAvoidUnsupportedFonts(font_name) != font_name) {
+     return true;
+   }
+-  if (!typeface) {
++  // Fonts of Windows in a folder: FontCache knows the family of each and has
++  // no answer for a hidden one.
++  if (!typeface || FontCache::UsesWindowsFonts()) {
+     return false;
+   }
+   SkString family;
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index 9530b0e..efca45d 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -1808,6 +1808,14 @@ component("platform") {
+   if (is_ios) {
+     sources += [ "fonts/ios/font_cache_ios.mm" ]
+   }
++  if (is_linux || is_mac) {
++    # AliasMode: the fonts of a profile that claims Windows.
++    sources += [
++      "fonts/win/font_fallback_win.cc",
++      "fonts/win/font_fallback_win.h",
++      "fonts/windows_fonts.cc",
++    ]
++  }
+   if (is_linux || is_chromeos) {
+     sources += [
+       "fonts/linux/font_cache_linux.cc",
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 1e7c8d1..5af5f7a 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -177,13 +177,13 @@ const AtomicString& PersonaSystemUiFamily() {
+ // family name. On those hosts the lookup for an instance name is the lookup
+ // for that family; the filter still decides by the name the page wrote, so
+ // the persona's list, which names the instances, is what shows them. A Windows
+-// host answers the names itself.
++// host answers the names itself, and so does a folder of Windows fonts.
+ AtomicString WindowsVariableFontFamily(const AtomicString& name) {
+ #if BUILDFLAG(IS_WIN)
+   return AtomicString();
+ #else
+   const base::apostate::Profile* profile = base::apostate::Profile::Get();
+-  if (!profile || !ClaimsWindows(*profile)) {
++  if (!profile || !ClaimsWindows(*profile) || FontCache::UsesWindowsFonts()) {
+     return AtomicString();
+   }
+   struct Instances {
+@@ -252,11 +252,11 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+   // family (Franklin Gothic is Franklin Gothic Medium). A Windows host answers
+   // them that way itself, as stock Windows Chrome shows Helvetica. A Mac host
+   // keeps these names hidden, because its lookup would reach the host's own
+-  // Helvetica.
++  // Helvetica, unless it has the fonts of Windows.
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
+   const bool windows_names = ClaimsWindows(*profile);
+ #else
+-  const bool windows_names = false;
++  const bool windows_names = UsesWindowsFonts();
+ #endif
+   if (windows_names) {
+     const AtomicString& alternate = AlternateFamilyName(family);
+@@ -284,8 +284,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+   const bool strip_stretch = true;
+ #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   // The Linux path emulates only the stretch table, and only for a Windows
+-  // persona. There is no weight emulation to mirror.
+-  const bool strip_weight = false;
++  // persona. There is no weight emulation to mirror, unless the fonts of
++  // Windows are there.
++  const bool strip_weight = UsesWindowsFonts();
+   const bool strip_stretch =
+       profile->ua_platform() && *profile->ua_platform() == "Windows";
+ #else
+@@ -293,8 +294,8 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+   // "Avenir Next Condensed" as separate families, so hiding one while showing
+   // the other is a claim a Mac can make, and stripping here would decline to
+   // hide a family the profile legitimately excluded.
+-  const bool strip_weight = false;
+-  const bool strip_stretch = false;
++  const bool strip_weight = UsesWindowsFonts();
++  const bool strip_stretch = UsesWindowsFonts();
+ #endif
+ 
+   if (strip_weight && StripOneSuffix(name, kWeightSuffixes)) {
+@@ -325,6 +326,12 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+ }
+ 
+ bool FontCache::ReachesListedFamily(const AtomicString& family) {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  if (UsesWindowsFonts()) {
++    const AtomicString english = WindowsFamilyName(family);
++    return !english.IsNull() && ProfileListsFamily(english);
++  }
++#endif
+   if (const auto it = reaches_listed_family_.find(family);
+       it != reaches_listed_family_.end()) {
+     return it->value;
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
+index 2652c44..264c1fa 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.h
++++ b/third_party/blink/renderer/platform/fonts/font_cache.h
+@@ -155,6 +155,19 @@ class PLATFORM_EXPORT FontCache final {
+   // is the host's, never the claimed machine's.
+   static bool ProfileListsFamily(const AtomicString& family);
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  // AliasMode: whether this process finds its fonts the Windows way, among the
++  // fonts of Windows in a folder (skia/ext/windows_font_collection.h). The
++  // functions with Windows in their name are in windows_fonts.cc and only for
++  // such a process.
++  static bool UsesWindowsFonts();
++
++  // The English name of the family that `name` names in any language, or null.
++  static AtomicString WindowsFamilyName(const AtomicString& name);
++#else
++  static constexpr bool UsesWindowsFonts() { return false; }
++#endif
++
+   // For a Windows persona, the listed family "<family> <weight word>" that
+   // Windows answers `family` with when `family` itself is not listed: Windows
+   // files Franklin Gothic Medium under Franklin Gothic as well, and fontconfig
+@@ -328,6 +341,18 @@ class PLATFORM_EXPORT FontCache final {
+                                    const FontFaceCreationParams&,
+                                    std::string& name);
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  // CreateFontPlatformData() and PlatformFallbackFontForCharacter() of a
++  // process that UsesWindowsFonts().
++  const FontPlatformData* CreateWindowsFontPlatformData(const FontDescription&,
++                                                        const AtomicString& family,
++                                                        float font_size,
++                                                        AlternateFontName);
++  const SimpleFontData* WindowsFallbackFontForCharacter(const FontDescription&,
++                                                        UChar32,
++                                                        FontFallbackPriority);
++#endif
++
+ #if BUILDFLAG(IS_LINUX)
+   // Apostate: CreateTypeface for a family name under a Windows persona,
+   // resolving the name the way Windows does. See font_cache_skia.cc.
+diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
+index 1f67e76..75f30c2 100644
+--- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
++++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
+@@ -430,6 +430,10 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+     UChar32 c,
+     const SimpleFontData*,
+     FontFallbackPriority fallback_priority) {
++  if (UsesWindowsFonts()) {
++    return WindowsFallbackFontForCharacter(font_description, c,
++                                           fallback_priority);
++  }
+   if (IsEmojiPresentationEmoji(fallback_priority)) {
+     // FIXME crbug.com/591346: We're overriding the fallback character here
+     // with the FAMILY emoji in the hope to find a suitable emoji font.
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+index 4a7bd13..98681bf 100644
+--- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+@@ -402,6 +402,10 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+     UChar32 character,
+     const SimpleFontData* font_data_to_substitute,
+     FontFallbackPriority fallback_priority) {
++  if (UsesWindowsFonts()) {
++    return WindowsFallbackFontForCharacter(font_description, character,
++                                           fallback_priority);
++  }
+   if (IsEmojiPresentationEmoji(fallback_priority)) {
+     if (const SimpleFontData* emoji_font =
+             GetFontData(font_description, AtomicString(kColorEmojiFontMac))) {
+@@ -501,6 +505,10 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
+ 
+ const SimpleFontData* FontCache::GetLastResortFallbackFont(
+     const FontDescription& font_description) {
++  if (UsesWindowsFonts()) {
++    return GetFontData(font_description, font_family_names::kArial,
++                       AlternateFontName::kLastResort);
++  }
+   // FIXME: Would be even better to somehow get the user's default font here.
+   // For now we'll pick the default that the user would get without changing
+   // any prefs.
+@@ -523,6 +531,10 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+     const FontFaceCreationParams& creation_params,
+     float size,
+     AlternateFontName alternate_name) {
++  if (UsesWindowsFonts()) {
++    return CreateWindowsFontPlatformData(
++        font_description, creation_params.Family(), size, alternate_name);
++  }
+   // CoreText restricts the access to the system dot prefixed fonts, so return
+   // nullptr to use fallback font instead.
+   if (IsSystemFontName(creation_params.Family())) {
+diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+index 7e96db5..8ef70dd 100644
+--- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
+@@ -456,6 +456,12 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+     const FontFaceCreationParams& creation_params,
+     float font_size,
+     AlternateFontName alternate_name) {
++#if BUILDFLAG(IS_LINUX)
++  if (UsesWindowsFonts()) {
++    return CreateWindowsFontPlatformData(
++        font_description, creation_params.Family(), font_size, alternate_name);
++  }
++#endif
+   std::string name;
+ 
+   sk_sp<SkTypeface> typeface;
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+index 13710b2..41771a1 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_fallback_win.cc
+@@ -40,6 +40,7 @@
+ #include "base/i18n/icubridge/default_icu_locale.h"
+ #include "base/memory/raw_span.h"
+ #include "base/no_destructor.h"
++#include "build/build_config.h"
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+ #include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+@@ -58,9 +59,17 @@ namespace {
+ 
+ inline bool IsFontPresent(const char* font_name_utf8,
+                           const SkFontMgr& font_manager) {
++#if BUILDFLAG(IS_WIN)
+   sk_sp<SkTypeface> tf(
+       font_manager.matchFamilyStyle(font_name_utf8, SkFontStyle()));
+   return !!tf;
++#else
++  // The fonts of Windows are in a folder, which can have more than the profile
++  // lists.
++  const AtomicString family = AtomicString::FromUtf8(font_name_utf8);
++  return !FontCache::ProfileHidesFamily(family) &&
++         !FontCache::WindowsFamilyName(family).IsNull();
++#endif
+ }
+ 
+ const char* FirstAvailableFont(
+diff --git a/third_party/blink/renderer/platform/fonts/windows_fonts.cc b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
+new file mode 100644
+index 0000000..fccfaeb
+--- /dev/null
++++ b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
+@@ -0,0 +1,294 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// How Chrome finds fonts on Windows, for a profile that claims Windows on
++// another system and has the fonts of Windows in a folder. This is
++// win/font_cache_skia_win.cc over skia::WindowsFontCollection, which stands in
++// for DirectWrite. fontconfig and CoreText take no part, so no font of the
++// host comes back under a Windows name or for a character.
++
++#include <unicode/uchar.h>
++
++#include <string>
++#include <string_view>
++#include <utility>
++
++#include "base/apostate/profile_noise.h"
++#include "base/containers/span.h"
++#include "base/strings/string_util.h"
++#include "skia/ext/font_utils.h"
++#include "skia/ext/windows_font_collection.h"
++#include "third_party/blink/renderer/platform/fonts/bitmap_glyphs_block_list.h"
++#include "third_party/blink/renderer/platform/fonts/font_cache.h"
++#include "third_party/blink/renderer/platform/fonts/font_description.h"
++#include "third_party/blink/renderer/platform/fonts/font_face_creation_params.h"
++#include "third_party/blink/renderer/platform/fonts/font_fallback_priority.h"
++#include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
++#include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
++#include "third_party/blink/renderer/platform/fonts/win/font_fallback_win.h"
++#include "third_party/blink/renderer/platform/text/character.h"
++#include "third_party/skia/include/core/SkFontMgr.h"
++#include "third_party/skia/include/core/SkString.h"
++#include "third_party/skia/include/core/SkTypeface.h"
++
++namespace blink {
++
++namespace {
++
++// A last word of a family name that Chrome takes off, to ask for this weight
++// or width of the family without it, when no family has the whole name
++// (TypefacesHasWeightSuffix() and TypefacesHasStretchSuffix()).
++struct StyleWord {
++  std::string_view suffix;
++  FontSelectionValue value;
++  bool is_weight;
++};
++
++bool TakeStyleWord(std::string& family, FontDescription& description) {
++  static constexpr StyleWord kStyleWords[] = {
++      {" thin", FontSelectionValue(100), true},
++      {" extralight", FontSelectionValue(200), true},
++      {" ultralight", FontSelectionValue(200), true},
++      {" light", FontSelectionValue(300), true},
++      {" regular", FontSelectionValue(400), true},
++      {" medium", FontSelectionValue(500), true},
++      {" demibold", FontSelectionValue(600), true},
++      {" semibold", FontSelectionValue(600), true},
++      {" extrabold", FontSelectionValue(800), true},
++      {" ultrabold", FontSelectionValue(800), true},
++      {" black", FontSelectionValue(900), true},
++      {" heavy", FontSelectionValue(900), true},
++      {" ultracondensed", kUltraCondensedWidthValue, false},
++      {" extracondensed", kExtraCondensedWidthValue, false},
++      {" condensed", kCondensedWidthValue, false},
++      {" narrow", kCondensedWidthValue, false},
++      {" semicondensed", kSemiCondensedWidthValue, false},
++      {" semiexpanded", kSemiExpandedWidthValue, false},
++      {" expanded", kExpandedWidthValue, false},
++      {" extraexpanded", kExtraExpandedWidthValue, false},
++      {" ultraexpanded", kUltraExpandedWidthValue, false}};
++  for (const StyleWord& word : kStyleWords) {
++    if (base::EndsWith(family, word.suffix,
++                       base::CompareCase::INSENSITIVE_ASCII)) {
++      family.resize(family.size() - word.suffix.size());
++      if (word.is_weight) {
++        description.SetWeight(word.value);
++      } else {
++        description.SetStretch(word.value);
++      }
++      return true;
++    }
++  }
++  return false;
++}
++
++// The families that IDWriteFontFallback::MapCharacters() tries for a character
++// that Chrome's own lists have no font for, measured on Windows 11 for every
++// character: it is one order, whatever the language and the font to replace.
++constexpr const char* kSystemFallback[] = {"Segoe UI",
++                                           "Javanese Text",
++                                           "Segoe UI Symbol",
++                                           "Segoe UI Emoji",
++                                           "Segoe UI Historic",
++                                           "Ebrima",
++                                           "Nirmala UI",
++                                           "Gadugi",
++                                           "SimSun",
++                                           "Yu Gothic UI",
++                                           "Microsoft JhengHei UI",
++                                           "Malgun Gothic",
++                                           "Mongolian Baiti",
++                                           "Leelawadee UI",
++                                           "Sans Serif Collection",
++                                           "SimSun-ExtB",
++                                           "SimSun-ExtG"};
++
++// The family that comes before all others for a few blocks, or null.
++const char* SystemFallbackForBlock(UChar32 character) {
++  switch (ublock_getCode(character)) {
++    case UBLOCK_CJK_COMPATIBILITY_IDEOGRAPHS:
++    case UBLOCK_CJK_COMPATIBILITY_FORMS:
++    case UBLOCK_SMALL_FORM_VARIANTS:
++      return "Microsoft JhengHei UI";
++    case UBLOCK_IDEOGRAPHIC_DESCRIPTION_CHARACTERS:
++    case UBLOCK_CJK_STROKES:
++      return "SimSun";
++    default:
++      return nullptr;
++  }
++}
++
++}  // namespace
++
++// static
++bool FontCache::UsesWindowsFonts() {
++  return skia::WindowsFontCollection::Get();
++}
++
++// static
++AtomicString FontCache::WindowsFamilyName(const AtomicString& name) {
++  const std::string_view family =
++      skia::WindowsFontCollection::Get()->FamilyName(name.Utf8());
++  return family.empty() ? AtomicString() : AtomicString::FromUtf8(family);
++}
++
++const FontPlatformData* FontCache::CreateWindowsFontPlatformData(
++    const FontDescription& font_description,
++    const AtomicString& family,
++    float font_size,
++    AlternateFontName alternate_name) {
++  const skia::WindowsFontCollection& fonts =
++      *skia::WindowsFontCollection::Get();
++  std::string name = family.Utf8();
++  sk_sp<SkTypeface> typeface;
++  if (alternate_name == AlternateFontName::kLocalUniqueFace) {
++    skia::WindowsFontCollection::LocalFont font = fonts.MatchUniqueName(name);
++    // A font of a family that the profile does not list is not installed.
++    if (font.typeface && (ProfileListsFamily(family) ||
++                          ProfileListsFamily(AtomicString::FromUtf8(
++                              font.family)))) {
++      typeface = std::move(font.typeface);
++    }
++    name.clear();
++  } else {
++    typeface = fonts.MatchFamily(name, font_description.SkiaFontStyle());
++    FontDescription description = font_description;
++    if (!typeface && alternate_name != AlternateFontName::kLastResort &&
++        TakeStyleWord(name, description)) {
++      typeface = fonts.MatchFamily(name, description.SkiaFontStyle());
++    }
++  }
++  if (!typeface) {
++    return nullptr;
++  }
++
++  const bool synthetic_bold =
++      ((font_description.Weight() >= kBoldThreshold && !typeface->isBold()) ||
++       font_description.IsSyntheticBold()) &&
++      font_description.SyntheticBoldAllowed();
++  const bool synthetic_italic =
++      ((font_description.Style() == kItalicSlopeValue &&
++        !typeface->isItalic()) ||
++       font_description.IsSyntheticItalic()) &&
++      font_description.SyntheticItalicAllowed();
++
++  if (base::apostate::ProfileNoiseVersion() >= 2) {
++    SkString typeface_family;
++    typeface->getFamilyName(&typeface_family);
++    font_size *= base::apostate::ProfileFontSizeScale(
++        std::string_view(typeface_family.c_str(), typeface_family.size()));
++  }
++
++  FontPlatformData* result = MakeGarbageCollected<FontPlatformData>(
++      typeface, name, font_size, synthetic_bold, synthetic_italic,
++      font_description.TextRendering(), ResolvedFontFeatures(),
++      font_description.Orientation());
++  result->SetAvoidEmbeddedBitmaps(
++      ShouldAvoidEmbeddedBitmapsForTypeface(*typeface));
++  return result;
++}
++
++const SimpleFontData* FontCache::WindowsFallbackFontForCharacter(
++    const FontDescription& font_description,
++    UChar32 character,
++    FontFallbackPriority fallback_priority) {
++  const auto font_with_character =
++      [this, character](const FontDescription& description,
++                        const AtomicString& family) -> const FontPlatformData* {
++    if (ProfileHidesFamily(family)) {
++      return nullptr;
++    }
++    const FontPlatformData* data =
++        GetFontPlatformData(description, FontFaceCreationParams(family));
++    return data && data->Typeface()->unicharToGlyph(character) ? data : nullptr;
++  };
++
++  // The first font of the page in its plain style, bold and italic made of it.
++  if (!IsEmojiPresentationEmoji(fallback_priority) &&
++      (font_description.Style() == kItalicSlopeValue ||
++       font_description.Weight() >= kBoldWeightValue)) {
++    FontDescription plain(font_description);
++    plain.SetStyle(kNormalSlopeValue);
++    plain.SetWeight(kNormalWeightValue);
++    if (const FontPlatformData* data =
++            font_with_character(plain, plain.Family().FamilyName())) {
++      FontPlatformData* styled = MakeGarbageCollected<FontPlatformData>(*data);
++      styled->SetSyntheticBold(font_description.Weight() >= kBoldThreshold &&
++                               font_description.SyntheticBoldAllowed());
++      styled->SetSyntheticItalic(
++          font_description.Style() == kItalicSlopeValue &&
++          font_description.SyntheticItalicAllowed());
++      return FontDataFromFontPlatformData(styled);
++    }
++  }
++
++  // Chrome's list for the script of the character.
++  if (fallback_priority == FontFallbackPriority::kText &&
++      unicode::IsEmoji(character)) {
++    fallback_priority = FontFallbackPriority::kEmojiText;
++  }
++  UScriptCode script = USCRIPT_INVALID_CODE;
++  const AtomicString& script_family = GetFallbackFamily(
++      character, font_description.GenericFamily(), font_description.Locale(),
++      fallback_priority, *skia::DefaultFontMgr(), script);
++  if (!script_family.IsNull()) {
++    if (const FontPlatformData* data =
++            font_with_character(font_description, script_family)) {
++      return FontDataFromFontPlatformData(data);
++    }
++  }
++
++  // Its fonts for many scripts, those of the list that Windows has.
++  static constexpr const char* kCjkFonts[] = {"ms pgothic", "simsun"};
++  static constexpr const char* kCommonFonts[] = {
++      "tahoma",     "lucida sans unicode", "microsoft sans serif",
++      "palatino linotype", "ms pgothic",   "simsun"};
++  const base::span<const char* const> wide_fonts =
++      script == USCRIPT_HAN ? base::span<const char* const>(kCjkFonts)
++                            : base::span<const char* const>(kCommonFonts);
++  for (const char* family : wide_fonts) {
++    if (const FontPlatformData* data =
++            font_with_character(font_description, AtomicString(family))) {
++      return FontDataFromFontPlatformData(data);
++    }
++  }
++
++  // What DirectWrite finds. It has nothing for a character that is not to be
++  // seen, and for four Tibetan signs although Nirmala UI has them.
++  if (u_hasBinaryProperty(character, UCHAR_DEFAULT_IGNORABLE_CODE_POINT) ||
++      (character >= 0x0FD5 && character <= 0x0FD8)) {
++    return nullptr;
++  }
++  const auto system_font =
++      [&](const char* name) -> const SimpleFontData* {
++    const AtomicString family(name);
++    const sk_sp<SkTypeface> typeface =
++        ProfileHidesFamily(family)
++            ? nullptr
++            : skia::WindowsFontCollection::Get()->MatchFamily(
++                  name, font_description.SkiaFontStyle());
++    if (!typeface || !typeface->unicharToGlyph(character)) {
++      return nullptr;
++    }
++    // Chrome asks for the style that was found, so this font gets no synthetic
++    // style.
++    FontDescription found(font_description);
++    found.UpdateFromSkiaFontStyle(typeface->fontStyle());
++    const FontPlatformData* data = font_with_character(found, family);
++    return data ? FontDataFromFontPlatformData(data) : nullptr;
++  };
++  if (const char* family = SystemFallbackForBlock(character)) {
++    if (const SimpleFontData* data = system_font(family)) {
++      return data;
++    }
++  }
++  for (const char* family : kSystemFallback) {
++    if (const SimpleFontData* data = system_font(family)) {
++      return data;
++    }
++  }
++  return nullptr;
++}
++
++}  // namespace blink
+diff --git a/third_party/skia/include/ports/SkTypeface_fontations.h b/third_party/skia/include/ports/SkTypeface_fontations.h
+index dfb885d..7ee5ed8 100644
+--- a/third_party/skia/include/ports/SkTypeface_fontations.h
++++ b/third_party/skia/include/ports/SkTypeface_fontations.h
+@@ -21,6 +21,18 @@ SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(std::unique_ptr<SkStreamAsse
+ SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
+                                                     const SkFontArguments& args);
+ 
++/** AliasMode: the styles that DirectWrite gives a font which has no face for them. Bold grows each
++ *  glyph by a fiftieth of the em, up and to the right, and widens it as much. Oblique slants the
++ *  glyphs by a third. The typeface has the style, so no other synthetic style comes on top.
++ */
++struct SkFontationsSimulations {
++    bool fBold = false;
++    bool fOblique = false;
++};
++SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
++                                                    const SkFontArguments& args,
++                                                    SkFontationsSimulations simulations);
++
+ /** AliasMode: the contrast and gamma for the anti-aliased glyph masks of every Fontations
+  *  typeface of this process, in place of those of the surface. A surface that asks for no
+  *  contrast and no gamma keeps none. Call it before the first text is drawn.
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 2c9f236..af51260 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -24,7 +24,9 @@
+ #include "src/ports/SkTypeface_fontations_priv.h"
+ #include "src/ports/fontations/src/skpath_bridge.h"
+ 
++#include <algorithm>
+ #include <atomic>
++#include <cmath>
+ #include <optional>
+ #include <utility>
+ 
+@@ -137,6 +139,12 @@ sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
+     return SkTypeface_Fontations::MakeFromData(std::move(fontData), args);
+ }
+ 
++sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
++                                             const SkFontArguments& args,
++                                             SkFontationsSimulations simulations) {
++    return SkTypeface_Fontations::MakeFromData(std::move(fontData), args, simulations);
++}
++
+ static_assert(
+         sizeof(fontations_ffi::PaletteOverride) == sizeof(SkFontArguments::Palette::Override) &&
+                 sizeof(fontations_ffi::PaletteOverride::index) ==
+@@ -171,7 +179,8 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromStream(std::unique_ptr<SkStream
+ }
+ 
+ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
+-                                                      const SkFontArguments& args) {
++                                                      const SkFontArguments& args,
++                                                      SkFontationsSimulations simulations) {
+     uint32_t ttcIndex = args.getCollectionIndex() & 0xFFFF;
+     rust::Box<fontations_ffi::BridgeFontRef> bridgeFontRef = make_bridge_font_ref(data, ttcIndex);
+     if (!fontations_ffi::font_ref_is_valid(*bridgeFontRef)) {
+@@ -223,6 +232,12 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
+                             fontStyle.width,
+                             static_cast<SkFontStyle::Slant>(fontStyle.slant));
+     }
++    if (simulations.fBold || simulations.fOblique) {
++        style = SkFontStyle(
++                simulations.fBold ? static_cast<int>(SkFontStyle::kBold_Weight) : style.weight(),
++                style.width(),
++                simulations.fOblique ? SkFontStyle::kOblique_Slant : style.slant());
++    }
+     rust::Box<fontations_ffi::BridgeOutlineCollection> outlines =
+             fontations_ffi::get_outline_collection(*bridgeFontRef);
+ 
+@@ -236,15 +251,17 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
+     rust::Vec<uint32_t> palette =
+             resolve_palette(*bridgeFontRef, args.getPalette().index, paletteOverrides);
+ 
+-    return sk_sp<SkTypeface>(new SkTypeface_Fontations(data,
+-                                                       style,
+-                                                       ttcIndex,
+-                                                       std::move(bridgeFontRef),
+-                                                       std::move(mappingIndex),
+-                                                       std::move(normalizedCoords),
+-                                                       std::move(outlines),
+-                                                       std::move(glyphStyles),
+-                                                       std::move(palette)));
++    sk_sp<SkTypeface_Fontations> typeface(new SkTypeface_Fontations(data,
++                                                                    style,
++                                                                    ttcIndex,
++                                                                    std::move(bridgeFontRef),
++                                                                    std::move(mappingIndex),
++                                                                    std::move(normalizedCoords),
++                                                                    std::move(outlines),
++                                                                    std::move(glyphStyles),
++                                                                    std::move(palette)));
++    typeface->fSimulations = simulations;
++    return typeface;
+ }
+ 
+ namespace sk_fontations {
+@@ -318,8 +335,25 @@ void SkTypeface_Fontations::getGlyphToUnicodeMap(SkSpan<SkUnichar> codepointForG
+     fontations_ffi::fill_glyph_to_unicode_map(*fBridgeFontRef, codepointForGlyphSlice);
+ }
+ 
++float SkTypeface_Fontations::getSimulatedBold() const {
++    const int upem = fSimulations.fBold ? this->getUnitsPerEm() : 0;
++    return upem > 0 ? std::round(upem / 50.0f) / upem : 0;
++}
++
+ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+     rec->useStrokeForFakeBold();
++    if (const float bold = this->getSimulatedBold()) {
++        // A stroke of this width, and generatePathImpl() moves the glyph by half of it. Embedded
++        // bitmaps have no bold.
++        const SkScalar frameWidth = std::max(rec->fFrameWidth, 0.0f) + rec->fTextSize * bold;
++        rec->fFlags |= SkScalerContext::kEmbolden_Flag;
++        rec->useStrokeForFakeBold();
++        rec->fFrameWidth = frameWidth;
++        rec->fFlags &= ~SkScalerContext::kEmbeddedBitmapText_Flag;
++    }
++    if (fSimulations.fOblique) {
++        rec->fPreSkewX -= SK_Scalar1 / 3;
++    }
+ 
+     // See https://issues.skia.org/issues/396360753
+     // We would like Fontations anti-aliasing on a surface with unknown pixel geometry to
+@@ -392,6 +426,7 @@ public:
+ 
+         fRec.computeMatrices(
+                 SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
++        fSimulatedBold = fScale.y() * realTypeface.getSimulatedBold();
+ 
+         fDoLinearMetrics = this->isLinearMetrics();
+ 
+@@ -631,6 +666,14 @@ protected:
+                 }
+             }
+         }
++        if (fSimulatedBold > 0 && x_advance > 0) {
++            // A glyph without an outline, such as a space, keeps its width.
++            fontations_ffi::BridgeScalerMetrics scalerMetrics;
++            const auto grown = generatePathImpl(glyph.getGlyphID(), scalerMetrics);
++            if (grown && !grown->path.isEmpty()) {
++                x_advance += fSimulatedBold;
++            }
++        }
+         mx.advance = fRemainingMatrix.mapPoint({x_advance, 0});
+ 
+         if (has_colrv1_glyph || has_colrv0_glyph) {
+@@ -865,10 +908,12 @@ protected:
+                           fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
+         if (auto path = generatePathForGlyphId(glyphId, fScale.y(),
+                                                *fHintingInstance, scalerMetrics)) {
+-            if (auto newpath = path->tryMakeTransform(fRemainingMatrix)) {
++            SkMatrix matrix = fRemainingMatrix;
++            matrix.preTranslate(fSimulatedBold / 2, -fSimulatedBold / 2);
++            if (auto newpath = path->tryMakeTransform(matrix)) {
+                 return {{
+                     *newpath,
+-                    !fRemainingMatrix.isIdentity()
++                    !matrix.isIdentity()
+                 }};
+             }
+         }
+@@ -999,6 +1044,7 @@ protected:
+ private:
+     SkVector fScale;
+     SkMatrix fRemainingMatrix;
++    float fSimulatedBold = 0;
+     sk_sp<SkData> fFontData = nullptr;
+     const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
+     const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
+@@ -1056,7 +1102,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+             make_normalized_coords(*fBridgeFontRef, fusedArgs.getVariationDesignPosition());
+ 
+     if (!fontations_ffi::normalized_coords_equal(*normalized_args, *fBridgeNormalizedCoords)) {
+-        return MakeFromData(fFontData, fusedArgs);
++        return MakeFromData(fFontData, fusedArgs, fSimulations);
+     }
+ 
+     // TODO(skbug.com/330149870): Palette differences are not fused, see DWrite backend impl.
+@@ -1068,7 +1114,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+ 
+     if (fPalette.size() != newPalette.size() ||
+         memcmp(fPalette.data(), newPalette.data(), fPalette.size() * sizeof(fPalette[0]))) {
+-        return MakeFromData(fFontData, fusedArgs);
++        return MakeFromData(fFontData, fusedArgs, fSimulations);
+     }
+ 
+     return sk_ref_sp(this);
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations_priv.h b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
+index 9b54877..a64b07f 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations_priv.h
++++ b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
+@@ -17,6 +17,7 @@
+ #include "include/core/SkTypeface.h"
+ #include "include/private/SkOnce.h"
+ #include "include/private/SkOnlyStackAllocatable.h"
++#include "include/ports/SkTypeface_fontations.h"
+ #include "include/private/SkTArray.h"
+ #include "src/core/SkAdvancedTypefaceMetrics.h"
+ #include "src/core/SkScalerContext.h"
+@@ -215,10 +216,14 @@ public:
+     SkSpan<const SkColor> getPalette() const {
+         return SkSpan(reinterpret_cast<const SkColor*>(fPalette.data()), fPalette.size());
+     }
++    /** How much the simulated bold grows a glyph, in em. 0 without it. */
++    float getSimulatedBold() const;
+ 
+     static constexpr SkTypeface::FactoryId FactoryId = SkTypefaces::Fontations::FactoryId;
+ 
+-    static sk_sp<SkTypeface> MakeFromData(sk_sp<const SkData> fontData, const SkFontArguments&);
++    static sk_sp<SkTypeface> MakeFromData(sk_sp<const SkData> fontData,
++                                          const SkFontArguments&,
++                                          SkFontationsSimulations = {});
+     static sk_sp<SkTypeface> MakeFromStream(std::unique_ptr<SkStreamAsset>, const SkFontArguments&);
+ 
+ protected:
+@@ -260,6 +265,7 @@ private:
+     rust::Box<fontations_ffi::BridgeOutlineCollection> fOutlines;
+     rust::Box<fontations_ffi::BridgeGlyphStyles> fGlyphStyles;
+     rust::Vec<uint32_t> fPalette;
++    SkFontationsSimulations fSimulations;
+ 
+     mutable SkOnce fGlyphMasksMayNeedCurrentColorOnce;
+     mutable bool fGlyphMasksMayNeedCurrentColor;

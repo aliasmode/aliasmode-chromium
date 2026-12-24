@@ -843,6 +843,8 @@
         "Cambria",
         "Cambria Math",
         "Candara",
+        "Cascadia Code",
+        "Cascadia Mono",
         "Comic Sans MS",
         "Consolas",
         "Constantia",
@@ -885,9 +887,11 @@
         "Microsoft Yi Baiti",
         "MingLiU-ExtB",
         "MingLiU_HKSCS-ExtB",
+        "MingLiU_MSCS-ExtB",
         "Mongolian Baiti",
         "Myanmar Text",
         "NSimSun",
+        "Nirmala Text",
         "Nirmala UI",
         "Nirmala UI Semilight",
         "PMingLiU-ExtB",
@@ -932,14 +936,7 @@
         "Yu Gothic UI Light",
         "Yu Gothic UI Semibold",
         "Yu Gothic UI Semilight"
-       ],
-       "generic_family_map": {
-        "cursive": "Comic Sans MS",
-        "fantasy": "Impact",
-        "monospace": "Consolas",
-        "sans-serif": "Arial",
-        "serif": "Times New Roman"
-       }
+       ]
       }
      },
      "weight": 100
@@ -1750,6 +1747,7 @@
         "Gabriola",
         "Gadugi",
         "Georgia",
+        "HoloLens MDL2 Assets",
         "Impact",
         "Ink Free",
         "Javanese Text",
@@ -1821,14 +1819,7 @@
         "Yu Gothic UI Light",
         "Yu Gothic UI Semibold",
         "Yu Gothic UI Semilight"
-       ],
-       "generic_family_map": {
-        "cursive": "Comic Sans MS",
-        "fantasy": "Impact",
-        "monospace": "Consolas",
-        "sans-serif": "Arial",
-        "serif": "Times New Roman"
-       }
+       ]
       }
      },
      "weight": 100
@@ -2715,6 +2706,8 @@
         "Cambria",
         "Cambria Math",
         "Candara",
+        "Cascadia Code",
+        "Cascadia Mono",
         "Comic Sans MS",
         "Consolas",
         "Constantia",
@@ -2727,6 +2720,7 @@
         "Gabriola",
         "Gadugi",
         "Georgia",
+        "HoloLens MDL2 Assets",
         "Impact",
         "Ink Free",
         "Javanese Text",
@@ -2804,14 +2798,7 @@
         "Yu Gothic UI Light",
         "Yu Gothic UI Semibold",
         "Yu Gothic UI Semilight"
-       ],
-       "generic_family_map": {
-        "cursive": "Comic Sans MS",
-        "fantasy": "Impact",
-        "monospace": "Consolas",
-        "sans-serif": "Arial",
-        "serif": "Times New Roman"
-       }
+       ]
       }
      },
      "weight": 100

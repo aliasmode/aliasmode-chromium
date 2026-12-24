@@ -6,9 +6,12 @@ tests as the system it is on when CHROME_BIN names one, or google-chrome is on t
 
 from __future__ import annotations
 
+import base64
 import os
 import shutil
+import struct
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +43,25 @@ AAC = """async () => {
   const ok = async (bitrate) => (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate })).supported;
   return [await ok(128000), await ok(100000), MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2")];
 }"""
+# Every number of metrics.ttf is another one: hhea 812 -213 37, typo 727 -287 101, win 953 359, x 520 wide and 473 high.
+FONT = (Path(__file__).parent / "pages" / "metrics.ttf").read_bytes()
+OS2 = {"fsSelection": 62, "usWinAscent": 74, "usWinDescent": 76, "sxHeight": 86}
+METRICS = """async (fonts) => {
+  const r = {}, text = document.createElement("canvas").getContext("2d");
+  for (const [name, data] of Object.entries(fonts)) {
+    document.fonts.add(await new FontFace(name, `url(data:font/ttf;base64,${data})`).load());
+    const box = document.body.appendChild(document.createElement("div"));
+    box.style = `position:absolute;white-space:nowrap;font:1000px ${name}`;
+    box.innerHTML = "<p>x</p><p style=width:1ex></p><input style=font:inherit>";
+    text.font = box.style.font;
+    const [line, ex, input] = box.children;
+    r[name] = [text.measureText("x").fontBoundingBoxAscent, line.offsetHeight, ex.offsetWidth, input.offsetWidth];
+  }
+  const small = document.body.appendChild(document.createElement("span"));
+  small.style = "font-family:plain;font-size:.1em"; small.textContent = "xxxxxxxxxx";
+  r.smallest = Math.round(small.getBoundingClientRect().width / 5.2);
+  return r;
+}"""
 PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
 <p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
 <textarea id=area>abcdef</textarea><div id=rich contenteditable><b>one</b> two</div>
@@ -59,6 +81,14 @@ SYSTEMS = {
         "light": ["rgb(0, 95, 204)", "rgb(179, 215, 255)", "rgb(0, 0, 0)"], "dark": ["rgb(153, 200, 255)", *DARK[1:]],
         "word": 3, "backThenForward": [5, 5], "toTheStart": [0, 6], "direction": "none", "bold": True, "deleted": "one  three",
     },
+}
+# For each font: ascent, height of a line, 1ex and width of an <input>, at 1000 px. Then the smallest text.
+NUMBERS = {
+    "windows": {"plain": [953, 1312, 451, 11522], "typo": [727, 1115, 451, 11522], "low": [800, 1062, 451, 11522],
+                "old": [953, 1312, 473, 11522], "smallest": 6},
+    "linux": {"plain": [812, 1062, 451, 8045], "typo": [727, 1115, 451, 8045], "low": [812, 1062, 451, 8045],
+              "old": [812, 1062, 485, 8045], "smallest": 6},
+    "macos": {**{font: [812, 1062, 473, 10700] for font in ("plain", "typo", "low", "old")}, "smallest": 9},
 }
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
@@ -111,3 +141,18 @@ def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
         assert record["aac"] == [False, False, False]
     elif HOST != "linux":  # a Linux host has no AAC encoder for any profile
         assert record["aac"] == [True, system == "macos" and HOST == "macos", True]
+
+
+def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
+    system, page = opened
+
+    def font(**fields):
+        data = bytearray(FONT)
+        table = int.from_bytes(data[data.index(b"OS/2") + 8:][:4], "big")
+        for name, value in fields.items():
+            struct.pack_into(">h", data, table + OS2[name], value)
+        return base64.b64encode(data).decode()
+
+    record.update(page.evaluate(METRICS, {
+        "plain": font(), "typo": font(fsSelection=1 << 7), "low": font(usWinAscent=800, usWinDescent=200), "old": font(sxHeight=0)}))
+    assert record["plain"] and {k: record[k] for k in NUMBERS[system]} == NUMBERS[system]
