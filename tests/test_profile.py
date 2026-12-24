@@ -199,7 +199,8 @@ def test_fonts_are_the_personas(case, record):
     profile = profile_of(case)
     allowlist = set(profile["fonts"]["enumeration_allowlist"])
     visible = set(case.values["page"]["fonts"]["visible"])
-    allowed = allowlist | (WINDOWS_ALIASES if case.launch.persona == "windows" else set())
+    allowed = (allowlist | set(profile["fonts"].get("unlisted_families", []))
+               | (WINDOWS_ALIASES if case.launch.persona == "windows" else set()))
     leaked = sorted(visible - allowed)
     record.update(visible=len(visible), allowlisted=len(allowlist), visible_of_allowlist=len(visible & allowlist), leaked=leaked)
     assert leaked == [], f"fonts outside the persona's list are visible: {leaked}"

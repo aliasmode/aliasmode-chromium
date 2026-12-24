@@ -259,6 +259,9 @@ class CatalogueIntegrityTests(unittest.TestCase):
                 required = option["requires"]["families"]
                 families = option["value"]["fonts"]["enumeration_allowlist"]
                 self.assertEqual(sorted(families), families, option["id"])
+                unlisted = option["value"]["fonts"].get("unlisted_families", [])
+                self.assertEqual(sorted(set(unlisted) - set(families)), unlisted, option["id"])
+                self.assertEqual(platform == "macos", bool(unlisted), option["id"])
                 self.assertEqual(sorted(required), required, option["id"])
                 # Windows lists a variable font by its named instances and never
                 # by the family the host installs (patch 0156), so an installed

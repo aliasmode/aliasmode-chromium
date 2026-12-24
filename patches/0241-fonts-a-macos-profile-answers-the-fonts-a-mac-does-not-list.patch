@@ -1,0 +1,184 @@
+Subject: [PATCH] fonts: a macOS profile answers the fonts a Mac does not list
+
+macOS has about 130 families that queryLocalFonts() leaves out but that a page
+gets when it names them: Times, Courier, Seravek, the Hiragino Kaku Gothic
+families, many Noto Sans fonts and more. The profile hid them, because they
+are not in its list, so every macOS profile was a Mac without Times.
+
+fonts.unlisted_families of the profile has these families. A Mac also finds a
+family by the PostScript name of one of its fonts (ArialMT), by the name that
+older programs have for a style (Avenir Black) and by its name in any
+language, so there such a name shows when the family behind it does.
+
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index 1bf35bb..8e43cce 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -1190,6 +1190,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
+         profile->font_enumeration_allowlist_.insert(ToLowerASCII(*family));
+       }
+     }
++
++    if (const ListValue* families = fonts->FindList("unlisted_families")) {
++      for (const Value& v : *families) {
++        const std::string* family = v.GetIfString();
++        if (!family) {
++          LOG(ERROR) << "apostate: invalid fonts.unlisted_families entry";
++          return nullptr;
++        }
++        profile->unlisted_font_families_.insert(ToLowerASCII(*family));
++      }
++    }
+   }
+ 
+   if (const DictValue* extensions = dict->FindDict("extensions")) {
+@@ -1550,4 +1561,9 @@ bool Profile::FontFamilyEnumerable(std::string_view family) const {
+   return font_enumeration_allowlist_.contains(ToLowerASCII(family));
+ }
+ 
++bool Profile::FontFamilyAnswers(std::string_view family) const {
++  return FontFamilyEnumerable(family) ||
++         unlisted_font_families_.contains(ToLowerASCII(family));
++}
++
+ }  // namespace base::apostate
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index 3c67b0f..b5e0236 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -645,6 +645,10 @@ class BASE_EXPORT Profile {
+   // FontFaceCache).
+   bool FontFamilyEnumerable(std::string_view family) const;
+ 
++  // Whether a page finds `family` when it names it. macOS has families that it
++  // does not list, such as Times; fonts.unlisted_families names them.
++  bool FontFamilyAnswers(std::string_view family) const;
++
+   struct SpeechVoice {
+     std::string name;
+     std::string lang;
+@@ -860,6 +864,7 @@ class BASE_EXPORT Profile {
+   std::set<std::string> hw_decode_codecs_;
+   std::map<std::string, std::string> generic_font_family_map_;
+   std::set<std::string> font_enumeration_allowlist_;
++  std::set<std::string> unlisted_font_families_;
+   bool has_speech_voice_filter_ = false;
+   std::vector<SpeechVoice> speech_voices_;
+   std::optional<std::string> timezone_;
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 60348e1..4515240 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -145,6 +145,16 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
+   return profile.ua_platform() && *profile.ua_platform() == "Windows";
+ }
+ 
++// Whether the claimed system finds a family by the name of one of its fonts
++// too, as macOS does.
++bool AnswersFontNames(const base::apostate::Profile& profile) {
++#if BUILDFLAG(IS_MAC)
++  return profile.ua_platform() && *profile.ua_platform() == "macOS";
++#else
++  return false;
++#endif
++}
++
+ // Apostate: the family `system-ui` resolves to on the platform the profile
+ // claims, or empty to keep this build's own answer. Windows Chrome takes it
+ // from the shell's menu font, Segoe UI, and Linux Chrome from the desktop
+@@ -233,11 +243,11 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+     }
+   }
+ 
+-  // The list has English names. A name in another script shows when it is a
+-  // name of an installed font that the list has.
++  // The list has English names. A name in another script, or of one font, shows
++  // when it is a name of an installed font that the list has.
+   const auto lists = [profile](std::string_view candidate) {
+-    return profile->FontFamilyEnumerable(candidate) ||
+-           (!base::IsStringASCII(candidate) &&
++    return profile->FontFamilyAnswers(candidate) ||
++           ((AnswersFontNames(*profile) || !base::IsStringASCII(candidate)) &&
+             FontCache::Get().ReachesListedFamily(
+                 AtomicString::FromUtf8(candidate)));
+   };
+@@ -341,6 +351,11 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+   }
+   bool answers = false;
+   bool listed = false;
++#if BUILDFLAG(IS_MAC)
++  const AtomicString english = MacFamilyName(family);
++  answers = !english.IsNull();
++  listed = answers && ProfileListsFamily(english);
++#else
+   // A font manager may give another font for a name it does not know, so the
+   // name itself has to be among those of the font.
+   if (sk_sp<SkTypeface> typeface = skia::DefaultFontMgr()->matchFamilyStyle(
+@@ -355,6 +370,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+     }
+     names->unref();
+   }
++#endif
+   reaches_listed_family_.Set(family, answers && listed);
+   return answers && listed;
+ }
+@@ -362,7 +378,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+ // static
+ bool FontCache::ProfileListsFamily(const AtomicString& family) {
+   const base::apostate::Profile* profile = base::apostate::Profile::Get();
+-  return !profile || profile->FontFamilyEnumerable(family.Utf8());
++  return !profile || profile->FontFamilyAnswers(family.Utf8());
+ }
+ 
+ // static
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
+index 264c1fa..02e7504 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.h
++++ b/third_party/blink/renderer/platform/fonts/font_cache.h
+@@ -168,6 +168,13 @@ class PLATFORM_EXPORT FontCache final {
+   static constexpr bool UsesWindowsFonts() { return false; }
+ #endif
+ 
++#if BUILDFLAG(IS_MAC)
++  // AliasMode: the English name of the family that macOS finds under `name`,
++  // which may be a name of the family in any language or of one of its fonts,
++  // or null.
++  static AtomicString MacFamilyName(const AtomicString& name);
++#endif
++
+   // For a Windows persona, the listed family "<family> <weight word>" that
+   // Windows answers `family` with when `family` itself is not listed: Windows
+   // files Franklin Gothic Medium under Franklin Gothic as well, and fontconfig
+@@ -425,7 +432,8 @@ class PLATFORM_EXPORT FontCache final {
+       unique_name_typeface_cache_;
+ 
+   // Whether an installed font that the profile lists answers to `family`, a
+-  // name that is not in English. Asks the platform once per name.
++  // name that is not in English or, on macOS, another name of the font. Asks
++  // the platform once per name.
+   bool ReachesListedFamily(const AtomicString& family);
+   HashMap<AtomicString, bool> reaches_listed_family_;
+ 
+diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+index 98681bf..8390592 100644
+--- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
++++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
+@@ -389,6 +389,18 @@ void FontCache::InvalidateFromAnyThread() {
+   FontCache::Get().Invalidate();
+ }
+ 
++// static
++AtomicString FontCache::MacFamilyName(const AtomicString& name) {
++  ScopedCFTypeRef<CTFontRef> font =
++      MatchFontFamily(name, kNormalWeightValue, kNormalSlopeValue,
++                      kNormalWidthValue, /*size=*/16);
++  if (!font) {
++    return AtomicString();
++  }
++  ScopedCFTypeRef<CFStringRef> family(CTFontCopyFamilyName(font.get()));
++  return AtomicString(String(CFToNSPtrCast(family.get())));
++}
++
+ bool FontCache::IsFontFamilyUnavailable(const AtomicString& family_name) const {
+   return unavailable_font_families_.Contains(family_name);
+ }

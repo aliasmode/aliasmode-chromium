@@ -218,6 +218,7 @@ Without this section, WebGPU shows the host's adapter. On Linux, `requestAdapter
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `enumeration_allowlist` | array of up to 4096 strings | The font families a page can see. Host families not in the list are hidden. A family in the list that the host lacks stays missing. |
+| `unlisted_families` | array of up to 4096 strings | Families that answer to their name but that the system leaves out of its list, such as `Times` and `Courier` on a Mac. `queryLocalFonts()` does not give them. |
 | `generic_family_map` | object | The fonts the CSS generic families resolve to. Keys are `serif`, `sans-serif`, `monospace`, `cursive`, `fantasy` and `math`. |
 
 [Font lists](/reference/font-lists) has each persona's families, and [Fonts](/guides/fonts) explains how to install them.

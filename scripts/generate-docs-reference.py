@@ -319,6 +319,11 @@ def font_page() -> str:
                 lines += [f"**{heading}.** {len(families)} "
                           f"{'family' if len(families) == 1 else 'families'}:", ""]
                 lines += [", ".join(text(family) for family in families), ""]
+                unlisted = fonts.get("unlisted_families")
+                if unlisted:
+                    lines += [f"**Not in the list, but a page can use them by name.** "
+                              f"{len(unlisted)} families:", "",
+                              ", ".join(text(family) for family in unlisted), ""]
                 generic = fonts.get("generic_family_map")
                 if isinstance(generic, dict) and generic:
                     lines += ["CSS generic families resolve to:", "",

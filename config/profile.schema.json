@@ -774,6 +774,17 @@
           },
           "uniqueItems": true,
           "maxItems": 4096
+        },
+        "unlisted_families": {
+          "type": "array",
+          "description": "Families that a page can use by name, but that the claimed machine leaves out of its list, such as Times and Courier on a Mac. queryLocalFonts() does not give them. Evidence class: physical-ground-truth, read from Core Text and from Google Chrome on real Macs.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "uniqueItems": true,
+          "maxItems": 4096
         }
       }
     },
