@@ -1,13 +1,13 @@
 Subject: [PATCH] battery: Battery Status API from the profile
 
-navigator.getBattery() resolves with the profile's battery section, and
-the browser never reads the host's battery. With present false, it
-reports the default values desktop Chrome gives for a machine with no
-battery. With present true, level and charging come from the profile,
-and chargingTime and dischargingTime follow from them. The status
-arrives once, on a posted task like a real IPC reply, and no change
-events fire. A profile without a battery section leaves the host's
-battery in place.
+navigator.getBattery() resolves with the profile's battery section. With
+present false, it reports the default values desktop Chrome gives for a
+machine with no battery. With present true, level and charging come from
+the profile, and chargingTime and dischargingTime follow from them. The
+browser process is asked for the host's battery as in stock Chrome, and only
+its answer is replaced: an answer made up in the renderer came in the next
+task, where stock takes 9 to 250. No change events fire. A profile without a
+battery section leaves the host's battery in place.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
 index c3a12cd5a3..2733708491 100644
@@ -112,10 +112,10 @@ index 47798bddcc..a4ef2af8bb 100644
    std::optional<bool> has_hover_;
    std::optional<uint32_t> css_highlight_argb_;
 diff --git a/third_party/blink/renderer/modules/battery/battery_dispatcher.cc b/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
-index 86be964c01..c921aa8880 100644
+index 86be964..9763c3d 100644
 --- a/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
 +++ b/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
-@@ -4,6 +4,12 @@
+@@ -4,6 +4,11 @@
  
  #include "third_party/blink/renderer/modules/battery/battery_dispatcher.h"
  
@@ -123,12 +123,26 @@ index 86be964c01..c921aa8880 100644
 +#include <optional>
 +
 +#include "base/apostate/profile.h"
-+#include "base/location.h"
 +#include "base/time/time.h"
  #include "services/device/public/mojom/battery_status.mojom-blink.h"
  #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
  #include "third_party/blink/public/platform/platform.h"
-@@ -42,8 +48,83 @@ void BatteryDispatcher::UpdateBatteryStatus(
+@@ -30,6 +35,14 @@ void BatteryDispatcher::OnDidChange(
+ 
+   DCHECK(battery_status);
+ 
++  // The question went to the browser process as in stock Chrome, so the answer
++  // took as long as it takes there. What it says is the profile's battery, and
++  // stays so: a change of the host's battery is no change here.
++  if (std::optional<BatteryStatus> from_profile = ProfileBatteryStatus()) {
++    UpdateBatteryStatus(*from_profile);
++    return;
++  }
++
+   UpdateBatteryStatus(BatteryStatus(
+       battery_status->charging, base::Seconds(battery_status->charging_time),
+       base::Seconds(battery_status->discharging_time), battery_status->level));
+@@ -42,6 +55,57 @@ void BatteryDispatcher::UpdateBatteryStatus(
    NotifyControllers();
  }
  
@@ -183,37 +197,11 @@ index 86be964c01..c921aa8880 100644
 +      whole_minutes(profile->battery_discharging_time_seconds()), level);
 +}
 +
-+void BatteryDispatcher::DeliverProfileBatteryStatus() {
-+  if (std::optional<BatteryStatus> from_profile = ProfileBatteryStatus()) {
-+    UpdateBatteryStatus(*from_profile);
-+  }
-+}
-+
  void BatteryDispatcher::StartListening(LocalDOMWindow* window) {
    DCHECK(!monitor_.is_bound());
-+
-+  if (ProfileBatteryStatus()) {
-+    // The monitor is never bound, so the host's charger and charge level are
-+    // not read at all. One status is delivered and nothing re-queries, so two
-+    // reads in one launch agree and no levelchange event ever fires.
-+    //
-+    // Posted rather than delivered inline. getBattery() resolves after an IPC
-+    // round trip on a stock build, and PlatformEventDispatcher sets
-+    // is_listening_ only once StartListening has returned, so notifying from
-+    // inside it would resolve the promise a turn early and reenter the
-+    // dispatcher's own bookkeeping.
-+    window->GetTaskRunner(TaskType::kMiscPlatformAPI)
-+        ->PostTask(FROM_HERE,
-+                   BindOnce(&BatteryDispatcher::DeliverProfileBatteryStatus,
-+                            WrapPersistent(this)));
-+    return;
-+  }
-+
    // See https://bit.ly/2S0zRAS for task types.
-   window->GetBrowserInterfaceBroker().GetInterface(
-       monitor_.BindNewPipeAndPassReceiver(
 diff --git a/third_party/blink/renderer/modules/battery/battery_dispatcher.h b/third_party/blink/renderer/modules/battery/battery_dispatcher.h
-index 192f2d602e..57d77f4a16 100644
+index 192f2d6..f2e2535 100644
 --- a/third_party/blink/renderer/modules/battery/battery_dispatcher.h
 +++ b/third_party/blink/renderer/modules/battery/battery_dispatcher.h
 @@ -5,6 +5,8 @@
@@ -225,7 +213,7 @@ index 192f2d602e..57d77f4a16 100644
  #include "services/device/public/mojom/battery_monitor.mojom-blink.h"
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/platform_event_dispatcher.h"
-@@ -34,6 +36,16 @@ class MODULES_EXPORT BatteryDispatcher final
+@@ -34,6 +36,12 @@ class MODULES_EXPORT BatteryDispatcher final
    void OnDidChange(device::mojom::blink::BatteryStatusPtr);
    void UpdateBatteryStatus(const BatteryStatus&);
  
@@ -234,10 +222,6 @@ index 192f2d602e..57d77f4a16 100644
 +  // same profile always produces the same status, which is what keeps two
 +  // reads in one launch equal.
 +  static std::optional<BatteryStatus> ProfileBatteryStatus();
-+
-+  // Hands the profile's status to the controllers. Posted from StartListening
-+  // rather than called inline.
-+  void DeliverProfileBatteryStatus();
 +
    // Inherited from PlatformEventDispatcher.
    void StartListening(LocalDOMWindow*) override;

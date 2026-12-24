@@ -1,0 +1,189 @@
+Subject: [PATCH] ai: the model of LanguageDetector is in the build
+
+Google's servers give the model of the LanguageDetector API to a build with
+Google's API key only. Without it LanguageDetector.availability() said
+"downloadable" for ever and create() never ended, while Google Chrome says
+"available" from about eleven seconds after the first launch of a profile on,
+without a click.
+
+The same model lies in Chromium's own source, as test data. It is part of the
+browser's resources now. On the first launch it is written to the user data
+directory when Chrome's first fetch of models would have brought it; a later
+launch finds it there.
+
+diff --git a/chrome/browser/browser_resources.grd b/chrome/browser/browser_resources.grd
+index c1b55f0..faaac12 100644
+--- a/chrome/browser/browser_resources.grd
++++ b/chrome/browser/browser_resources.grd
+@@ -188,6 +188,9 @@
+         <include name="IDR_DESK_API_MANIFEST" file="resources\chromeos\desk_api\manifest.json" type="BINDATA" />
+       </if>
+ 
++      <!-- AliasMode: the model of the LanguageDetector API, the one that Google Chrome fetches. -->
++      <include name="IDR_LANGUAGE_DETECTION_MODEL" file="..\..\components\test\data\translate\valid_model.tflite" type="BINDATA" compress="brotli" />
++
+       <include name="IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST" file="resources\network_speech_synthesis\manifest.json" type="BINDATA" />
+       <include name="IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST_MV3" file="resources\network_speech_synthesis\mv3\manifest.json" type="BINDATA" />
+       <include name="IDR_READING_MODE_GDOCS_HELPER_MANIFEST" file="resources\reading_mode_gdocs_helper\manifest.json" type="BINDATA" />
+diff --git a/chrome/browser/language_detection/BUILD.gn b/chrome/browser/language_detection/BUILD.gn
+index 839c828..c18ebf0 100644
+--- a/chrome/browser/language_detection/BUILD.gn
++++ b/chrome/browser/language_detection/BUILD.gn
+@@ -15,8 +15,12 @@ source_set("impl") {
+   sources = [ "language_detection_model_service_factory.cc" ]
+   deps = [
+     ":language_detection",
++    "//chrome/browser:resources",
+     "//chrome/browser/optimization_guide",
++    "//chrome/common",
+     "//components/translate/core/common",
++    "//google_apis",
++    "//ui/base",
+   ]
+ }
+ 
+diff --git a/chrome/browser/language_detection/language_detection_model_service_factory.cc b/chrome/browser/language_detection/language_detection_model_service_factory.cc
+index 20523ac..829f105 100644
+--- a/chrome/browser/language_detection/language_detection_model_service_factory.cc
++++ b/chrome/browser/language_detection/language_detection_model_service_factory.cc
+@@ -4,18 +4,106 @@
+ 
+ #include "chrome/browser/language_detection/language_detection_model_service_factory.h"
+ 
++#include <algorithm>
++#include <string>
++#include <utility>
++
++#include "base/files/file_path.h"
++#include "base/files/file_util.h"
++#include "base/files/important_file_writer.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
+ #include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
+ #include "base/no_destructor.h"
++#include "base/path_service.h"
++#include "base/rand_util.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/task_traits.h"
+ #include "base/task/thread_pool.h"
++#include "base/time/time.h"
+ #include "chrome/browser/optimization_guide/model_execution/optimization_guide_global_state.h"
+ #include "chrome/browser/optimization_guide/optimization_guide_global_state_holder_keyed_service.h"
+ #include "chrome/browser/optimization_guide/optimization_guide_global_state_holder_keyed_service_factory.h"
+ #include "chrome/browser/profiles/profile.h"
++#include "chrome/common/chrome_paths.h"
++#include "chrome/grit/browser_resources.h"
+ #include "components/language_detection/core/browser/language_detection_model_service.h"
+ #include "components/optimization_guide/core/optimization_guide_features.h"
+ #include "components/translate/core/common/translate_util.h"
++#include "google_apis/google_api_keys.h"
++#include "ui/base/resource/resource_bundle.h"
++
++namespace {
++
++using language_detection::LanguageDetectionModelProvider;
++
++void UseModel(base::WeakPtr<LanguageDetectionModelProvider> provider,
++              const base::FilePath& path,
++              bool is_there) {
++  if (provider && is_there) {
++    provider->ReplaceModelFile(path);
++  }
++}
++
++// On a thread that may block.
++bool WriteModel(const base::FilePath& path, const std::string& model) {
++  return base::CreateDirectory(path.DirName()) &&
++         base::ImportantFileWriter::WriteFileAtomically(path, model);
++}
++
++void WriteAndUseModel(base::WeakPtr<LanguageDetectionModelProvider> provider,
++                      scoped_refptr<base::SequencedTaskRunner> task_runner,
++                      const base::FilePath& path) {
++  task_runner->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(&WriteModel, path,
++                     ui::ResourceBundle::GetSharedInstance()
++                         .LoadDataResourceString(IDR_LANGUAGE_DETECTION_MODEL)),
++      base::BindOnce(&UseModel, std::move(provider), path));
++}
++
++void OnModelLookedUp(base::WeakPtr<LanguageDetectionModelProvider> provider,
++                     scoped_refptr<base::SequencedTaskRunner> task_runner,
++                     const base::FilePath& path,
++                     base::TimeTicks arrival,
++                     bool is_there) {
++  if (is_there) {
++    UseModel(std::move(provider), path, is_there);
++    return;
++  }
++  base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
++      FROM_HERE,
++      base::BindOnce(&WriteAndUseModel, std::move(provider),
++                     std::move(task_runner), path),
++      std::max(arrival - base::TimeTicks::Now(), base::TimeDelta()));
++}
++
++// AliasMode: Google's servers give the model of the LanguageDetector API to a
++// build with Google's API key only. Without it the API said "downloadable" for
++// ever. The same model is in this build: a first launch puts it into the user
++// data directory at the time it would arrive in Google Chrome, and a later one
++// finds it there.
++void ProvideModelOfThisBuild(
++    base::WeakPtr<LanguageDetectionModelProvider> provider,
++    scoped_refptr<base::SequencedTaskRunner> task_runner) {
++  const base::FilePath path =
++      base::PathService::CheckedGet(chrome::DIR_USER_DATA)
++          .AppendASCII("LanguageDetectionModel")
++          .AppendASCII("model.tflite");
++  // Chrome's delay before its first fetch of models, and the two requests that
++  // bring this one.
++  const base::TimeTicks arrival =
++      base::TimeTicks::Now() +
++      optimization_guide::features::PredictionModelFetchStartupDelay() +
++      base::RandTimeDelta(base::Seconds(1), base::Milliseconds(2500));
++  task_runner->PostTaskAndReplyWithResult(
++      FROM_HERE, base::BindOnce(&base::PathExists, path),
++      base::BindOnce(&OnModelLookedUp, std::move(provider), task_runner, path,
++                     arrival));
++}
++
++}  // namespace
+ 
+ // static
+ language_detection::LanguageDetectionModelService*
+@@ -69,9 +157,14 @@ LanguageDetectionModelServiceFactory::BuildServiceInstanceForBrowserContext(
+     scoped_refptr<base::SequencedTaskRunner> background_task_runner =
+         base::ThreadPool::CreateSequencedTaskRunner(
+             {base::MayBlock(), base::TaskPriority::BEST_EFFORT});
+-    return std::make_unique<language_detection::LanguageDetectionModelService>(
+-        &global_state_service->GetGlobalState().model_provider(),
+-        background_task_runner);
++    auto service =
++        std::make_unique<language_detection::LanguageDetectionModelService>(
++            &global_state_service->GetGlobalState().model_provider(),
++            background_task_runner);
++    if (!google_apis::HasAPIKeyConfigured()) {
++      ProvideModelOfThisBuild(service->AsWeakPtr(), background_task_runner);
++    }
++    return service;
+   }
+   return nullptr;
+ }
+diff --git a/components/language_detection/core/browser/language_detection_model_provider.h b/components/language_detection/core/browser/language_detection_model_provider.h
+index 7de0605..4f5916f 100644
+--- a/components/language_detection/core/browser/language_detection_model_provider.h
++++ b/components/language_detection/core/browser/language_detection_model_provider.h
+@@ -61,6 +61,11 @@ class LanguageDetectionModelProvider {
+   // being unloaded/invalidated).
+   bool HasModelEverBeenSet() const { return has_model_ever_been_set_; }
+ 
++  // AliasMode: for a caller that has the model file only later.
++  base::WeakPtr<LanguageDetectionModelProvider> AsWeakPtr() {
++    return weak_ptr_factory_.GetWeakPtr();
++  }
++
+  private:
+   // Replaces the current model file with a new one. It is careful to
+   // open/close files as necessary on a background thread.

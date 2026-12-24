@@ -1,0 +1,18 @@
+<!doctype html><title>language detector</title>
+<script>
+// Asks every 50 ms until the model is there, then detects once.
+addEventListener("load", async () => {
+  const seen = [], start = performance.now();
+  while (seen.at(-1)?.[1] !== "available" && performance.now() - start < 30000) {
+    const answer = await LanguageDetector.availability().catch(String);
+    if (answer !== seen.at(-1)?.[1]) seen.push([Math.round(performance.now() - start), answer]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  let found = null;
+  if (seen.at(-1)[1] === "available") {
+    const detector = await LanguageDetector.create();
+    found = (await detector.detect("Il fait beau aujourd'hui et je vais au marché avec ma sœur."))[0];
+  }
+  fetch("/result" + location.search, {method: "POST", body: JSON.stringify({seen, found})});
+});
+</script>
