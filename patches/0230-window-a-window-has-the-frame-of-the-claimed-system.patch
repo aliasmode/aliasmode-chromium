@@ -18,17 +18,18 @@ edge of the real one the numbers of a popup told the size of this
 computer's screen, the same for every profile on it.
 
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
-index 234e7a3..a5a9422 100644
+index 234e7a3..61545d4 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
-@@ -336,6 +336,14 @@ int BrowserDesktopWindowTreeHostWin::GetInitialShowState() const {
+@@ -336,6 +336,15 @@ int BrowserDesktopWindowTreeHostWin::GetInitialShowState() const {
    return si.wShowWindow;
  }
  
-+// AliasMode (0230): as on Linux, for the frame of the claimed system.
++// AliasMode (0230): as on Linux, for the frame of the claimed system. The
++// bounds that a page reads have no frame while the window is maximized.
 +gfx::Insets BrowserDesktopWindowTreeHostWin::GetInvisibleFrameInsetsInDIP()
 +    const {
-+  return browser_widget_
++  return browser_widget_ && !browser_widget_->IsMaximized()
 +             ? browser_widget_->GetInvisibleFrameInsets(/*restored=*/false)
 +             : gfx::Insets();
 +}
@@ -72,7 +73,7 @@ index 27d2638..31d26ff 100644
      *bounds = rect;
      *show_state = ui::mojom::WindowShowState::kNormal;
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
-index 9cf7eea..e16e85b 100644
+index 9cf7eea..9d3acfc 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
 +++ b/chrome/browser/ui/views/frame/browser_widget.cc
 @@ -5,6 +5,7 @@
@@ -93,7 +94,7 @@ index 9cf7eea..e16e85b 100644
  #include "ui/views/controls/menu/menu_runner.h"
  #include "ui/views/input_protection/widget_stationarity_monitor.h"
  #include "ui/views/widget/native_widget.h"
-@@ -495,9 +499,40 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
+@@ -495,9 +499,47 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
  }
  
  gfx::Insets BrowserWidget::GetInvisibleFrameInsets(bool restored) const {
@@ -130,10 +131,17 @@ index 9cf7eea..e16e85b 100644
 +    border = kClient.x() - around.x() - insets.left();
 +#endif
 +  }
-+  return insets - display::DisplayUtil::GetClaimedFrame(
-+                      display::Screen::Get()->GetDisplayNearestWindow(
-+                          GetNativeWindow()),
-+                      window, title_bar, border);
++  const display::Display display =
++      display::Screen::Get()->GetDisplayNearestWindow(GetNativeWindow());
++  const gfx::Insets frame = display::DisplayUtil::GetClaimedFrame(
++      display, window, title_bar, border);
++#if BUILDFLAG(IS_WIN)
++  // Only here a maximized window reaches out of the work area, by its frame.
++  if (!restored && !frame.IsEmpty() && IsMaximized()) {
++    return window.InsetsFrom(display.work_area());
++  }
++#endif
++  return insets - frame;
  }
  
  void BrowserWidget::SetTabDragKind(TabDragKind tab_drag_kind) {
@@ -232,7 +240,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..f69dfb5 100644
+index ba9beb3..42bd76a 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -246,7 +254,7 @@ index ba9beb3..f69dfb5 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,74 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +63,76 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -294,8 +302,10 @@ index ba9beb3..f69dfb5 100644
 +  }
 +
 +  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
-+  // SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%.
-+  const float scale = screen_info.device_scale_factor;
++  // SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%. On
++  // Windows the window is there, at the scale of its display.
++  const float scale = kOnWindows ? display.device_scale_factor()
++                                 : screen_info.device_scale_factor;
 +  const float edge = 3 + std::round(scale) + std::round(4 * scale);
 +  const int windows_title_bar =
 +      std::lround((edge + 1 + std::round(22 * scale)) / scale);
