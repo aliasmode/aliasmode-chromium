@@ -7,6 +7,7 @@ tests as the system it is on when CHROME_BIN names one, or google-chrome is on t
 from __future__ import annotations
 
 import base64
+import json
 import os
 import shutil
 import struct
@@ -69,6 +70,23 @@ POWERS = """async () => {
   const hash = await crypto.subtle.digest("SHA-256", powers);
   return [...new Uint8Array(hash, 0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }"""
+SHADERS = """async () => {
+  const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+  const gl = document.createElement("canvas").getContext("webgl2");
+  if (!gl) return null;
+  const read = [gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL)];
+  for (const [type, source] of [["VERTEX_SHADER", `uniform mat4 m; in vec4 a; void main() { gl_PointSize = 3.0; gl_Position = m * a; }`],
+      ["FRAGMENT_SHADER", `precision highp float; uniform sampler2D s; uniform int n; out vec4 o; void main() {
+         o = texelFetchOffset(s, textureSize(s, 1), 0, ivec2(1, -1)); switch (n) { case 0: o.x += 1.0; case 1: o.y = pow(o.y, 2.0); } }`]]) {
+    const shader = gl.createShader(gl[type]);
+    gl.shaderSource(shader, "#version 300 es\\n" + source); gl.compileShader(shader);
+    gl.shaderSource(shader, "not compiled");
+    const text = gl.getExtension("WEBGL_debug_shaders").getTranslatedShaderSource(shader);
+    read.push(text.startsWith("// INITIAL HLSL BEGIN"), await hash(text), gl.getShaderInfoLog(shader).includes("fall-through"));
+  }
+  return read;
+}"""
 PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
 <p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
 <select id=list></select><input id=slider type=range>
@@ -100,6 +118,9 @@ NUMBERS = {
 }
 # What a window has beside its page: the border and the toolbars, and the height of a popup's bars.
 FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 63)}
+# The first bytes of the SHA-256 of a vertex and a fragment shader in HLSL, by the maker of the card, in Chrome 160.
+HLSL = {"nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
+        "qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"]}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -172,6 +193,26 @@ def test_powers_have_the_last_bits_of_windows_on_a_windows_profile_only(opened, 
     system, page = opened
     record["powers"] = page.evaluate(POWERS)
     assert (record["powers"] == "908dd1095250785a") == (system == "windows" or HOST == "windows")
+
+
+@pytest.mark.skipif(HOST == "windows", reason="Direct3D shows its own text, for the card of the computer")
+@pytest.mark.parametrize("maker", HLSL)
+def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_path, record, maker):
+    from playwright.sync_api import sync_playwright
+
+    families = [family["key"]["anchor"] for family in json.loads((harness.TABLES / "gpu_identity_v2.json").read_text())["option_sets"]]
+    family = next(name for name in families if name.startswith(f"windows-d3d11-{maker}-"))
+    launch = harness.Launch("windows", "42", args=[f"--fingerprint-anchor={family}"])
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, args=harness.switches(launch))
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        record["read"] = page.evaluate(SHADERS)
+        context.close()
+    renderer, *read = record["read"]
+    vertex, fragment = HLSL[maker]
+    assert maker in renderer.lower() and read == [True, vertex, False, True, fragment, True]
 
 
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):

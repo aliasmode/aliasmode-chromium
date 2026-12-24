@@ -33,10 +33,10 @@ index bff8ed8ac3..6181274f77 100644
      GLfloat maxAliasedLineWidth   = 0.0f;
  
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index f893bfb56d..bcd285cd41 100644
+index 340a925..404da1e 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -79,8 +79,35 @@ bool GetProfileIntegerCap(const char *name, int64_t *value)
+@@ -79,8 +79,37 @@ bool GetProfileIntegerCap(const char *name, int64_t *value)
      return platform->getProfileIntegerCapV1(platform, name, value) && *value > 0;
  }
  
@@ -56,8 +56,10 @@ index f893bfb56d..bcd285cd41 100644
 +    const GLfloat effectiveMax = hasMaximum
 +        ? std::min(caps->maxAliasedPointSize, static_cast<GLfloat>(maximum))
 +        : caps->maxAliasedPointSize;
-+    // No overlap cannot be repaired by claiming unsupported point sizes.
-+    if (effectiveMin > effectiveMax)
++    // No overlap cannot be repaired by claiming unsupported point sizes. The range of this computer
++    // needs no clamp, which a page would read in the text of a vertex shader.
++    if (effectiveMin > effectiveMax || (effectiveMin == caps->minAliasedPointSize &&
++                                        effectiveMax == caps->maxAliasedPointSize))
 +    {
 +        return;
 +    }
@@ -72,7 +74,7 @@ index f893bfb56d..bcd285cd41 100644
      int64_t width = 0;
      int64_t height = 0;
      const bool hasWidth = GetProfileIntegerCap("MAX_VIEWPORT_DIMS_WIDTH", &width);
-@@ -459,6 +486,15 @@ bool GetProtectedContent(const egl::AttributeMap &attribs)
+@@ -459,6 +488,15 @@ bool GetProtectedContent(const egl::AttributeMap &attribs)
  
  bool GetPassthroughShaders(egl::Display *display, const egl::AttributeMap &attribs)
  {
