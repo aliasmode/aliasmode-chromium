@@ -11,14 +11,17 @@ Chrome 160 keeps apart what the system calls the window and what the widget
 draws, for the shadows of X11. The frame of the claimed system goes through
 the same place, so moveTo, resizeTo, window.open, the windows API of
 extensions, DevTools and the saved place count with the window that the
-page reads. A maximized window and a fullscreen one have no frame.
+page reads. A maximized window and a fullscreen one have no frame. A profile
+keeps its scale on a display with another one (--force-device-scale-factor);
+there a maximized window was some pixels larger than its page, now it is as on
+a display of that scale.
 
 A page may place a window only on the claimed part of the work area. At the
 edge of the real one the numbers of a popup told the size of this
 computer's screen, the same for every profile on it.
 
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
-index 234e7a3..61545d4 100644
+index 234e7a3..1f20354 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 @@ -336,6 +336,15 @@ int BrowserDesktopWindowTreeHostWin::GetInitialShowState() const {
@@ -37,6 +40,21 @@ index 234e7a3..61545d4 100644
  bool BrowserDesktopWindowTreeHostWin::GetClientAreaInsets(
      gfx::Insets* insets,
      int frame_thickness) const {
+@@ -359,6 +368,14 @@ bool BrowserDesktopWindowTreeHostWin::GetClientAreaInsets(
+     // (This doesn't occur in the maximized case.)
+     int top_thickness = 0;
+     if (GetWidget()->IsMaximized()) {
++      // AliasMode (0230): how far the window reaches out of the screen goes by
++      // the scale of the display. With another --force-device-scale-factor the
++      // page was smaller than the window, 4 x 4 for 150% on a display of 100%.
++      if (display::Display::HasForceDeviceScaleFactor()) {
++        const UINT dpi = ::GetDpiForWindow(GetHWND());
++        frame_thickness = ::GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) +
++                          ::GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
++      }
+       top_thickness = frame_thickness;
+     }
+     *insets = gfx::Insets::TLBR(top_thickness, frame_thickness, frame_thickness,
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
 index 2f5e7d4..62ceabd 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
