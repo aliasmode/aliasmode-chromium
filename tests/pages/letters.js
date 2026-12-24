@@ -1,4 +1,4 @@
-// The width and the box of letters of a web font (DejaVu Sans), and the colours at their edges, for test_letters.py.
+// The width and the box of letters of a web font (DejaVu Sans) and of an emoji, and the colours at their edges, for test_letters.py.
 const read = async () => {
   document.fonts.add(await new FontFace("Letters", "url(letters.ttf)").load());
   const c = document.createElement("canvas").getContext("2d");
@@ -22,6 +22,25 @@ const read = async () => {
     for (let i = 0; i < data.length; i += 4) count += data[i] !== data[i + 1] || data[i] !== data[i + 2];
     return count;
   };
-  return { boxes, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  const emoji = {};
+  for (const size of [12, 16, 17, 20, 23.5, 24, 26, 31.5, 48.5, 100.25, 300]) {
+    c.font = `${size}px 'Apple Color Emoji'`;
+    const m = c.measureText("\u{1F600}");
+    emoji[size] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
+      m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
+  }
+  const pictures = {};
+  for (const size of [12, 16, 17, 20, 24, 26, 31.5, 40]) {
+    pictures[size] = [10.25, 10.5].map((at) => {
+      const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      o.font = `${size}px 'Apple Color Emoji'`;
+      o.fillText("\u{1F600}", at, 56);
+      const { data } = o.getImageData(0, 0, 72, 72);
+      const inked = [...Array(72 * 72).keys()].filter((i) => data[i * 4 + 3]);
+      const columns = inked.map((i) => i % 72);
+      return [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
+    });
+  }
+  return { boxes, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));

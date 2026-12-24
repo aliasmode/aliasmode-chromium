@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
 import harness
 
 LINUX = sys.platform.startswith("linux")
+FONTS = Path(__file__).resolve().parent / "fonts"
 
 # Stock Chrome 159: width, left, right, ascent and descent of a g b j x y 0 1 & \u00c5 by size, in pixels.
 STOCK = {
@@ -31,6 +33,19 @@ STOCK = {
         "32": "19.60938,-1.92188,16.70313,17.92188,0.45313;20.3125,-1.76563,17.40625,17.92188,6.65625;20.3125,-2.90625,18.5625,24.3125,0.45313;8.89063,0.57813,5.89063,24.3125,6.65625;18.9375,-0.92188,17.89063,17.5,0;"
               "18.9375,-0.95313,17.98438,17.5,6.65625;20.35938,-2.10938,18.23438,23.75,0.45313;20.35938,-3.51563,17.40625,23.32813,0;24.95313,-2.01563,23.96875,23.75,0.45313;21.89063,-0.25,21.625,29.70313,0",
     },
+}
+
+# Stock Chrome 159 on macOS 15: width, left, right, ascent and descent of an emoji by size, and those of its font's line.
+STOCK_EMOJI = {
+    "12": [15, 1, 16, 13, 4, 15, 5], "16": [20, 1, 21, 17, 5, 20, 6], "17": [21, 1, 22, 18, 5, 21, 6],
+    "20": [22, 1, 23, 20, 5, 22, 7], "23.5": [24, 1, 25, 22, 5, 24, 7], "24": [24, 1, 26, 23, 4, 24, 8],
+    "26": [26, 1, 28, 24, 5, 26, 8], "31.5": [32, 1, 33, 29, 5, 32, 10], "48.5": [49, 1, 50, 44, 8, 49, 15],
+    "100.25": [100, 1, 102, 89, 14, 100, 31], "300": [300, 4.6875, 309.375, 271.875, 42.1875, 300, 94],
+}
+# The first and the last pixel of its picture drawn at 10.25, 56; at 10.5 it stands one pixel further to the right.
+STOCK_PICTURES = {
+    "12": [10, 44, 24, 58], "16": [10, 40, 29, 59], "17": [10, 39, 30, 59], "20": [10, 37, 31, 58],
+    "24": [10, 35, 33, 58], "26": [10, 33, 35, 58], "31.5": [10, 28, 41, 59], "40": [10, 21, 49, 60],
 }
 
 
@@ -78,3 +93,15 @@ def test_only_windows_colours_text_on_an_opaque_canvas(server, binary, record, s
     record.update(_read(server, binary, system))
     assert record["coloured"]["clear"] == 0
     assert (record["coloured"]["opaque"] > 0) == (system == "windows")
+
+
+@pytest.mark.skipif(not LINUX, reason="the emoji font of a macOS profile")
+def test_an_emoji_is_as_large_as_on_a_mac(server, binary, record, tmp_path, monkeypatch):
+    settings = tmp_path / "fonts.conf"
+    settings.write_text(f"""<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
+<include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>{FONTS}</dir></fontconfig>""")
+    monkeypatch.setenv("FONTCONFIG_FILE", str(settings))
+    record.update(_read(server, binary, "macos"))
+    assert record["emoji"] == STOCK_EMOJI
+    assert record["pictures"] == {size: [[left, top, right, bottom], [left + 1, top, right + 1, bottom]]
+                                  for size, (left, top, right, bottom) in STOCK_PICTURES.items()}

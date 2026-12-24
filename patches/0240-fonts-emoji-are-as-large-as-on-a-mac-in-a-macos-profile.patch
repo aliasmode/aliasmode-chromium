@@ -1,0 +1,145 @@
+Subject: [PATCH] fonts: emoji are as large as on a Mac in a macOS profile
+
+macOS draws an emoji larger than the text around it: in a square of 1.25 em
+up to 16 px, of 1 em from 24 px on, and of 12 px + em / 2 between. The
+picture and its width are whole pixels, it stands on whole pixels, and its
+font has a line of these sizes. A
+macOS profile on another system had the numbers of the emoji font, so one
+measured emoji, or one line with an emoji, told a page that this is no Mac.
+
+The font of the emoji now follows these rules where Fontations works by
+those of CoreText, for the width, the box, the picture and the line.
+
+diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+index 64d88af..a6733e4 100644
+--- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
++++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+@@ -141,7 +141,10 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+     ascent = os2.U16(74);
+     descent = os2.U16(76);
+   }
+-  if (ascent > 0 && descent > 0) {
++  // The line of the emoji of macOS follows their pictures, see Fontations.
++  const bool emoji = system == System::kMac &&
++                     face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
++  if (ascent > 0 && descent > 0 && !emoji) {
+     metrics.fAscent = -ascent * scale;
+     metrics.fDescent = descent * scale;
+     metrics.fLeading = std::max(line_gap, 0) * scale;
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 0054351..b7289a1 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -288,6 +288,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+     return mode;
+ }
+ 
++// The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
++struct EmojiSquare {
++    explicit EmojiSquare(float size)
++            : fSide(size <= 16 ? 1.25f * size : size < 24 ? 12 + size / 2 : size)
++            , fDepth(size <= 16 ? size / 4 : size < 24 ? 6 - size / 8 : size / 8) {}
++    SkRect rect() const { return SkRect::MakeLTRB(0, fDepth - fSide, fSide, fDepth); }
++    // The picture itself has whole pixels.
++    int width() const { return SkScalarRoundToInt(fSide); }
++    SkRect picture() const {
++        return SkRect::MakeXYWH(0, std::ceil(fDepth - 0.5f) - this->width(), this->width(),
++                                this->width());
++    }
++
++    float fSide;
++    float fDepth;  // Below the baseline.
++};
++
+ }  // namespace
+ 
+ void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library) {
+@@ -624,6 +641,10 @@ public:
+                 SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
+ 
+         fDoLinearMetrics = this->isLinearMetrics();
++        fCoreTextEmoji = fLibrary == SkFontationsLibrary::kCoreText &&
++                         fontations_ffi::outline_format(*fOutlines) ==
++                                 fontations_ffi::OutlineFormat::NoOutlines &&
++                         fontations_ffi::has_any_color_table(*fBridgeFontRef);
+ 
+         if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
+             SkMask::kBW_Format != fRec.fMaskFormat) {
+@@ -816,6 +837,9 @@ public:
+     float exactAdvance(SkGlyphID glyphId) {
+         float units = fontations_ffi::unhinted_advance_width_or_zero(
+                 *fBridgeFontRef, fUnitsPerEm, *fBridgeNormalizedCoords, glyphId);
++        if (fCoreTextEmoji) {
++            return units > 0 ? EmojiSquare(fScale.y()).width() : 0;
++        }
+         if (fLibrary == SkFontationsLibrary::kCoreText) {
+             return static_cast<float>(static_cast<double>(units) * fScale.y() / fUnitsPerEm);
+         }
+@@ -999,6 +1023,17 @@ protected:
+                     return mx;
+                 }
+                 bounds = SkRect::Make(img->imageInfo().bounds());
++                if (fCoreTextEmoji) {
++                    // The box of CoreText is a trace larger from 24 px on, and
++                    // SkScalerContext_Mac adds a pixel on each side.
++                    const float trace = fScale.y() < 24 ? 0 : 1.0f / 1024;
++                    bounds = EmojiSquare(fScale.y()).rect();
++                    bounds.fTop -= trace;
++                    bounds.fRight += trace;
++                    bounds = fRemainingMatrix.mapRect(bounds).makeOffset(this->offsetOf(glyph));
++                    mx.bounds = SkRect::Make(bounds.roundOut()).makeOutset(1, 1);
++                    return mx;
++                }
+             } else if (fontations_ffi::has_alpha_mask(*bitmap_glyph)) {
+                 mx.maskFormat = SkMask::kA8_Format;
+ 
+@@ -1264,6 +1299,16 @@ protected:
+         canvas.translate(-glyph.left(), -glyph.top());
+ 
+         canvas.clear(SK_ColorTRANSPARENT);
++        const SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNearest);
++        if (fCoreTextEmoji) {
++            const bool upright = fRemainingMatrix.isIdentity();
++            const SkVector at = this->offsetOf(glyph);
++            canvas.translate(upright ? std::floor(at.fX + 0.5f) : at.fX,
++                             upright ? std::floor(at.fY + 0.5f) : at.fY);
++            canvas.concat(fRemainingMatrix);
++            canvas.drawImageRect(srcImage, EmojiSquare(fScale.y()).picture(), sampling);
++            return;
++        }
+         canvas.concat(fRemainingMatrix);
+ 
+         if (this->isSubpixel()) {
+@@ -1289,7 +1334,6 @@ protected:
+ 
+         canvas.translate(0, -heightAdjustment);
+ 
+-        SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNearest);
+         canvas.drawImage(srcImage, 0, 0, sampling);
+     }
+ 
+@@ -1481,6 +1525,15 @@ protected:
+                   out_metrics->fFlags, SkFontMetrics::kStrikeoutPositionIsValid_Flag);
+         setMetric(out_metrics->fStrikeoutThickness, metrics.strikeout_thickness,
+                   out_metrics->fFlags, SkFontMetrics::kStrikeoutThicknessIsValid_Flag);
++
++        if (fCoreTextEmoji) {
++            const float side = EmojiSquare(fScale.y()).fSide;
++            out_metrics->fAscent = -side;
++            out_metrics->fDescent = 0.3125f * side;
++            out_metrics->fLeading = 0;
++            out_metrics->fXHeight = 0.625f * fScale.y();
++            out_metrics->fCapHeight = fScale.y();
++        }
+     }
+ 
+ private:
+@@ -1502,6 +1555,8 @@ private:
+     // Paths and widths come from the design units, as those of DirectWrite and CoreText.
+     bool fExactOutlines = false;
+     DirectWriteMode fDirectWrite;
++    // The font of the emoji of macOS, see EmojiSquare.
++    bool fCoreTextEmoji = false;
+     bool fDoLinearMetrics = false;
+     // Keeping the path extraction target buffers around significantly avoids
+     // allocation churn.
