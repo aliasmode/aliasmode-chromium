@@ -375,3 +375,34 @@ def test_a_notch_of_the_wheel_is_the_one_of_the_claimed_system(binary, server, t
     step = {"windows": 100, "macos": 4.000244140625 * 25, "linux": 120}[system]
     assert down == [0, step, 0, -120, 0]
     assert sideways == ([step, 0, -120, 0, 0] if system == "macos" else down)
+
+
+@pytest.mark.skipif(not (HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")), reason="moves the pointer of an X display")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, tmp_path, record, system):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=False, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--window-position=20,20", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.evaluate("""() => { window.log = []; for (const type of ["move", "down", "up"]) for (const kind of ["pointer", "mouse"])
+            addEventListener(kind + type, (e) => log.push([kind, e.clientX, e.clientY, e.screenX, e.screenY])); }""")
+        page.wait_for_timeout(500)
+        subprocess.run(["xdotool", "mousemove", "400", "450", "sleep", "0.2", "mousemove", "433", "471", "sleep", "0.2", "click", "1"], check=True)
+        page.wait_for_function("log.length > 7")
+        record["person"] = page.evaluate("log.splice(0)")
+        page.mouse.move(300, 300)
+        page.mouse.click(310, 315)
+        page.wait_for_function("log.length > 7")
+        record["script"] = page.evaluate("log")
+        context.close()
+    for events in (record["person"], record["script"]):
+        pointer = [places for kind, *places in events if kind == "pointer"]
+        steps = [place * 256 for places in pointer for place in places]
+        assert steps == [round(step) for step in steps]
+        assert all(step % 256 == 0 for step in steps) == (system != "macos"), pointer
+        assert pointer[-1] == pointer[-2] == pointer[-3] != pointer[-4], pointer
+        assert [places for kind, *places in events if kind == "mouse"] == [[int(place) for place in places] for places in pointer]

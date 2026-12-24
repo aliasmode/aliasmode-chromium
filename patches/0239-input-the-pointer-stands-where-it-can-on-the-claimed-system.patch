@@ -1,0 +1,138 @@
+Subject: [PATCH] input: the pointer stands where it can on the claimed system
+
+macOS keeps the place of the pointer in steps of 1/256 of a point, and a page gets
+the fraction with every pointer event. Windows and X11 know whole pixels of the
+screen only. So the first move of the mouse told a page whether the computer is a
+Mac, whatever the profile claims.
+
+On a Mac the pointer of a profile that claims another system stands on whole
+pixels now, on Wayland too, which has fractions as well. In a macOS profile it
+stands on such a step inside its pixel, also when a script moves it.
+
+diff --git a/components/input/web_input_event_builders_mac.mm b/components/input/web_input_event_builders_mac.mm
+index 121d43e..fd923c2 100644
+--- a/components/input/web_input_event_builders_mac.mm
++++ b/components/input/web_input_event_builders_mac.mm
+@@ -427,6 +427,8 @@ blink::WebMouseEvent WebMouseEventBuilder::Build(
+   result.movement_y = info.movement_y;
+   result.is_raw_movement_event = info.is_raw_movement_event;
+   result.pointer_type = pointerType;
++  ui::SetClaimedPointerPlace(
++      result, view.window ? view.window.backingScaleFactor : 1.0f);
+   if ((type == NSEventTypeMouseExited || type == NSEventTypeMouseEntered) ||
+       ([event subtype] != NSEventSubtypeTabletPoint &&
+        [event subtype] != NSEventSubtypeTabletProximity)) {
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index f9e1a42..a5f7da8 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -54,6 +54,7 @@
+ #include "ui/base/clipboard/clipboard_constants.h"
+ #include "ui/base/dragdrop/mojom/drag_drop_types.mojom-shared.h"
+ #include "ui/events/base_event_utils.h"
++#include "ui/events/blink/blink_event_util.h"
+ #include "ui/events/blink/web_input_event_traits.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
+@@ -1804,6 +1805,7 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+     EnsureInjector(widget_host)
+         ->InjectWheelEvent(wheel_event, std::move(callback));
+   } else {
++    ui::SetClaimedPointerPlace(*event, target->GetDeviceScaleFactor());
+     EnsureInjector(widget_host)->InjectMouseEvent(*event, std::move(callback));
+   }
+ }
+diff --git a/content/browser/renderer_host/render_widget_host_view_event_handler.cc b/content/browser/renderer_host/render_widget_host_view_event_handler.cc
+index a90b9cb..bb2f45b 100644
+--- a/content/browser/renderer_host/render_widget_host_view_event_handler.cc
++++ b/content/browser/renderer_host/render_widget_host_view_event_handler.cc
+@@ -447,6 +447,8 @@ void RenderWidgetHostViewEventHandler::OnMouseEvent(ui::MouseEvent* event) {
+ 
+       blink::WebMouseEvent mouse_event = ui::MakeWebMouseEvent(*event);
+       ModifyEventMovementAndCoords(*event, &mouse_event);
++      ui::SetClaimedPointerPlace(mouse_event,
++                                 host_view_->GetDeviceScaleFactor());
+       if (ShouldRouteEvents()) {
+         host_->GetInputEventRouter()->RouteMouseEvent(host_view_, &mouse_event,
+                                                       *event->latency());
+diff --git a/ui/events/blink/blink_event_util.cc b/ui/events/blink/blink_event_util.cc
+index af535d8..74d5fba 100644
+--- a/ui/events/blink/blink_event_util.cc
++++ b/ui/events/blink/blink_event_util.cc
+@@ -18,6 +18,7 @@
+ #include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/numerics/angle_conversions.h"
++#include "base/rand_util.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "build/build_config.h"
+@@ -33,6 +34,8 @@
+ #include "ui/events/keycodes/dom/keycode_converter.h"
+ #include "ui/events/types/event_type.h"
+ #include "ui/events/velocity_tracker/motion_event.h"
++#include "ui/gfx/geometry/point.h"
++#include "ui/gfx/geometry/point_conversions.h"
+ #include "ui/gfx/geometry/point_f.h"
+ #include "ui/gfx/geometry/transform.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+@@ -1020,4 +1023,44 @@ void SetClaimedWheelSteps(WebMouseWheelEvent& event) {
+   }
+ }
+ 
++void SetClaimedPointerPlace(blink::WebMouseEvent& event, float scale) {
++  const std::string claimed = ClaimedSystem();
++  const bool mac = claimed == "macOS";
++  // 0221 puts the pointer of a script on whole pixels.
++  const bool script = event.GetModifiers() & WebInputEvent::kFromDebugger;
++  if (claimed.empty() || (claimed == kThisSystem && !(mac && script)) ||
++      event.pointer_type != blink::WebPointerProperties::PointerType::kMouse) {
++    return;
++  }
++
++  gfx::PointF screen = event.PositionInScreen();
++  gfx::PointF widget = event.PositionInWidget();
++  if (!script) {
++    const auto whole = [scale](float place) {
++      constexpr float kHalfStep = 1.0f / 512;
++      const float pixel = std::floor(place * scale + kHalfStep);
++      return place * scale - pixel < kHalfStep ? place : pixel / scale;
++    };
++    screen.SetPoint(whole(screen.x()), whole(screen.y()));
++    widget.SetPoint(whole(widget.x()), whole(widget.y()));
++  }
++  if (mac) {
++    // The same place for all events until the pointer leaves the pixel.
++    static gfx::Point last_pixel;
++    static gfx::Vector2dF part;
++    const gfx::Point pixel =
++        gfx::ToRoundedPoint(gfx::ScalePoint(screen, scale));
++    if (pixel != last_pixel || part.IsZero()) {
++      const int last_step = std::max(static_cast<int>(256 / scale), 1) - 1;
++      last_pixel = pixel;
++      part.set_x(base::RandIntInclusive(0, last_step) / 256.0f);
++      part.set_y(base::RandIntInclusive(0, last_step) / 256.0f);
++    }
++    screen += part;
++    widget += part;
++  }
++  event.SetPositionInScreen(screen);
++  event.SetPositionInWidget(widget);
++}
++
+ }  // namespace ui
+diff --git a/ui/events/blink/blink_event_util.h b/ui/events/blink/blink_event_util.h
+index 93c0edc..f8e14ad 100644
+--- a/ui/events/blink/blink_event_util.h
++++ b/ui/events/blink/blink_event_util.h
+@@ -86,6 +86,10 @@ float IfNanUseMaxFloat(float value);
+ // ticks that it has on the system the profile claims.
+ void SetClaimedWheelSteps(blink::WebMouseWheelEvent& event);
+ 
++// AliasMode (0239): puts the pointer on a place that it can have on the system
++// the profile claims. `scale` is the number of device pixels in a DIP.
++void SetClaimedPointerPlace(blink::WebMouseEvent& event, float scale);
++
+ blink::WebInputEvent::Modifiers DomCodeToWebInputEventModifiers(
+     ui::DomCode code);
+ 

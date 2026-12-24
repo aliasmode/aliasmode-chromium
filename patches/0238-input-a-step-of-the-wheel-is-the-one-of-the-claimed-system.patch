@@ -23,7 +23,7 @@ index 670e144..121d43e 100644
    return result;
  }
 diff --git a/ui/events/blink/blink_event_util.cc b/ui/events/blink/blink_event_util.cc
-index 190e506..5387f1d 100644
+index 190e506..af535d8 100644
 --- a/ui/events/blink/blink_event_util.cc
 +++ b/ui/events/blink/blink_event_util.cc
 @@ -8,10 +8,14 @@
@@ -41,22 +41,32 @@ index 190e506..5387f1d 100644
  #include "base/feature_list.h"
  #include "base/numerics/angle_conversions.h"
  #include "base/time/time.h"
-@@ -955,4 +959,55 @@ std::unique_ptr<WebGestureEvent> CreateWebGestureEventFromGestureEventAndroid(
+@@ -955,4 +959,65 @@ std::unique_ptr<WebGestureEvent> CreateWebGestureEventFromGestureEventAndroid(
  }
  #endif
  
-+void SetClaimedWheelSteps(WebMouseWheelEvent& event) {
++namespace {
++
++// AliasMode (0238): the system of this computer and the one the profile claims.
 +#if BUILDFLAG(IS_WIN)
-+  constexpr std::string_view kSystem = "Windows";
++constexpr std::string_view kThisSystem = "Windows";
 +#elif BUILDFLAG(IS_MAC)
-+  constexpr std::string_view kSystem = "macOS";
++constexpr std::string_view kThisSystem = "macOS";
 +#else
-+  constexpr std::string_view kSystem = "Linux";
++constexpr std::string_view kThisSystem = "Linux";
 +#endif
++
++std::string ClaimedSystem() {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  const std::string claimed =
-+      profile ? profile->ua_platform().value_or(std::string()) : std::string();
-+  if (claimed.empty() || claimed == kSystem ||
++  return profile ? profile->ua_platform().value_or(std::string())
++                 : std::string();
++}
++
++}  // namespace
++
++void SetClaimedWheelSteps(WebMouseWheelEvent& event) {
++  const std::string claimed = ClaimedSystem();
++  if (claimed.empty() || claimed == kThisSystem ||
 +      event.delta_units == ui::ScrollGranularity::kScrollByPage) {
 +    return;
 +  }
