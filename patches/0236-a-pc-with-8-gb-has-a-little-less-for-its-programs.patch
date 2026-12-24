@@ -1,0 +1,47 @@
+Subject: [PATCH] gin: a PC with 8 GB has a little less for its programs
+
+V8 sizes its heap from the memory that the system reports, and a page reads
+the limit in performance.memory.jsHeapSizeLimit: half of the memory, at most
+4 GiB. The firmware and the graphics of a PC keep some of what is installed,
+so with 8 GB that limit is always below its maximum, and another number on
+nearly every computer. A profile with 8 GB had the maximum, and on a
+computer with 8 GB or less every profile had the number of that computer.
+
+The heap of such a profile is now sized for 96 to 320 MiB less, an amount
+of its own. A Mac reports all of its memory, so a macOS profile keeps the
+maximum. More memory gives the maximum as before.
+
+diff --git a/gin/isolate_holder.cc b/gin/isolate_holder.cc
+index 0d5a353..01ad091 100644
+--- a/gin/isolate_holder.cc
++++ b/gin/isolate_holder.cc
+@@ -14,6 +14,7 @@
+ #include <utility>
+ 
+ #include "base/apostate/profile.h"
++#include "base/apostate/profile_noise.h"
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
+ #include "base/system/sys_info.h"
+@@ -219,10 +220,18 @@ IsolateHolder::getDefaultIsolateParams() {
+       profile ? profile->memory_total_bytes() : std::nullopt;
+   const uint64_t host_memory =
+       base::SysInfo::AmountOfTotalPhysicalMemory().InBytes();
++  uint64_t memory = std::min(claimed_memory.value_or(host_memory), host_memory);
++  // The firmware of a PC keeps some of it, which shows below the limit's
++  // maximum. Not on a Mac.
++  constexpr uint64_t kMiB = 1024 * 1024;
++  if (claimed_memory && memory <= 8192 * kMiB &&
++      profile->ua_platform() != "macOS") {
++    memory = std::min(memory, 8096 * kMiB) -
++             base::apostate::ProfileNoiseBits("installed-memory/v1") %
++                 (224 * kMiB);
++  }
+   params->constraints.ConfigureDefaults(
+-      claimed_memory.has_value() ? std::min(*claimed_memory, host_memory)
+-                                 : host_memory,
+-      base::SysInfo::AmountOfVirtualMemory().InBytes());
++      memory, base::SysInfo::AmountOfVirtualMemory().InBytes());
+   params->array_buffer_allocator = g_array_buffer_allocator;
+   params->allow_atomics_wait = true;
+   params->external_references = g_reference_table;
