@@ -72,7 +72,7 @@ index 27d2638..31d26ff 100644
      *bounds = rect;
      *show_state = ui::mojom::WindowShowState::kNormal;
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
-index 9cf7eea..69317fb 100644
+index 9cf7eea..e16e85b 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
 +++ b/chrome/browser/ui/views/frame/browser_widget.cc
 @@ -5,6 +5,7 @@
@@ -93,7 +93,7 @@ index 9cf7eea..69317fb 100644
  #include "ui/views/controls/menu/menu_runner.h"
  #include "ui/views/input_protection/widget_stationarity_monitor.h"
  #include "ui/views/widget/native_widget.h"
-@@ -495,9 +499,35 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
+@@ -495,9 +499,40 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
  }
  
  gfx::Insets BrowserWidget::GetInvisibleFrameInsets(bool restored) const {
@@ -116,19 +116,24 @@ index 9cf7eea..69317fb 100644
 +    window.Inset(insets);
 +  }
 +  std::optional<int> title_bar;
-+  if (browser_view_->browser()->GetType() ==
-+          BrowserWindowInterface::Type::TYPE_POPUP &&
-+      non_client_view()) {
++  int border = 0;
++  if (non_client_view()) {
 +    constexpr gfx::Rect kClient(1000, 1000, 500, 400);
-+    title_bar =
-+        kClient.y() -
-+        non_client_view()->GetWindowBoundsForClientBounds(kClient).y() -
-+        insets.top();
++    const gfx::Rect around =
++        non_client_view()->GetWindowBoundsForClientBounds(kClient);
++    if (browser_view_->browser()->GetType() ==
++        BrowserWindowInterface::Type::TYPE_POPUP) {
++      title_bar = kClient.y() - around.y() - insets.top();
++    }
++#if BUILDFLAG(IS_LINUX)
++    // Without a compositor the browser draws a border around its window.
++    border = kClient.x() - around.x() - insets.left();
++#endif
 +  }
 +  return insets - display::DisplayUtil::GetClaimedFrame(
 +                      display::Screen::Get()->GetDisplayNearestWindow(
 +                          GetNativeWindow()),
-+                      window, title_bar);
++                      window, title_bar, border);
  }
  
  void BrowserWidget::SetTabDragKind(TabDragKind tab_drag_kind) {
@@ -227,7 +232,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..c61cf77 100644
+index ba9beb3..f69dfb5 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -241,7 +246,7 @@ index ba9beb3..c61cf77 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,73 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +63,74 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -264,7 +269,8 @@ index ba9beb3..c61cf77 100644
 +// static
 +gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
 +                                         const gfx::Rect& window,
-+                                         std::optional<int> title_bar) {
++                                         std::optional<int> title_bar,
++                                         int border) {
 +  constexpr bool kOnWindows = !!BUILDFLAG(IS_WIN);
 +#if BUILDFLAG(IS_WIN)
 +  constexpr std::string_view kSystem = "Windows";
@@ -290,14 +296,14 @@ index ba9beb3..c61cf77 100644
 +  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
 +  // SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%.
 +  const float scale = screen_info.device_scale_factor;
-+  const float border = 3 + std::round(scale) + std::round(4 * scale);
++  const float edge = 3 + std::round(scale) + std::round(4 * scale);
 +  const int windows_title_bar =
-+      std::lround((border + 1 + std::round(22 * scale)) / scale);
++      std::lround((edge + 1 + std::round(22 * scale)) / scale);
 +  const bool to_windows = claimed == "Windows";
 +  gfx::Insets frame;
 +  if (to_windows || kOnWindows) {
-+    const int sides = std::lround(2 * border / scale);
-+    frame = gfx::Insets::TLBR(0, sides / 2, std::lround(border / scale),
++    const int sides = std::lround(2 * edge / scale);
++    frame = gfx::Insets::TLBR(0, sides / 2, std::lround(edge / scale),
 +                              sides - sides / 2);
 +    if (kOnWindows) {
 +      frame = -frame;
@@ -309,14 +315,14 @@ index ba9beb3..c61cf77 100644
 +                                        : 0) -
 +                  (kOnWindows ? windows_title_bar : *title_bar));
 +  }
-+  return frame;
++  return frame - gfx::Insets::TLBR(0, border, border, border);
 +}
 +
  // static
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index af1f984..68b9908 100644
+index af1f984..a860e34 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
 @@ -10,6 +10,7 @@
@@ -327,7 +333,7 @@ index af1f984..68b9908 100644
  #include "ui/gfx/geometry/rect.h"
  #include "ui/gfx/native_ui_types.h"
  
-@@ -30,6 +31,19 @@ class DISPLAY_EXPORT DisplayUtil {
+@@ -30,6 +31,21 @@ class DISPLAY_EXPORT DisplayUtil {
        const display::Display& display,
        const base::apostate::Profile& profile);
  
@@ -339,10 +345,12 @@ index af1f984..68b9908 100644
 +  // and one of this system does not; negative where this system's is the larger
 +  // one. `window` is the real window, empty for the restored state of any.
 +  // `title_bar` is the height of the title bar over a popup's toolbar here; a
-+  // window with tabs has none.
++  // window with tabs has none. `border` is the width of a border that only this
++  // system has, at the sides and below the page.
 +  static gfx::Insets GetClaimedFrame(const display::Display& display,
 +                                     const gfx::Rect& window,
-+                                     std::optional<int> title_bar);
++                                     std::optional<int> title_bar,
++                                     int border = 0);
 +
    static void GetNativeViewScreenInfo(display::ScreenInfo* screen_info,
                                        gfx::NativeView native_view);
