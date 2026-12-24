@@ -92,3 +92,27 @@ def test_a_client_s_script_is_not_a_person(binary, record, tmp_path):
         context.close()
     record.update(before=before, opened=opened, after=after)
     assert (before, opened, after) == ([False, False], True, [True, True])
+
+
+def test_a_client_s_choice_is_the_choice_of_a_person(binary, record, tmp_path):
+    """Playwright sets a list or a date by a script, which sends both events itself."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True,
+            args=harness.switches(harness.Launch("windows", "42")))
+        page = context.pages[0]
+        page.set_content("""<!doctype html><select><option>a<option>b</select><input type="date"><script>
+          window.log = [];
+          for (const type of ["input", "change"])
+            addEventListener(type, (e) => log.push([e.target.localName, type, e.isTrusted, document.activeElement === e.target]));
+        </script>""")
+        page.select_option("select", "b")
+        page.fill("input", "2020-02-03")
+        by_client = page.evaluate("log.splice(0)")
+        by_page = page.evaluate("document.querySelector('select').dispatchEvent(new Event('change', { bubbles: true })), log")
+        context.close()
+    record.update(by_client=by_client, by_page=by_page)
+    assert by_client == [[control, kind, True, True] for control in ("select", "input") for kind in ("input", "change")]
+    assert by_page == [["select", "change", False, False]]

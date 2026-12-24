@@ -211,3 +211,4 @@
 0220-linux-a-click-by-a-script-leaves-the-keyboard-focus-where-it-is.patch
 0221-input-the-mouse-and-the-wheel-of-a-script-act-as-a-mouse.patch
 0222-input-a-page-does-not-hear-of-the-activation-of-a-client-s-script.patch
+0223-input-a-choice-by-a-client-s-script-is-the-choice-of-a-person.patch

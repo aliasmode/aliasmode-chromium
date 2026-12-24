@@ -1,0 +1,60 @@
+Subject: [PATCH] input: a choice by a client's script is the choice of a person
+
+Playwright and Puppeteer pick an option of a list, a date, a color or a range by a
+script and dispatch "input" and "change" themselves. isTrusted was false on both,
+and the control did not have the focus. Both events of such a script are now those
+of a person's choice. A page's own events stay untrusted.
+
+diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_party/blink/renderer/core/dom/events/event_target.cc
+index db606d1..3954705 100644
+--- a/third_party/blink/renderer/core/dom/events/event_target.cc
++++ b/third_party/blink/renderer/core/dom/events/event_target.cc
+@@ -52,6 +52,7 @@
+ #include "third_party/blink/renderer/core/dom/events/event_dispatch_forbidden_scope.h"
+ #include "third_party/blink/renderer/core/dom/events/event_target_impl.h"
+ #include "third_party/blink/renderer/core/dom/events/native_event_listener.h"
++#include "third_party/blink/renderer/core/dom/focus_params.h"
+ #include "third_party/blink/renderer/core/dom/observable.h"
+ #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_in_progress_scope.h"
+ #include "third_party/blink/renderer/core/dom/subscriber.h"
+@@ -65,6 +66,7 @@
+ #include "third_party/blink/renderer/core/frame/performance_monitor.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/frame/web_feature.h"
++#include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
+ #include "third_party/blink/renderer/core/inspector/console_message.h"
+ #include "third_party/blink/renderer/core/pointer_type_names.h"
+ #include "third_party/blink/renderer/core/probe/core_probes.h"
+@@ -73,6 +75,7 @@
+ #include "third_party/blink/renderer/core/workers/worker_or_worklet_global_scope.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+ #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"
++#include "third_party/blink/renderer/platform/bindings/script_state.h"
+ #include "third_party/blink/renderer/platform/bindings/source_location.h"
+ #include "third_party/blink/renderer/platform/bindings/v8_dom_activity_logger.h"
+ #include "third_party/blink/renderer/platform/instrumentation/histogram.h"
+@@ -945,7 +948,23 @@ bool EventTarget::dispatchEventForBindings(Event* event,
+   if (!GetExecutionContext())
+     return false;
+ 
+-  event->SetTrusted(false);
++  // AliasMode (0223): a DevTools client picks an option, a date, a color or a
++  // range by a script, and tells the page of it with these two events. They
++  // arrive as those of a person, whose choice gives the control the focus. No
++  // page can run code in the world of that script.
++  auto* control = DynamicTo<HTMLFormControlElement>(ToNode());
++  const bool is_choice =
++      control &&
++      (event->type() == event_type_names::kInput ||
++       event->type() == event_type_names::kChange) &&
++      ScriptState::ForCurrentRealm(GetExecutionContext()->GetIsolate())
++              ->World()
++              .GetWorldType() == DOMWrapperWorld::WorldType::kInspectorIsolated;
++  if (is_choice && event->type() == event_type_names::kInput) {
++    control->Focus(FocusParams(SelectionBehaviorOnFocus::kNone,
++                               mojom::blink::FocusType::kMouse, nullptr));
++  }
++  event->SetTrusted(is_choice);
+ 
+   // Return whether the event was cancelled or not to JS not that it
+   // might have actually been default handled; so check only against
