@@ -1,0 +1,113 @@
+"""What a page can try without a question to the user follows the claimed system on every host.
+
+The values are those of stock Chrome 159 on GitHub's Windows, Linux and macOS computers. Google Chrome runs the
+tests as the system it is on when CHROME_BIN names one, or google-chrome is on the PATH.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+
+import pytest
+
+import harness
+
+READ = """() => {
+  const r = {}, $ = (id) => document.getElementById(id), select = getSelection();
+  r.image = "image" in Notification.prototype;
+  r.share = "share" in navigator;
+  r.thin = $("thin").offsetWidth - $("thin").clientWidth;
+  for (const scheme of ["light", "dark"]) {
+    $("colour").style.colorScheme = scheme;
+    r[scheme] = ["-webkit-focus-ring-color", "SelectedItem", "SelectedItemText"].map((c) => {
+      $("colour").style.outline = `1px solid ${c}`; return getComputedStyle($("colour")).outlineColor; });
+  }
+  const text = $("text").firstChild;  // "one two  three four"
+  const at = (...steps) => { select.collapse(text, steps.shift()); for (const s of steps) select.modify(...s); return [select.anchorOffset, select.focusOffset]; };
+  r.word = at(0, ["move", "forward", "word"])[1];
+  r.backThenForward = at(5, ["extend", "backward", "word"], ["extend", "forward", "word"]);
+  r.toTheStart = at(5, ["extend", "forward", "character"], ["extend", "backward", "lineboundary"]);
+  $("area").setSelectionRange(1, 3); r.direction = $("area").selectionDirection;
+  $("rich").focus(); select.selectAllChildren($("rich")); r.bold = document.queryCommandState("bold");
+  $("rich").textContent = "one two three"; select.collapse($("rich").firstChild, 4);
+  select.modify("extend", "forward", "word"); document.execCommand("delete");
+  r.deleted = $("rich").textContent.replace(/\\u00a0/g, " ");
+  return r;
+}"""
+AAC = """async () => {
+  const ok = async (bitrate) => (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate })).supported;
+  return [await ok(128000), await ok(100000), MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2")];
+}"""
+PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
+<p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
+<textarea id=area>abcdef</textarea><div id=rich contenteditable><b>one</b> two</div>
+<div id=thin style="width:100px;height:50px;overflow:scroll;scrollbar-width:thin"></div>
+<script>window.log = []; for (const t of ["mousedown", "mouseup", "contextmenu"]) addEventListener(t, (e) => log.push(t));</script>"""
+
+LIGHT, DARK = ["rgb(16, 16, 16)", "rgb(25, 103, 210)", "rgb(255, 255, 255)"], ["rgb(238, 238, 238)", "rgb(153, 200, 255)", "rgb(59, 59, 59)"]
+WINDOWS = {
+    "image": True, "share": True, "thin": 10, "light": LIGHT, "dark": DARK, "word": 4, "backThenForward": [5, 8],
+    "toTheStart": [5, 0], "direction": "forward", "bold": False, "deleted": "one three",
+}
+SYSTEMS = {
+    "windows": WINDOWS,
+    "linux": {**WINDOWS, "share": False, "word": 3, "backThenForward": [5, 7], "deleted": "one  three"},
+    "macos": {
+        "image": False, "share": True, "thin": 11,
+        "light": ["rgb(0, 95, 204)", "rgb(179, 215, 255)", "rgb(0, 0, 0)"], "dark": ["rgb(153, 200, 255)", *DARK[1:]],
+        "word": 3, "backThenForward": [5, 5], "toTheStart": [0, 6], "direction": "none", "bold": True, "deleted": "one  three",
+    },
+}
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+
+
+@pytest.fixture(params=[*SYSTEMS, "google-chrome"])
+def opened(request, binary, server, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    ours = request.param in SYSTEMS
+    path = binary if ours else os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome")
+    if not path:
+        pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=path, headless=True, viewport=None,
+            args=harness.switches(harness.Launch(request.param, "42")) if ours else [],
+            ignore_default_args=["--hide-scrollbars", "--disable-features"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.set_content(PAGE)
+        yield request.param if ours else HOST, page
+        context.close()
+
+
+def test_a_page_reads_the_claimed_system(opened, record):
+    system, page = opened
+    record.update(page.evaluate(READ))
+    assert record["light"] and {k: record[k] for k in SYSTEMS[system]} == SYSTEMS[system]
+
+
+def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
+    system, page = opened
+    page.mouse.click(300, 30, button="right")
+    record["log"] = page.evaluate("log")
+    assert record["log"].index("contextmenu") == (2 if system == "windows" else 1)
+
+
+def test_a_double_click_takes_the_space_on_windows_only(opened, record):
+    system, page = opened
+    box = page.locator("#text").bounding_box()
+    page.mouse.dblclick(box["x"] + 5, box["y"] + 8)
+    record["text"] = page.evaluate("String(getSelection())")
+    assert record["text"] == ("one " if system == "windows" else "one")
+
+
+def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
+    system, page = opened
+    record["aac"] = page.evaluate(AAC)
+    if system == "linux":
+        assert record["aac"] == [False, False, False]
+    elif HOST != "linux":  # a Linux host has no AAC encoder for any profile
+        assert record["aac"] == [True, system == "macos" and HOST == "macos", True]

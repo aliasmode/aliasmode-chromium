@@ -9,6 +9,7 @@ Each release publishes browser archives for Linux x64, Linux arm64, macOS arm64 
 
 Source changes on top of AliasMode Chromium 159.0.8154.34 build 1. No archive carries them yet.
 
+- **What a page can try follows the persona's system.** `Notification.prototype.image` is missing for a macOS persona, `navigator.share` for a Linux persona. The colour of the focus ring, the CSS `SelectedItem` pair and the width of a thin scroll bar are those of the persona's system. So are the steps of the cursor by word and line, `selectionDirection`, the space a double click or a deletion takes, the moment the right button opens the menu, and the AAC bitrates of WebCodecs. All of them told the computer's own system.
 - **`LanguageDetector`.** The model Google Chrome downloads after its first start is part of the browser, so `LanguageDetector.availability()` goes from `downloadable` to `available` on its own, as in Google Chrome. It stayed `downloadable`, because a build without Google's keys gets no model.
 - **The first answer of `getBattery()`.** It comes after the browser process has answered, as in Chrome. It came within one task of the page.
 - **`runtime.onStartup` for extensions loaded at launch.** An extension loaded with `--load-extension` gets `runtime.onStartup` when the browser starts again with the same profile, as an extension from the store does. It got no event at all on a restart. A launch with a new version gives it `onInstalled` with reason `update` and `onStartup` ([#8](https://github.com/aliasmode/aliasmode-chromium/issues/8)).
