@@ -63,6 +63,12 @@ METRICS = """async (fonts) => {
   r.smallest = Math.round(small.getBoundingClientRect().width / 5.2);
   return r;
 }"""
+POWERS = """async () => {
+  const powers = new Float64Array(3000);
+  for (let n = 0; n < 100; n++) for (let i = 0; i < 3000; i++) powers[i] = Math.pow((i + 1) * 0.000317 + 0.0001, 7.3);
+  const hash = await crypto.subtle.digest("SHA-256", powers);
+  return [...new Uint8Array(hash, 0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}"""
 PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
 <p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
 <select id=list></select><input id=slider type=range>
@@ -160,6 +166,12 @@ def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
     record.update(page.evaluate(METRICS, {
         "plain": font(), "typo": font(fsSelection=1 << 7), "low": font(usWinAscent=800, usWinDescent=200), "old": font(sxHeight=0)}))
     assert record["plain"] and {k: record[k] for k in NUMBERS[system]} == NUMBERS[system]
+
+
+def test_powers_have_the_last_bits_of_windows_on_a_windows_profile_only(opened, record):
+    system, page = opened
+    record["powers"] = page.evaluate(POWERS)
+    assert (record["powers"] == "908dd1095250785a") == (system == "windows" or HOST == "windows")
 
 
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
