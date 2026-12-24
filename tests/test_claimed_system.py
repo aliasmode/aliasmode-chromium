@@ -217,3 +217,11 @@ def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
     assert record["keys"] == [
         ["keydown", *key, *down], *repeats, ["keydown", *letter, *down], ["keyup", *letter, *down], ["keydown", "Enter", "Enter", 13, *down],
         *keypress, ["keyup", *key, False, False, False, False], ["click", None, None, None, *down]]
+
+    # A browser's event that a script dispatches again is not trusted, but has the keys it had.
+    page.evaluate("""() => { let last; addEventListener("click", (e) => last = e, { once: true }); window.again = () => {
+        const read = () => [last.ctrlKey, last.metaKey]; const before = read(); dispatchEvent(last); return [before, read(), last.isTrusted]; }; }""")
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.send("Input.dispatchMouseEvent", {**held, "type": kind, "x": 300, "y": 30, "button": "left", "clickCount": 1})
+    record["again"] = page.evaluate("again()")
+    assert record["again"] == [down[:2], down[:2], False]

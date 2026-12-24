@@ -14,7 +14,8 @@ does not change the character and there is no keypress, and on macOS a
 modifier key that is held does not repeat.
 
 The browser still works with the real keys, so a click with Command opens a
-new tab on a Mac. The events that a script makes keep what the script wrote,
+new tab on a Mac. The events that a script makes keep what the script wrote, a
+browser's event that a script dispatches again keeps the keys it had,
 DevTools keeps its own shortcuts, and a wheel event keeps Control, which is a
 pinch on every system.
 
@@ -22,6 +23,26 @@ getModifierState("Accel") follows the claimed system also in the events that
 a script makes: with { metaKey: true } it is true on macOS only, and a page
 can ask that without the user.
 
+diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_party/blink/renderer/core/dom/events/event_target.cc
+index 3954705..798ae05 100644
+--- a/third_party/blink/renderer/core/dom/events/event_target.cc
++++ b/third_party/blink/renderer/core/dom/events/event_target.cc
+@@ -60,6 +60,7 @@
+ #include "third_party/blink/renderer/core/event_type_names.h"
+ #include "third_party/blink/renderer/core/events/event_util.h"
+ #include "third_party/blink/renderer/core/events/pointer_event.h"
++#include "third_party/blink/renderer/core/events/ui_event_with_key_state.h"
+ #include "third_party/blink/renderer/core/frame/deprecation/deprecation.h"
+ #include "third_party/blink/renderer/core/frame/frame_console.h"
+ #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+@@ -964,6 +965,7 @@ bool EventTarget::dispatchEventForBindings(Event* event,
+     control->Focus(FocusParams(SelectionBehaviorOnFocus::kNone,
+                                mojom::blink::FocusType::kMouse, nullptr));
+   }
++  UIEventWithKeyState::KeepKeysOfBrowser(*event);
+   event->SetTrusted(is_choice);
+ 
+   // Return whether the event was cancelled or not to JS not that it
 diff --git a/third_party/blink/renderer/core/events/keyboard_event.cc b/third_party/blink/renderer/core/events/keyboard_event.cc
 index 7f91061..053a870 100644
 --- a/third_party/blink/renderer/core/events/keyboard_event.cc
@@ -126,7 +147,7 @@ index 80d28b6..fe611b2 100644
      readonly attribute boolean shiftKey;
  };
 diff --git a/third_party/blink/renderer/core/events/ui_event_with_key_state.cc b/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
-index 9f467fb..947d90a 100644
+index 9f467fb..c72b7ea 100644
 --- a/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
 +++ b/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
 @@ -20,11 +20,26 @@
@@ -156,7 +177,7 @@ index 9f467fb..947d90a 100644
  UIEventWithKeyState::UIEventWithKeyState(
      const AtomicString& type,
      Bubbles bubbles,
-@@ -109,24 +124,42 @@ void UIEventWithKeyState::SetFromWebInputEventModifiers(
+@@ -109,24 +124,51 @@ void UIEventWithKeyState::SetFromWebInputEventModifiers(
      initializer->setModifierSymbol(true);
  }
  
@@ -170,11 +191,20 @@ index 9f467fb..947d90a 100644
 +  return !window || !window->Url().ProtocolIs("devtools");
 +}
 +
++// static
++void UIEventWithKeyState::KeepKeysOfBrowser(Event& event) {
++  if (event.isTrusted() && (event.IsKeyboardEvent() || event.IsMouseEvent() ||
++                            event.IsTouchEvent())) {
++    static_cast<UIEventWithKeyState&>(event).keeps_keys_of_browser_ = true;
++  }
++}
++
 +unsigned UIEventWithKeyState::ModifiersForScript() const {
 +  constexpr unsigned kCommandKeys =
 +      WebInputEvent::kControlKey | WebInputEvent::kMetaKey;
 +  // On macOS too, a wheel event with Control is a pinch.
-+  if (!(modifiers_ & kCommandKeys) || !isTrusted() ||
++  if (!(modifiers_ & kCommandKeys) ||
++      !(isTrusted() || keeps_keys_of_browser_) ||
 +      !HasOtherCommandKey(view()) || (IsMacForScript() && IsWheelEvent())) {
 +    return modifiers_;
 +  }
@@ -207,7 +237,7 @@ index 9f467fb..947d90a 100644
        {"Fn", WebInputEvent::kFnKey},
        {"CapsLock", WebInputEvent::kCapsLockOn},
        {"ScrollLock", WebInputEvent::kScrollLockOn},
-@@ -135,7 +168,7 @@ bool UIEventWithKeyState::getModifierState(const String& key_identifier) const {
+@@ -135,7 +177,7 @@ bool UIEventWithKeyState::getModifierState(const String& key_identifier) const {
    };
    for (const auto& identifier : kIdentifiers) {
      if (key_identifier == identifier.identifier)
@@ -217,10 +247,10 @@ index 9f467fb..947d90a 100644
    return false;
  }
 diff --git a/third_party/blink/renderer/core/events/ui_event_with_key_state.h b/third_party/blink/renderer/core/events/ui_event_with_key_state.h
-index 7d5e535..1dadac0 100644
+index 7d5e535..1cb971a 100644
 --- a/third_party/blink/renderer/core/events/ui_event_with_key_state.h
 +++ b/third_party/blink/renderer/core/events/ui_event_with_key_state.h
-@@ -39,6 +39,20 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
+@@ -39,6 +39,24 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
    bool altKey() const { return modifiers_ & WebInputEvent::kAltKey; }
    bool metaKey() const { return modifiers_ & WebInputEvent::kMetaKey; }
  
@@ -238,14 +268,20 @@ index 7d5e535..1dadac0 100644
 +  // claims to the pages of `view`.
 +  static bool HasOtherCommandKey(const AbstractView* view);
 +
++  // AliasMode (0231): to be called before a script dispatches `event`, which
++  // makes it untrusted: one that came from the browser keeps the keys it had.
++  static void KeepKeysOfBrowser(Event& event);
++
    // We ignore the new tab modifiers (ctrl or meta, depending on OS) set by
    // JavaScript when processing events.  However, scripts running in isolated
    // worlds (aka content scripts) are not subject to this restriction. Since it
-@@ -89,6 +103,8 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
+@@ -89,6 +107,10 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
    unsigned modifiers_;
  
   private:
 +  unsigned ModifiersForScript() const;
++
++  bool keeps_keys_of_browser_ = false;
 +
    static bool new_tab_modifier_set_from_isolated_world_;
  };
