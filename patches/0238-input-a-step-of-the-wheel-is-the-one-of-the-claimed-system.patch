@@ -1,0 +1,142 @@
+Subject: [PATCH] input: a step of the wheel is the one of the claimed system
+
+A notch of a mouse wheel is 100 pixels on Windows, 120 on Linux and a multiple of
+4.000244140625 on macOS, which counts in tenths of a line and moves faster the
+faster the wheel turns. With a touchpad the old wheelDelta is three times the
+pixels on macOS and once elsewhere. So one turn of the wheel told a page the
+system of the computer, whatever the profile claims.
+
+The numbers are now those of the claimed system, as 0221 does it for the wheel of
+a script. A page scrolls by them: a notch in a macOS profile goes 100 pixels far
+on Windows and Linux.
+
+diff --git a/components/input/web_input_event_builders_mac.mm b/components/input/web_input_event_builders_mac.mm
+index 670e144..121d43e 100644
+--- a/components/input/web_input_event_builders_mac.mm
++++ b/components/input/web_input_event_builders_mac.mm
+@@ -616,6 +616,7 @@ blink::WebMouseWheelEvent WebMouseWheelEventBuilder::Build(
+ 
+   result.phase = PhaseForEvent(event);
+   result.momentum_phase = MomentumPhaseForEvent(event);
++  ui::SetClaimedWheelSteps(result);
+ 
+   return result;
+ }
+diff --git a/ui/events/blink/blink_event_util.cc b/ui/events/blink/blink_event_util.cc
+index 190e506..5387f1d 100644
+--- a/ui/events/blink/blink_event_util.cc
++++ b/ui/events/blink/blink_event_util.cc
+@@ -8,10 +8,14 @@
+ 
+ #include <algorithm>
+ #include <bitset>
++#include <cmath>
+ #include <limits>
+ #include <memory>
++#include <string>
++#include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "base/time/time.h"
+@@ -955,4 +959,55 @@ std::unique_ptr<WebGestureEvent> CreateWebGestureEventFromGestureEventAndroid(
+ }
+ #endif
+ 
++void SetClaimedWheelSteps(WebMouseWheelEvent& event) {
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kSystem = "macOS";
++#else
++  constexpr std::string_view kSystem = "Linux";
++#endif
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const std::string claimed =
++      profile ? profile->ua_platform().value_or(std::string()) : std::string();
++  if (claimed.empty() || claimed == kSystem ||
++      event.delta_units == ui::ScrollGranularity::kScrollByPage) {
++    return;
++  }
++  const bool mac = claimed == "macOS";
++
++  if (event.delta_units == ui::ScrollGranularity::kScrollByPrecisePixel) {
++    // A touchpad. macOS counts in whole pixels.
++    if (mac) {
++      event.delta_x =
++          std::copysign(std::ceil(std::abs(event.delta_x)), event.delta_x);
++      event.delta_y =
++          std::copysign(std::ceil(std::abs(event.delta_y)), event.delta_y);
++    }
++    const float tick = mac ? 40.0f : 120.0f;
++    event.wheel_ticks_x = event.delta_x / tick;
++    event.wheel_ticks_y = event.delta_y / tick;
++    return;
++  }
++
++  // The notches of a mouse wheel. Of macOS' steps (0.1 of a line of 40 pixels,
++  // as a fixed point number) 25 are as far as a notch on Windows.
++  const auto distance = [&](float ticks) {
++    return mac ? 4.000244140625f * std::round(ticks * 25)
++               : ticks * (claimed == "Windows" ? 100 : 120);
++  };
++  if (event.wheel_ticks_x) {
++    event.delta_x = distance(event.wheel_ticks_x);
++  }
++  if (event.wheel_ticks_y) {
++    event.delta_y = distance(event.wheel_ticks_y);
++  }
++  // With Shift macOS itself turns the wheel sideways.
++  if (mac && (event.GetModifiers() & WebInputEvent::kShiftKey) &&
++      !event.delta_x) {
++    std::swap(event.delta_x, event.delta_y);
++    std::swap(event.wheel_ticks_x, event.wheel_ticks_y);
++  }
++}
++
+ }  // namespace ui
+diff --git a/ui/events/blink/blink_event_util.h b/ui/events/blink/blink_event_util.h
+index 2f13aa0..93c0edc 100644
+--- a/ui/events/blink/blink_event_util.h
++++ b/ui/events/blink/blink_event_util.h
+@@ -10,6 +10,7 @@
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/input/web_gesture_event.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
++#include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+ #include "third_party/blink/public/common/input/web_touch_event.h"
+ #include "ui/events/event_constants.h"
+ #include "ui/events/types/event_type.h"
+@@ -81,6 +82,10 @@ int WebEventModifiersToEventFlags(int modifiers);
+ 
+ float IfNanUseMaxFloat(float value);
+ 
++// AliasMode (0238): gives a wheel event of this computer the distance and the
++// ticks that it has on the system the profile claims.
++void SetClaimedWheelSteps(blink::WebMouseWheelEvent& event);
++
+ blink::WebInputEvent::Modifiers DomCodeToWebInputEventModifiers(
+     ui::DomCode code);
+ 
+diff --git a/ui/events/blink/web_input_event.cc b/ui/events/blink/web_input_event.cc
+index 47601b4..e715214 100644
+--- a/ui/events/blink/web_input_event.cc
++++ b/ui/events/blink/web_input_event.cc
+@@ -277,6 +277,7 @@ blink::WebMouseWheelEvent MakeWebMouseWheelEvent(const MouseWheelEvent& event) {
+   blink::WebMouseWheelEvent webkit_event =
+       MakeWebMouseWheelEventFromUiEvent(event);
+ #endif
++  SetClaimedWheelSteps(webkit_event);
+ 
+   // Replace the event's coordinate fields with translated position data from
+   // |event|.
+@@ -301,6 +302,7 @@ blink::WebMouseWheelEvent MakeWebMouseWheelEvent(const ScrollEvent& event) {
+   blink::WebMouseWheelEvent webkit_event =
+       MakeWebMouseWheelEventFromUiEvent(event);
+ #endif
++  SetClaimedWheelSteps(webkit_event);
+ 
+   // Replace the event's coordinate fields with translated position data from
+   // |event|.

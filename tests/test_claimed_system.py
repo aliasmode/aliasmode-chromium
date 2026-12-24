@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
@@ -345,3 +346,32 @@ def test_a_shortcut_of_a_script_does_what_it_does_on_this_computer(opened, recor
         page.keyboard.press("Meta+A")
         record["Meta+A"] = page.evaluate(selection)
         assert record["Meta+A"] == [0, 4]
+
+
+@pytest.mark.skipif(not (HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")), reason="turns the wheel of an X display")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_notch_of_the_wheel_is_the_one_of_the_claimed_system(binary, server, tmp_path, record, system):
+    from playwright.sync_api import sync_playwright
+
+    def turn(*command):
+        subprocess.run(["xdotool", *command], check=True)
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=False, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--window-position=20,20", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.evaluate("""() => { document.body.style.cssText = "width: 9000px; height: 9000px"; window.turned = [];
+            addEventListener("wheel", (e) => turned.push([e.deltaX, e.deltaY, e.wheelDeltaX, e.wheelDeltaY, e.deltaMode])); }""")
+        page.wait_for_timeout(500)
+        turn("mousemove", "400", "450", "click", "5")
+        page.wait_for_function("turned.length === 1 && scrollY > 50")
+        turn("keydown", "shift", "click", "5", "keyup", "shift")
+        page.wait_for_function("turned.length === 2 && scrollX > 50")
+        record["turned"] = page.evaluate("turned")
+        context.close()
+    down, sideways = record["turned"]
+    step = {"windows": 100, "macos": 4.000244140625 * 25, "linux": 120}[system]
+    assert down == [0, step, 0, -120, 0]
+    assert sideways == ([step, 0, -120, 0, 0] if system == "macos" else down)
