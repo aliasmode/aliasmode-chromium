@@ -1,0 +1,114 @@
+"""--aliasmode-mac-fonts: a macOS persona on Linux or Windows shows the fonts of a folder as a Mac does.
+
+Set ALIASMODE_MAC_FONTS to a folder with the font files of macOS and their index mac-fonts.tsv. On a Mac the tests
+check the browser itself. The numbers are those of Google Chrome on macOS 15.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+import harness
+
+FOLDER = os.environ.get("ALIASMODE_MAC_FONTS")
+MAC = sys.platform == "darwin"
+
+# Two ways to name one font.
+SAME = {
+    "100px Helvetica-Bold": "bold 100px Helvetica",
+    "100px Times-Roman": "100px Times",
+    "100px Baskerville-Italic": "italic 100px Baskerville",
+    "300 100px Helvetica": "100px Helvetica-Light",
+    "900 100px Avenir": "100px 'Avenir Heavy'",
+    "100px 'ヒラギノ角ゴ ProN'": "100px 'Hiragino Kaku Gothic ProN'",
+    "100px '苹方-简'": "100px 'PingFang SC'",
+    "100px BlinkMacSystemFont": "100px system-ui",
+    "100px 'No Such Font'": "100px Times",
+    "100px serif": "100px Times",
+    "100px sans-serif": "100px Helvetica",
+    "100px monospace": "100px Menlo",
+    "100px cursive": "100px 'Apple Chancery'",
+    "100px fantasy": "100px Papyrus",
+    "100px math": "100px 'STIX Two Math'",
+    "100px '.SF NS'": "100px 'No Such Font'",
+    "100px '-apple-system'": "100px 'No Such Font'",
+}
+# Families that a Mac has and does not list.
+UNLISTED = ["Athelas", "Seravek", "Charter", "Marion", "Superclarendon", "Iowan Old Style"]
+# The font that a Mac takes for a character that the named one lacks.
+CHARACTERS = {
+    "Arial": {"\u0e01": "Thonburi", "\uac00": "Apple SD Gothic Neo", "\u0905": "Kohinoor Devanagari", "\u1000": "Noto Sans Myanmar",
+              "\u13a0": "Galvji", "\u1200": "Kefa", "\u2654": "Menlo", "\u2713": "Lucida Grande", "\u0e81": "Lao Sangam MN"},
+    "Times New Roman": {"\u0e01": "Thonburi", "\uac00": "AppleMyungjo", "\u0905": "ITF Devanagari", "\u1000": "Noto Serif Myanmar",
+                        "\u13a0": "Galvji", "\u1200": "Kefa", "\u2654": "Menlo", "\u2713": "Zapf Dingbats", "\u0e81": "Lao MN"},
+}
+# The width of a text in the system font, which has its own shapes for small text, and the height of a line.
+SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
+LINES = {"Arial": 115, "Times": 115, "Helvetica": 115, "Courier": 115, "Menlo": 117, "'PingFang SC'": 140, "system-ui": 118}
+READ = """([same, unlisted, characters, system, lines]) => {
+  const text = document.createElement("canvas").getContext("2d");
+  const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
+  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, hyphen: {} };
+  for (const [one, other] of Object.entries(same)) r.same[one] = [one, other].map((font) => wide(font, "Hamburgefonstiv 0123"));
+  for (const name of unlisted) r.unlisted[name] = [name, "No Such Font"].map((family) => wide(`100px '${family}'`, "Hamburgefonstiv 0123"));
+  for (const [base, letters] of Object.entries(characters)) for (const [letter, font] of Object.entries(letters))
+    r.characters[`${base} ${letter}`] = [base, font].map((family) => wide(`100px '${family}'`, letter));
+  for (const font of system) r.system[font] = wide(`${font} system-ui`, "Hamburgefonstiv 0123");
+  for (const family of lines) {
+    const line = document.createElement("p");
+    line.style.cssText = `position:absolute;margin:0;font:100px ${family}`;
+    line.textContent = "x";
+    document.body.append(line);
+    r.lines[family] = line.getBoundingClientRect().height;
+    line.remove();
+  }
+  // Arial has no hyphen but the minus of the keyboard.
+  for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
+  return r;
+}"""
+LOCAL = """async (names) => {
+  const found = [];
+  for (const name of names) await new FontFace("f", `local("${name}")`).load().then(() => found.push(name), () => {});
+  return found;
+}"""
+
+
+@pytest.fixture
+def page(binary, server, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    if not (MAC or FOLDER):
+        pytest.skip("set ALIASMODE_MAC_FONTS to a folder with the fonts of macOS and their index")
+    args = harness.switches(harness.Launch("macos", "42"))
+    if FOLDER and not MAC:
+        args.append(f"--aliasmode-mac-fonts={FOLDER}")
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(str(tmp_path), executable_path=binary, headless=True, args=args)
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        yield page
+        context.close()
+
+
+def test_a_font_answers_as_on_a_mac(page, record):
+    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES)]))
+    for one, (width, other) in record["same"].items():
+        assert width == pytest.approx(other, abs=0.01), f"{one} is not {SAME[one]}"
+    for name, (width, other) in record["unlisted"].items():
+        assert width != pytest.approx(other, abs=0.01), f"{name} does not answer"
+    for asked, (width, other) in record["characters"].items():
+        base, letter = asked[:-2], asked[-1]
+        assert width == pytest.approx(other, abs=0.01), f"U+{ord(letter):04X} beside {base} is not from {CHARACTERS[base][letter]}"
+    for hyphen, (width, minus) in record["hyphen"].items():
+        assert width == pytest.approx(minus, abs=0.01), f"U+{hyphen.upper()} is from another font"
+    assert record["system"] == pytest.approx(SYSTEM, abs=0.01)
+    assert record["lines"] == pytest.approx(LINES, abs=0.01)
+
+
+def test_a_font_is_local_under_its_full_names(page, record):
+    names = ["Helvetica Bold", "Helvetica-Bold", "Avenir Black Oblique", "Seravek-Light", "Helvetica Fat"]
+    record["found"] = page.evaluate(LOCAL, names)
+    assert record["found"] == names[:-1]

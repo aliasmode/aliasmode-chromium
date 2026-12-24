@@ -37,6 +37,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--aliasmode-keep-alive`](#aliasmode-keep-alive) | none | off |
 | [`--aliasmode-closed-loopback-ports`](#aliasmode-closed-loopback-ports) | ports and port ranges | none |
 | [`--aliasmode-windows-fonts`](#aliasmode-windows-fonts) | folder | none |
+| [`--aliasmode-mac-fonts`](#aliasmode-mac-fonts) | folder | none |
 
 The Python and Node packages refuse a switch that starts with `--fingerprint` and is not in this table, and a switch within two edits of one in it, such as `--fingeprint-platform`. The browser itself ignores an unknown switch, as Chromium does.
 
@@ -377,6 +378,17 @@ Gives a Windows persona on Linux or macOS the fonts of Windows from a folder, an
 - **Default.** None. Without the switch the persona gets its fonts from the computer.
 - The persona's list still decides which families a page sees. A family that is in neither the list nor the folder is missing, as on a computer without it.
 - A Windows host and the other personas ignore the switch.
+
+## Fonts of macOS
+
+### `--aliasmode-mac-fonts`
+
+Gives a macOS persona on Linux or Windows the fonts of macOS from a folder, and shows them as a Mac does: under the same names, in the same weights and slants, as wide, and the same font for each character. Fonts that a page brings itself follow the rules of a Mac too.
+
+- **Value.** A folder with font files of macOS and their index `mac-fonts.tsv`. The index has the answers of a real Mac: the names of each font, its weight, and the order in which a Mac looks for a character. The font files alone do not have them.
+- **Default.** None. Without the switch the persona gets its fonts from the computer.
+- The persona's list still decides which families a page sees.
+- A Mac and the other personas ignore the switch.
 
 ## Precedence
 

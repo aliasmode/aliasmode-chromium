@@ -8,8 +8,8 @@ file does, draws system-ui in the optical size of the text, and looks for
 the font of a character in an order of its own.
 
 --aliasmode-mac-fonts=<folder> gives such a profile the fonts of macOS: the
-files in <folder>/fonts, and <folder>/mac-fonts.tsv, an index with the
-answers of a real Mac. Without the switch nothing changes.
+font files in the folder, and its mac-fonts.tsv, an index with the answers of
+a real Mac. Without the switch nothing changes.
 
 skia::MacFontCollection reads the index and answers what Blink asks AppKit
 and Core Text on a Mac. The files are opened once on Linux, in the zygote
@@ -101,10 +101,10 @@ index 0e3f6ab..4413fe3 100644
      public += [ "ext/platform_canvas.h" ]
 diff --git a/skia/ext/mac_font_collection.cc b/skia/ext/mac_font_collection.cc
 new file mode 100644
-index 0000000..e63da07
+index 0000000..de5151c
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.cc
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,424 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -190,7 +190,7 @@ index 0000000..e63da07
 +    return nullptr;
 +  }
 +  return std::make_unique<MacFontCollection>(
-+      folder.AppendASCII("fonts"), base::as_string_view(as_byte_span(*index)));
++      folder, base::as_string_view(as_byte_span(*index)));
 +}
 +
 +// BetterWeightMatch() of font_matcher_mac.mm: which of two weights CSS prefers.
@@ -279,6 +279,9 @@ index 0000000..e63da07
 +        }
 +      }
 +    }
++  } else if (fields[0] == "first") {
++    // Language, font.
++    first_fonts_.emplace(fields[1], static_cast<size_t>(ToInt(fields[2])));
 +  } else if (fields[0] == "order") {
 +    // Kind, language, fonts.
 +    orders_.emplace(base::StrCat({fields[1], " ", fields[2]}),
@@ -374,9 +377,16 @@ index 0000000..e63da07
 +  return typeface && typeface->unicharToGlyph(character);
 +}
 +
++const MacFont* MacFontCollection::FirstFont(std::string_view language) const {
++  const auto it = first_fonts_.find(language);
++  return it == first_fonts_.end() ? nullptr : &fonts_[it->second];
++}
++
 +const MacFont* MacFontCollection::FontForCharacter(std::string_view kind,
 +                                                   std::string_view family,
 +                                                   std::string_view language,
++                                                   uint32_t traits,
++                                                   int core_text_weight,
 +                                                   SkUnichar character) const {
 +  const std::string own_table = base::StrCat({kind, " ", language});
 +  const std::string kind_table = base::StrCat({kind, " *"});
@@ -395,10 +405,21 @@ index 0000000..e63da07
 +  if (order == orders_.end()) {
 +    return nullptr;
 +  }
-+  for (size_t number : order->second) {
-+    const MacFont& candidate = fonts_[number];
-+    if (candidate.family != family && HasCharacter(candidate, character)) {
-+      return &candidate;
++  // A Mac asks each family for the style of the text. When none has the
++  // character there, the plain fonts are left.
++  for (const bool in_style : {true, false}) {
++    for (size_t number : order->second) {
++      const MacFont* candidate = &fonts_[number];
++      if (candidate->family == family) {
++        continue;
++      }
++      if (in_style && (candidate->traits != traits ||
++                       candidate->core_text_weight != core_text_weight)) {
++        candidate = NearestStyle(*candidate, traits, core_text_weight);
++      }
++      if (candidate && HasCharacter(*candidate, character)) {
++        return candidate;
++      }
 +    }
 +  }
 +  return nullptr;
@@ -510,10 +531,10 @@ index 0000000..e63da07
 +}  // namespace skia
 diff --git a/skia/ext/mac_font_collection.h b/skia/ext/mac_font_collection.h
 new file mode 100644
-index 0000000..102a8ea
+index 0000000..7d44855
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,164 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -600,12 +621,19 @@ index 0000000..102a8ea
 +  // The font of system-ui, which has its weight and width as axes.
 +  const MacFont* SystemFont(bool italic) const;
 +
++  // The font that a Mac in this language, "ja", "ko", "zh-Hans", "zh-Hant" or
++  // "zh-HK", asks before all others. Null in other languages.
++  const MacFont* FirstFont(std::string_view language) const;
++
 +  // CTFontCreateForString(): the font for a character that a font of this kind
-+  // and family lacks, or null. `language` is that of the system: "ja", "ko",
-+  // "zh-Hant", "zh-HK", "ar", "ur" or any other.
++  // and family and the first font lack, in the nearest style that has it, or
++  // null. `language` is that of the system, as above or "ar", "ur" or any
++  // other.
 +  const MacFont* FontForCharacter(std::string_view kind,
 +                                  std::string_view family,
 +                                  std::string_view language,
++                                  uint32_t traits,
++                                  int core_text_weight,
 +                                  SkUnichar character) const;
 +
 +  // The kind that Core Text gives to a font of a page, and its traits.
@@ -654,6 +682,8 @@ index 0000000..102a8ea
 +  std::map<std::string, size_t, std::less<>> font_by_unique_name_;
 +  // The fonts of each family, by MacFont::family.
 +  std::map<std::string, FontNumbers, std::less<>> members_;
++  // By language.
++  std::map<std::string, size_t, std::less<>> first_fonts_;
 +  // By "<kind> <language>", with "*" for all others.
 +  std::map<std::string, FontNumbers, std::less<>> orders_;
 +  std::map<std::string, std::vector<Range>, std::less<>> ranges_;
@@ -1084,10 +1114,10 @@ index 75f30c2..5f80215 100644
                                             fallback_priority);
 diff --git a/third_party/blink/renderer/platform/fonts/mac_fonts.cc b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
 new file mode 100644
-index 0000000..36dcbb5
+index 0000000..86dc3ba
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,396 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1098,6 +1128,9 @@ index 0000000..36dcbb5
 +// skia::MacFontCollection, which stands in for AppKit and Core Text.
 +// fontconfig and DirectWrite take no part, so no font of the host comes back
 +// under the name of a Mac font or for a character.
++
++#include <unicode/normalizer2.h>
++#include <unicode/unistr.h>
 +
 +#include <algorithm>
 +#include <array>
@@ -1224,6 +1257,29 @@ index 0000000..36dcbb5
 +         avar_version[1] == 2;
 +}
 +
++// Whether the font has the character, or all the characters that it is made of.
++bool HasCharacterOrItsParts(const MacFont& font, UChar32 character) {
++  const sk_sp<SkTypeface> typeface = Fonts().GetTypeface(font);
++  if (!typeface) {
++    return false;
++  }
++  if (typeface->unicharToGlyph(character)) {
++    return true;
++  }
++  UErrorCode error = U_ZERO_ERROR;
++  const icu::Normalizer2* normalizer = icu::Normalizer2::getNFDInstance(error);
++  icu::UnicodeString parts;
++  if (U_FAILURE(error) || !normalizer->getDecomposition(character, parts)) {
++    return false;
++  }
++  for (int32_t i = 0; i < parts.length(); i = parts.moveIndex32(i, 1)) {
++    if (!typeface->unicharToGlyph(parts.char32At(i))) {
++      return false;
++    }
++  }
++  return true;
++}
++
 +// The language whose fonts a Mac prefers, as the index names it: of the text
 +// for Arabic letters (GetArabicCascadeMode()), else of the system.
 +std::string_view FallbackLanguage(const FontDescription& description,
@@ -1245,10 +1301,11 @@ index 0000000..36dcbb5
 +    };
 +    const std::string_view language =
 +        std::string_view(locale).substr(0, locale.find_first_of("-_"));
-+    if (language == "zh" && !has("hans")) {
-+      return has("hk") || has("mo")     ? std::string_view("zh-HK")
++    if (language == "zh") {
++      return has("hans")                ? std::string_view("zh-Hans")
++             : has("hk") || has("mo")   ? std::string_view("zh-HK")
 +             : has("hant") || has("tw") ? std::string_view("zh-Hant")
-+                                        : std::string_view();
++                                        : std::string_view("zh-Hans");
 +    }
 +    if (language == "fa") {
 +      return std::string_view("ar");
@@ -1400,14 +1457,22 @@ index 0000000..36dcbb5
 +          candidate ? Fonts().GetTypeface(*candidate) : nullptr;
 +      return typeface && typeface->unicharToGlyph(character);
 +    };
-+    found =
-+        has_character(font)
-+            ? font
-+            : Fonts().FontForCharacter(
-+                  font ? std::string_view(font->kind)
-+                       : MacFontCollection::KindOf(primary),
-+                  font ? std::string_view(font->family) : std::string_view(),
-+                  FallbackLanguage(font_description, character), character);
++    const std::string_view family =
++        font ? std::string_view(font->family) : std::string_view();
++    const std::string_view language =
++        FallbackLanguage(font_description, character);
++    if (has_character(font)) {
++      found = font;
++    } else if (const MacFont* first = Fonts().FirstFont(language);
++               first && first->family != family &&
++               HasCharacterOrItsParts(*first, character)) {
++      found = first;
++    } else {
++      found =
++          Fonts().FontForCharacter(font ? std::string_view(font->kind)
++                                        : MacFontCollection::KindOf(primary),
++                                   family, language, traits, weight, character);
++    }
 +    if (!found) {
 +      return nullptr;
 +    }
