@@ -9,6 +9,9 @@ const ports = { listed: Number(params.get("listed")), free: Number(params.get("f
 const rounds = Number(params.get("rounds") || 20);
 // A probe that has not settled by then reached something that accepted it.
 const SETTLE_MS = 10000;
+// Chrome delays each WebSocket of a page by a random time that doubles with every failed one, up to
+// 1-5 s. After a few rounds that delay is all a probe measures, so WebSocket runs only the first rounds.
+const LAST_ROUND = { websocket: 3 };
 
 function settle(promise, onTimeout) {
   return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(onTimeout), SETTLE_MS))]);
@@ -67,6 +70,7 @@ async function main() {
   }
   for (let round = 0; round < rounds; round += 1) {
     for (const [name, probe] of Object.entries(METHODS)) {
+      if (round >= LAST_ROUND[name]) continue;
       const order = round % 2 ? ["free", "listed"] : ["listed", "free"];
       for (const which of order) {
         const started = performance.now();
