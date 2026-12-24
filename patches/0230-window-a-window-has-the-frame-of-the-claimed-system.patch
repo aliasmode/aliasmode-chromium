@@ -258,7 +258,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..42bd76a 100644
+index ba9beb3..4efa8e5 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -272,7 +272,7 @@ index ba9beb3..42bd76a 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,76 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +63,77 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -331,8 +331,9 @@ index ba9beb3..42bd76a 100644
 +  gfx::Insets frame;
 +  if (to_windows || kOnWindows) {
 +    const int sides = std::lround(2 * edge / scale);
-+    frame = gfx::Insets::TLBR(0, sides / 2, std::lround(edge / scale),
-+                              sides - sides / 2);
++    // 6.5 at 200%: the page's height is rounded up there, so 6 is below it.
++    const int bottom = std::ceil(edge / scale - 0.5f);
++    frame = gfx::Insets::TLBR(0, sides / 2, bottom, sides - sides / 2);
 +    if (kOnWindows) {
 +      frame = -frame;
 +    }

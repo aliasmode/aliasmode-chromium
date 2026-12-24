@@ -50,10 +50,10 @@ def test_put_image_data_reads_back_as_written(persona_seed, probes, record):
     assert page["canvasPalette"] == 0
 
 
-def test_same_seed_same_machine(persona_seed, server, binary, probes, record):
+def test_same_seed_same_machine(persona_seed, server, binary, probes, record, pytestconfig):
     persona, seed = persona_seed
     first = probes(persona, seed, "bare")
-    second = harness.run_probe(server, binary, harness.Launch(persona, seed, "bare"))
+    second = harness.run_probe(server, binary, harness.Launch(persona, seed, "bare", headed=pytestconfig.getoption("--headed")))
     profile_differences = _diff(first.profile, second.profile)
     page_differences = _diff(_strip(first.values), _strip(second.values))
     record.update(profile_differences=profile_differences, page_differences=page_differences[:50])

@@ -190,5 +190,9 @@ def test_what_every_computer_draws_alike_stays_exact(drawn, profile, record):
 def test_a_scene_varies_per_profile(drawn, record):
     record.update({name: result["scenes"] for name, result in drawn.items()})
     assert drawn["first"]["scenes"] == drawn["again"]["scenes"]
-    for scene, value in drawn["first"]["scenes"].items():
-        assert len({value, drawn["second"]["scenes"][scene], drawn["without"]["scenes"][scene]}) == 3, scene
+    pictures = {scene: len({drawn[name]["scenes"][scene] for name in ("first", "second", "without")})
+                for scene in drawn["first"]["scenes"]}
+    # SwiftShader rounds a vertex to 1/16 of a pixel, graphics cards and WARP to 1/256: a small
+    # shape can be the same twice there.
+    same = [scene for scene, count in pictures.items() if count < 3]
+    assert len(same) <= (2 if sys.platform.startswith("linux") else 0), pictures

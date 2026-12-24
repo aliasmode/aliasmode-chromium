@@ -246,6 +246,30 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 600, 480, 600 - width, 480 - popup_height)
 
 
+@pytest.mark.skipif(HOST == "windows", reason="a headless window on Windows does not have the frame of a real one")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
+    """The border of Windows is 13 pixels there, 6.5 of a page's: stock has 6 of them below the page."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--force-device-scale-factor=2"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        with page.expect_popup() as opening:
+            page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=120,top=60')")
+        frame = "[outerWidth - innerWidth, outerHeight - innerHeight]"
+        for name, view in (("window", page), ("popup", opening.value)):
+            view.wait_for_function("outerWidth > 0 && innerWidth > 0")
+            view.wait_for_timeout(500)
+            record[name] = view.evaluate(frame)
+        context.close()
+    assert (record["window"], record["popup"]) == {
+        "windows": ([13, 93], [13, 70]), "macos": ([0, 87], [0, 63]), "linux": ([0, 87], [0, 35])}[system]
+
+
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_first_script_sees_the_window_or_nothing(binary, server, tmp_path, record, system):
     """The place of the window can come a moment after the first script. Until then every Chrome says 0."""
