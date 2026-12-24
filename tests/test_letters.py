@@ -1,0 +1,80 @@
+"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235)."""
+from __future__ import annotations
+
+import sys
+
+import pytest
+
+import harness
+
+LINUX = sys.platform.startswith("linux")
+
+# Stock Chrome 159: width, left, right, ascent and descent of a g b j x y 0 1 & \u00c5 by size, in pixels.
+STOCK = {
+    "windows": {
+        "13": "7.96631,0,8,7,0;8.25195,0,8,7,3;8.25195,0,8,11,0;3.61182,1,3,10,3;7.69336,0,8,7,0;"
+              "7.69336,0,8,7,3;8.271,0,8,9,0;8.271,-1,8,9,0;10.13721,0,10,9,0;8.89307,1,10,12,0",
+        "19": "11.64307,0,11,10,0;12.06055,0,11,10,4;12.06055,-1,12,14,0;5.27881,1,4,14,4;11.24414,0,11,10,0;"
+              "11.24414,0,11,10,4;12.08838,0,12,14,0;12.08838,-1,11,14,0;14.81592,0,15,14,0;12.99756,1,14,18,0",
+        "26": "15.93262,-1,14,14,0;16.50391,-1,15,14,5;16.50391,-2,16,20,0;7.22363,1,6,20,5;15.38672,0,15,14,0;"
+              "15.38672,0,15,14,5;16.54199,-1,16,19,0;16.54199,-2,15,19,0;20.27441,-1,20,19,0;17.78613,1,18,24,0",
+        "32": "19.60938,-1,17,18,0;20.3125,-1,18,18,7;20.3125,-2,19,24,0;8.89063,1,7,24,7;18.9375,0,19,18,0;"
+              "18.9375,0,19,18,7;20.35938,-1,19,23,0;20.35938,-3,18,23,0;24.95313,-1,25,23,0;21.89063,1,22,30,0",
+    },
+    "macos": {
+        "13": "7.96631,-0.78076,6.78564,7.28076,0.18408;8.25195,-0.71729,7.07129,7.28076,2.7041;8.25195,-1.18066,7.54102,9.87695,0.18408;3.61182,0.23486,2.39307,9.87695,2.7041;7.69336,-0.37451,7.26807,7.10938,0;"
+              "7.69336,-0.38721,7.30615,7.10938,2.7041;8.271,-0.85693,7.40771,9.64844,0.18408;8.271,-1.42822,7.07129,9.47705,0;10.13721,-0.81885,9.7373,9.64844,0.18408;8.89307,-0.10156,8.78516,12.06689,0",
+        "19": "11.64307,-1.14111,9.91748,10.64111,0.26904;12.06055,-1.04834,10.33496,10.64111,3.95215;12.06055,-1.72559,11.02148,14.43555,0.26904;5.27881,0.34326,3.49756,14.43555,3.95215;11.24414,-0.54736,10.62256,10.39063,0;"
+              "11.24414,-0.56592,10.67822,10.39063,3.95215;12.08838,-1.25244,10.82666,14.10156,0.26904;12.08838,-2.0874,10.33496,13.85107,0;14.81592,-1.19678,14.23145,14.10156,0.26904;12.99756,-0.14844,12.83984,17.63623,0",
+        "26": "15.93262,-1.56152,13.57129,14.56152,0.36816;16.50391,-1.43457,14.14258,14.56152,5.4082;16.50391,-2.36133,15.08203,19.75391,0.36816;7.22363,0.46973,4.78613,19.75391,5.4082;15.38672,-0.74902,14.53613,14.21875,0;"
+              "15.38672,-0.77441,14.6123,14.21875,5.4082;16.54199,-1.71387,14.81543,19.29688,0.36816;16.54199,-2.85645,14.14258,18.9541,0;20.27441,-1.6377,19.47461,19.29688,0.36816;17.78613,-0.20313,17.57031,24.13379,0",
+        "32": "19.60938,-1.92188,16.70313,17.92188,0.45313;20.3125,-1.76563,17.40625,17.92188,6.65625;20.3125,-2.90625,18.5625,24.3125,0.45313;8.89063,0.57813,5.89063,24.3125,6.65625;18.9375,-0.92188,17.89063,17.5,0;"
+              "18.9375,-0.95313,17.98438,17.5,6.65625;20.35938,-2.10938,18.23438,23.75,0.45313;20.35938,-3.51563,17.40625,23.32813,0;24.95313,-2.01563,23.96875,23.75,0.45313;21.89063,-0.25,21.625,29.70313,0",
+    },
+}
+
+
+def _read(server, binary: str, system: str):
+    args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,emoji=0"]
+    return harness.read_page(server, binary, "letters.html", args)
+
+
+@pytest.fixture
+def full_hinting(tmp_path, monkeypatch):
+    """A desktop that wants letters on whole pixels, as many Linux servers do."""
+    if not LINUX:
+        return
+    settings = tmp_path / "fonts.conf"
+    settings.write_text("""<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
+<include ignore_missing="yes">/etc/fonts/fonts.conf</include>
+<match target="font"><edit name="hinting" mode="assign"><bool>true</bool></edit>
+<edit name="hintstyle" mode="assign"><const>hintfull</const></edit><edit name="rgba" mode="assign"><const>none</const></edit></match>
+<match target="pattern"><edit name="hinting" mode="assign"><bool>true</bool></edit>
+<edit name="hintstyle" mode="assign"><const>hintfull</const></edit><edit name="rgba" mode="assign"><const>none</const></edit></match>
+</fontconfig>""")
+    monkeypatch.setenv("FONTCONFIG_FILE", str(settings))
+
+
+@pytest.mark.parametrize("system", ["windows", "macos"])
+def test_a_letter_is_as_large_as_in_stock(server, binary, record, full_hinting, system):
+    if system == "macos" and sys.platform == "win32":
+        pytest.skip("Windows draws the letters of a macOS profile itself")
+    record.update(_read(server, binary, system))
+    for size, letters in STOCK[system].items():
+        for letter, box, stock in zip("agbjxy01&\u00c5", record["boxes"][size], letters.split(";"), strict=True):
+            assert box == pytest.approx([float(value) for value in stock.split(",")], abs=0.002), f"{letter} at {size}"
+
+
+@pytest.mark.skipif(not LINUX, reason="the text settings of a Linux desktop")
+def test_a_linux_profile_follows_its_desktop(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "linux"))
+    assert all(letter[0] == round(letter[0]) for letters in record["boxes"].values() for letter in letters)
+
+
+@pytest.mark.parametrize("system", ["windows", "macos"])
+def test_only_windows_colours_text_on_an_opaque_canvas(server, binary, record, system):
+    if system == "macos" and sys.platform == "win32":
+        pytest.skip("Windows draws the letters of a macOS profile itself")
+    record.update(_read(server, binary, system))
+    assert record["coloured"]["clear"] == 0
+    assert (record["coloured"]["opaque"] > 0) == (system == "windows")
