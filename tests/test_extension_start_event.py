@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+import pytest
 
 import harness
 
@@ -44,6 +47,7 @@ def _launch(binary, profile, extension, heard, headed):
         process.wait(timeout=20)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process before it saves its extensions")
 def test_a_restart_is_a_browser_start_for_the_extension(binary, pytestconfig, record):
     headed = pytestconfig.getoption("--headed")
     heard: list[tuple[str, float]] = []

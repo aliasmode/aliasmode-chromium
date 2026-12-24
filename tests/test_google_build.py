@@ -107,7 +107,7 @@ def test_a_page_cannot_open_the_scheme_that_opens_chrome(browser, server, record
     assert refused == {"google-chrome": True, "chromium": False, "no-such-scheme": False}
     # The browser ends the process of a page that gets past the refusal with its own scheme.
     crashes = []
-    page.on("crash", crashes.append)
+    page.on("crash", lambda page: crashes.append(page))
     for scheme in refused:
         run(f"location.href = '{scheme}://https://example.com/'")
         page.wait_for_timeout(300)
