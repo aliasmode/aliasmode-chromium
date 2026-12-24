@@ -1,0 +1,133 @@
+Subject: [PATCH] input: a page does not hear of the activation of a client's
+ script
+
+Runtime.evaluate with userGesture, which Playwright sends with every script, marks
+the page as used by a person. navigator.userActivation then said true on a page
+that got no event. The page now hears only of the activations it can explain. The
+client's script keeps its own, so it still opens windows and starts media.
+
+diff --git a/third_party/blink/common/frame/user_activation_state.cc b/third_party/blink/common/frame/user_activation_state.cc
+index a962817..87937e8 100644
+--- a/third_party/blink/common/frame/user_activation_state.cc
++++ b/third_party/blink/common/frame/user_activation_state.cc
+@@ -37,6 +37,10 @@ void UserActivationState::Activate(
+   has_been_active_ = true;
+   last_activation_was_restricted_ = IsRestricted(notification_type);
+   ActivateTransientState();
++  if (notification_type != UserActivationNotificationType::kDevTools) {
++    has_been_active_for_page_ = true;
++    transient_state_expiry_time_for_page_ = transient_state_expiry_time_;
++  }
+ 
+   // Update states for UMA.
+   CHECK_NE(notification_type, UserActivationNotificationType::kNone);
+@@ -51,10 +55,12 @@ void UserActivationState::Activate(
+ 
+ void UserActivationState::SetHasBeenActive() {
+   has_been_active_ = true;
++  has_been_active_for_page_ = true;
+ }
+ 
+ void UserActivationState::Clear() {
+   has_been_active_ = false;
++  has_been_active_for_page_ = false;
+   last_activation_was_restricted_ = false;
+   first_notification_type_ = UserActivationNotificationType::kNone;
+   last_notification_type_ = UserActivationNotificationType::kNone;
+@@ -79,6 +85,10 @@ bool UserActivationState::IsActive() const {
+   return false;
+ }
+ 
++bool UserActivationState::IsActiveForPage() const {
++  return base::TimeTicks::Now() <= transient_state_expiry_time_for_page_;
++}
++
+ bool UserActivationState::IsActiveInternal() const {
+   return base::TimeTicks::Now() <= transient_state_expiry_time_;
+ }
+@@ -109,6 +119,7 @@ void UserActivationState::ActivateTransientState() {
+ void UserActivationState::DeactivateTransientState() {
+   transient_state_expiry_time_ = base::TimeTicks();
+   transient_state_expiry_time_for_interaction_ = transient_state_expiry_time_;
++  transient_state_expiry_time_for_page_ = transient_state_expiry_time_;
+ }
+ 
+ UserActivationNotificationType UserActivationState::EffectiveNotificationType()
+diff --git a/third_party/blink/public/common/frame/user_activation_state.h b/third_party/blink/public/common/frame/user_activation_state.h
+index 3c643b1..4528f57 100644
+--- a/third_party/blink/public/common/frame/user_activation_state.h
++++ b/third_party/blink/public/common/frame/user_activation_state.h
+@@ -120,6 +120,11 @@ class BLINK_COMMON_EXPORT UserActivationState {
+   // recently been activated and the transient state hasn't been consumed yet.
+   bool IsActive() const;
+ 
++  // AliasMode (0222): both states without the activations of a DevTools client.
++  // The page gets no event for those.
++  bool HasBeenActiveForPage() const { return has_been_active_for_page_; }
++  bool IsActiveForPage() const;
++
+   // Consumes the transient activation state if available, and returns |true| if
+   // successfully consumed.
+   bool ConsumeIfActive();
+@@ -155,6 +160,10 @@ class BLINK_COMMON_EXPORT UserActivationState {
+   bool has_been_active_ = false;
+   base::TimeTicks transient_state_expiry_time_;
+ 
++  // AliasMode (0222): see HasBeenActiveForPage().
++  bool has_been_active_for_page_ = false;
++  base::TimeTicks transient_state_expiry_time_for_page_;
++
+   bool last_activation_was_restricted_ = false;
+ 
+   // Tracks the expiry of |kInteraction| notification for UMA data.
+diff --git a/third_party/blink/renderer/core/frame/frame.h b/third_party/blink/renderer/core/frame/frame.h
+index 671a851..f813c39 100644
+--- a/third_party/blink/renderer/core/frame/frame.h
++++ b/third_party/blink/renderer/core/frame/frame.h
+@@ -248,6 +248,14 @@ class CORE_EXPORT Frame : public GarbageCollected<Frame> {
+     return user_activation_state_.HasBeenActive();
+   }
+ 
++  // AliasMode (0222): both states as navigator.userActivation tells them.
++  bool HasTransientUserActivationForPage() const {
++    return user_activation_state_.IsActiveForPage();
++  }
++  bool HasStickyUserActivationForPage() const {
++    return user_activation_state_.HasBeenActiveForPage();
++  }
++
+   // Returns if the last user activation for this frame was restricted in
+   // nature.
+   bool LastActivationWasRestricted() const {
+diff --git a/third_party/blink/renderer/core/frame/user_activation.cc b/third_party/blink/renderer/core/frame/user_activation.cc
+index abd5bbc..24f0bc9 100644
+--- a/third_party/blink/renderer/core/frame/user_activation.cc
++++ b/third_party/blink/renderer/core/frame/user_activation.cc
+@@ -12,8 +12,8 @@ namespace blink {
+ UserActivation* UserActivation::CreateSnapshot(LocalDOMWindow* window) {
+   LocalFrame* frame = window->GetFrame();
+   return MakeGarbageCollected<UserActivation>(
+-      frame && frame->HasStickyUserActivation(),
+-      LocalFrame::HasTransientUserActivation(frame));
++      frame && frame->HasStickyUserActivationForPage(),
++      frame && frame->HasTransientUserActivationForPage());
+ }
+ 
+ UserActivation::UserActivation(bool has_been_active, bool is_active)
+@@ -32,14 +32,14 @@ bool UserActivation::hasBeenActive() const {
+   LocalFrame* frame = window_ ? window_->GetFrame() : nullptr;
+   if (!frame)
+     return has_been_active_;
+-  return frame->HasStickyUserActivation();
++  return frame->HasStickyUserActivationForPage();
+ }
+ 
+ bool UserActivation::isActive() const {
+   LocalFrame* frame = window_ ? window_->GetFrame() : nullptr;
+   if (!frame)
+     return is_active_;
+-  return LocalFrame::HasTransientUserActivation(frame);
++  return frame->HasTransientUserActivationForPage();
+ }
+ 
+ }  // namespace blink

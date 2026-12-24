@@ -71,3 +71,24 @@ def test_a_scripted_press_is_the_press_of_a_mouse(binary, record, tmp_path, rati
     places = [place for _, x, y, _ in log for place in (x, y)]
     assert all(abs(place - round(place)) < 0.001 for place in places), places
     assert abs(places[0] - 351.05 * ratio) <= 0.51 and abs(places[1] - 216.5 * ratio) <= 0.51, places
+
+
+def test_a_client_s_script_is_not_a_person(binary, record, tmp_path):
+    """Playwright runs every script as if a person had clicked. The page got no event for that."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True,
+            args=harness.switches(harness.Launch("windows", "42")))
+        page = context.pages[0]
+        page.set_content("<button>x</button>")
+        page.evaluate("1")
+        read = "[navigator.userActivation.hasBeenActive, navigator.userActivation.isActive]"
+        before = page.evaluate(read)
+        opened = page.evaluate("!!window.open('about:blank')")
+        page.click("button")
+        after = page.evaluate(read)
+        context.close()
+    record.update(before=before, opened=opened, after=after)
+    assert (before, opened, after) == ([False, False], True, [True, True])
