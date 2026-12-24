@@ -209,3 +209,4 @@
 0218-channel-a-build-without-google-s-branding-is-on-the-stable-channel.patch
 0219-display-the-page-request-and-the-text-have-the-profile-s-pixel-ratio.patch
 0220-linux-a-click-by-a-script-leaves-the-keyboard-focus-where-it-is.patch
+0221-input-the-mouse-and-the-wheel-of-a-script-act-as-a-mouse.patch

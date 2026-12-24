@@ -1,0 +1,293 @@
+Subject: [PATCH] input: the mouse and the wheel of a script act as a mouse
+
+Input.dispatchMouseEvent made every wheel event a scroll sequence of its own. It
+reported one notch for any distance, the page jumped to the end in one frame, and
+a listener could cancel every step. A mouse wheel does none of that. A step of 300
+pixels now reports three notches on Windows, the page glides, and steps at one
+place with less than half a second between them are one sequence. On macOS a step
+reports what a trackpad does.
+
+A press without a force had the pressure 0, and a pointer stood on any fraction of
+a pixel. A mouse has the pressure 0.5 and stands on whole pixels of the screen.
+
+diff --git a/components/input/mouse_wheel_event_queue.cc b/components/input/mouse_wheel_event_queue.cc
+index bf38397..d31dce9 100644
+--- a/components/input/mouse_wheel_event_queue.cc
++++ b/components/input/mouse_wheel_event_queue.cc
+@@ -60,7 +60,9 @@ void MouseWheelEventQueue::QueueEvent(
+ 
+   if (event_sent_for_gesture_ack_ && !wheel_queue_.empty()) {
+     QueuedWebMouseWheelEvent* last_event = wheel_queue_.back().get();
+-    if (last_event->CanCoalesceWith(event)) {
++    // AliasMode (0221): a DevTools client waits for an answer to every step.
++    if (!(event.event.GetModifiers() & WebInputEvent::kFromDebugger) &&
++        last_event->CanCoalesceWith(event)) {
+       // Terminate the LatencyInfo of the event before it gets coalesced away.
+       event.latency.Terminate();
+ 
+diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
+index 7332a44..f2e37ea 100644
+--- a/content/browser/devtools/protocol/input_handler.cc
++++ b/content/browser/devtools/protocol/input_handler.cc
+@@ -13,6 +13,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_deref.h"
+ #include "base/functional/bind.h"
+@@ -25,11 +26,13 @@
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/trace_event/trace_event.h"
+ #include "base/types/expected.h"
++#include "build/build_config.h"
+ #include "components/input/render_widget_host_input_event_router.h"
+ #include "content/browser/devtools/devtools_agent_host_impl.h"
+ #include "content/browser/devtools/protocol/native_input_event_builder.h"
+ #include "content/browser/devtools/protocol/protocol.h"
+ #include "content/browser/renderer_host/data_transfer_util.h"
++#include "content/browser/renderer_host/input/mouse_wheel_phase_handler.h"
+ #include "content/browser/renderer_host/input/touch_emulator_impl.h"
+ #include "content/browser/renderer_host/render_frame_host_impl.h"
+ #include "content/browser/renderer_host/render_widget_host_impl.h"
+@@ -482,14 +485,29 @@ CreateWebMouseEvent(const std::string& event_type,
+     }
+     wheel_event->delta_x = static_cast<float>(scaled_delta_x);
+     wheel_event->delta_y = static_cast<float>(scaled_delta_y);
+-    if (wheel_event->delta_x != 0.0f) {
+-      wheel_event->wheel_ticks_x = wheel_event->delta_x > 0.0f ? 1.0f : -1.0f;
+-    }
+-    if (wheel_event->delta_y != 0.0f) {
+-      wheel_event->wheel_ticks_y = wheel_event->delta_y > 0.0f ? 1.0f : -1.0f;
+-    }
+-    wheel_event->phase = blink::WebMouseWheelEvent::kPhaseBegan;
+-    wheel_event->delta_units = ui::ScrollGranularity::kScrollByPrecisePixel;
++    // AliasMode (0221): the units of the claimed system. One notch of a mouse
++    // wheel is 100 pixels on Windows and 120 on Linux, and the page glides. A
++    // Mac has a trackpad: 40 pixels are one tick, and the page follows at once.
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    const std::string platform =
++        profile ? profile->ua_platform().value_or(std::string())
++                : std::string();
++#if BUILDFLAG(IS_MAC)
++    const bool is_mac = platform.empty() || platform == "macOS";
++#else
++    const bool is_mac = platform == "macOS";
++#endif
++#if BUILDFLAG(IS_LINUX)
++    const bool is_linux = platform.empty() || platform == "Linux";
++#else
++    const bool is_linux = platform == "Linux";
++#endif
++    const float tick = is_mac ? 40.0f : is_linux ? 120.0f : 100.0f;
++    wheel_event->wheel_ticks_x = wheel_event->delta_x / tick;
++    wheel_event->wheel_ticks_y = wheel_event->delta_y / tick;
++    wheel_event->delta_units = is_mac
++                                   ? ui::ScrollGranularity::kScrollByPrecisePixel
++                                   : ui::ScrollGranularity::kScrollByPixel;
+     wheel_event->dispatch_type = blink::WebInputEvent::DispatchType::kBlocking;
+     mouse_event = std::move(wheel_event);
+   } else {
+@@ -506,7 +524,9 @@ CreateWebMouseEvent(const std::string& event_type,
+   mouse_event->button = event_button;
+   mouse_event->click_count = click_count.value_or(0);
+   mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
+-  mouse_event->force = force.value_or(0);
++  // AliasMode (0221): without a force the pressure is that of a mouse.
++  mouse_event->force =
++      force.value_or(std::numeric_limits<float>::quiet_NaN());
+   mouse_event->tangential_pressure = tangential_pressure.value_or(0);
+   mouse_event->tilt_x = tilt_x.value_or(0);
+   mouse_event->tilt_y = tilt_y.value_or(0);
+@@ -738,16 +758,6 @@ class InputHandler::InputInjector
+       MaybeSelfDestruct();
+       return;
+     }
+-
+-    // Send a synthetic wheel event with phaseEnded to finish scrolling.
+-    wheel_event->delta_x = 0;
+-    wheel_event->delta_y = 0;
+-    wheel_event->wheel_ticks_x = 0;
+-    wheel_event->wheel_ticks_y = 0;
+-    wheel_event->phase = blink::WebMouseWheelEvent::kPhaseEnded;
+-    wheel_event->dispatch_type =
+-        blink::WebInputEvent::DispatchType::kEventNonBlocking;
+-    widget_host_->ForwardWheelEvent(*wheel_event);
+   }
+ 
+   void InjectMouseEvent(const blink::WebMouseEvent& mouse_event,
+@@ -853,6 +863,13 @@ class InputHandler::InputInjector
+     if ((event.GetModifiers() & blink::WebInputEvent::kFromDebugger) == 0)
+       return;
+ 
++    // AliasMode (0221): no client waits for the end of a wheel sequence.
++    if (event.GetType() == blink::WebInputEvent::Type::kMouseWheel &&
++        static_cast<const blink::WebMouseWheelEvent&>(event).phase ==
++            blink::WebMouseWheelEvent::kPhaseEnded) {
++      return;
++    }
++
+     if (blink::WebInputEvent::IsKeyboardEventType(event.GetType()) &&
+         !pending_key_callbacks_.empty()) {
+       pending_key_callbacks_.front()->sendSuccess();
+@@ -1447,7 +1464,20 @@ void InputHandler::DispatchMouseEvent(
+     return;
+   }
+ 
+-  HandleMouseEvent(std::move(maybe_event).value(), std::move(callback));
++  // AliasMode (0221): a mouse stands on whole pixels of the screen. Half a
++  // pixel goes down, so the middle of a one pixel wide element is still on it.
++  std::unique_ptr<blink::WebMouseEvent> event = std::move(maybe_event).value();
++  if (RenderWidgetHostViewBase* view = GetRootView();
++      view &&
++      event->pointer_type == blink::WebPointerProperties::PointerType::kMouse) {
++    const float scale = view->GetDeviceScaleFactor();
++    const auto snap = [scale](float place) {
++      return std::ceil(place * scale - 0.5f) / scale;
++    };
++    event->SetPositionInWidget(snap(event->PositionInWidget().x()),
++                               snap(event->PositionInWidget().y()));
++  }
++  HandleMouseEvent(std::move(event), std::move(callback));
+ }
+ 
+ void InputHandler::HandleMouseEvent(
+@@ -1683,6 +1713,57 @@ Response InputHandler::SetInterceptDrags(bool enabled) {
+   return Response::Success();
+ }
+ 
++// AliasMode (0221): as MouseWheelPhaseHandler does it for the wheel of a mouse.
++// Steps at one place with less than half a second between them are one scroll
++// sequence, and all of them go to the widget of the first step.
++void InputHandler::LatchWheelEvent(
++    blink::WebMouseWheelEvent& event,
++    base::WeakPtr<RenderWidgetHostViewBase>& target,
++    gfx::PointF& point) {
++  const gfx::PointF place = event.PositionInWidget();
++  auto* latched_view =
++      wheel_end_timer_.IsRunning() && wheel_host_
++          ? static_cast<RenderWidgetHostViewBase*>(wheel_host_->GetView())
++          : nullptr;
++  gfx::PointF latched_point;
++  if (latched_view &&
++      event.GetModifiers() == last_wheel_event_.GetModifiers() &&
++      (place - wheel_place_).Length() < kWheelLatchingSlopRegion &&
++      target->TransformPointToCoordSpaceForView(point, latched_view,
++                                                &latched_point)) {
++    event.phase = event.delta_x || event.delta_y
++                      ? blink::WebMouseWheelEvent::kPhaseChanged
++                      : blink::WebMouseWheelEvent::kPhaseStationary;
++    target = latched_view->GetWeakPtr();
++    point = latched_point;
++  } else {
++    EndWheelSequence();
++    event.phase = blink::WebMouseWheelEvent::kPhaseBegan;
++    wheel_place_ = place;
++  }
++  event.has_synthetic_phase = true;
++  wheel_end_timer_.Start(FROM_HERE, kDefaultMouseWheelLatchingTransaction, this,
++                         &InputHandler::EndWheelSequence);
++}
++
++void InputHandler::EndWheelSequence() {
++  wheel_end_timer_.Stop();
++  base::WeakPtr<RenderWidgetHostImpl> widget_host =
++      std::exchange(wheel_host_, nullptr);
++  if (!widget_host || !web_contents_ || web_contents_->IsBeingDestroyed()) {
++    return;
++  }
++  last_wheel_event_.SetTimeStamp(ui::EventTimeForNow());
++  last_wheel_event_.delta_x = 0;
++  last_wheel_event_.delta_y = 0;
++  last_wheel_event_.wheel_ticks_x = 0;
++  last_wheel_event_.wheel_ticks_y = 0;
++  last_wheel_event_.phase = blink::WebMouseWheelEvent::kPhaseEnded;
++  last_wheel_event_.dispatch_type =
++      blink::WebInputEvent::DispatchType::kEventNonBlocking;
++  widget_host->ForwardWheelEvent(last_wheel_event_);
++}
++
+ void InputHandler::OnWidgetForDispatchMouseEvent(
+     std::unique_ptr<DispatchMouseEventCallback> callback,
+     std::unique_ptr<blink::WebMouseEvent> event,
+@@ -1692,6 +1773,10 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+     callback->sendFailure(Response::InternalError());
+     return;
+   }
++  if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
++    LatchWheelEvent(static_cast<blink::WebMouseWheelEvent&>(*event), target,
++                    *point);
++  }
+   event->SetPositionInWidget(*point);
+   event->SetPositionInScreen(
+       ConvertWidgetPointToScreenPoint(CHECK_DEREF(target.get()), *point));
+@@ -1699,9 +1784,11 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+   RenderWidgetHostImpl* widget_host =
+       RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
+   if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
++    auto* wheel_event = static_cast<blink::WebMouseWheelEvent*>(event.get());
++    wheel_host_ = widget_host->GetWeakPtr();
++    last_wheel_event_ = *wheel_event;
+     EnsureInjector(widget_host)
+-        ->InjectWheelEvent(static_cast<blink::WebMouseWheelEvent*>(event.get()),
+-                           std::move(callback));
++        ->InjectWheelEvent(wheel_event, std::move(callback));
+   } else {
+     EnsureInjector(widget_host)->InjectMouseEvent(*event, std::move(callback));
+   }
+@@ -2364,6 +2451,7 @@ void InputHandler::SynthesizeTapGesture(
+ }
+ 
+ void InputHandler::ClearInputState() {
++  EndWheelSequence();
+   while (!injectors_.empty())
+     (*injectors_.begin())->Cleanup();
+   // TODO(dgozman): cleanup touch callbacks as well?
+diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
+index a100cff..5bbdb0b 100644
+--- a/content/browser/devtools/protocol/input_handler.h
++++ b/content/browser/devtools/protocol/input_handler.h
+@@ -16,6 +16,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/raw_ref.h"
+ #include "base/memory/weak_ptr.h"
++#include "base/timer/timer.h"
+ #include "content/browser/devtools/protocol/devtools_domain_handler.h"
+ #include "content/browser/devtools/protocol/input.h"
+ #include "content/browser/renderer_host/render_widget_host_view_base.h"
+@@ -27,7 +28,9 @@
+ #include "third_party/blink/public/common/input/pointer_id.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/blink/public/common/input/web_mouse_event.h"
++#include "third_party/blink/public/common/input/web_mouse_wheel_event.h"
+ #include "third_party/blink/public/mojom/page/widget.mojom.h"
++#include "ui/gfx/geometry/point_f.h"
+ 
+ namespace content {
+ class DevToolsAgentHostImpl;
+@@ -353,6 +356,12 @@ class InputHandler : public DevToolsDomainHandler, public Input::Backend {
+   void HandleMouseEvent(std::unique_ptr<blink::WebMouseEvent> event,
+                         std::unique_ptr<DispatchMouseEventCallback> callback);
+ 
++  // AliasMode (0221): one scroll sequence for the steps of a wheel.
++  void LatchWheelEvent(blink::WebMouseWheelEvent& event,
++                       base::WeakPtr<RenderWidgetHostViewBase>& target,
++                       gfx::PointF& point);
++  void EndWheelSequence();
++
+   void ClearInputState();
+   bool PointIsWithinContents(gfx::PointF point) const;
+   InputInjector* EnsureInjector(RenderWidgetHostImpl* widget_host);
+@@ -378,6 +387,11 @@ class InputHandler : public DevToolsDomainHandler, public Input::Backend {
+   std::set<int> pointer_ids_;
+   std::unique_ptr<SyntheticPointerDriver> synthetic_pointer_driver_;
+   base::flat_map<blink::PointerId, blink::WebTouchPoint> touch_points_;
++  // AliasMode (0221): the wheel sequence under way. It ends with the timer.
++  base::WeakPtr<RenderWidgetHostImpl> wheel_host_;
++  gfx::PointF wheel_place_;
++  blink::WebMouseWheelEvent last_wheel_event_;
++  base::OneShotTimer wheel_end_timer_;
+   base::WeakPtrFactory<InputHandler> weak_factory_{this};
+ };
+ 
