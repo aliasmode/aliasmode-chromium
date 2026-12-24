@@ -1,0 +1,128 @@
+Subject: [PATCH] extensions: a --load-extension restart gets runtime.onStartup
+
+An extension that the app loads with --load-extension got no
+runtime.onStartup when the browser started again with the same profile.
+Up to patch 0178 it got runtime.onInstalled with reason "install" on
+every launch instead, so an extension that prepares itself in either
+event worked; since 0178 a restart gave neither.
+
+Two things kept the event away. Chromium installs a command-line
+extension again on every launch, asynchronously, so it reaches the
+registry after ProcessManager::CreateStartupBackgroundHosts() has sent
+the startup notice to the extensions already there. And that install
+drops the lazy listeners the extension registered on the previous
+launch, so runtime.onStartup finds no listener and does not wake the
+worker.
+
+The registrar now marks the first load of a launch that is not the
+extension's first one (aliasmode_launch_startup, beside 0178's
+aliasmode_previous_launch_version). The process manager reads and
+removes the mark when the extension loads and sends the startup notice
+for it, and the event reaches a command-line extension as
+runtime.onInstalled does, with DispatchEventWithLazyListener. A restart
+gets onStartup. A launch with another version gets onInstalled with
+reason "update" and onStartup, as an installed extension that was
+updated does. The first launch gets only onInstalled with reason
+"install". A reload later in the session gets no onStartup. Extensions
+from any other location are unchanged.
+
+diff --git a/extensions/browser/api/runtime/runtime_api.cc b/extensions/browser/api/runtime/runtime_api.cc
+index 6189afb..513c252 100644
+--- a/extensions/browser/api/runtime/runtime_api.cc
++++ b/extensions/browser/api/runtime/runtime_api.cc
+@@ -55,6 +55,7 @@
+ #include "extensions/common/extension_id.h"
+ #include "extensions/common/manifest_handlers/background_info.h"
+ #include "extensions/common/manifest_handlers/shared_module_info.h"
++#include "extensions/common/mojom/manifest.mojom-shared.h"
+ #include "extensions/common/mojom/view_type.mojom.h"
+ #include "net/base/url_util.h"
+ #include "storage/browser/file_system/isolated_context.h"
+@@ -174,6 +175,16 @@ void DispatchOnStartupEventImpl(
+   auto event = std::make_unique<Event>(events::RUNTIME_ON_STARTUP,
+                                        runtime::OnStartup::kEventName,
+                                        std::move(event_args));
++  // AliasMode: an extension loaded with --load-extension is installed again on
++  // every launch, which drops the lazy listeners it registered on the previous
++  // one, so its runtime.onStartup listener is not known yet when the event
++  // comes. Wake it with the event, as runtime.onInstalled does.
++  if (extension &&
++      extension->location() == mojom::ManifestLocation::kCommandLine) {
++    EventRouter::Get(browser_context)
++        ->DispatchEventWithLazyListener(extension_id, std::move(event));
++    return;
++  }
+   EventRouter::Get(browser_context)
+       ->DispatchEventToExtension(extension_id, std::move(event));
+ }
+diff --git a/extensions/browser/extension_registrar.cc b/extensions/browser/extension_registrar.cc
+index e92dc92..be139d1 100644
+--- a/extensions/browser/extension_registrar.cc
++++ b/extensions/browser/extension_registrar.cc
+@@ -316,6 +316,14 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
+         previous_launch_version.empty()
+             ? std::optional<base::Value>()
+             : std::optional<base::Value>(previous_launch_version));
++    // Loaded on an earlier launch and now for the first time in this one: this
++    // load is a browser start for the extension, which gets runtime.onStartup.
++    // The process manager reads and removes the mark when the extension loads.
++    extension_prefs_->UpdateExtensionPref(
++        extension->id(), "aliasmode_launch_startup",
++        previous_launch_version.empty()
++            ? std::optional<base::Value>()
++            : std::optional<base::Value>(true));
+   }
+ 
+   delayed_install_manager_->Remove(extension->id());
+diff --git a/extensions/browser/process_manager.cc b/extensions/browser/process_manager.cc
+index 017b510..08acf78 100644
+--- a/extensions/browser/process_manager.cc
++++ b/extensions/browser/process_manager.cc
+@@ -43,6 +43,7 @@
+ #include "content/public/browser/web_contents.h"
+ #include "content/public/common/url_constants.h"
+ #include "extensions/browser/extension_host.h"
++#include "extensions/browser/extension_prefs.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/extension_system.h"
+ #include "extensions/browser/extension_util.h"
+@@ -63,6 +64,7 @@
+ #include "extensions/common/manifest_handlers/back_forward_cache_info.h"
+ #include "extensions/common/manifest_handlers/background_info.h"
+ #include "extensions/common/manifest_handlers/incognito_info.h"
++#include "extensions/common/mojom/manifest.mojom-shared.h"
+ #include "extensions/common/mojom/renderer.mojom.h"
+ #include "extensions/common/mojom/view_type.mojom.h"
+ 
+@@ -650,9 +652,31 @@ void ProcessManager::SetEventPageSuspendingTimeForTesting(
+ 
+ void ProcessManager::OnExtensionLoaded(BrowserContext* browser_context,
+                                        const Extension* extension) {
++  // AliasMode: an extension loaded with --load-extension is installed again on
++  // every launch, asynchronously, so it reaches the registry after
++  // CreateStartupBackgroundHosts() has sent the startup notice to the
++  // extensions already there. The registrar marks the first load of a launch
++  // that is not the extension's first one; send the notice for it here.
++  bool launch_startup = false;
++  if (!browser_context_->IsOffTheRecord() &&
++      extension->location() == mojom::ManifestLocation::kCommandLine) {
++    ExtensionPrefs* prefs = ExtensionPrefs::Get(browser_context_);
++    if (prefs->ReadPrefAsBoolean(extension->id(), "aliasmode_launch_startup",
++                                 &launch_startup)) {
++      prefs->UpdateExtensionPref(extension->id(), "aliasmode_launch_startup",
++                                 std::nullopt);
++    }
++  }
+   if (ExtensionSystem::Get(browser_context)->ready().is_signaled()) {
+     // The extension system is ready, so create the background host.
+     CreateBackgroundHostForExtensionLoad(this, extension);
++    // Before the startup hosts exist, CreateStartupBackgroundHosts() sends the
++    // notice itself, as for any enabled extension.
++    if (launch_startup && startup_background_hosts_created_) {
++      for (auto& observer : observer_list_) {
++        observer.OnBackgroundHostStartup(extension);
++      }
++    }
+   }
+ }
+ 

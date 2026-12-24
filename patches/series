@@ -186,6 +186,7 @@
 0193-noise-each-surface-has-an-amount.patch
 0195-media-on-macos-a-persona-camera-with-no-host-camera-delivers-frames.patch
 0196-webrtc-a-local-candidate-carries-the-given-address-where-it-is-made.patch
+0197-extensions-a-load-extension-restart-gets-runtime-onstartup.patch
 0198-extensions-the-launcher-can-turn-developer-mode-on.patch
 0199-compose-a-second-gpu-table-with-more-models.patch
 0200-fonts-on-linux-text-has-a-contrast-and-gamma-per-profile.patch
