@@ -258,7 +258,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..4efa8e5 100644
+index ba9beb3..99f8fed 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -272,7 +272,7 @@ index ba9beb3..4efa8e5 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,77 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +63,85 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -315,8 +315,16 @@ index ba9beb3..4efa8e5 100644
 +  DisplayToScreenInfo(&screen_info, display);
 +  // Maximized, or the first window of a Windows profile, which fills the claimed
 +  // work area (0145).
-+  if (window == screen_info.available_rect || window == display.work_area()) {
++  const gfx::Rect& area = screen_info.available_rect;
++  if (window == area || window == display.work_area()) {
 +    return gfx::Insets();
++  }
++  // A border that only this computer has is around the area then, as far as its
++  // window manager lets it.
++  gfx::Rect with_border = area;
++  with_border.Inset(-gfx::Insets::TLBR(0, border, border, border));
++  if (window.Contains(area) && with_border.Contains(window)) {
++    return -window.InsetsFrom(area);
 +  }
 +
 +  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
