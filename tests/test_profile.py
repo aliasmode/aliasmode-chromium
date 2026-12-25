@@ -231,6 +231,7 @@ def test_voices(case, record):
     record.update(profile_voices=len(want), page_voices=len(got))
     missing = [voice for voice in want if voice not in got]
     assert missing == [], f"voices in the profile that the page does not list: {missing}"
+    assert [voice for voice in got if voice in want] == want, "the page lists the voices in another order"
     extra_local = [voice for voice in case.values["page"]["voices"] if voice["local"] and (voice["name"], voice["lang"]) not in want]
     assert extra_local == [], f"local voices the profile does not list: {extra_local}"
     assert local or not want

@@ -983,9 +983,24 @@ class CompositionTests(unittest.TestCase):
     def test_voices_are_keyed_on_the_named_application_locale(self) -> None:
         table = resolver.load_dispersion()["voices"]
         windows = {"platform": "windows", "os_release": "windows-11"}
-        self.assertEqual("en-US", resolver._language_key("en-US", table, windows))
-        self.assertEqual("", resolver._language_key("sw-KE", table, windows))
-        self.assertEqual("", resolver._language_key(None, table, windows))
+        mac = {"platform": "macos", "os_release": "macos-26-6-2"}
+        for tag, parents, key, first in (
+                ("en-US", windows, "en-US", "Microsoft David - English (United States)"),
+                ("de-DE", windows, "de", "Microsoft Hedda - German (Germany)"),
+                ("de-AT", windows, "de-AT", "Microsoft Michael - German (Austria)"),
+                ("es-CO", windows, "es", "Microsoft Raul - Spanish (Mexico)"),
+                ("sw-KE", windows, "", "Microsoft David - English (United States)"),
+                (None, windows, "", "Microsoft David - English (United States)"),
+                ("en-US", mac, "en-US", "Samantha"), ("ru-RU", mac, "ru", "\u041c\u0438\u043b\u0435\u043d\u0430"),
+                ("zh-MO", mac, "zh-MO", "\u5584\u6021")):
+            self.assertEqual(key, resolver._language_key(tag, table, parents), tag)
+            options = resolver._option_set("voices", table, {**parents, "languages": key})
+            self.assertEqual(first, options[0]["value"]["speech"]["voices"][0]["name"], tag)
+        # Windows swaps its default voice with the first one by name, and leaves the others.
+        both = next(option for option in resolver._option_set("voices", table, {**windows, "languages": "en-US"})
+                    if option["id"] == "windows-en-us.de-de")
+        self.assertEqual(["David", "Katja", "Stefan", "Hedda", "Mark", "Zira"],
+                         [voice["name"].split()[1] for voice in both["value"]["speech"]["voices"][:6]])
         # A single tag keys on itself and a list on its first tag. The table
         # used to be keyed on whole lists, so the bare tag the launchers pass
         # matched no key and the persona lost its own voice set.
