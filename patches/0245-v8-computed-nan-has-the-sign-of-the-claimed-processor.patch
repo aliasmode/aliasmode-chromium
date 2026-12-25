@@ -5,10 +5,11 @@ bit on x86 and a NaN without it on ARM. A page reads the bit through a typed
 array: FingerprintJS calls the result "architecture". A profile of a Mac with
 an Apple chip on an x86 computer showed the x86 one.
 
-V8 now corrects the result right after each scalar operation that can give
-such a NaN, in the snapshot's builtins, both optimising compilers and both
-compilers of WebAssembly. A NaN that an operation passes on keeps its bits, as
-on a real processor, so negation and a page's own bits stay right as well.
+V8 now corrects the result right after each operation that can give such a
+NaN, in the snapshot's builtins, both optimising compilers and both compilers
+of WebAssembly, there for vectors too, and where a compiler works out a result
+itself. A NaN that an operation passes on keeps its bits, as on a real
+processor, so negation and a page's own bits stay right as well.
 
 Builtins read the value from memory at run time, because one snapshot serves
 all profiles. They get two instructions per operation. The graphs of the
@@ -132,7 +133,7 @@ index 8d26be6..bd2dc22 100644
    V(address_of_double_neg_constant, "double_negate_constant")                  \
    V(address_of_enable_experimental_regexp_engine,                              \
 diff --git a/v8/src/codegen/x64/macro-assembler-x64.cc b/v8/src/codegen/x64/macro-assembler-x64.cc
-index b92d217..5029e48 100644
+index b92d217..796194e 100644
 --- a/v8/src/codegen/x64/macro-assembler-x64.cc
 +++ b/v8/src/codegen/x64/macro-assembler-x64.cc
 @@ -32,6 +32,7 @@
@@ -143,7 +144,7 @@ index b92d217..5029e48 100644
  #include "src/objects/instance-type-inl.h"
  #include "src/objects/objects-inl.h"
  #include "src/objects/smi.h"
-@@ -3392,6 +3393,45 @@ void MacroAssembler::Move(XMMRegister dst, uint64_t high, uint64_t low) {
+@@ -3392,6 +3393,64 @@ void MacroAssembler::Move(XMMRegister dst, uint64_t high, uint64_t low) {
    Pinsrq(dst, dst, kScratchRegister, uint8_t{1});
  }
  
@@ -186,14 +187,33 @@ index b92d217..5029e48 100644
 +  bind(&done);
 +}
 +
++void MacroAssembler::ClaimFloat32x4NaN(XMMRegister value) {
++  if (!math::UsesArmNaN()) return;
++  // Only the lanes with 0xFFC00000 lose the sign bit.
++  Pcmpeqd(kScratchDoubleReg, kScratchDoubleReg);
++  Pslld(kScratchDoubleReg, uint8_t{22});
++  Pcmpeqd(kScratchDoubleReg, value);
++  Pslld(kScratchDoubleReg, uint8_t{31});
++  Xorps(value, kScratchDoubleReg);
++}
++
++void MacroAssembler::ClaimFloat64x2NaN(XMMRegister value) {
++  if (!math::UsesArmNaN()) return;
++  Pcmpeqd(kScratchDoubleReg, kScratchDoubleReg);
++  Psllq(kScratchDoubleReg, uint8_t{51});  // math::kX86NaN
++  Pcmpeqq(kScratchDoubleReg, value);
++  Psllq(kScratchDoubleReg, uint8_t{63});
++  Xorpd(value, kScratchDoubleReg);
++}
++
  // ----------------------------------------------------------------------------
  
  void MacroAssembler::Cmp(Register dst, Handle<Object> source) {
 diff --git a/v8/src/codegen/x64/macro-assembler-x64.h b/v8/src/codegen/x64/macro-assembler-x64.h
-index d722d44..53b96ce 100644
+index d722d44..56da7bb 100644
 --- a/v8/src/codegen/x64/macro-assembler-x64.h
 +++ b/v8/src/codegen/x64/macro-assembler-x64.h
-@@ -560,6 +560,11 @@ class V8_EXPORT_PRIVATE MacroAssembler
+@@ -560,6 +560,14 @@ class V8_EXPORT_PRIVATE MacroAssembler
    V8_REG_CLOBBERS(kScratchRegister)
    void Move(XMMRegister dst, uint64_t high, uint64_t low);
  
@@ -201,15 +221,18 @@ index d722d44..53b96ce 100644
 +  // was invalid, it becomes the NaN of the claimed processor.
 +  V8_REG_CLOBBERS(kScratchRegister) void ClaimFloat32NaN(XMMRegister value);
 +  V8_REG_CLOBBERS(kScratchRegister) void ClaimFloat64NaN(XMMRegister value);
++  // The same for each lane of a vector. Builtins have no such operation.
++  void ClaimFloat32x4NaN(XMMRegister value);
++  void ClaimFloat64x2NaN(XMMRegister value);
 +
    // Move if the registers are not identical.
    void Move(V8_REG_OUT Register target, V8_REG_IN Register source);
    void Move(XMMRegister target, XMMRegister source);
 diff --git a/v8/src/compiler/backend/x64/code-generator-x64.cc b/v8/src/compiler/backend/x64/code-generator-x64.cc
-index 95ccff8..6c4b048 100644
+index 95ccff8..9ace349 100644
 --- a/v8/src/compiler/backend/x64/code-generator-x64.cc
 +++ b/v8/src/compiler/backend/x64/code-generator-x64.cc
-@@ -8029,6 +8029,38 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+@@ -8029,6 +8029,60 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
        break;
      }
    }
@@ -242,12 +265,64 @@ index 95ccff8..6c4b048 100644
 +    case kAVXFloat64Div:
 +      __ ClaimFloat64NaN(i.OutputDoubleRegister());
 +      break;
++    case kX64FAdd:
++    case kX64FSub:
++    case kX64FMul:
++    case kX64FDiv:
++    case kX64FSqrt:
++    case kX64FMax:
++    case kX64FMin:
++      if (VectorLengthField::decode(opcode) != VectorLength::kV128) break;
++      if (LaneSizeField::decode(opcode) == LaneSize::kL32) {
++        __ ClaimFloat32x4NaN(i.OutputSimd128Register());
++      } else if (LaneSizeField::decode(opcode) == LaneSize::kL64) {
++        __ ClaimFloat64x2NaN(i.OutputSimd128Register());
++      }
++      break;
++    case kX64F32x4Qfma:
++    case kX64F32x4Qfms:
++      __ ClaimFloat32x4NaN(i.OutputSimd128Register());
++      break;
++    case kX64F64x2Qfma:
++    case kX64F64x2Qfms:
++      __ ClaimFloat64x2NaN(i.OutputSimd128Register());
++      break;
 +    default:
 +      break;
 +  }
    return kSuccess;
  }  // NOLadability/fn_size)
  
+diff --git a/v8/src/maglev/maglev-reducer-inl.h b/v8/src/maglev/maglev-reducer-inl.h
+index b8cd6cd..56639da 100644
+--- a/v8/src/maglev/maglev-reducer-inl.h
++++ b/v8/src/maglev/maglev-reducer-inl.h
+@@ -24,6 +24,7 @@
+ #include "src/maglev/maglev-ir-inl.h"
+ #include "src/maglev/maglev-map-inference.h"
+ #include "src/maglev/maglev-node-type.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/numbers/conversions.h"
+ #include "src/numbers/ieee754.h"
+ #include "src/objects/heap-number-inl.h"
+@@ -4139,13 +4140,13 @@ MaglevReducer<BaseT>::TryFoldFloat64BinaryOperationForToNumber(
+   const double left_scalar = cst_left->get_scalar();
+   switch (kOperation) {
+     case Operation::kAdd:
+-      return GetNumberConstant(left_scalar + cst_right);
++      return GetNumberConstant(math::ComputedNaN(left_scalar + cst_right));
+     case Operation::kSubtract:
+-      return GetNumberConstant(left_scalar - cst_right);
++      return GetNumberConstant(math::ComputedNaN(left_scalar - cst_right));
+     case Operation::kMultiply:
+-      return GetNumberConstant(left_scalar * cst_right);
++      return GetNumberConstant(math::ComputedNaN(left_scalar * cst_right));
+     case Operation::kDivide:
+-      return GetNumberConstant(left_scalar / cst_right);
++      return GetNumberConstant(math::ComputedNaN(left_scalar / cst_right));
+     case Operation::kModulus:
+       // TODO(v8:7700): Constant fold mod.
+       return {};
 diff --git a/v8/src/maglev/x64/maglev-ir-x64.cc b/v8/src/maglev/x64/maglev-ir-x64.cc
 index 5aaa78c..7ef5f5c 100644
 --- a/v8/src/maglev/x64/maglev-ir-x64.cc
@@ -416,7 +491,7 @@ index 6b964ab..c6829c8 100644
    return base::ieee754::legacy::pow(x, y);
  }
 diff --git a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
-index df4d758..6d9a5c6 100644
+index df4d758..48cfca2 100644
 --- a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
 +++ b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
 @@ -2017,6 +2017,7 @@ void LiftoffAssembler::emit_f32_add(DoubleRegister dst, DoubleRegister lhs,
@@ -508,3 +583,133 @@ index df4d758..6d9a5c6 100644
  }
  
  namespace liftoff {
+@@ -4172,6 +4184,7 @@ void LiftoffAssembler::emit_f32x4_neg(LiftoffRegister dst,
+ void LiftoffAssembler::emit_f32x4_sqrt(LiftoffRegister dst,
+                                        LiftoffRegister src) {
+   Sqrtps(dst.fp(), src.fp());
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ bool LiftoffAssembler::emit_f32x4_ceil(LiftoffRegister dst,
+@@ -4207,34 +4220,40 @@ void LiftoffAssembler::emit_f32x4_add(LiftoffRegister dst, LiftoffRegister lhs,
+   // Addition is not commutative in the presence of NaNs.
+   liftoff::EmitSimdNonCommutativeBinOp<&Assembler::vaddps, &Assembler::addps>(
+       this, dst, lhs, rhs);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_sub(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdNonCommutativeBinOp<&Assembler::vsubps, &Assembler::subps>(
+       this, dst, lhs, rhs);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_mul(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdCommutativeBinOp<&Assembler::vmulps, &Assembler::mulps>(
+       this, dst, lhs, rhs);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_div(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdNonCommutativeBinOp<&Assembler::vdivps, &Assembler::divps>(
+       this, dst, lhs, rhs);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_min(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   F32x4Min(dst.fp(), lhs.fp(), rhs.fp(), kScratchDoubleReg);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_max(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   F32x4Max(dst.fp(), lhs.fp(), rhs.fp(), kScratchDoubleReg);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_pmin(LiftoffRegister dst, LiftoffRegister lhs,
+@@ -4278,6 +4297,7 @@ void LiftoffAssembler::emit_f64x2_neg(LiftoffRegister dst,
+ void LiftoffAssembler::emit_f64x2_sqrt(LiftoffRegister dst,
+                                        LiftoffRegister src) {
+   Sqrtpd(dst.fp(), src.fp());
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ bool LiftoffAssembler::emit_f64x2_ceil(LiftoffRegister dst,
+@@ -4312,34 +4332,40 @@ void LiftoffAssembler::emit_f64x2_add(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdCommutativeBinOp<&Assembler::vaddpd, &Assembler::addpd>(
+       this, dst, lhs, rhs);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_sub(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdNonCommutativeBinOp<&Assembler::vsubpd, &Assembler::subpd>(
+       this, dst, lhs, rhs);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_mul(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdCommutativeBinOp<&Assembler::vmulpd, &Assembler::mulpd>(
+       this, dst, lhs, rhs);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_div(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   liftoff::EmitSimdNonCommutativeBinOp<&Assembler::vdivpd, &Assembler::divpd>(
+       this, dst, lhs, rhs);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_min(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   F64x2Min(dst.fp(), lhs.fp(), rhs.fp(), kScratchDoubleReg);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_max(LiftoffRegister dst, LiftoffRegister lhs,
+                                       LiftoffRegister rhs) {
+   F64x2Max(dst.fp(), lhs.fp(), rhs.fp(), kScratchDoubleReg);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_relaxed_min(LiftoffRegister dst,
+@@ -4680,6 +4706,7 @@ void LiftoffAssembler::emit_f32x4_qfma(LiftoffRegister dst,
+                                        LiftoffRegister src2,
+                                        LiftoffRegister src3) {
+   F32x4Qfma(dst.fp(), src1.fp(), src2.fp(), src3.fp(), kScratchDoubleReg);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32x4_qfms(LiftoffRegister dst,
+@@ -4687,6 +4714,7 @@ void LiftoffAssembler::emit_f32x4_qfms(LiftoffRegister dst,
+                                        LiftoffRegister src2,
+                                        LiftoffRegister src3) {
+   F32x4Qfms(dst.fp(), src1.fp(), src2.fp(), src3.fp(), kScratchDoubleReg);
++  ClaimFloat32x4NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_qfma(LiftoffRegister dst,
+@@ -4694,6 +4722,7 @@ void LiftoffAssembler::emit_f64x2_qfma(LiftoffRegister dst,
+                                        LiftoffRegister src2,
+                                        LiftoffRegister src3) {
+   F64x2Qfma(dst.fp(), src1.fp(), src2.fp(), src3.fp(), kScratchDoubleReg);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64x2_qfms(LiftoffRegister dst,
+@@ -4701,6 +4730,7 @@ void LiftoffAssembler::emit_f64x2_qfms(LiftoffRegister dst,
+                                        LiftoffRegister src2,
+                                        LiftoffRegister src3) {
+   F64x2Qfms(dst.fp(), src1.fp(), src2.fp(), src3.fp(), kScratchDoubleReg);
++  ClaimFloat64x2NaN(dst.fp());  // AliasMode (0245)
+ }
+ 
+ bool LiftoffAssembler::emit_f16x8_splat(LiftoffRegister dst,

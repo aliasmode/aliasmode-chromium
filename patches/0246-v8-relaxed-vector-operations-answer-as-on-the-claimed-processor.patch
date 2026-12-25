@@ -1,0 +1,210 @@
+Subject: [PATCH] v8: relaxed vector operations answer as on the claimed processor
+
+WebAssembly leaves the result of a relaxed vector operation to the processor
+for some inputs. i8x16.relaxed_swizzle with an index over 15 is 0 on ARM and
+another lane on x86, and i32x4.relaxed_trunc_f32x4_s of a large number is the
+largest integer on ARM and the smallest on x86. So a page could read there that
+the computer of a profile of a Mac with an Apple chip has an x86 processor.
+
+On ARM, V8 compiles a relaxed operation to the instructions of the strict one,
+whose result is the same everywhere. For such a profile the decoder now takes
+the strict operation. The two dot products have no strict form: for them the
+compilers multiply and add signed bytes as an Apple chip does, where x86 takes
+the second operand as unsigned.
+
+diff --git a/v8/src/codegen/x64/macro-assembler-x64.cc b/v8/src/codegen/x64/macro-assembler-x64.cc
+index 796194e..3161e96 100644
+--- a/v8/src/codegen/x64/macro-assembler-x64.cc
++++ b/v8/src/codegen/x64/macro-assembler-x64.cc
+@@ -3451,6 +3451,45 @@ void MacroAssembler::ClaimFloat64x2NaN(XMMRegister value) {
+   Xorpd(value, kScratchDoubleReg);
+ }
+ 
++void MacroAssembler::ClaimI8x16Dot(XMMRegister dst, XMMRegister src1,
++                                   XMMRegister src2, XMMRegister acc) {
++  // Two registers that hold none of the operands, saved on the stack.
++  DoubleRegList unused = {xmm0, xmm1, xmm2, xmm3, xmm4, xmm5};
++  unused.clear(DoubleRegList{dst, src1, src2});
++  if (acc.is_valid()) unused.clear(acc);
++  const XMMRegister even = kScratchDoubleReg, odd = unused.PopFirst(),
++                    other = unused.PopFirst();
++  const bool sum_of_four = acc.is_valid();
++  auto multiply = [&](XMMRegister a, XMMRegister b) {
++    sum_of_four ? Pmaddwd(a, b) : Pmullw(a, b);
++  };
++  auto add = [&](XMMRegister a, XMMRegister b) {
++    sum_of_four ? Paddd(a, b) : Paddw(a, b);
++  };
++  AllocateStackSpace(2 * kSimd128Size);
++  Movdqu(Operand(rsp, 0), odd);
++  Movdqu(Operand(rsp, kSimd128Size), other);
++  // The bytes at even places, then those at odd ones, as signed 16-bit lanes.
++  Movdqa(even, src1);
++  Psllw(even, uint8_t{8});
++  Psraw(even, uint8_t{8});
++  Movdqa(other, src2);
++  Psllw(other, uint8_t{8});
++  Psraw(other, uint8_t{8});
++  multiply(even, other);
++  Movdqa(odd, src1);
++  Psraw(odd, uint8_t{8});
++  Movdqa(other, src2);
++  Psraw(other, uint8_t{8});
++  multiply(odd, other);
++  add(even, odd);
++  if (sum_of_four) Paddd(even, acc);
++  Movdqu(odd, Operand(rsp, 0));
++  Movdqu(other, Operand(rsp, kSimd128Size));
++  addq(rsp, Immediate(2 * kSimd128Size));
++  Movdqa(dst, even);
++}
++
+ // ----------------------------------------------------------------------------
+ 
+ void MacroAssembler::Cmp(Register dst, Handle<Object> source) {
+diff --git a/v8/src/codegen/x64/macro-assembler-x64.h b/v8/src/codegen/x64/macro-assembler-x64.h
+index 56da7bb..e31aec3 100644
+--- a/v8/src/codegen/x64/macro-assembler-x64.h
++++ b/v8/src/codegen/x64/macro-assembler-x64.h
+@@ -567,6 +567,10 @@ class V8_EXPORT_PRIVATE MacroAssembler
+   // The same for each lane of a vector. Builtins have no such operation.
+   void ClaimFloat32x4NaN(XMMRegister value);
+   void ClaimFloat64x2NaN(XMMRegister value);
++  // The dot product of signed bytes: sums of two in 16 bits, or with `acc`
++  // sums of four in 32 bits plus `acc` (0246).
++  void ClaimI8x16Dot(XMMRegister dst, XMMRegister src1, XMMRegister src2,
++                     XMMRegister acc = XMMRegister::no_reg());
+ 
+   // Move if the registers are not identical.
+   void Move(V8_REG_OUT Register target, V8_REG_IN Register source);
+diff --git a/v8/src/compiler/backend/x64/code-generator-x64.cc b/v8/src/compiler/backend/x64/code-generator-x64.cc
+index 9ace349..a8af426 100644
+--- a/v8/src/compiler/backend/x64/code-generator-x64.cc
++++ b/v8/src/compiler/backend/x64/code-generator-x64.cc
+@@ -28,6 +28,7 @@
+ #include "src/execution/frame-constants.h"
+ #include "src/heap/heap-write-barrier.h"
+ #include "src/heap/mutable-page.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/objects/code-inl.h"
+ #include "src/objects/js-function-inl.h"
+ #include "src/objects/shared-function-info-inl.h"
+@@ -6489,6 +6490,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+     }
+     case kX64I32x4DotI8x16I7x16AddS: {
+       DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(2));
++      if (math::UsesArmNaN()) {  // AliasMode (0246)
++        __ ClaimI8x16Dot(i.OutputSimd128Register(), i.InputSimd128Register(0),
++                         i.InputSimd128Register(1), i.InputSimd128Register(2));
++        break;
++      }
+       // If AVX_VNNI supported, pass kScratchDoubleReg twice as unused
+       // arguments.
+       XMMRegister tmp = kScratchDoubleReg;
+@@ -6902,6 +6908,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       break;
+     }
+     case kX64I16x8DotI8x16I7x16S: {
++      if (math::UsesArmNaN()) {  // AliasMode (0246)
++        __ ClaimI8x16Dot(i.OutputSimd128Register(), i.InputSimd128Register(0),
++                         i.InputSimd128Register(1));
++        break;
++      }
+       __ I16x8DotI8x16I7x16S(i.OutputSimd128Register(),
+                              i.InputSimd128Register(0),
+                              i.InputSimd128Register(1));
+diff --git a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
+index 48cfca2..93f7d0f 100644
+--- a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
++++ b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
+@@ -20,6 +20,7 @@
+ #include "src/execution/x64/frame-constants-x64.h"
+ #include "src/flags/flags.h"
+ #include "src/heap/mutable-page.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/wasm/baseline/liftoff-assembler.h"
+ #include "src/wasm/baseline/parallel-move-inl.h"
+ #include "src/wasm/baseline/parallel-move.h"
+@@ -3844,6 +3845,9 @@ void LiftoffAssembler::emit_i16x8_relaxed_q15mulr_s(LiftoffRegister dst,
+ void LiftoffAssembler::emit_i16x8_dot_i8x16_i7x16_s(LiftoffRegister dst,
+                                                     LiftoffRegister lhs,
+                                                     LiftoffRegister rhs) {
++  if (math::UsesArmNaN()) {  // AliasMode (0246)
++    return ClaimI8x16Dot(dst.fp(), lhs.fp(), rhs.fp());
++  }
+   DoubleRegister lhs_src = lhs.fp();
+   if (!CpuFeatures::IsSupported(AVX) && dst == lhs && dst != rhs) {
+     movdqa(kScratchDoubleReg, lhs.fp());
+@@ -3856,6 +3860,9 @@ void LiftoffAssembler::emit_i32x4_dot_i8x16_i7x16_add_s(LiftoffRegister dst,
+                                                         LiftoffRegister lhs,
+                                                         LiftoffRegister rhs,
+                                                         LiftoffRegister acc) {
++  if (math::UsesArmNaN()) {  // AliasMode (0246)
++    return ClaimI8x16Dot(dst.fp(), lhs.fp(), rhs.fp(), acc.fp());
++  }
+   if (CpuFeatures::IsSupported(AVX_VNNI) ||
+       CpuFeatures::IsSupported(AVX_VNNI_INT8)) {
+     I32x4DotI8x16I7x16AddS(dst.fp(), lhs.fp(), rhs.fp(), acc.fp(),
+diff --git a/v8/src/wasm/function-body-decoder-impl.h b/v8/src/wasm/function-body-decoder-impl.h
+index c7de4bf..e829244 100644
+--- a/v8/src/wasm/function-body-decoder-impl.h
++++ b/v8/src/wasm/function-body-decoder-impl.h
+@@ -21,6 +21,7 @@
+ #include "src/base/strings.h"
+ #include "src/base/vector.h"
+ #include "src/codegen/atomic-memory-order.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/strings/unicode.h"
+ #include "src/utils/bit-vector.h"
+ #include "src/wasm/decoder.h"
+@@ -5151,6 +5152,9 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
+       this->detected_->add_fp16();
+     } else if (WasmOpcodes::IsRelaxedSimdOpcode(full_opcode)) {
+       this->detected_->add_relaxed_simd();
++      if (math::UsesArmNaN()) {
++        full_opcode = StrictSimdOpcode(full_opcode);
++      }
+     }
+     return DecodeSimdOpcode(full_opcode, opcode_length);
+   }
+@@ -5196,6 +5200,40 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
+ 
+ #undef DECODE
+ 
++  // AliasMode (0246): the operation that gives on every processor what the
++  // relaxed one gives on ARM, where V8 compiles both alike.
++  static constexpr WasmOpcode StrictSimdOpcode(WasmOpcode opcode) {
++    switch (opcode) {
++      case kExprI8x16RelaxedSwizzle:
++        return kExprI8x16Swizzle;
++      case kExprI32x4RelaxedTruncF32x4S:
++        return kExprI32x4SConvertF32x4;
++      case kExprI32x4RelaxedTruncF32x4U:
++        return kExprI32x4UConvertF32x4;
++      case kExprI32x4RelaxedTruncF64x2SZero:
++        return kExprI32x4TruncSatF64x2SZero;
++      case kExprI32x4RelaxedTruncF64x2UZero:
++        return kExprI32x4TruncSatF64x2UZero;
++      case kExprI8x16RelaxedLaneSelect:
++      case kExprI16x8RelaxedLaneSelect:
++      case kExprI32x4RelaxedLaneSelect:
++      case kExprI64x2RelaxedLaneSelect:
++        return kExprS128Select;
++      case kExprF32x4RelaxedMin:
++        return kExprF32x4Min;
++      case kExprF32x4RelaxedMax:
++        return kExprF32x4Max;
++      case kExprF64x2RelaxedMin:
++        return kExprF64x2Min;
++      case kExprF64x2RelaxedMax:
++        return kExprF64x2Max;
++      case kExprI16x8RelaxedQ15MulRS:
++        return kExprI16x8Q15MulRSatS;
++      default:
++        return opcode;
++    }
++  }
++
+   static int NonConstError(WasmFullDecoder* decoder, WasmOpcode opcode) {
+     decoder->DecodeError("opcode %s is not allowed in constant expressions",
+                          WasmOpcodes::OpcodeName(opcode));

@@ -90,6 +90,51 @@ NAN = """async () => {
   const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
   return [architecture, r, other];
 }"""
+# Vector operations: relaxed ones, whose result WebAssembly leaves to the processor for some inputs, and NaN in vectors.
+VECTORS = """async () => {
+  const lanes = (T, ...v) => [0xfd, 0x0c, ...new Uint8Array(T.of(...v, ...Array(16 / T.BYTES_PER_ELEMENT - v.length).fill(v.at(-1))).buffer)];
+  const F = Float32Array, D = Float64Array, B = Uint8Array, H = Int16Array, W = Uint32Array, op = (n) => [0xfd, n & 127 | 128, n >> 7], I = Infinity;
+  const swap = [...lanes(F, 0, -0, NaN, 1), ...lanes(F, -0, 0, 1, NaN)], bytes = [...lanes(B, 128, 128, 127, 127), ...lanes(B, 128, 255, 127, 200)];
+  const cases = {
+    swizzle: [...lanes(B, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16), ...lanes(B, 0, 15, 16, 130), ...op(0x100)],
+    truncate: [...lanes(F, 1e10, -1e10, NaN, 2.5), ...op(0x101)], unsigned: [...lanes(F, 1e10, -1, NaN, 3e9), ...op(0x102)],
+    truncate64: [...lanes(D, 1e10, NaN), ...op(0x103)], unsigned64: [...lanes(D, 1e10, -1), ...op(0x104)],
+    select8: [...lanes(W, 0xffffffff), ...lanes(W, 0), ...lanes(W, 0x0f8001f0), ...op(0x109)],
+    select32: [...lanes(W, 0xffffffff), ...lanes(W, 0), ...lanes(W, 0x0f8001f0, 0x80000000), ...op(0x10b)],
+    min: [...swap, ...op(0x10d)], max: [...swap, ...op(0x10e)], multiply: [...lanes(H, -32768), ...lanes(H, -32768), ...op(0x111)],
+    dot: [...bytes, ...op(0x112)], dot4: [...bytes, ...lanes(W, 1), ...op(0x113)],
+    sub: [...lanes(F, I, 1, -I, 0), ...lanes(F, I, 1, -I, 0), ...op(0xe5)], mul64: [...lanes(D, 0, I), ...lanes(D, I, 0), ...op(0xf2)],
+    sqrt: [...lanes(F, -1, 4), ...op(0xe3)], strict: [...lanes(F, NaN, 1), ...lanes(F, 1, NaN), ...op(0xe8)],
+  }, names = Object.keys(cases), leb = (n) => n > 127 ? [n & 127 | 128, ...leb(n >> 7)] : [n];
+  const section = (id, items) => { const b = [...leb(items.length), ...items.flat()]; return [id, ...leb(b.length), ...b]; };
+  const code = names.flatMap((k) => [0, 1, 2, 3].map((lane) => { const b = [0, ...cases[k], 0xfd, 0x1b, lane, 0x0b]; return [...leb(b.length), ...b]; }));
+  const exported = code.map((_, i) => { const k = [...names[i >> 2] + (i & 3)]; return [k.length, ...k.map((c) => c.charCodeAt(0)), 0, ...leb(i)]; });
+  const {exports} = (await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0,
+    ...section(1, [[96, 0, 1, 127]]), ...section(3, code.map(() => [0])), ...section(7, exported), ...section(10, code)]))).instance;
+  const read = () => Object.fromEntries(names.map((k) => [k, [0, 1, 2, 3].map((lane) => (exports[k + lane]() >>> 0).toString(16)).join(" ")]));
+  const cold = read(); for (let i = 0; i < 2e4; i++) for (const k in exports) exports[k]();
+  const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+  return [architecture, cold, read()];
+}"""
+# What stock Chrome 160 answers on a Mac with an Apple chip, and on an x86 processor (the dot products differ between those).
+VECTOR_ANSWERS = {
+    "swizzle": ("1001 0 0 0", "11001 0 0 0"),
+    "truncate": ("7fffffff 80000000 0 2", "80000000 80000000 80000000 2"),
+    "unsigned": ("ffffffff 0 0 b2d05e00", "ffffffff 0 0 b2d05e00"),
+    "truncate64": ("7fffffff 0 0 0", "80000000 80000000 0 0"),
+    "unsigned64": ("ffffffff 0 0 0", "ffffffff 0 0 0"),
+    "select8": ("f8001f0 f8001f0 f8001f0 f8001f0", "ff00ff ff00ff ff00ff ff00ff"),
+    "select32": ("f8001f0 80000000 80000000 80000000", "0 ffffffff ffffffff ffffffff"),
+    "min": ("80000000 80000000 7fc00000 7fc00000", "80000000 0 3f800000 7fc00000"),
+    "max": ("0 0 7fc00000 7fc00000", "80000000 0 3f800000 7fc00000"),
+    "multiply": ("7fff7fff 7fff7fff 7fff7fff 7fff7fff", "80008000 80008000 80008000 80008000"),
+    "dot": ("23394080 c870c870 c870c870 c870c870", None),
+    "dot4": ("63ba ffff90e1 ffff90e1 ffff90e1", None),
+    "sub": ("7fc00000 0 7fc00000 0", "ffc00000 0 ffc00000 0"),
+    "mul64": ("0 7ff80000 0 7ff80000", "0 fff80000 0 fff80000"),
+    "sqrt": ("7fc00000 40000000 40000000 40000000", "ffc00000 40000000 40000000 40000000"),
+    "strict": ("7fc00000 7fc00000 7fc00000 7fc00000", "ffc00000 ffc00000 ffc00000 ffc00000"),
+}
 SHADERS = """async () => {
   const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -218,7 +263,6 @@ def test_powers_have_the_last_bits_of_windows_on_a_windows_profile_only(opened, 
     assert (record["powers"] == "908dd1095250785a") == (system == "windows" or HOST == "windows")
 
 
-@pytest.mark.skipif(HOST == "windows", reason="Direct3D shows its own text, for the card of the computer")
 def test_a_computed_nan_has_the_sign_of_the_claimed_processor(opened, record):
     _, page = opened
     record["bits"] = architecture, computed, other = page.evaluate(NAN)
@@ -229,6 +273,16 @@ def test_a_computed_nan_has_the_sign_of_the_claimed_processor(opened, record):
     assert other == {"negative": x86 if architecture == "arm" else arm, "negativeWasm": x86 if architecture == "arm" else arm, "own": x86}
 
 
+def test_vector_operations_answer_as_on_the_claimed_processor(opened, record):
+    _, page = opened
+    architecture, first, later = page.evaluate(VECTORS)
+    record.update({"architecture": architecture, "first": first, "later": later})
+    expected = {name: answers[architecture != "arm"] for name, answers in VECTOR_ANSWERS.items()}
+    known = {name: value for name, value in expected.items() if value}
+    assert {name: first[name] for name in known} == {name: later[name] for name in known} == known
+
+
+@pytest.mark.skipif(HOST == "windows", reason="Direct3D shows its own text, for the card of the computer")
 @pytest.mark.parametrize("maker", HLSL)
 def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_path, record, maker):
     from playwright.sync_api import sync_playwright
