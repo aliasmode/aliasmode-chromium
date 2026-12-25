@@ -1,0 +1,364 @@
+Subject: [PATCH] gl: the translated shader is the one of the claimed card
+
+A page can read the shader that ANGLE made of its source, with the extension
+WEBGL_debug_shaders, and the warnings of the translator, with
+getShaderInfoLog. Chrome for Windows answers with HLSL and Chrome for macOS
+with the language of Metal. A profile with a card of Direct3D 11 on macOS or
+Linux, or of a Mac on Windows or Linux, answered with the text of the host.
+
+ANGLE now builds its HLSL translator on macOS and Linux too, and the one for
+Metal on Windows and Linux. When a page asks, the source of the last compile
+is translated once more with the options of the claimed back end, for
+Direct3D those for the maker of the card too, and the page reads this text
+and these warnings. Nothing is drawn with it, and a page that does not ask
+pays nothing. On the 19 shaders of the test the text is the one of Chrome 160
+on Windows and on a Mac with an Apple chip, byte for byte.
+
+What Direct3D adds to the text when a program is linked, the shader with its
+inputs and outputs filled in, is not there. A Linux profile on Windows or
+macOS still has the text of the host.
+
+diff --git a/third_party/angle/gni/angle.gni b/third_party/angle/gni/angle.gni
+index f747ef7..4ada502 100644
+--- a/third_party/angle/gni/angle.gni
++++ b/third_party/angle/gni/angle.gni
+@@ -347,10 +347,11 @@ declare_args() {
+   angle_enable_swiftshader = angle_enable_vulkan && !is_android && is_clang
+ 
+   # Translator backend support:
+-  angle_enable_hlsl = angle_enable_d3d11
++  # AliasMode: a profile with a card of Direct3D 11 or Metal shows its text on every system.
++  angle_enable_hlsl = angle_enable_d3d11 || is_linux || is_mac
+   angle_enable_essl = angle_enable_gl || use_ozone
+   angle_enable_glsl = angle_enable_gl || use_ozone
+-  angle_enable_msl = angle_enable_metal
++  angle_enable_msl = angle_enable_metal || is_linux || is_win
+   angle_enable_trace = false
+   angle_enable_trace_android_logcat = false
+   angle_enable_trace_events = false
+diff --git a/third_party/angle/src/compiler/translator/Compiler.h b/third_party/angle/src/compiler/translator/Compiler.h
+index 981b562..d86139b 100644
+--- a/third_party/angle/src/compiler/translator/Compiler.h
++++ b/third_party/angle/src/compiler/translator/Compiler.h
+@@ -33,12 +33,8 @@ namespace sh
+ 
+ class TCompiler;
+ class TParseContext;
+-#ifdef ANGLE_ENABLE_HLSL
+ class TranslatorHLSL;
+-#endif  // ANGLE_ENABLE_HLSL
+-#ifdef ANGLE_ENABLE_METAL
+ class TranslatorMSL;
+-#endif  // ANGLE_ENABLE_METAL
+ 
+ using MetadataFlagBits   = angle::PackedEnumBitSet<sh::MetadataFlags, uint32_t>;
+ 
+@@ -60,12 +56,11 @@ class TShHandleBase
+     TShHandleBase();
+     virtual ~TShHandleBase();
+     virtual TCompiler *getAsCompiler() { return nullptr; }
+-#ifdef ANGLE_ENABLE_HLSL
++    // AliasMode: not behind ANGLE_ENABLE_HLSL and ANGLE_ENABLE_METAL. The Metal back end is built
++    // without the first one and calls getAsTranslatorMSL(), whose place in the table of virtual
++    // functions depends on it.
+     virtual TranslatorHLSL *getAsTranslatorHLSL() { return nullptr; }
+-#endif  // ANGLE_ENABLE_HLSL
+-#ifdef ANGLE_ENABLE_METAL
+     virtual TranslatorMSL *getAsTranslatorMSL() { return nullptr; }
+-#endif  // ANGLE_ENABLE_METAL
+ 
+   protected:
+     // Memory allocator. Allocates and tracks memory required by the compiler.
+diff --git a/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp b/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
+index 451467d..079ce19 100644
+--- a/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
++++ b/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
+@@ -2845,7 +2845,9 @@ bool sh::EmitMetal(TCompiler &compiler,
+ 
+                 std::vector<char> buff;
+                 buff.resize(fileSize + 1);
+-                ANGLE_UNSAFE_TODO(fread(buff.data(), fileSize, 1, file));
++                // AliasMode: glibc does not let a caller ignore the result.
++                [[maybe_unused]] size_t blocks = 0;
++                ANGLE_UNSAFE_TODO(blocks = fread(buff.data(), fileSize, 1, file));
+                 buff.back() = '\0';
+ 
+                 fclose(file);
+diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
+index a235ff3..184925b 100644
+--- a/third_party/angle/src/libANGLE/Shader.cpp
++++ b/third_party/angle/src/libANGLE/Shader.cpp
+@@ -32,6 +32,7 @@
+ #include "libANGLE/renderer/GLImplFactory.h"
+ #include "libANGLE/renderer/ShaderImpl.h"
+ #include "libANGLE/trace.h"
++#include "platform/PlatformMethods.h"
+ #include "platform/autogen/FrontendFeatures_autogen.h"
+ 
+ namespace gl
+@@ -82,6 +83,34 @@ void GetSourceImpl(const std::string &source, GLsizei bufSize, GLsizei *length,
+     }
+ }
+ 
++// AliasMode: the PCI number of the maker of the profile's card if this computer translates shaders
++// for another system than that card's: Apple's cards use Metal, the others here Direct3D 11. Else
++// 0. The embedder answers 1 for a maker without workarounds in the translator.
++constexpr int64_t kVendorApple  = 0x106B;
++constexpr int64_t kVendorIntel  = 0x8086;
++constexpr int64_t kVendorNvidia = 0x10DE;
++
++int64_t GetClaimedTextVendor()
++{
++    static const int64_t vendor = [] {
++        angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++        int64_t value                    = 0;
++        if (platform == nullptr ||
++            !platform->getProfileIntegerCapV1(platform, "APOSTATE_SHADER_TEXT_VENDOR", &value))
++        {
++            return int64_t{0};
++        }
++#if defined(ANGLE_PLATFORM_WINDOWS)
++        return value == kVendorApple ? value : 0;
++#elif defined(ANGLE_PLATFORM_APPLE)
++        return value == kVendorApple ? 0 : value;
++#else
++        return value;
++#endif
++    }();
++    return vendor;
++}
++
+ class CompileTask final : public angle::Closure
+ {
+   public:
+@@ -514,27 +543,120 @@ void Shader::setSource(const Context *context,
+     mState.mSourceHash = sourceHash;
+ }
+ 
++const Shader::ClaimedText *Shader::getClaimedText(const Context *context)
++{
++    ASSERT(!mState.compilePending());
++    if (!mClaimedSource || mState.mCompileStatus != CompileStatus::COMPILED)
++    {
++        return nullptr;
++    }
++    if (!mClaimedText)
++    {
++        // The options that the claimed card's back end adds, and none of this computer.
++        const int64_t vendor              = GetClaimedTextVendor();
++        const bool isMetal                = vendor == kVendorApple;
++        ShCompileOptions options          = mClaimedOptions;
++        options.clampPointSize            = isMetal;
++        options.ensureLoopForwardProgress = isMetal;
++        options.removeInactiveVariables   = true;
++        options.validateAST               = false;
++        if (isMetal)
++        {
++            // As in ShaderMtl::compile() on an Apple chip, with the numbers of mtl_common.h.
++            options.simplifyLoopConditions                 = true;
++            options.initializeUninitializedLocals          = true;
++            options.separateCompoundStructDeclarations     = true;
++            options.forceDeferNonConstGlobalInitializers   = true;
++            options.initOutputVariables                    = true;
++            options.retainInactiveFragmentOutputs          = true;
++            options.preTransformTextureCubeGradDerivatives = true;
++            options.rescopeGlobalVariables                 = true;
++            options.metal.driverUniformsBindingIndex       = 17;
++            options.metal.defaultUniformsBindingIndex      = 19;
++            options.metal.UBOArgumentBufferBindingIndex    = 24;
++            options.metal.allowSamplerCompareGradient      = true;
++            options.metal.writeHelperSampleMask            = true;
++            options.metal.obscureIndirectIndices           = true;
++        }
++        else
++        {
++            // As in ShaderD3D::compile() for this maker.
++            options.clampIndirectArrayBounds                     = true;
++            options.expandSelectHLSLIntegerPowExpressions        = true;
++            options.allowTranslateUniformBlockToStructuredBuffer = true;
++            options.initializeBuiltinsForInstancedMultiview      = true;
++            options.HLSLGetDimensionsIgnoresBaseLevel            = vendor == kVendorNvidia;
++            options.rewriteTexelFetchOffsetToTexelFetch          = vendor == kVendorIntel;
++            options.skipD3DConstantRegisterZero =
++                vendor == kVendorNvidia && getType() == ShaderType::Vertex;
++        }
++
++        auto text             = std::make_unique<ClaimedText>();
++        text->infoLog         = mInfoLog;
++        const ShHandle handle = sh::ConstructCompiler(
++            ToGLenum(getType()), Compiler::SelectShaderSpec(context->getState()),
++            isMetal ? SH_MSL_METAL_OUTPUT : SH_HLSL_4_1_OUTPUT,
++            &context->getCompiler()->getBuiltInResources());
++        const char *source = mClaimedSource->c_str();
++        if (handle != nullptr && sh::Compile(handle, &source, 1, options))
++        {
++            text->infoLog   = sh::GetInfoLog(handle);
++            text->debugInfo = sh::GetObjectCode(handle);
++            if (!isMetal)
++            {
++                // As in ShaderTranslateTaskD3D::postTranslate() and ShaderD3D::getDebugInfo().
++                text->debugInfo = "// INITIAL HLSL BEGIN\n\n" + text->debugInfo +
++                                  "\n// INITIAL HLSL END\n\n\n\n// " +
++                                  GetShaderTypeString(getType()) + " SHADER END\n";
++            }
++        }
++        if (handle != nullptr)
++        {
++            sh::Destruct(handle);
++        }
++        mClaimedText = std::move(text);
++    }
++    return mClaimedText.get();
++}
++
++const std::string &Shader::getPageInfoLog(const Context *context)
++{
++    const ClaimedText *text = getClaimedText(context);
++    return text != nullptr ? text->infoLog : mInfoLog;
++}
++
++std::string Shader::getPageDebugInfo(const Context *context)
++{
++    // A shader that did not compile has no text in Direct3D 11 and Metal.
++    const ClaimedText *text = getClaimedText(context);
++    return text != nullptr  ? text->debugInfo
++           : mClaimedSource ? std::string()
++                            : mImplementation->getDebugInfo();
++}
++
+ int Shader::getInfoLogLength(const Context *context)
+ {
+     resolveCompile(context);
+-    if (mInfoLog.empty())
++    const std::string &log = getPageInfoLog(context);
++    if (log.empty())
+     {
+         return 0;
+     }
+ 
+-    return (static_cast<int>(mInfoLog.length()) + 1);
++    return (static_cast<int>(log.length()) + 1);
+ }
+ 
+ void Shader::getInfoLog(const Context *context, GLsizei bufSize, GLsizei *length, char *infoLog)
+ {
+     resolveCompile(context);
+ 
+-    int index = 0;
++    int index              = 0;
++    const std::string &log = getPageInfoLog(context);
+ 
+     if (bufSize > 0)
+     {
+-        index = std::min(bufSize - 1, static_cast<GLsizei>(mInfoLog.length()));
+-        ANGLE_UNSAFE_TODO(memcpy(infoLog, mInfoLog.c_str(), index));
++        index = std::min(bufSize - 1, static_cast<GLsizei>(log.length()));
++        ANGLE_UNSAFE_TODO(memcpy(infoLog, log.c_str(), index));
+ 
+         ANGLE_UNSAFE_TODO(infoLog[index]) = '\0';
+     }
+@@ -571,7 +693,7 @@ int Shader::getTranslatedSourceWithDebugInfoLength(const Context *context)
+ {
+     resolveCompile(context);
+ 
+-    const std::string &debugInfo = mImplementation->getDebugInfo();
++    const std::string debugInfo = getPageDebugInfo(context);
+     if (debugInfo.empty())
+     {
+         return 0;
+@@ -611,7 +733,7 @@ void Shader::getTranslatedSourceWithDebugInfo(const Context *context,
+                                               char *buffer)
+ {
+     resolveCompile(context);
+-    const std::string &debugInfo = mImplementation->getDebugInfo();
++    const std::string debugInfo = getPageDebugInfo(context);
+     GetSourceImpl(debugInfo, bufSize, length, buffer);
+ }
+ 
+@@ -690,6 +812,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+         options.clampPointSize = true;
+     }
+ 
++    // AliasMode: see getClaimedText().
++    mClaimedText.reset();
++    mClaimedSource.reset();
++    if (context->isWebGL() && GetClaimedTextVendor() != 0)
++    {
++        mClaimedSource  = mState.mSource;
++        mClaimedOptions = options;
++    }
++
+     // Find a shader in Blob Cache
+     Compiler *compiler = context->getCompiler();
+     setShaderKey(context, options, compiler->getShaderOutputType(),
+diff --git a/third_party/angle/src/libANGLE/Shader.h b/third_party/angle/src/libANGLE/Shader.h
+index 45f37c6..0a63acf 100644
+--- a/third_party/angle/src/libANGLE/Shader.h
++++ b/third_party/angle/src/libANGLE/Shader.h
+@@ -211,6 +211,17 @@ class Shader final : angle::NonCopyable, public LabeledObject
+                       const ShShaderOutput &outputType,
+                       const ShBuiltInResources &resources);
+ 
++    // AliasMode: what a page reads of a compiled shader. They are the answers of Direct3D 11 or
++    // Metal when the profile's card uses it and this computer does not.
++    struct ClaimedText
++    {
++        std::string infoLog;
++        std::string debugInfo;
++    };
++    const ClaimedText *getClaimedText(const Context *context);
++    const std::string &getPageInfoLog(const Context *context);
++    std::string getPageDebugInfo(const Context *context);
++
+     ShaderState mState;
+     std::unique_ptr<rx::ShaderImpl> mImplementation;
+     const gl::Limitations mRendererLimitations;
+@@ -224,6 +235,12 @@ class Shader final : angle::NonCopyable, public LabeledObject
+     SharedCompileJob mCompileJob;
+     egl::BlobCache::Key mShaderHash;
+ 
++    // AliasMode: the source and the options of the last compile, only for a profile whose card
++    // needs another text than this computer makes, and that text, made when a page first asks.
++    std::shared_ptr<const std::string> mClaimedSource;
++    ShCompileOptions mClaimedOptions = {};
++    std::unique_ptr<const ClaimedText> mClaimedText;
++
+     ShaderProgramManager *mResourceManager;
+ };
+ 
+diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
+index f7454c1..ca960f4 100644
+--- a/ui/gl/angle_platform_impl.cc
++++ b/ui/gl/angle_platform_impl.cc
+@@ -5,6 +5,7 @@
+ #include "ui/gl/angle_platform_impl.h"
+ 
+ #include <algorithm>
++#include <string>
+ #include <string_view>
+ 
+ #include "base/apostate/profile.h"
+@@ -74,6 +75,23 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+   if (!profile) {
+     return false;
+   }
++  // AliasMode: the maker of a claimed card of Direct3D 11 or Metal, for the
++  // text of a translated shader (0233): the PCI number of Apple or of a maker
++  // for which the translator to HLSL has workarounds, or 1.
++  if (requested == "APOSTATE_SHADER_TEXT_VENDOR") {
++    const std::string renderer = profile->gpu_renderer().value_or("");
++    if (renderer.contains("ANGLE Metal Renderer")) {
++      *value = 0x106B;
++      return true;
++    }
++    if (!renderer.contains("Direct3D11")) {
++      return false;
++    }
++    *value = renderer.starts_with("ANGLE (NVIDIA,")  ? 0x10DE
++             : renderer.starts_with("ANGLE (Intel,") ? 0x8086
++                                                     : 1;
++    return true;
++  }
+   const auto it = profile->gl_limits().find(name);
+   if (it == profile->gl_limits().end()) {
+     return false;

@@ -27,6 +27,8 @@ host microphone it opens reports the host's rate and buffer instead.
 AUAudioInputStream opens only at the hardware's rate and Chromium does
 not resample capture, so the persona's rate made getUserMedia fail
 there. Windows and Linux streams convert, and keep the persona's rate.
+The audio service asks for the format of the host microphone too, for the
+echo cancellation it does itself.
 
 --fingerprint-media-catalogue=2 draws the devices from a second table,
 media_topology_v2. Without it the compositor skips that table, and
@@ -1715,3 +1717,49 @@ index ddb5eca..4368ffa 100644
    base::WeakPtrFactory<ApostateVideoCaptureDeviceFactory> weak_factory_{this};
  };
  
+diff --git a/services/audio/audio_manager_power_user.h b/services/audio/audio_manager_power_user.h
+index 795cf87..2a43a25 100644
+--- a/services/audio/audio_manager_power_user.h
++++ b/services/audio/audio_manager_power_user.h
+@@ -6,6 +6,8 @@
+ #define SERVICES_AUDIO_AUDIO_MANAGER_POWER_USER_H_
+ 
+ #include <string>
++#include "base/apostate/media_devices.h"
++#include "media/audio/audio_device_description.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/audio_parameters.h"
+ 
+@@ -33,8 +35,10 @@ class AudioManagerPowerUser {
+ 
+   media::AudioParameters GetOutputStreamParameters(
+       const std::string& device_id) {
++    // AliasMode (0177): a speaker of the persona plays on the default output.
+     std::string effective_device_id =
+-        media::AudioDeviceDescription::IsDefaultDevice(device_id)
++        media::AudioDeviceDescription::IsDefaultDevice(device_id) ||
++                base::apostate::IsSyntheticAudioOutputId(device_id)
+             ? audio_manager_->GetDefaultOutputDeviceID()
+             : device_id;
+ 
+@@ -43,7 +47,19 @@ class AudioManagerPowerUser {
+ 
+   media::AudioParameters GetInputStreamParameters(
+       const std::string& device_id) {
+-    return audio_manager_->GetInputStreamParameters(device_id);
++    // AliasMode (0177): a microphone of the persona, and the communications
++    // entry, have the format of the host microphone they open. The platform
++    // does not know their ids and answers with a fallback, whose sample rate a
++    // Mac microphone may refuse.
++    std::string host_id;
++    if (base::apostate::PersonaOwnsDevices(
++            base::apostate::MediaDeviceKind::kAudioInput) &&
++        (base::apostate::IsSyntheticAudioInputId(device_id) ||
++         media::AudioDeviceDescription::IsCommunicationsDevice(device_id))) {
++      host_id = audio_manager_->ApostateHostInputDeviceID(device_id);
++    }
++    return audio_manager_->GetInputStreamParameters(
++        host_id.empty() ? device_id : host_id);
+   }
+ 
+  private:

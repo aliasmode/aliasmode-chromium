@@ -218,7 +218,7 @@
 0230-window-a-window-has-the-frame-of-the-claimed-system.patch
 0231-events-the-command-key-is-the-one-of-the-claimed-system.patch
 0232-v8-math-pow-has-the-last-bit-of-the-claimed-windows.patch
-0233-gl-the-translated-shader-is-the-one-of-the-claimed-direct3d.patch
+0233-gl-the-translated-shader-is-the-one-of-the-claimed-card.patch
 0234-webgpu-geometry-lands-a-fraction-of-a-pixel-off-per-profile.patch
 0235-letters-are-measured-and-drawn-by-the-font-library-of-the-claimed-system.patch
 0236-a-pc-with-8-gb-has-a-little-less-for-its-programs.patch

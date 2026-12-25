@@ -86,13 +86,14 @@ PROBE = """async () => {
         }
         const config = {codec, width: 640, height: 480, bitrate: 5e5, framerate: 30};
         if (codec.startsWith('avc1')) config.avc = {format: 'annexb'};
+        if (codec.startsWith('hvc1')) config.hevc = {format: 'annexb'};
         row.encodes = (await VideoEncoder.isConfigSupported({...config, hardwareAcceleration: 'prefer-hardware'})).supported;
         const made = await encoded({...config, hardwareAcceleration: 'prefer-hardware'});
         row.encoded = typeof made === 'string' ? made : 'a picture';
         const software = await encoded(config);
         if (typeof software === 'string') continue;
         row.decoded = await new Promise((resolve) => {
-            const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.codedWidth}x${frame.codedHeight}`); frame.close(); }, error: (e) => resolve(e.name)});
+            const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.displayWidth}x${frame.displayHeight}`); frame.close(); }, error: (e) => resolve(e.name)});
             decoder.configure({codec, codedWidth: 640, codedHeight: 480, hardwareAcceleration: 'prefer-hardware'});
             if (decoder.state !== 'configured') return;
             decoder.decode(software[0]);

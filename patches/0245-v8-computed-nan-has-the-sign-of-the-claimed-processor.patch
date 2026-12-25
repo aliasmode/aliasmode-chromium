@@ -293,6 +293,81 @@ index 95ccff8..9ace349 100644
    return kSuccess;
  }  // NOLadability/fn_size)
  
+diff --git a/v8/src/compiler/machine-operator-reducer.cc b/v8/src/compiler/machine-operator-reducer.cc
+index 334a0b7..602f087 100644
+--- a/v8/src/compiler/machine-operator-reducer.cc
++++ b/v8/src/compiler/machine-operator-reducer.cc
+@@ -21,6 +21,7 @@
+ #include "src/compiler/node-properties.h"
+ #include "src/compiler/opcodes.h"
+ #include "src/compiler/turbofan-graph.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/numbers/conversions-inl.h"
+ #include "src/numbers/ieee754.h"
+ 
+@@ -574,8 +575,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat32(SilenceNaN(m.left()));
+       }
+       if (m.IsFoldable()) {  // L - R => (L - R)
+-        return ReplaceFloat32(m.left().ResolvedValue() -
+-                              m.right().ResolvedValue());
++        return ReplaceFloat32(static_cast<float>(math::ComputedNaN(
++            m.left().ResolvedValue() - m.right().ResolvedValue())));
+       }
+       if (signalling_nan_propagation_ == kPropagateSignallingNan &&
+           m.left().IsMinusZero()) {
+@@ -606,7 +607,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat64(SilenceNaN(m.left()));
+       }
+       if (m.IsFoldable()) {  // K + K => K  (K stands for arbitrary constants)
+-        return ReplaceFloat64(m.left().ScalarValue() + m.right().ScalarValue());
++        return ReplaceFloat64(math::ComputedNaN(m.left().ScalarValue() +
++                                                m.right().ScalarValue()));
+       }
+       break;
+     }
+@@ -623,7 +625,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat64(SilenceNaN(m.left()));
+       }
+       if (m.IsFoldable()) {  // L - R => (L - R)
+-        return ReplaceFloat64(m.left().ScalarValue() - m.right().ScalarValue());
++        return ReplaceFloat64(math::ComputedNaN(m.left().ScalarValue() -
++                                                m.right().ScalarValue()));
+       }
+       if (signalling_nan_propagation_ == kPropagateSignallingNan &&
+           m.left().IsMinusZero()) {
+@@ -661,7 +664,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat64(SilenceNaN(m.right()));
+       }
+       if (m.IsFoldable()) {  // K * K => K  (K stands for arbitrary constants)
+-        return ReplaceFloat64(m.left().ScalarValue() * m.right().ScalarValue());
++        return ReplaceFloat64(math::ComputedNaN(m.left().ScalarValue() *
++                                                m.right().ScalarValue()));
+       }
+       if (m.right().Is(2)) {  // x * 2.0 => x + x
+         node->ReplaceInput(1, m.left().node());
+@@ -684,8 +688,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat64(SilenceNaN(m.left()));
+       }
+       if (m.IsFoldable()) {  // K / K => K  (K stands for arbitrary constants)
+-        return ReplaceFloat64(
+-            base::Divide(m.left().ScalarValue(), m.right().ScalarValue()));
++        return ReplaceFloat64(math::ComputedNaN(
++            base::Divide(m.left().ScalarValue(), m.right().ScalarValue())));
+       }
+       if (signalling_nan_propagation_ == kPropagateSignallingNan &&
+           m.right().Is(-1)) {  // x / -1.0 => -x
+@@ -718,8 +722,8 @@ Reduction MachineOperatorReducer::Reduce(Node* node) {
+         return ReplaceFloat64(SilenceNaN(m.left()));
+       }
+       if (m.IsFoldable()) {  // K % K => K  (K stands for arbitrary constants)
+-        return ReplaceFloat64(
+-            Modulo(m.left().ScalarValue(), m.right().ScalarValue()));
++        return ReplaceFloat64(math::ComputedNaN(
++            Modulo(m.left().ScalarValue(), m.right().ScalarValue())));
+       }
+       break;
+     }
 diff --git a/v8/src/maglev/maglev-reducer-inl.h b/v8/src/maglev/maglev-reducer-inl.h
 index b8cd6cd..56639da 100644
 --- a/v8/src/maglev/maglev-reducer-inl.h
