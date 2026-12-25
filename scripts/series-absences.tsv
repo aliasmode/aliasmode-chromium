@@ -131,3 +131,8 @@ third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp	linux-*,macos-*	pla
 third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm	windows-*,linux-*	platform	third_party/dawn/src/dawn/native/BUILD.gn:718 lists it under `if (dawn_enable_metal)` (line 694), and third_party/dawn/scripts/dawn_features.gni:139 sets that to is_mac || is_ios
 third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm	windows-*,linux-*	platform	third_party/dawn/src/dawn/native/BUILD.gn:741 lists it under `if (dawn_enable_metal)` (line 694), and third_party/dawn/scripts/dawn_features.gni:139 sets that to is_mac || is_ios
 third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm	windows-*,linux-*	platform	third_party/dawn/src/dawn/native/BUILD.gn:747 lists it under `if (dawn_enable_metal)` (line 694), and third_party/dawn/scripts/dawn_features.gni:139 sets that to is_mac || is_ios
+
+# -------------------------------------------------------------------------- v8
+v8/src/codegen/x64/macro-assembler-x64.cc	*-arm64	platform	v8/BUILD.gn:7171 adds it under `else if (v8_current_cpu == "x64")` (line 7165)
+v8/src/compiler/backend/x64/code-generator-x64.cc	*-arm64	platform	v8/BUILD.gn:6208 adds it under `else if (v8_current_cpu == "x64")` (line 6205)
+v8/src/maglev/x64/maglev-ir-x64.cc	*-arm64	platform	v8/BUILD.gn:7034 adds it under `else if (v8_current_cpu == "x64")` (line 7031)

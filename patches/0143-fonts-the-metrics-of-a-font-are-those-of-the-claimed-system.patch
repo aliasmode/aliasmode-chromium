@@ -28,7 +28,7 @@ number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b5829..9a01c3f 100644
+index 76b5829..7f44309 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,13 @@
@@ -53,7 +53,7 @@ index 76b5829..9a01c3f 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  namespace blink {
-@@ -47,6 +55,158 @@ namespace blink {
+@@ -47,6 +55,162 @@ namespace blink {
  static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
  #endif
  
@@ -175,12 +175,16 @@ index 76b5829..9a01c3f 100644
 +
 +  // The heights of small and capital letters. A font without the numbers in
 +  // its OS/2 table has those of its own "x" and "H" on Windows, and one without
-+  // these letters a half and seven tenths of the em.
++  // these letters a half and seven tenths of the em. A symbol font, such as
++  // Wingdings, has no letters there.
 +  const SkFont design(font.refTypeface(), units_per_em);
 +  if (system == System::kWindows) {
++    const bool symbols = os2.U16(78) & 0x8000;
 +    const auto height = [&](size_t at, SkUnichar letter, int otherwise) {
 +      const int units = os2.U16(0) >= 2 ? os2.S16(at) : 0;
-+      const float top = units > 0 ? units : LetterTop(design, letter);
++      const float top = units > 0 ? units
++                        : symbols ? 0
++                                  : LetterTop(design, letter);
 +      return (top > 0 ? top : otherwise) * scale;
 +    };
 +    metrics.fXHeight = height(86, 'x', units_per_em / 2);
@@ -212,7 +216,7 @@ index 76b5829..9a01c3f 100644
  void FontMetrics::AscentDescentWithHacks(
      float& ascent,
      float& descent,
-@@ -58,8 +218,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -58,8 +222,7 @@ void FontMetrics::AscentDescentWithHacks(
    SkTypeface* face = font.getTypeface();
    DCHECK(face);
  
@@ -222,7 +226,7 @@ index 76b5829..9a01c3f 100644
  
    if (ascent_override)
      metrics.fAscent = -platform_data.size() * ascent_override.value();
-@@ -77,7 +236,8 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -77,7 +240,8 @@ void FontMetrics::AscentDescentWithHacks(
    static const uint32_t kVdmxTag = SkSetFourByteTag('V', 'D', 'M', 'X');
    int pixel_size = ClampTo<int>(platform_data.size() + 0.5);
    // TODO(xiaochengh): How do we support ascent/descent override with VDMX?
@@ -232,7 +236,7 @@ index 76b5829..9a01c3f 100644
        (font.getHinting() == SkFontHinting::kFull ||
         font.getHinting() == SkFontHinting::kNormal)) {
      size_t vdmx_size = face->getTableSize(kVdmxTag);
-@@ -126,7 +286,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -126,7 +290,7 @@ void FontMetrics::AscentDescentWithHacks(
      // the descent part of the glyph may be truncated when displayed in a
      // 'overflow: hidden' container.  To avoid that, borrow 1 unit from the
      // ascent when possible.
@@ -241,7 +245,7 @@ index 76b5829..9a01c3f 100644
          platform_data.GetFontRenderStyle().use_subpixel_positioning &&
          ascent >= 1) {
        ++descent;
-@@ -144,9 +304,10 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -144,9 +308,10 @@ void FontMetrics::AscentDescentWithHacks(
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
    String family_name = platform_data.FontFamilyName();

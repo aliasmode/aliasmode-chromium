@@ -1,0 +1,510 @@
+Subject: [PATCH] v8: a computed NaN has the sign of the claimed processor
+
+Infinity - Infinity, 0 / 0 and the square root of -1 give a NaN with the sign
+bit on x86 and a NaN without it on ARM. A page reads the bit through a typed
+array: FingerprintJS calls the result "architecture". A profile of a Mac with
+an Apple chip on an x86 computer showed the x86 one.
+
+V8 now corrects the result right after each scalar operation that can give
+such a NaN, in the snapshot's builtins, both optimising compilers and both
+compilers of WebAssembly. A NaN that an operation passes on keeps its bits, as
+on a real processor, so negation and a page's own bits stay right as well.
+
+Builtins read the value from memory at run time, because one snapshot serves
+all profiles. They get two instructions per operation. The graphs of the
+builtins do not change, and so their optimisation profile stays valid. Code
+that is compiled for a page has nothing to do when the processors agree.
+
+diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+index a108e4d..a57c7d8 100644
+--- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
++++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+@@ -108,6 +108,7 @@
+ #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ #include "tools/v8_context_snapshot/buildflags.h"
++#include "v8/include/v8-arm-nan.h"
+ #include "v8/include/v8-profiler.h"
+ #include "v8/include/v8-windows-pow.h"
+ #include "v8/include/v8.h"
+@@ -999,6 +1000,13 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+       profile && profile->ua_platform() == "Windows") {
+     v8::UseWindowsMathPow();
+   }
++#endif
++#if defined(ARCH_CPU_X86_64)
++  // AliasMode (0245): the sign of a NaN tells an Apple chip from an x86 one.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_architecture() == "arm") {
++    v8::UseArmNaN();
++  }
+ #endif
+   v8::Isolate* isolate = V8PerIsolateData::Initialize(
+       scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskRunner(),
+diff --git a/v8/BUILD.gn b/v8/BUILD.gn
+index fc410ad..631ade3 100644
+--- a/v8/BUILD.gn
++++ b/v8/BUILD.gn
+@@ -4061,6 +4061,7 @@ v8_header_set("v8_headers") {
+   public_configs = [ ":headers_config" ]
+ 
+   sources = [
++    "include/v8-arm-nan.h",
+     "include/v8-array-buffer.h",
+     "include/v8-callbacks.h",
+     "include/v8-container.h",
+@@ -4844,6 +4845,7 @@ v8_header_set("v8_internal_headers") {
+     "src/logging/runtime-call-stats-scope.h",
+     "src/logging/runtime-call-stats.h",
+     "src/logging/tracing-flags.h",
++    "src/numbers/arm-nan.h",
+     "src/numbers/conversions-inl.h",
+     "src/numbers/conversions.h",
+     "src/numbers/hash-seed-inl.h",
+@@ -6729,6 +6731,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
+     "src/logging/metrics.cc",
+     "src/logging/runtime-call-stats.cc",
+     "src/logging/tracing-flags.cc",
++    "src/numbers/arm-nan.cc",
+     "src/numbers/conversions.cc",
+     "src/numbers/hash-seed.cc",
+     "src/numbers/ieee754.cc",
+diff --git a/v8/include/v8-arm-nan.h b/v8/include/v8-arm-nan.h
+new file mode 100644
+index 0000000..e11e765
+--- /dev/null
++++ b/v8/include/v8-arm-nan.h
+@@ -0,0 +1,21 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef INCLUDE_V8_ARM_NAN_H_
++#define INCLUDE_V8_ARM_NAN_H_
++
++#include "v8config.h"  // NOLINT(build/include_directory)
++
++namespace v8 {
++
++/**
++ * On x86, an invalid operation such as Infinity - Infinity gives the NaN that
++ * it gives on ARM, which has no sign bit. Call this before the first Isolate
++ * is created. Not in v8.h, which nearly every file of Blink includes.
++ */
++V8_EXPORT void UseArmNaN();
++
++}  // namespace v8
++
++#endif  // INCLUDE_V8_ARM_NAN_H_
+diff --git a/v8/src/codegen/external-reference.cc b/v8/src/codegen/external-reference.cc
+index f9f19c4..594f77b 100644
+--- a/v8/src/codegen/external-reference.cc
++++ b/v8/src/codegen/external-reference.cc
+@@ -31,6 +31,7 @@
+ #include "src/interpreter/interpreter.h"
+ #include "src/logging/counters.h"
+ #include "src/logging/log.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/numbers/hash-seed-inl.h"
+ #include "src/numbers/ieee754.h"
+ #include "src/numbers/math-random.h"
+@@ -853,6 +854,10 @@ ExternalReference ExternalReference::address_of_one_half() {
+       reinterpret_cast<Address>(&double_one_half_constant));
+ }
+ 
++ExternalReference ExternalReference::address_of_computed_nan() {
++  return ExternalReference(reinterpret_cast<Address>(&math::g_computed_nan));
++}
++
+ ExternalReference ExternalReference::address_of_the_hole_nan() {
+   return ExternalReference(
+       reinterpret_cast<Address>(&double_the_hole_nan_constant));
+diff --git a/v8/src/codegen/external-reference.h b/v8/src/codegen/external-reference.h
+index 8d26be6..bd2dc22 100644
+--- a/v8/src/codegen/external-reference.h
++++ b/v8/src/codegen/external-reference.h
+@@ -79,6 +79,7 @@ enum class IsolateFieldId : uint8_t;
+   V(abort_with_sandbox_violation, "abort_with_sandbox_violation")              \
+   V(address_of_log_or_trace_osr, "v8_flags.log_or_trace_osr")                  \
+   V(address_of_builtin_subclassing_flag, "v8_flags.builtin_subclassing")       \
++  V(address_of_computed_nan, "math::g_computed_nan")                           \
+   V(address_of_double_abs_constant, "double_absolute_constant")                \
+   V(address_of_double_neg_constant, "double_negate_constant")                  \
+   V(address_of_enable_experimental_regexp_engine,                              \
+diff --git a/v8/src/codegen/x64/macro-assembler-x64.cc b/v8/src/codegen/x64/macro-assembler-x64.cc
+index b92d217..5029e48 100644
+--- a/v8/src/codegen/x64/macro-assembler-x64.cc
++++ b/v8/src/codegen/x64/macro-assembler-x64.cc
+@@ -32,6 +32,7 @@
+ #include "src/heap/mutable-page.h"
+ #include "src/init/bootstrapper.h"
+ #include "src/logging/counters.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/objects/instance-type-inl.h"
+ #include "src/objects/objects-inl.h"
+ #include "src/objects/smi.h"
+@@ -3392,6 +3393,45 @@ void MacroAssembler::Move(XMMRegister dst, uint64_t high, uint64_t low) {
+   Pinsrq(dst, dst, kScratchRegister, uint8_t{1});
+ }
+ 
++void MacroAssembler::ClaimFloat32NaN(XMMRegister value) {
++  // Builtins serve all profiles. Other code runs in the process that made it.
++  const bool is_builtin = options().isolate_independent_code;
++  if (!is_builtin && !math::UsesArmNaN()) return;
++  Label done;
++  Ucomiss(value, value);
++  j(parity_odd, &done, Label::kNear);
++  Movd(kScratchRegister, value);
++  roll(kScratchRegister, Immediate(10));
++  cmpl(kScratchRegister, Immediate(0x3FF));  // 0xFFC00000
++  j(not_equal, &done, Label::kNear);
++  if (is_builtin) {
++    Cvtsd2ss(value, ExternalReferenceAsOperand(
++                        ExternalReference::address_of_computed_nan()));
++  } else {
++    Move(value, uint32_t{0x7FC00000});
++  }
++  bind(&done);
++}
++
++void MacroAssembler::ClaimFloat64NaN(XMMRegister value) {
++  const bool is_builtin = options().isolate_independent_code;
++  if (!is_builtin && !math::UsesArmNaN()) return;
++  Label done;
++  Ucomisd(value, value);
++  j(parity_odd, &done, Label::kNear);
++  Movq(kScratchRegister, value);
++  rolq(kScratchRegister, Immediate(13));
++  cmpq(kScratchRegister, Immediate(0x1FFF));  // math::kX86NaN
++  j(not_equal, &done, Label::kNear);
++  if (is_builtin) {
++    Movsd(value, ExternalReferenceAsOperand(
++                     ExternalReference::address_of_computed_nan()));
++  } else {
++    Move(value, math::kArmNaN);
++  }
++  bind(&done);
++}
++
+ // ----------------------------------------------------------------------------
+ 
+ void MacroAssembler::Cmp(Register dst, Handle<Object> source) {
+diff --git a/v8/src/codegen/x64/macro-assembler-x64.h b/v8/src/codegen/x64/macro-assembler-x64.h
+index d722d44..53b96ce 100644
+--- a/v8/src/codegen/x64/macro-assembler-x64.h
++++ b/v8/src/codegen/x64/macro-assembler-x64.h
+@@ -560,6 +560,11 @@ class V8_EXPORT_PRIVATE MacroAssembler
+   V8_REG_CLOBBERS(kScratchRegister)
+   void Move(XMMRegister dst, uint64_t high, uint64_t low);
+ 
++  // AliasMode (0245): {value} is the result of an operation. If the operation
++  // was invalid, it becomes the NaN of the claimed processor.
++  V8_REG_CLOBBERS(kScratchRegister) void ClaimFloat32NaN(XMMRegister value);
++  V8_REG_CLOBBERS(kScratchRegister) void ClaimFloat64NaN(XMMRegister value);
++
+   // Move if the registers are not identical.
+   void Move(V8_REG_OUT Register target, V8_REG_IN Register source);
+   void Move(XMMRegister target, XMMRegister source);
+diff --git a/v8/src/compiler/backend/x64/code-generator-x64.cc b/v8/src/compiler/backend/x64/code-generator-x64.cc
+index 95ccff8..6c4b048 100644
+--- a/v8/src/compiler/backend/x64/code-generator-x64.cc
++++ b/v8/src/compiler/backend/x64/code-generator-x64.cc
+@@ -8029,6 +8029,38 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       break;
+     }
+   }
++  // AliasMode (0245): the operations that can be invalid.
++  switch (arch_opcode) {
++    case kSSEFloat32Add:
++    case kSSEFloat32Sub:
++    case kSSEFloat32Mul:
++    case kSSEFloat32Div:
++    case kSSEFloat32Sqrt:
++    case kSSEFloat32Max:
++    case kSSEFloat32Min:
++    case kAVXFloat32Add:
++    case kAVXFloat32Sub:
++    case kAVXFloat32Mul:
++    case kAVXFloat32Div:
++      __ ClaimFloat32NaN(i.OutputDoubleRegister());
++      break;
++    case kSSEFloat64Add:
++    case kSSEFloat64Sub:
++    case kSSEFloat64Mul:
++    case kSSEFloat64Div:
++    case kSSEFloat64Mod:
++    case kSSEFloat64Sqrt:
++    case kSSEFloat64Max:
++    case kSSEFloat64Min:
++    case kAVXFloat64Add:
++    case kAVXFloat64Sub:
++    case kAVXFloat64Mul:
++    case kAVXFloat64Div:
++      __ ClaimFloat64NaN(i.OutputDoubleRegister());
++      break;
++    default:
++      break;
++  }
+   return kSuccess;
+ }  // NOLadability/fn_size)
+ 
+diff --git a/v8/src/maglev/x64/maglev-ir-x64.cc b/v8/src/maglev/x64/maglev-ir-x64.cc
+index 5aaa78c..7ef5f5c 100644
+--- a/v8/src/maglev/x64/maglev-ir-x64.cc
++++ b/v8/src/maglev/x64/maglev-ir-x64.cc
+@@ -14,6 +14,7 @@
+ #include "src/maglev/maglev-graph.h"
+ #include "src/maglev/maglev-ir-inl.h"
+ #include "src/maglev/maglev-ir.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/objects/dictionary.h"
+ #include "src/objects/feedback-cell.h"
+ #include "src/objects/instance-type.h"
+@@ -768,6 +769,7 @@ void Float64Add::GenerateCode(MaglevAssembler* masm,
+   DoubleRegister left = ToDoubleRegister(LeftInput());
+   DoubleRegister right = ToDoubleRegister(RightInput());
+   __ Addsd(left, right);
++  __ ClaimFloat64NaN(left);  // AliasMode (0245)
+ }
+ 
+ void Float64Subtract::SetValueLocationConstraints() {
+@@ -781,6 +783,7 @@ void Float64Subtract::GenerateCode(MaglevAssembler* masm,
+   DoubleRegister left = ToDoubleRegister(LeftInput());
+   DoubleRegister right = ToDoubleRegister(RightInput());
+   __ Subsd(left, right);
++  __ ClaimFloat64NaN(left);  // AliasMode (0245)
+ }
+ 
+ void Float64Multiply::SetValueLocationConstraints() {
+@@ -794,6 +797,7 @@ void Float64Multiply::GenerateCode(MaglevAssembler* masm,
+   DoubleRegister left = ToDoubleRegister(LeftInput());
+   DoubleRegister right = ToDoubleRegister(RightInput());
+   __ Mulsd(left, right);
++  __ ClaimFloat64NaN(left);  // AliasMode (0245)
+ }
+ 
+ void Float64Divide::SetValueLocationConstraints() {
+@@ -807,6 +811,7 @@ void Float64Divide::GenerateCode(MaglevAssembler* masm,
+   DoubleRegister left = ToDoubleRegister(LeftInput());
+   DoubleRegister right = ToDoubleRegister(RightInput());
+   __ Divsd(left, right);
++  __ ClaimFloat64NaN(left);  // AliasMode (0245)
+ }
+ 
+ void Float64Modulus::SetValueLocationConstraints() {
+@@ -849,6 +854,7 @@ void Float64Modulus::GenerateCode(MaglevAssembler* masm,
+   __ fstp_d(scratch_stack_space);
+   __ Movsd(ToDoubleRegister(result()), scratch_stack_space);
+   __ addq(rsp, Immediate(kDoubleSize));
++  __ ClaimFloat64NaN(ToDoubleRegister(result()));  // AliasMode (0245)
+ }
+ 
+ void Float64Negate::SetValueLocationConstraints() {
+@@ -951,6 +957,7 @@ void Float64MinMaxHelper(MaglevAssembler* masm, DoubleRegister left_and_out,
+ 
+   __ bind(&has_nan);
+   __ Pcmpeqd(left_and_out, left_and_out);
++  if (math::UsesArmNaN()) __ Move(left_and_out, math::kArmNaN);  // AliasMode
+ 
+   __ bind(&done);
+ }
+@@ -1041,6 +1048,7 @@ void Float64Sqrt::GenerateCode(MaglevAssembler* masm,
+   DoubleRegister value = ToDoubleRegister(ValueInput());
+   DoubleRegister result_register = ToDoubleRegister(result());
+   __ Sqrtsd(result_register, value);
++  __ ClaimFloat64NaN(result_register);  // AliasMode (0245)
+ }
+ 
+ void ChangeFloat64ToHoleyFloat64::SetValueLocationConstraints() {
+diff --git a/v8/src/numbers/arm-nan.cc b/v8/src/numbers/arm-nan.cc
+new file mode 100644
+index 0000000..8693340
+--- /dev/null
++++ b/v8/src/numbers/arm-nan.cc
+@@ -0,0 +1,26 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "src/numbers/arm-nan.h"
++
++#include "include/v8-arm-nan.h"
++
++namespace v8 {
++
++namespace internal::math {
++
++double g_computed_nan = std::bit_cast<double>(kX86NaN);
++
++bool UsesArmNaN() {
++  return std::bit_cast<uint64_t>(g_computed_nan) == kArmNaN;
++}
++
++}  // namespace internal::math
++
++void UseArmNaN() {
++  internal::math::g_computed_nan =
++      std::bit_cast<double>(internal::math::kArmNaN);
++}
++
++}  // namespace v8
+diff --git a/v8/src/numbers/arm-nan.h b/v8/src/numbers/arm-nan.h
+new file mode 100644
+index 0000000..ff135ea
+--- /dev/null
++++ b/v8/src/numbers/arm-nan.h
+@@ -0,0 +1,31 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef V8_NUMBERS_ARM_NAN_H_
++#define V8_NUMBERS_ARM_NAN_H_
++
++#include <bit>
++#include <cstdint>
++
++#include "src/base/macros.h"
++
++namespace v8::internal::math {
++
++// The bits of the NaN that an invalid operation gives on x86 and on ARM.
++constexpr uint64_t kX86NaN = 0xFFF8'0000'0000'0000;
++constexpr uint64_t kArmNaN = 0x7FF8'0000'0000'0000;
++
++// The one that pages see. Builtins read it, so it is a double.
++V8_EXPORT_PRIVATE extern double g_computed_nan;
++
++V8_EXPORT_PRIVATE bool UsesArmNaN();
++
++// For a result that C++ computed.
++inline double ComputedNaN(double result) {
++  return std::bit_cast<uint64_t>(result) == kX86NaN ? g_computed_nan : result;
++}
++
++}  // namespace v8::internal::math
++
++#endif  // V8_NUMBERS_ARM_NAN_H_
+diff --git a/v8/src/numbers/ieee754.cc b/v8/src/numbers/ieee754.cc
+index 6b964ab..c6829c8 100644
+--- a/v8/src/numbers/ieee754.cc
++++ b/v8/src/numbers/ieee754.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "src/base/ieee754.h"
+ #include "src/flags/flags.h"
++#include "src/numbers/arm-nan.h"
+ #include "src/numbers/windows-pow.h"
+ 
+ namespace v8::internal::math {
+@@ -41,7 +42,7 @@ double pow(double x, double y) {
+       return std::numeric_limits<double>::infinity();
+     } else {
+       // Note the +0 so that we get +0 for -0**0.5 rather than -0.
+-      return std::sqrt(x + 0);
++      return ComputedNaN(std::sqrt(x + 0));  // AliasMode (0245)
+     }
+   }
+ 
+@@ -54,7 +55,7 @@ double pow(double x, double y) {
+       return 42;
+     }
+     if (g_use_windows_pow) return WindowsPow(x, y);  // AliasMode (0232)
+-    return std::pow(x, y);
++    return ComputedNaN(std::pow(x, y));  // AliasMode (0245)
+   }
+   return base::ieee754::legacy::pow(x, y);
+ }
+diff --git a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
+index df4d758..6d9a5c6 100644
+--- a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
++++ b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
+@@ -2017,6 +2017,7 @@ void LiftoffAssembler::emit_f32_add(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movss(dst, lhs);
+     addss(dst, rhs);
+   }
++  ClaimFloat32NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32_sub(DoubleRegister dst, DoubleRegister lhs,
+@@ -2032,6 +2033,7 @@ void LiftoffAssembler::emit_f32_sub(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movss(dst, lhs);
+     subss(dst, rhs);
+   }
++  ClaimFloat32NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32_mul(DoubleRegister dst, DoubleRegister lhs,
+@@ -2045,6 +2047,7 @@ void LiftoffAssembler::emit_f32_mul(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movss(dst, lhs);
+     mulss(dst, rhs);
+   }
++  ClaimFloat32NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f32_div(DoubleRegister dst, DoubleRegister lhs,
+@@ -2060,6 +2063,7 @@ void LiftoffAssembler::emit_f32_div(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movss(dst, lhs);
+     divss(dst, rhs);
+   }
++  ClaimFloat32NaN(dst);  // AliasMode (0245)
+ }
+ 
+ namespace liftoff {
+@@ -2104,6 +2108,8 @@ inline void EmitFloatMinOrMax(LiftoffAssembler* assm, DoubleRegister dst,
+   // Create a NaN output.
+   dop(Xorp, dst, dst);
+   dop(Divs, dst, dst);
++  // AliasMode (0245)
++  sizeof(type) == 4 ? assm->ClaimFloat32NaN(dst) : assm->ClaimFloat64NaN(dst);
+   assm->jmp(&done, Label::kNear);
+ 
+   assm->bind(&lhs_below_rhs);
+@@ -2191,6 +2197,7 @@ bool LiftoffAssembler::emit_f32_nearest_int(DoubleRegister dst,
+ 
+ void LiftoffAssembler::emit_f32_sqrt(DoubleRegister dst, DoubleRegister src) {
+   Sqrtss(dst, src);
++  ClaimFloat32NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64_add(DoubleRegister dst, DoubleRegister lhs,
+@@ -2204,6 +2211,7 @@ void LiftoffAssembler::emit_f64_add(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movsd(dst, lhs);
+     addsd(dst, rhs);
+   }
++  ClaimFloat64NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64_sub(DoubleRegister dst, DoubleRegister lhs,
+@@ -2219,6 +2227,7 @@ void LiftoffAssembler::emit_f64_sub(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movsd(dst, lhs);
+     subsd(dst, rhs);
+   }
++  ClaimFloat64NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64_mul(DoubleRegister dst, DoubleRegister lhs,
+@@ -2232,6 +2241,7 @@ void LiftoffAssembler::emit_f64_mul(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movsd(dst, lhs);
+     mulsd(dst, rhs);
+   }
++  ClaimFloat64NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64_div(DoubleRegister dst, DoubleRegister lhs,
+@@ -2247,6 +2257,7 @@ void LiftoffAssembler::emit_f64_div(DoubleRegister dst, DoubleRegister lhs,
+     if (dst != lhs) movsd(dst, lhs);
+     divsd(dst, rhs);
+   }
++  ClaimFloat64NaN(dst);  // AliasMode (0245)
+ }
+ 
+ void LiftoffAssembler::emit_f64_min(DoubleRegister dst, DoubleRegister lhs,
+@@ -2324,6 +2335,7 @@ bool LiftoffAssembler::emit_f64_nearest_int(DoubleRegister dst,
+ 
+ void LiftoffAssembler::emit_f64_sqrt(DoubleRegister dst, DoubleRegister src) {
+   Sqrtsd(dst, src);
++  ClaimFloat64NaN(dst);  // AliasMode (0245)
+ }
+ 
+ namespace liftoff {

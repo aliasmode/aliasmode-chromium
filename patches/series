@@ -230,3 +230,4 @@
 0242-fonts-the-fonts-of-macos-in-a-folder.patch
 0243-screen-the-menu-bar-of-a-macbook-is-as-high-as-its-notch.patch
 0244-speech-the-voices-are-those-of-a-system-in-the-profile-s-language.patch
+0245-v8-computed-nan-has-the-sign-of-the-claimed-processor.patch

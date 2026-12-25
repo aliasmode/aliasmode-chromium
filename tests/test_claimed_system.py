@@ -71,6 +71,25 @@ POWERS = """async () => {
   const hash = await crypto.subtle.digest("SHA-256", powers);
   return [...new Uint8Array(hash, 0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }"""
+# The bits of a NaN that a page computes in every way it can, and of one that it wrote itself.
+NAN = """async () => {
+  const one = new Float64Array(1), bits = new BigUint64Array(one.buffer), hex = (v) => BigInt.asUintN(64, v).toString(16);
+  const read = (v) => { one[0] = v; return hex(bits[0]); }, [I, zero, low] = ["Infinity", "0", "-1"].map(Number), r = {};
+  const f = new Float32Array(1); f[0] = I; f[0] = f[0] - f[0]; r.architecture = new Uint8Array(f.buffer)[3].toString(16);
+  Object.assign(r, {sub: read(I - I), div: read(zero / zero), mul: read(zero * I), mod: read(I % 2), sqrt: read(Math.sqrt(low)),
+    pow: read(Math.pow(low, 0.5)), max: read(Math.max(NaN, I)), sum: read(I - I + 1), from: hex(new BigUint64Array(Float64Array.of(I - I).buffer)[0])});
+  const view = new DataView(new ArrayBuffer(8)); view.setFloat64(0, I - I); r.view = hex(view.getBigUint64(0));
+  const hot = new Function("a", "b", "out", "n", "for (let i = 0; i < n; i++) out[0] = a - b");
+  for (let i = 0; i < 40; i++) hot(1, 2.5, one, 2e4);
+  hot(I, I, one, 1); r.hot = hex(bits[0]);
+  const {f: wasm, g: negative} = (await WebAssembly.instantiate(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 124, 124, 1, 126, 3, 3, 2, 0, 0,
+    7, 9, 2, 1, 102, 0, 0, 1, 103, 0, 1, 10, 20, 2, 8, 0, 32, 0, 32, 1, 161, 189, 11, 9, 0, 32, 0, 32, 1, 161, 154, 189, 11]))).instance.exports;
+  r.wasm = hex(wasm(I, I)); for (let i = 0; i < 2e5; i++) wasm(1, i); r.wasmHot = hex(wasm(I, I));
+  const other = {negative: read(-(I - I)), negativeWasm: hex(negative(I, I))};
+  bits[0] = 0xfff8000000000000n; const own = one[0]; other.own = read(own);
+  const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+  return [architecture, r, other];
+}"""
 SHADERS = """async () => {
   const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -200,6 +219,16 @@ def test_powers_have_the_last_bits_of_windows_on_a_windows_profile_only(opened, 
 
 
 @pytest.mark.skipif(HOST == "windows", reason="Direct3D shows its own text, for the card of the computer")
+def test_a_computed_nan_has_the_sign_of_the_claimed_processor(opened, record):
+    _, page = opened
+    record["bits"] = architecture, computed, other = page.evaluate(NAN)
+    arm, x86 = "7ff8000000000000", "fff8000000000000"
+    assert architecture in ("arm", "x86")
+    assert computed.pop("architecture") == ("7f" if architecture == "arm" else "ff")
+    assert set(computed.values()) == {arm if architecture == "arm" else x86}, computed
+    assert other == {"negative": x86 if architecture == "arm" else arm, "negativeWasm": x86 if architecture == "arm" else arm, "own": x86}
+
+
 @pytest.mark.parametrize("maker", HLSL)
 def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_path, record, maker):
     from playwright.sync_api import sync_playwright
