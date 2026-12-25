@@ -64,6 +64,7 @@ third_party/blink/renderer/core/layout/layout_theme_mac.mm	windows-*,linux-*	pla
 third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc	macos-*	platform	third_party/blink/renderer/core/scroll/build.gni:61 adds it under `if (use_aura)` (line 59)
 third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc	windows-*,linux-*	platform	third_party/blink/renderer/core/scroll/build.gni:49 adds it under `if (is_mac)` (line 45)
 third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1797 adds it under `if (is_win)` (line 1793)
+third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1838 adds it under `if (is_win)` (line 1831)
 third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc	windows-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1769 adds it under `if (is_linux || is_chromeos)`
 third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1796 adds it under `if (is_mac)` (line 1789)
 third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1785 adds it under `if (is_apple)` (line 1782)
@@ -122,6 +123,7 @@ third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm	windows-*,linux-*
 chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1299 builds it in a source_set defined under `if (is_win)` (line 1285)
 content/browser/renderer_host/render_widget_host_view_aura.cc	macos-*	platform	content/browser/BUILD.gn:3548 takes it out of the sources in the `else` branch of `if (use_aura)` (line 3541)
 content/browser/renderer_host/render_widget_host_view_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2765 adds it under `if (is_mac)` (line 2711)
+components/input/web_input_event_builders_mac.mm	windows-*,linux-*	platform	components/input/BUILD.gn:153 adds it under `if (is_mac)` (line 149)
 ui/events/keycodes/keyboard_code_conversion_mac.mm	windows-*,linux-*	platform	ui/events/BUILD.gn:191 adds it under `if (is_mac)` (line 188)
 third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp	linux-*,macos-*	platform	third_party/dawn/src/dawn/native/BUILD.gn:620 lists it under `if (dawn_enable_d3d12)` (line 600), and third_party/dawn/scripts/dawn_features.gni:136 sets that to is_win
 third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp	linux-*,macos-*	platform	third_party/dawn/src/dawn/native/BUILD.gn:655 lists it under `if (dawn_enable_d3d12)` (line 600), and third_party/dawn/scripts/dawn_features.gni:136 sets that to is_win
