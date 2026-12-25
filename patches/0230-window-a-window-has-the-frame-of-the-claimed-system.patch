@@ -197,10 +197,24 @@ index 9329875..978c73c 100644
    {  // The first window.
      EXPECT_EQ(claimed, WindowSizerTestUtil()
 diff --git a/content/browser/renderer_host/render_widget_host_view_aura.cc b/content/browser/renderer_host/render_widget_host_view_aura.cc
-index dc2a10a..23983c0 100644
+index dc2a10a..33275d1 100644
 --- a/content/browser/renderer_host/render_widget_host_view_aura.cc
 +++ b/content/browser/renderer_host/render_widget_host_view_aura.cc
-@@ -1483,6 +1483,8 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+@@ -1461,8 +1461,11 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+     // regular ones below.
+     if (gfx::Rect* headless_bounds =
+             host->window()->GetProperty(aura::client::kHeadlessBoundsKey)) {
+-      return display::Screen::Get()->ScreenToDIPRectInWindow(top_level,
+-                                                             *headless_bounds);
++      bounds = display::Screen::Get()->ScreenToDIPRectInWindow(
++          top_level, *headless_bounds);
++      // AliasMode (0230): the frame of the claimed system.
++      bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
++      return bounds;
+     }
+ 
+     RECT window_rect = {0};
+@@ -1483,6 +1486,8 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
      // Pixels come back from GetWindowHost, so we need to convert those back to
      // DIPs here.
      bounds = display::Screen::Get()->ScreenToDIPRectInWindow(top_level, bounds);

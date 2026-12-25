@@ -7,6 +7,7 @@ tests as the system it is on when CHROME_BIN names one, or google-chrome is on t
 from __future__ import annotations
 
 import base64
+import ctypes
 import json
 import os
 import shutil
@@ -204,6 +205,8 @@ FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 
 TRANSLATED = {"nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
               "qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"]}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+# A session of Windows without a desktop, like that of a service, gives windows a border of 4 pixels, not 8.
+NO_DESKTOP = HOST == "windows" and not ctypes.windll.user32.GetSystemMetrics(92)  # SM_CXPADDEDBORDER
 
 
 @pytest.fixture(params=[*SYSTEMS, "google-chrome"])
@@ -347,8 +350,8 @@ def new_title_bar(page) -> int:
 
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     system, page = opened
-    if HOST == "windows":
-        pytest.skip("a headless window on Windows does not have the frame of a real one")
+    if NO_DESKTOP:
+        pytest.skip("the windows of this session do not have the frame of real ones")
     (width, height), popup_height = FRAMES[system]
     page_height = 349  # Chrome makes the page of a popup one pixel lower than asked
     if system == "macos":
@@ -382,7 +385,7 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
 
 
-@pytest.mark.skipif(HOST == "windows", reason="a headless window on Windows does not have the frame of a real one")
+@pytest.mark.skipif(NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
     """The border of Windows is 13 pixels there, 6.5 of a page's: stock has 6 of them below the page."""
