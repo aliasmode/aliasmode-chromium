@@ -1,0 +1,113 @@
+Subject: [PATCH] gl: a claimed card has its sample counts
+
+Direct3D 11 has at least 8 samples on every card (16 on Intel's), Metal
+and SwiftShader have 4, and a page lists the counts of each format:
+[8, 4, 2, 1] on a Windows computer with an NVIDIA card, [4, 2] on a Mac.
+A Windows profile on a Mac showed MAX_SAMPLES 4 and [4, 2], and a macOS
+profile on Windows [4, 2, 1].
+
+A WebGL context of a card of another system now has that card's counts.
+A renderbuffer above what this computer has gets the most it has, and
+RENDERBUFFER_SAMPLES gives the count the page asked for.
+
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+index f5f7432..5aaca29 100644
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -27,6 +27,7 @@
+ #include "common/hash_utils.h"
+ #include "common/matrix_utils.h"
+ #include "common/platform.h"
++#include "common/platform_helpers.h"
+ #include "common/string_utils.h"
+ #include "common/system_utils.h"
+ #include "common/tls.h"
+@@ -107,6 +108,29 @@ void ApplyProfilePointSizeCaps(Caps *caps)
+     caps->profilePointSizeClamp = true;
+ }
+ 
++// AliasMode (0252): the sample counts that a format has on the claimed card, if that is one of
++// another system than this computer's. Direct3D 11 has 1 and every power of two up to MAX_SAMPLES,
++// and Metal starts at 2. The embedder's answer names Apple's cards (0233).
++SupportedSampleSet GetClaimedSampleCounts(int64_t maxSamples)
++{
++    SupportedSampleSet counts;
++    int64_t vendor = 0;
++    if (!GetProfileIntegerCap("APOSTATE_SHADER_TEXT_VENDOR", &vendor))
++    {
++        return counts;
++    }
++    const bool claimsMetal = vendor == 0x106B;
++    if (claimsMetal ? angle::IsApple() : angle::IsWindows())
++    {
++        return counts;
++    }
++    for (GLuint count = claimsMetal ? 2 : 1; count <= maxSamples; count *= 2)
++    {
++        counts.insert(count);
++    }
++    return counts;
++}
++
+ void ApplyProfileIntegerCaps(Caps *caps)
+ {
+     ApplyProfilePointSizeCaps(caps);
+@@ -4909,6 +4933,17 @@ void Context::updateCaps()
+     int64_t profileMaxSamples       = 0;
+     const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
+ 
++    // AliasMode (0252): a page lists the counts of a format, and a renderbuffer takes each of them.
++    SupportedSampleSet claimedSampleCounts;
++    if (profileLimitsSamples && isWebGL())
++    {
++        claimedSampleCounts = GetClaimedSampleCounts(profileMaxSamples);
++    }
++    if (claimedSampleCounts.size() > 0)
++    {
++        caps->maxSamples = claimedSampleCounts.getMaxSamples();
++    }
++
+     for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
+     {
+         TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
+@@ -4947,7 +4982,11 @@ void Context::updateCaps()
+             // AliasMode (0187): no format supports a count above the claimed
+             // MAX_SAMPLES, so a renderbuffer above it is refused as on the
+             // claimed device.
+-            if (profileLimitsSamples)
++            if (claimedSampleCounts.size() > 0 && formatCaps.sampleCounts.getMaxSamples() >= 4)
++            {
++                formatCaps.sampleCounts = claimedSampleCounts;
++            }
++            else if (profileLimitsSamples)
+             {
+                 SupportedSampleSet kept;
+                 for (GLint count : formatCaps.sampleCounts.sampleCounts())
+diff --git a/third_party/angle/src/libANGLE/Renderbuffer.cpp b/third_party/angle/src/libANGLE/Renderbuffer.cpp
+index af16340..9f9db2c 100644
+--- a/third_party/angle/src/libANGLE/Renderbuffer.cpp
++++ b/third_party/angle/src/libANGLE/Renderbuffer.cpp
+@@ -17,6 +17,7 @@
+ #include "libANGLE/Renderbuffer.h"
+ #include "libANGLE/Texture.h"
+ #include "libANGLE/formatutils.h"
++#include "libANGLE/renderer/ContextImpl.h"
+ #include "libANGLE/renderer/GLImplFactory.h"
+ 
+ namespace gl
+@@ -173,7 +174,14 @@ angle::Result Renderbuffer::setStorageMultisample(const Context *context,
+     const TextureCaps &formatCaps = context->getTextureCaps().get(internalformat);
+     GLsizei samples               = formatCaps.sampleCounts.getNearestSamples(samplesIn);
+ 
+-    ANGLE_TRY(mImplementation->setStorageMultisample(context, samples, internalformat, width,
++    // AliasMode (0252): a claimed card can have more samples than this computer's, which then takes
++    // the most it has. The page reads back the count of the claimed card.
++    const SupportedSampleSet &hostCounts =
++        context->getImplementation()->getNativeTextureCaps().get(internalformat).sampleCounts;
++    const GLuint hostSamples = hostCounts.getNearestSamples(
++        std::min(static_cast<GLuint>(samples), hostCounts.getMaxSamples()));
++
++    ANGLE_TRY(mImplementation->setStorageMultisample(context, hostSamples, internalformat, width,
+                                                      height, mode));
+ 
+     mState.update(width, height, Format(internalformat), samples, mode,

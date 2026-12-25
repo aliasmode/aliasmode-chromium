@@ -1,7 +1,7 @@
 """What the browser claims it also does: limits are enforced, and answers are the ones Chrome gives.
 
 A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit,
-uniform block or pixel is refused (0187). WebCodecs offers no software HEVC decoder, because Chrome has
+uniform block or pixel is refused (0187). A pixel has as many samples as the claimed card lists (0252). WebCodecs offers no software HEVC decoder, because Chrome has
 none, and decodes no HEVC that it calls unsupported (0182). A sound that a page computes gives the same
 number in every profile, as in every Chrome. The request for a page names the pixel ratio that the page
 reads (0219).
@@ -59,6 +59,26 @@ PROBE = """async () => {
             const limit = gl.getParameter(gl[name]);
             out.limits[name] = [limit, test(limit), test(limit + 1)];
         }
+        // How many samples a pixel of each format may have, and a square drawn with each of the counts.
+        const samples = (format) => [...gl.getInternalformatParameter(gl.RENDERBUFFER, gl[format], gl.SAMPLES)];
+        const framebuffer = (count) => {
+            gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer());
+            gl.renderbufferStorageMultisample(gl.RENDERBUFFER, count, gl.RGBA8, 8, 8);
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, gl.getParameter(gl.RENDERBUFFER_BINDING));
+            return gl.getParameter(gl.FRAMEBUFFER_BINDING);
+        };
+        while (gl.getError()) {}
+        out.samples = {card: gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL), most: gl.getParameter(gl.MAX_SAMPLES),
+            counts: Object.fromEntries(['RGBA8', 'RGB565', 'R8', 'SRGB8_ALPHA8', 'DEPTH24_STENCIL8'].map((format) => [format, samples(format)])),
+            drawn: samples('RGBA8').map((count) => {
+                const from = framebuffer(count), kept = gl.getRenderbufferParameter(gl.RENDERBUFFER, gl.RENDERBUFFER_SAMPLES);
+                gl.clearColor(1, 0, .2, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+                const inFramebuffer = gl.getParameter(gl.SAMPLES), whole = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+                const to = framebuffer(0), pixel = new Uint8Array(4);
+                gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+                gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                return [count, kept, inFramebuffer, whole, gl.getError(), [...pixel]];
+            })};
     }
     out.hevc = {};
     for (const hardwareAcceleration of ['prefer-software', 'no-preference', 'prefer-hardware']) {
@@ -156,6 +176,20 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
         pytest.skip("no WebGL on this host")
     for name, (limit, at_the_limit, above_it) in limits.items():
         assert at_the_limit and not above_it, (name, limit)
+
+
+def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, request):
+    """Direct3D 11 lists every power of two from 1, Metal starts at 2 (0252). With each count the page gets its picture."""
+    record.update({name: seen.get("samples") for name, seen in answers.items()})
+    platform = request.node.callspec.params["answers"]
+    of_another_system = not sys.platform.startswith({"windows": "win32", "macos": "darwin", "linux": "linux"}[platform])
+    for samples in (seen["samples"] for seen in answers.values() if "samples" in seen):
+        for format, counts in samples["counts"].items():
+            assert counts == sorted(counts, reverse=True) and counts[0] == samples["most"], format
+            if of_another_system and platform != "linux":
+                assert counts == ([4, 2] if platform == "macos" else [16, 8, 4, 2, 1] if "Intel" in samples["card"] else [8, 4, 2, 1]), format
+        for count, *seen in samples["drawn"]:
+            assert seen == [count, count, True, 0, [255, 0, 51, 255]], count
 
 
 def test_hevc_is_decoded_where_it_is_claimed(answers, record):
