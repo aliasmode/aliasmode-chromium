@@ -53,9 +53,9 @@ index 0000000000..7c0ce453fc
 +};
 +
 +inline constexpr ChromeRelease kChromeReleases[] = {
-+    {"Windows", "160.0.8195.83"},
-+    {"macOS", "160.0.8195.83"},
-+    {"Linux", "160.0.8195.83"},
++    {"Windows", "161.0.8219.17"},
++    {"macOS", "161.0.8219.17"},
++    {"Linux", "161.0.8219.17"},
 +};
 +
 +// The release of the persona's system. Null without a persona.

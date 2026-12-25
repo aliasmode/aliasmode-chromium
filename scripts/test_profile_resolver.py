@@ -24,7 +24,7 @@ except ImportError:
 BASE_CONFIG = {
     "fingerprint": 12345,
     "fingerprint_platform": "windows",
-    "browser_build": "160.0.8195.83",
+    "browser_build": "161.0.8219.17",
     "host_platform": "windows",
     "host_backend": "ANGLE/D3D11",
     "host_logical_cores": 32,
@@ -352,7 +352,7 @@ class CompositionTests(unittest.TestCase):
     def test_identity_changes_with_every_component_of_the_seed_root(self) -> None:
         base = resolver.resolve_with_diagnostics(BASE_CONFIG)["diagnostics"]["identity"]
         for override in ({"fingerprint": 12346},
-                         {"browser_build": "160.0.8195.18"},
+                         {"browser_build": "161.0.8219.18"},
                          {"fingerprint_platform": "macos"}):
             changed = resolver.resolve_with_diagnostics(dict(BASE_CONFIG, **override))
             self.assertNotEqual(base, changed["diagnostics"]["identity"], override)
@@ -368,7 +368,7 @@ class CompositionTests(unittest.TestCase):
         build-bound values (the user agent) move.
         """
         base = resolver.resolve_with_diagnostics(BASE_CONFIG)
-        other = resolver.resolve_with_diagnostics(dict(BASE_CONFIG, browser_build="160.0.8195.18"))
+        other = resolver.resolve_with_diagnostics(dict(BASE_CONFIG, browser_build="161.0.8219.18"))
         self.assertEqual(base["diagnostics"]["axes"], other["diagnostics"]["axes"])
         self.assertEqual(base["diagnostics"]["anchor"], other["diagnostics"]["anchor"])
         self.assertEqual(base["profile"]["id"], other["profile"]["id"])
