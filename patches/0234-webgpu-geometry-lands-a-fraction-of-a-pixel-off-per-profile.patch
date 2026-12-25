@@ -11,8 +11,9 @@ passes over the whole viewport, compute shaders, and every value a shader
 computes stay as they are.
 
 Tint adds the move where the vertex shader returns its position. The size
-of the viewport, and whether the draw is lines or one triangle, come in
-one more internal immediate of the render pipeline, next to those Dawn has
+of the viewport, and whether the draw is lines or one triangle (from
+buffers without a fourth vertex, as in 0186), come in one more internal
+immediate of the render pipeline, next to those Dawn has
 for the first vertex and the depth range. The amounts are constants in the
 compiled shader and in its cache key. A page cannot see any of this: the
 messages, limits and inputs of its shader are the same.
@@ -224,10 +225,10 @@ index 9291753..b508765 100644
  // Convert byte sizes and offsets into immediate indices and offsets
 diff --git a/third_party/dawn/src/dawn/native/VertexPlacement.h b/third_party/dawn/src/dawn/native/VertexPlacement.h
 new file mode 100644
-index 0000000..ba705e8
+index 0000000..2650cf4
 --- /dev/null
 +++ b/third_party/dawn/src/dawn/native/VertexPlacement.h
-@@ -0,0 +1,91 @@
+@@ -0,0 +1,110 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -291,6 +292,11 @@ index 0000000..ba705e8
 +        Update((mArgs.draw & kPlain) | Pixels(height) << 16 | Pixels(width));
 +    }
 +
++    // The bytes from the offset a page bound for a vertex buffer.
++    void SetVertexBufferSize(VertexBufferSlot slot, uint64_t size) {
++        mVertexBufferSizes[slot] = size;
++    }
++
 +    // The counts of the next draw. An indirect draw has none, 0.
 +    void SetDrawCounts(uint32_t vertexCount, uint32_t instanceCount) {
 +        if (this->mLastPipeline == nullptr) {
@@ -301,12 +307,25 @@ index 0000000..ba705e8
 +            topology == wgpu::PrimitiveTopology::LineList ||
 +            topology == wgpu::PrimitiveTopology::LineStrip ||
 +            (topology != wgpu::PrimitiveTopology::PointList && vertexCount == 3 &&
-+             instanceCount <= 1);
++             instanceCount <= 1 && HasNoFourthVertex());
 +        Update((mArgs.draw & ~kPlain) | (plain ? kPlain : 0u));
 +    }
 +
 +  private:
 +    static constexpr uint32_t kPlain = 1u << 31;
++
++    // One triangle out of a buffer with more is a part of a shape. A shader that has its vertices in
++    // itself reads no buffer.
++    bool HasNoFourthVertex() const {
++        const VertexBufferMask& used = this->mLastPipeline->GetVertexBuffersUsedAsVertexBuffer();
++        for (VertexBufferSlot slot : used) {
++            const VertexBufferInfo& info = this->mLastPipeline->GetVertexBuffer(slot);
++            if (mVertexBufferSizes[slot] < 3 * info.arrayStride + info.lastStride) {
++                return true;
++            }
++        }
++        return used.none();
++    }
 +
 +    void Update(uint32_t draw) {
 +        mArgs.draw = draw;
@@ -314,13 +333,14 @@ index 0000000..ba705e8
 +    }
 +
 +    VertexPlacementArgs mArgs;
++    PerVertexBuffer<uint64_t> mVertexBufferSizes = {};
 +};
 +
 +}  // namespace dawn::native
 +
 +#endif  // SRC_DAWN_NATIVE_VERTEXPLACEMENT_H_
 diff --git a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
-index 63f2640..e0bbab5 100644
+index 63f2640..a6fb42e 100644
 --- a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
 +++ b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
 @@ -42,6 +42,7 @@
@@ -374,7 +394,15 @@ index 63f2640..e0bbab5 100644
                  immediates.Apply(commandContext);
                  commandList->DrawIndexedInstanced(draw->indexCount, draw->instanceCount,
                                                    draw->firstIndex, draw->baseVertex,
-@@ -2170,6 +2177,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -2098,6 +2105,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+ 
+                 vertexBufferTracker.OnSetVertexBuffer(cmd->slot, ToBackend(cmd->buffer.Get()),
+                                                       cmd->offset, cmd->size);
++                immediates.SetVertexBufferSize(cmd->slot, cmd->size);
+                 break;
+             }
+ 
+@@ -2170,6 +2178,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
                  viewport.MaxDepth = cmd->maxDepth;
  
                  commandList->RSSetViewports(1, &viewport);
@@ -440,7 +468,7 @@ index a47c836..dbd6f0f 100644
  
      req.hlsl.tintOptions.workarounds.scalarize_max_min_clamp =
 diff --git a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
-index 0fd79b6..e065a1f 100644
+index 0fd79b6..1104dff 100644
 --- a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
 +++ b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
 @@ -1007,12 +1007,17 @@ MaybeError CommandBuffer::RecordRenderPass(
@@ -469,7 +497,15 @@ index 0fd79b6..e065a1f 100644
                  bindGroups.Apply(encoder);
                  storageBufferLengths.Apply(lastPipeline);
                  immediates.Apply(encoder, &storageBufferLengths);
-@@ -1311,6 +1317,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+@@ -1228,6 +1234,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+ 
+             case Command::SetVertexBuffer: {
+                 SetVertexBufferCmd* cmd = iter->NextCommand<SetVertexBufferCmd>();
++                immediates.SetVertexBufferSize(cmd->slot, cmd->size);
+                 auto buffer = ToBackend(cmd->buffer.Get());
+                 buffer->TrackUsage();
+                 id<MTLBuffer> mtlBuffer = buffer->GetMTLBuffer();
+@@ -1311,6 +1318,7 @@ MaybeError CommandBuffer::RecordRenderPass(
                  // Try applying the immediate data that contain min/maxDepth immediately. This can
                  // be deferred if no pipeline is currently bound.
                  immediates.SetClampFragDepth(cmd->minDepth, cmd->maxDepth);
@@ -556,7 +592,7 @@ index 8db325e..c234eb3 100644
          req.tintOptions.non_constant_zero_offset = GetImmediateByteOffsetInPipeline(
              &ComputeImmediates::nonConstantZero, pipelineImmediateMask);
 diff --git a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
-index 5856e44..a6481fd 100644
+index 5856e44..9311923 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
 +++ b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
 @@ -48,6 +48,7 @@
@@ -608,7 +644,15 @@ index 5856e44..a6481fd 100644
                      DAWN_TRY(state.SyncAndRun([&](const VulkanFunctions& vk,
                                                    VkCommandBuffer commands) {
                          vk.CmdDrawIndexed(commands, draw->indexCount, draw->instanceCount,
-@@ -2109,6 +2115,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+@@ -2006,6 +2012,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+ 
+             case Command::SetVertexBuffer: {
+                 SetVertexBufferCmd* cmd = iter->NextCommand<SetVertexBufferCmd>();
++                state.immediates.SetVertexBufferSize(cmd->slot, cmd->size);
+                 VkBuffer buffer = ToBackend(cmd->buffer)->GetHandle();
+                 VkDeviceSize offset = static_cast<VkDeviceSize>(cmd->offset);
+ 
+@@ -2109,6 +2116,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
                  // Try applying the immediate data that contain min/maxDepth immediately. This can
                  // be deferred if no pipeline is currently bound.
                  state.immediates.SetClampFragDepth(viewport.minDepth, viewport.maxDepth);

@@ -33,6 +33,12 @@ it is, but for one at or past a corner. One triangle over the whole
 viewport is another way to copy and to compute. A scene in perspective
 moves as a whole.
 
+That rule is for a triangle whose vertex buffers hold no fourth vertex,
+as in those checkers. A triangle out of a longer buffer follows the rule
+for shapes, so a page that draws two triangles in one call and in two
+gets one picture, as on every computer. It had 1,475 different bytes of
+49,152 in the test of a benchmark.
+
 Direct3D 11 changes the vertex shader it compiles and passes the size of
 the viewport and the amounts in unused driver constants. OpenGL does the
 same with a uniform of its own, and Metal with driver uniforms that no
@@ -227,7 +233,7 @@ index f7f267a..f98e3b7 100644
      // It's possible that binary is NULL if the compiler failed in all configurations.  Set the
      // executable to NULL and return GL_NO_ERROR to signify that there was a link error but the
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
-index c8edf65..ab292bf 100644
+index c8edf65..b183060 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 @@ -32,6 +32,7 @@
@@ -285,7 +291,7 @@ index c8edf65..ab292bf 100644
 +    // AliasMode: the vertices of one triangle, or of lines, are placed by a rule of their own.
 +    if (GetWebGLPlacement().any() && glState.isWebGL() &&
 +        mShaderConstants.onPlainWebGLDrawChange(
-+            IsPlainWebGLDraw(mode, vertexOrIndexCount, instanceCount)))
++            IsPlainWebGLDraw(context, mode, vertexOrIndexCount, instanceCount)))
 +    {
 +        mInternalDirtyBits.set(DIRTY_BIT_DRIVER_UNIFORMS);
 +    }
@@ -344,20 +350,21 @@ index 01a23aa..6d2a11b 100644
                    "D3D11 constant buffers must be multiples of 16 bytes");
  
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
-index 73bb7ca..06d3026 100644
+index 73bb7ca..343adcc 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
-@@ -304,11 +304,23 @@ angle::Result ContextGL::finish(const gl::Context *context)
+@@ -304,11 +304,24 @@ angle::Result ContextGL::finish(const gl::Context *context)
      return mRenderer->finish();
  }
  
-+ANGLE_INLINE void ContextGL::updateWebGLPlacement(gl::PrimitiveMode mode,
++ANGLE_INLINE void ContextGL::updateWebGLPlacement(const gl::Context *context,
++                                                  gl::PrimitiveMode mode,
 +                                                  GLsizei count,
 +                                                  GLsizei instanceCount)
 +{
 +    GetImplAs<ProgramExecutableGL>(getState().getProgramExecutable())
 +        ->updateWebGLPlacement(getState().getViewport(),
-+                               IsPlainWebGLDraw(mode, count, instanceCount));
++                               IsPlainWebGLDraw(context, mode, count, instanceCount));
 +}
 +
  ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *context,
@@ -366,12 +373,12 @@ index 73bb7ca..06d3026 100644
                                                           GLsizei count,
                                                           GLsizei instanceCount)
  {
-+    updateWebGLPlacement(mode, count, instanceCount);
++    updateWebGLPlacement(context, mode, count, instanceCount);
 +
      const angle::FeaturesGL &features = getFeaturesGL();
      if (context->hasAnyActiveClientAttrib() ||
          (features.shiftInstancedArrayDataWithOffset.enabled && first > 0))
-@@ -344,12 +356,15 @@ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *cont
+@@ -344,12 +357,15 @@ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *cont
  }
  
  ANGLE_INLINE angle::Result ContextGL::setDrawElementsState(const gl::Context *context,
@@ -382,12 +389,12 @@ index 73bb7ca..06d3026 100644
                                                             GLsizei instanceCount,
                                                             const void **outIndices)
  {
-+    updateWebGLPlacement(mode, count, instanceCount);
++    updateWebGLPlacement(context, mode, count, instanceCount);
 +
      const gl::State &glState                = context->getState();
      const gl::ProgramExecutable *executable = getState().getProgramExecutable();
      const gl::VertexArray *vao              = glState.getVertexArray();
-@@ -398,7 +413,7 @@ angle::Result ContextGL::drawArrays(const gl::Context *context,
+@@ -398,7 +414,7 @@ angle::Result ContextGL::drawArrays(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -396,7 +403,7 @@ index 73bb7ca..06d3026 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawArrays(ToGLenum(mode), first, count));
-@@ -423,7 +438,7 @@ angle::Result ContextGL::drawArraysInstanced(const gl::Context *context,
+@@ -423,7 +439,7 @@ angle::Result ContextGL::drawArraysInstanced(const gl::Context *context,
      const GLsizei adjustedInstanceCount =
          GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
  
@@ -405,7 +412,7 @@ index 73bb7ca..06d3026 100644
      ANGLE_GL_TRY(context, getFunctions()->drawArraysInstanced(ToGLenum(mode), first, count,
                                                                adjustedInstanceCount));
      mRenderer->markWorkSubmitted();
-@@ -520,7 +535,7 @@ angle::Result ContextGL::drawArraysInstancedBaseInstance(const gl::Context *cont
+@@ -520,7 +536,7 @@ angle::Result ContextGL::drawArraysInstancedBaseInstance(const gl::Context *cont
      const GLsizei adjustedInstanceCount =
          GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
  
@@ -414,7 +421,7 @@ index 73bb7ca..06d3026 100644
  
      const FunctionsGL *functions = getFunctions();
  
-@@ -565,7 +580,8 @@ angle::Result ContextGL::drawElements(const gl::Context *context,
+@@ -565,7 +581,8 @@ angle::Result ContextGL::drawElements(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -424,7 +431,7 @@ index 73bb7ca..06d3026 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawElements(ToGLenum(mode), count, ToGLenum(type),
-@@ -596,7 +612,8 @@ angle::Result ContextGL::drawElementsBaseVertex(const gl::Context *context,
+@@ -596,7 +613,8 @@ angle::Result ContextGL::drawElementsBaseVertex(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -434,7 +441,7 @@ index 73bb7ca..06d3026 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawElementsBaseVertex(
-@@ -625,7 +642,7 @@ angle::Result ContextGL::drawElementsInstanced(const gl::Context *context,
+@@ -625,7 +643,7 @@ angle::Result ContextGL::drawElementsInstanced(const gl::Context *context,
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -443,7 +450,7 @@ index 73bb7ca..06d3026 100644
                                     &drawIndexPointer));
      ANGLE_GL_TRY(context,
                   getFunctions()->drawElementsInstanced(ToGLenum(mode), count, ToGLenum(type),
-@@ -647,7 +664,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertex(const gl::Context *cont
+@@ -647,7 +665,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertex(const gl::Context *cont
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -452,7 +459,7 @@ index 73bb7ca..06d3026 100644
                                     &drawIndexPointer));
      ANGLE_GL_TRY(context, getFunctions()->drawElementsInstancedBaseVertex(
                                ToGLenum(mode), count, ToGLenum(type), drawIndexPointer,
-@@ -671,7 +688,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertexBaseInstance(const gl::C
+@@ -671,7 +689,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertexBaseInstance(const gl::C
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -461,7 +468,7 @@ index 73bb7ca..06d3026 100644
                                     &drawIndexPointer));
  
      const FunctionsGL *functions = getFunctions();
-@@ -714,8 +731,8 @@ angle::Result ContextGL::drawRangeElements(const gl::Context *context,
+@@ -714,8 +732,8 @@ angle::Result ContextGL::drawRangeElements(const gl::Context *context,
      const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
      const void *drawIndexPointer            = nullptr;
  
@@ -472,7 +479,7 @@ index 73bb7ca..06d3026 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawRangeElements(ToGLenum(mode), start, end, count,
-@@ -745,8 +762,8 @@ angle::Result ContextGL::drawRangeElementsBaseVertex(const gl::Context *context,
+@@ -745,8 +763,8 @@ angle::Result ContextGL::drawRangeElementsBaseVertex(const gl::Context *context,
      const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
      const void *drawIndexPointer            = nullptr;
  
@@ -484,15 +491,18 @@ index 73bb7ca..06d3026 100644
      {
          ANGLE_GL_TRY(context, getFunctions()->drawRangeElementsBaseVertex(
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
-index c7fc06c..6ad7109 100644
+index c7fc06c..d290064 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
-@@ -313,12 +313,17 @@ class ContextGL : public ContextImpl
+@@ -313,12 +313,20 @@ class ContextGL : public ContextImpl
      using StateTypes = angle::BitSet<StateType::Count>;
      void validateState(StateTypes statesToValidate);
  
 +    // AliasMode: where the vertices of a WebGL draw land on this profile's GPU (GetWebGLPlacement).
-+    void updateWebGLPlacement(gl::PrimitiveMode mode, GLsizei count, GLsizei instanceCount);
++    void updateWebGLPlacement(const gl::Context *context,
++                              gl::PrimitiveMode mode,
++                              GLsizei count,
++                              GLsizei instanceCount);
 +
      angle::Result setDrawArraysState(const gl::Context *context,
 +                                     gl::PrimitiveMode mode,
@@ -754,20 +764,23 @@ index fea1a5a..38c5003 100644
  
  std::string ShaderGL::getDebugInfo() const
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
-index e65e374..bfea362 100644
+index e65e374..03375d5 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
-@@ -481,6 +481,9 @@ class ContextMtl : public ContextImpl, public mtl::Context
+@@ -481,6 +481,12 @@ class ContextMtl : public ContextImpl, public mtl::Context
                                                  GLsizei instances,
                                                  GLuint baseInstance);
  
 +    // AliasMode: tells the vertex shader whether a WebGL draw is one triangle, or lines.
-+    void updatePlainWebGLDraw(gl::PrimitiveMode mode, GLsizei count, GLsizei instances);
++    void updatePlainWebGLDraw(const gl::Context *context,
++                              gl::PrimitiveMode mode,
++                              GLsizei count,
++                              GLsizei instances);
 +
      angle::Result drawArraysImpl(const gl::Context *context,
                                   gl::PrimitiveMode mode,
                                   GLint first,
-@@ -569,8 +572,14 @@ class ContextMtl : public ContextImpl, public mtl::Context
+@@ -569,8 +575,14 @@ class ContextMtl : public ContextImpl, public mtl::Context
          uint32_t renderArea;
          uint32_t flipXY;
          uint32_t misc;
@@ -784,7 +797,7 @@ index e65e374..bfea362 100644
  
          int32_t xfbBufferOffsets[4];
          int32_t xfbVerticesPerInstance;
-@@ -578,6 +587,7 @@ class ContextMtl : public ContextImpl, public mtl::Context
+@@ -578,6 +590,7 @@ class ContextMtl : public ContextImpl, public mtl::Context
          uint32_t opaqueZero;    // Always 0; prevents Metal/LLVM from eliding index clamps
          uint32_t unused2;
      };
@@ -793,7 +806,7 @@ index e65e374..bfea362 100644
                    "DriverUniforms should be 16 bytes aligned");
  
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
-index 2392dd0..554549f 100644
+index 2392dd0..1714b26 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 @@ -39,6 +39,7 @@
@@ -804,13 +817,16 @@ index 2392dd0..554549f 100644
  #include "libANGLE/trace.h"
  
  namespace rx
-@@ -454,6 +455,16 @@ angle::Result ContextMtl::drawLineLoopArrays(const gl::Context *context,
+@@ -454,6 +455,19 @@ angle::Result ContextMtl::drawLineLoopArrays(const gl::Context *context,
      return angle::Result::Continue;
  }
  
-+void ContextMtl::updatePlainWebGLDraw(gl::PrimitiveMode mode, GLsizei count, GLsizei instances)
++void ContextMtl::updatePlainWebGLDraw(const gl::Context *context,
++                                      gl::PrimitiveMode mode,
++                                      GLsizei count,
++                                      GLsizei instances)
 +{
-+    const bool plain = IsPlainWebGLDraw(mode, count, instances);
++    const bool plain = IsPlainWebGLDraw(context, mode, count, instances);
 +    if (mState.isWebGL() && ((mDriverUniforms.webglViewport & kPlainWebGLDraw) != 0) != plain)
 +    {
 +        mDriverUniforms.webglViewport ^= kPlainWebGLDraw;
@@ -821,25 +837,25 @@ index 2392dd0..554549f 100644
  angle::Result ContextMtl::drawArraysImpl(const gl::Context *context,
                                           gl::PrimitiveMode mode,
                                           GLint first,
-@@ -461,6 +472,8 @@ angle::Result ContextMtl::drawArraysImpl(const gl::Context *context,
+@@ -461,6 +475,8 @@ angle::Result ContextMtl::drawArraysImpl(const gl::Context *context,
                                           GLsizei instances,
                                           GLuint baseInstance)
  {
-+    updatePlainWebGLDraw(mode, count, instances);
++    updatePlainWebGLDraw(context, mode, count, instances);
 +
      // Real instances count. Zero means this is not instanced draw.
      GLsizei instanceCount = instances ? instances : 1;
  
-@@ -784,6 +797,8 @@ angle::Result ContextMtl::drawElementsImpl(const gl::Context *context,
+@@ -784,6 +800,8 @@ angle::Result ContextMtl::drawElementsImpl(const gl::Context *context,
                                             GLint baseVertex,
                                             GLuint baseInstance)
  {
-+    updatePlainWebGLDraw(mode, count, instances);
++    updatePlainWebGLDraw(context, mode, count, instances);
 +
      // Real instances count. Zero means this is not instanced draw.
      GLsizei instanceCount = instances ? instances : 1;
  
-@@ -2779,6 +2794,15 @@ angle::Result ContextMtl::handleDirtyDriverUniforms(const gl::Context *context,
+@@ -2779,6 +2797,15 @@ angle::Result ContextMtl::handleDirtyDriverUniforms(const gl::Context *context,
          (transformDepth << sh::vk::kDriverUniformsMiscTransformDepthOffset) |
          (alphaToCoverage << sh::vk::kDriverUniformsMiscAlphaToCoverageOffset);
  
@@ -1001,7 +1017,7 @@ index 437d14a..91e6afb 100644
              }
          }
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-index 090354b..2bbde8f 100644
+index 090354b..4e36c61 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 @@ -27,6 +27,7 @@
@@ -1012,7 +1028,7 @@ index 090354b..2bbde8f 100644
  
  #include <cctype>
  #include <cstring>
-@@ -2394,4 +2395,33 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+@@ -2394,4 +2395,67 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
          (*redefinedLevels)[face] &= ~levelsMask;
      }
  }
@@ -1045,9 +1061,43 @@ index 090354b..2bbde8f 100644
 +    }();
 +    return placement;
 +}
++
++bool IsPlainWebGLDraw(const gl::Context *context,
++                      gl::PrimitiveMode mode,
++                      GLsizei vertexCount,
++                      GLsizei instanceCount)
++{
++    if (gl::IsLineMode(mode))
++    {
++        return true;
++    }
++    const gl::ProgramExecutable *executable = context->getState().getProgramExecutable();
++    const gl::VertexArray *vertexArray      = context->getState().getVertexArray();
++    if (mode == gl::PrimitiveMode::Points || vertexCount != 3 || instanceCount > 1 ||
++        executable == nullptr || vertexArray == nullptr)
++    {
++        return false;
++    }
++    for (size_t index :
++         executable->getActiveAttribLocationsMask() & vertexArray->getEnabledAttributesMask())
++    {
++        const gl::VertexAttribute &attrib = vertexArray->getVertexAttribute(index);
++        const gl::VertexBinding &binding  = vertexArray->getVertexBinding(attrib.bindingIndex);
++        const gl::Buffer *buffer          = vertexArray->getVertexArrayBuffer(attrib.bindingIndex);
++        const size_t fourVertices         = attrib.relativeOffset +
++                                            3 * static_cast<size_t>(binding.getStride()) +
++                                            gl::ComputeVertexAttributeTypeSize(attrib);
++        if (binding.getDivisor() == 0 && buffer != nullptr &&
++            static_cast<size_t>(buffer->getSize()) < binding.getOffset() + fourVertices)
++        {
++            return true;
++        }
++    }
++    return false;
++}
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-index ecd61f2..8bf79e5 100644
+index ecd61f2..0cbdfc9 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 @@ -635,6 +635,55 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
@@ -1068,7 +1118,8 @@ index ecd61f2..8bf79e5 100644
 +// One triangle, or lines (IsPlainWebGLDraw), is what pages draw to tell machines apart, with
 +// vertices on such places as often as not. There every vertex moves by its place in the viewport,
 +// but for one at or past a corner: one triangle over the whole viewport also copies and computes.
-+// A scene in perspective moves as a whole.
++// A triangle out of a buffer with more is a part of a shape: that one is the same picture whether
++// a page draws it in one call or in several. A scene in perspective moves as a whole.
 +//
 +// The backends add this to the vertex shader, with `size` that of the viewport in pixels:
 +//
@@ -1090,12 +1141,11 @@ index ecd61f2..8bf79e5 100644
 +};
 +const WebGLPlacement &GetWebGLPlacement();
 +
-+// AliasMode: a draw of one triangle, or of lines.
-+inline bool IsPlainWebGLDraw(gl::PrimitiveMode mode, GLsizei vertexCount, GLsizei instanceCount)
-+{
-+    return gl::IsLineMode(mode) ||
-+           (mode != gl::PrimitiveMode::Points && vertexCount == 3 && instanceCount <= 1);
-+}
++// AliasMode: a draw of lines, or of one triangle from vertex buffers that hold no fourth vertex.
++bool IsPlainWebGLDraw(const gl::Context *context,
++                      gl::PrimitiveMode mode,
++                      GLsizei vertexCount,
++                      GLsizei instanceCount);
 +
 +// AliasMode: two values of 16 bits in one constant of a driver.
 +constexpr uint32_t PackWebGLPlacement(int x, int y)

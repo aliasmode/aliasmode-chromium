@@ -73,6 +73,7 @@ DRAW = """async () => {
             if (way === 'indirect') to.drawIndirect(buffer(new Uint32Array([count, 1, 0, 0]), GPUBufferUsage.INDIRECT), 0);
             else if (way === 'indexed indirect') to.drawIndexedIndirect(buffer(new Uint32Array([count, 1, 0, 0, 0]), GPUBufferUsage.INDIRECT), 0);
             else if (way === 'indexed') to.drawIndexed(count);
+            else if (way === 'in two calls') for (const first of [0, 3]) to.draw(3, 1, first);
             else to.draw(count);
             if (way === 'bundle') pass.executeBundles([to.finish()]);
         }
@@ -133,7 +134,7 @@ DRAW = """async () => {
     const LEFT = clip(SHAPE.map((v, i) => v + (i % 2 ? 21 : 4)), W, H), RIGHT = clip(SHAPE.map((v, i) => v + (i % 2 ? 33 : 91)), W, H);
     const left = {code: VERTEX + COLOURS, points: LEFT}, right = {code: VERTEX + FLAT, points: RIGHT, topology: 'triangle-strip'};
     const one = await scene(W, H, 1, [left]), two = await scene(W, H, 1, [right]);
-    for (const way of ['indexed', 'bundle', 'indirect', 'indexed indirect'])
+    for (const way of ['indexed', 'bundle', 'indirect', 'indexed indirect', 'in two calls'])
         out.exact[`the scene ${way}`] = differs(await scene(W, H, 1, [{...left, way}]), one);
     out.exact['two pipelines in one pass'] = differs(await scene(W, H, 1, [left, right]), one.map((v, i) => Math.max(v, two[i])));
     out.exact['depth first'] = differs(await scene(W, H, 1, [{...left, mask: 0, depth: 'less'}, {...left, depth: 'equal'}]), one);

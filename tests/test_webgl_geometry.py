@@ -2,8 +2,8 @@
 
 So two profiles on one computer draw the same scene a little differently. What every computer draws
 alike stays exact: a picture copied over the whole viewport, tiles and parts of a texture, shapes on
-whole and half pixels, one shape at two places, gl_Position as transform feedback captures it, and
-the shader text, uniforms and limits a page can read.
+whole and half pixels, one shape at two places, two triangles in one call and in two, gl_Position as
+transform feedback captures it, and the shader text, uniforms and limits a page can read.
 """
 
 from __future__ import annotations
@@ -106,6 +106,23 @@ DRAW = """() => {
         });
         // Stock Chrome also gives a pixel here and there a colour one step away, so only more than that counts.
         out.exact['one shape at two places' + (antialias ? ' antialias' : '')] = one.filter((v, i) => Math.abs(v - two[i]) > 1).length;
+    }
+
+    // Two triangles in one call, in two calls, and as one instance.
+    for (const antialias of [false, true]) for (const [name, points] of [
+        ['between pixels', [-.9, -.8, .7, -.6, -.2, .9, .9, .9, .8, -.5, .1, .8]],
+        ['on whole pixels', [16, 16, 80, 16, 16, 80, 90, 90, 150, 90, 90, 30].map((v, i) => v / (i % 2 ? H : W) * 2 - 1)],
+    ]) {
+        const [one, two, instance] = [
+            (gl) => gl.drawArrays(gl.TRIANGLES, 0, 6),
+            (gl) => { gl.drawArrays(gl.TRIANGLES, 0, 3); gl.drawArrays(gl.TRIANGLES, 3, 3); },
+            (gl) => gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, 1),
+        ].map((draw) => {
+            const gl = open(W, H, antialias);
+            link(gl, VERTEX, COLOURS); vertices(gl, points); draw(gl);
+            return read(gl);
+        });
+        out.exact[`one call and two, ${name}${antialias ? ' antialias' : ''}`] = differs(one, two) + differs(one, instance);
     }
 
     // The scenes pages draw to tell computers apart, some with corners on whole pixels, and one in perspective.
