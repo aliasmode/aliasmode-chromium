@@ -306,6 +306,9 @@ def switches(launch: Launch, *, explain: bool = False) -> list[str]:
             out.append(f"--fingerprint-locale={launch.locale}")
         if launch.timezone:
             out.append(f"--fingerprint-timezone={launch.timezone}")
+    if sys.platform == "darwin":
+        # Without it a Mac asks at the first start for the keychain, which no page sees.
+        out.append("--use-mock-keychain")
     out.extend(launch.args)
     if explain:
         out.append("--fingerprint-explain")
