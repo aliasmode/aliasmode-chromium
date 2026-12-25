@@ -12,7 +12,7 @@ platform's default placement on it. Explicit bounds, --window-size,
 --window-position, --start-maximized and saved placement stay upstream.
 
 diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
-index 54369c7b79..3011db126c 100644
+index 4f51764..2068a9e 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer.cc
 @@ -5,8 +5,11 @@
@@ -27,10 +27,20 @@ index 54369c7b79..3011db126c 100644
  #include "base/command_line.h"
  #include "base/functional/function_ref.h"
  #include "base/memory/raw_ptr.h"
-@@ -206,6 +209,99 @@ class DefaultStateProvider : public WindowSizer::StateProvider {
+@@ -206,6 +209,107 @@ class DefaultStateProvider : public WindowSizer::StateProvider {
    const raw_ptr<BrowserWindowInterface> browser_;
  };
  
++// Apostate: how far a new window stands from the last one on the claimed
++// system. A profile that claims no platform gets this build's own step.
++int ClaimedWindowTile() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform()) {
++    return WindowSizer::kWindowTilePixels;
++  }
++  return *profile->ua_platform() == "macOS" ? 22 : 10;
++}
++
 +// Apostate: where a new tabbed window goes on the screen the profile claims,
 +// or nullopt to place it as upstream does.
 +//
@@ -47,8 +57,8 @@ index 54369c7b79..3011db126c 100644
 +// window_sizer_aura.cc.
 +//
 +// A null browser is a caller asking for a new window's bounds before there is
-+// a browser window. Other window types, and the switches that decide where a window
-+// goes, keep upstream placement.
++// a browser window. Other window types, and the switches that decide where a
++// window goes, keep upstream placement.
 +std::optional<gfx::Rect> ClaimedWindowBounds(
 +    const BrowserWindowInterface* browser,
 +    const display::Display& display,
@@ -98,15 +108,13 @@ index 54369c7b79..3011db126c 100644
 +  }
 +
 +  // A profile that claims no platform gets this build's own placement.
-+  int tile = WindowSizer::kWindowTilePixels;
++  const int tile = ClaimedWindowTile();
 +  int max_width = WindowSizer::kWindowMaxDefaultWidth;
 +  bool halve_wide_screen = !BUILDFLAG(IS_MAC);
 +  if (platform == "macOS") {
-+    tile = 22;
 +    max_width = 1200;
 +    halve_wide_screen = false;
 +  } else if (platform == "Linux") {
-+    tile = 10;
 +    max_width = 1050;
 +    halve_wide_screen = true;
 +  }
@@ -127,7 +135,7 @@ index 54369c7b79..3011db126c 100644
  }  // namespace
  
  WindowSizer::WindowSizer(std::unique_ptr<StateProvider> state_provider,
-@@ -253,8 +349,18 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
+@@ -253,8 +357,18 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
      gfx::Rect* bounds,
      ui::mojom::WindowShowState* show_state) {
    if (bounds->IsEmpty()) {
@@ -146,7 +154,7 @@ index 54369c7b79..3011db126c 100644
        return;
      }
      // See if there's saved placement information.
-@@ -264,7 +370,7 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
+@@ -264,7 +378,7 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
  
      // No saved placement, figure out some sensible default size based on
      // the user's screen size.
@@ -155,6 +163,16 @@ index 54369c7b79..3011db126c 100644
      return;
    }
  
+@@ -294,7 +408,8 @@ bool WindowSizer::GetLastActiveWindowBounds(
+       !state_provider_->GetLastActiveWindowState(bounds, show_state)) {
+     return false;
+   }
+-  bounds->Offset(kWindowTilePixels, kWindowTilePixels);
++  const int tile = ClaimedWindowTile();
++  bounds->Offset(tile, tile);
+   AdjustBoundsToBeVisibleOnDisplay(
+       display::Screen::Get()->GetDisplayMatching(*bounds), gfx::Rect(), bounds);
+   return true;
 diff --git a/chrome/browser/ui/window_sizer/window_sizer_common_unittest.cc b/chrome/browser/ui/window_sizer/window_sizer_common_unittest.cc
 index befac6502d..ea4d7d4530 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer_common_unittest.cc

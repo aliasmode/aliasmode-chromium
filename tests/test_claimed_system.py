@@ -408,6 +408,34 @@ def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
 
 
 @pytest.mark.parametrize("system", SYSTEMS)
+def test_the_size_switches_hold_for_the_first_window(binary, server, tmp_path, record, system):
+    """A launcher gives a profile its window with them. A pop-up has the size its page asks for."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=800,500", "--window-position=60,60",
+                  "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        with page.expect_popup() as opening:
+            page.evaluate("() => void open('frame.html', '', 'popup,width=420,height=320')")
+        popup = opening.value
+        with context.expect_page() as opening:
+            context.new_cdp_session(page).send("Target.createTarget", {"url": f"{server.origin}/frame.html", "newWindow": True})
+        for name, view in (("first", page), ("popup", popup), ("second", opening.value)):
+            view.wait_for_function("outerWidth > 0 && innerWidth > 0")
+            view.wait_for_timeout(500)
+            record[name] = view.evaluate("[screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight]")
+        context.close()
+    step = 22 if system == "macos" else 10  # from one window to the next
+    assert record["first"][:4] == [60, 60, 800, 500]
+    assert record["popup"][4:] == [420, 319]  # Chrome makes the page one pixel lower than asked.
+    assert record["second"][:4] == [60 + step, 60 + step, 800, 500]
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
 def test_the_first_script_sees_the_window_or_nothing(binary, server, tmp_path, record, system):
     """The place of the window can come a moment after the first script. Until then every Chrome says 0."""
     from playwright.sync_api import sync_playwright

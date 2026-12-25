@@ -1,0 +1,33 @@
+Subject: [PATCH] window: the size switches hold for the first window
+
+--window-size and --window-position gave their size and place to every window. A
+page that asked for a pop-up of 420x320 got one as large as its opener, at the
+place of its opener, and could read that in innerWidth and screenX. A launcher
+that gives each profile its own window size showed itself that way, and every
+"Sign in with" window opened too large.
+
+The switches now hold for the first tabbed window. Pop-ups have the size their
+page asks for, and later windows stand a step away from the last one, as in a
+Chrome that a user started.
+
+diff --git a/chrome/browser/ui/browser_window_state.cc b/chrome/browser/ui/browser_window_state.cc
+index f7eec9a..f83de36 100644
+--- a/chrome/browser/ui/browser_window_state.cc
++++ b/chrome/browser/ui/browser_window_state.cc
+@@ -162,6 +162,16 @@ void GetSavedWindowBoundsAndShowState(BrowserWindowInterface* browser,
+   WindowSizer::GetBrowserWindowBoundsAndShowState(*bounds, browser, bounds,
+                                                   show_state);
+ 
++  // Apostate: the switches hold for the first tabbed window. The bounds of one
++  // window are asked for more than once.
++  if (browser->GetType() != BrowserWindowInterface::Type::TYPE_NORMAL) {
++    return;
++  }
++  static const SessionID first_window = browser->GetSessionID();
++  if (browser->GetSessionID() != first_window) {
++    return;
++  }
++
+   const base::CommandLine& parsed_command_line =
+       *base::CommandLine::ForCurrentProcess();
+ 

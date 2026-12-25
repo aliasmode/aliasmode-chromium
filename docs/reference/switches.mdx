@@ -410,7 +410,7 @@ Strongest first:
 | `--user-data-dir=DIR` | Keeps cookies and storage, and binds the machine to `DIR` through `DIR/apostate/identity`. The Python and Node packages set it through `launch_persistent_context` and `launchPersistentContext`. |
 | `--proxy-server=URL` | Accepts a credential in the URL, such as `socks5://user:pass@proxy.example:1080`. See [the proxy credential](#the-proxy-credential). |
 | `--headless=new` | Runs headless. The User-Agent keeps the `Chrome` token instead of `HeadlessChrome`. The packages pass it when `headless` is on. |
-| `--window-size=W,H` | Sets the window size. A per-field screen smaller than it is refused. |
+| `--window-size=W,H` | Sets the size of the first window. Pop-ups and later windows have their own, as in a Chrome without the switch. A per-field screen smaller than it is refused. |
 | `--force-device-scale-factor=N` | Draws the window at scale `N`. `devicePixelRatio`, the scale the page is drawn at and the `Sec-CH-DPR` header are all `N`, in place of the persona's pixel ratio. Pass the host display's own scale, such as `1.5` at 150%, so the page is drawn sharp. See [A forced scale factor sets the pixel ratio](/known-gaps#a-forced-scale-factor-sets-the-pixel-ratio). |
 | `--lang=TAG` | No effect on a persona's locale. Use `--fingerprint-locale`. |
 | `--use-angle=BACKEND` | Changes how the host renders and tells the composer which host backend to assume. The GPU a page is told about stays the persona's. |
