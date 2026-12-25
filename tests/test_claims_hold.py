@@ -58,13 +58,46 @@ PROBE = """async () => {
         }
     }
     out.hevc = {};
-    for (const hardwareAcceleration of ['prefer-software', 'no-preference']) {
+    for (const hardwareAcceleration of ['prefer-software', 'no-preference', 'prefer-hardware']) {
         const config = {codec: 'hvc1.1.6.L93.B0', codedWidth: 640, codedHeight: 360, hardwareAcceleration};
         out.hevc[hardwareAcceleration] = [(await VideoDecoder.isConfigSupported(config)).supported, await new Promise((resolve) => {
             const decoder = new VideoDecoder({output: () => {}, error: (e) => resolve(e.name)});
             decoder.configure(config);
             decoder.flush().then(() => resolve('decodes'), (e) => resolve(e.name));
         })];
+    }
+    // Hardware codecs: what WebCodecs answers, what the media capabilities answer, and whether they work.
+    out.hardware = {};
+    const picture = (width, height, timestamp) => new VideoFrame(new Uint8Array(width * height * 4), {format: 'RGBA', codedWidth: width, codedHeight: height, timestamp});
+    const encoded = (config) => new Promise((resolve) => {
+        const encoder = new VideoEncoder({output: (chunk, data) => resolve([chunk, data.decoderConfig]), error: (e) => resolve(e.name)});
+        encoder.configure(config);
+        if (encoder.state !== 'configured') return;
+        const frame = picture(config.width, config.height, 0);
+        try { encoder.encode(frame, {keyFrame: true}); } catch (e) { resolve(e.name); }
+        frame.close();
+        encoder.flush().catch((e) => resolve(e.name));
+    });
+    for (const [type, codec] of [['video/mp4', 'avc1.42001f'], ['video/webm', 'vp8'], ['video/webm', 'vp09.00.10.08'], ['video/mp4', 'av01.0.04M.08'], ['video/mp4', 'hvc1.1.6.L93.B0']]) {
+        const row = out.hardware[codec] = {sizes: {}};
+        for (const [width, height] of [[1280, 720], [4096, 4096], [7680, 4320], [16384, 16384], [32, 32]]) {
+            const {supported, powerEfficient} = await navigator.mediaCapabilities.decodingInfo({type: 'file', video: {contentType: `${type}; codecs="${codec}"`, width, height, bitrate: 1e6, framerate: 30}});
+            row.sizes[`${width}x${height}`] = [(await VideoDecoder.isConfigSupported({codec, codedWidth: width, codedHeight: height, hardwareAcceleration: 'prefer-hardware'})).supported, powerEfficient, supported];
+        }
+        const config = {codec, width: 640, height: 480, bitrate: 5e5, framerate: 30};
+        if (codec.startsWith('avc1')) config.avc = {format: 'annexb'};
+        row.encodes = (await VideoEncoder.isConfigSupported({...config, hardwareAcceleration: 'prefer-hardware'})).supported;
+        const made = await encoded({...config, hardwareAcceleration: 'prefer-hardware'});
+        row.encoded = typeof made === 'string' ? made : 'a picture';
+        const software = await encoded(config);
+        if (typeof software === 'string') continue;
+        row.decoded = await new Promise((resolve) => {
+            const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.codedWidth}x${frame.codedHeight}`); frame.close(); }, error: (e) => resolve(e.name)});
+            decoder.configure({codec, codedWidth: 640, codedHeight: 480, hardwareAcceleration: 'prefer-hardware'});
+            if (decoder.state !== 'configured') return;
+            decoder.decode(software[0]);
+            decoder.flush().catch((e) => resolve(e.name));
+        });
     }
     const context = new OfflineAudioContext(1, 4096, 44100), buffer = context.createBuffer(1, 4096, 44100);
     buffer.getChannelData(0).fill(.5);
@@ -120,6 +153,31 @@ def test_hevc_is_decoded_where_it_is_claimed(answers, record):
         assert seen["hevc"]["prefer-software"] == [False, "OperationError"]
         supported, configured = seen["hevc"]["no-preference"]
         assert supported or configured == "OperationError"
+        # Only a card decodes it, so a page that asks for the card gets the same answer.
+        assert seen["hevc"]["prefer-hardware"] == seen["hevc"]["no-preference"]
+
+
+def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, request):
+    record.update({name: seen["hardware"] for name, seen in answers.items()})
+    platform = request.node.callspec.params["answers"]
+    for seen in answers.values():
+        for codec, row in seen["hardware"].items():
+            for size, (asked, efficient, supported) in row["sizes"].items():
+                assert asked == efficient, (codec, size)
+                assert supported or not efficient, (codec, size)
+            in_hardware = row["sizes"]["1280x720"][0]
+            assert row["sizes"]["16384x16384"][0] is False
+            if codec == "vp8" or platform == "linux":
+                assert not in_hardware, codec
+            elif not codec.startswith("av01"):
+                assert in_hardware, codec
+                assert row["sizes"]["4096x4096"][0], codec
+                assert row["sizes"]["7680x4320"][0] == (codec.startswith("hvc1") or codec.startswith("vp09") and platform == "windows"), codec
+                assert row["sizes"]["32x32"][0] == (codec.startswith("hvc1") and platform == "macos"), codec
+            if "decoded" in row:
+                assert row["decoded"] == ("640x480" if in_hardware else "OperationError"), codec
+            assert (row["encoded"] == "a picture") == row["encodes"], codec
+        assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
 
 
 def test_a_page_request_names_the_ratio_of_the_page(answers, record):

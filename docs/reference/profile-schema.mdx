@@ -195,7 +195,7 @@ Without this section, WebGPU shows the host's adapter. On Linux, `requestAdapter
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `hw_decode_codecs` | array of `h264`, `vp8`, `vp9`, `hevc`, `av1` | Codecs the claimed GPU decodes in hardware. `MediaCapabilities.decodingInfo()` reports these as `powerEfficient`. It does not change which codecs play. |
+| `hw_decode_codecs` | array of `h264`, `vp8`, `vp9`, `hevc`, `av1` | Codecs the claimed GPU decodes in hardware. `MediaCapabilities.decodingInfo()` reports these as `powerEfficient`, and `VideoDecoder.isConfigSupported()` supports them with `prefer-hardware`, in the frame sizes that Chrome's decoder of the persona's platform takes. A software decoder stands in where the host has none. It does not change which codecs play. |
 | `audioinput_count` | integer, 0 to 16 | Microphones `enumerateDevices()` lists. With a count set, the list replaces the host's, and a count of 0 hides the host's microphones. Microphone `i` opens the host's microphone `i`, or its first one when the host has fewer, or a synthetic microphone when it has none. |
 | `videoinput_count` | integer, 0 to 16 | Cameras, the same way. A camera beyond the host's camera count is synthetic. |
 | `audiooutput_count` | integer, 0 to 16 | Speakers, the same way. Every speaker plays on the host's default output, or on a silent output when the host has none. |

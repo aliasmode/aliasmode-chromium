@@ -99,11 +99,11 @@ WebRTC's send codecs come from the encoders the host has. Real Windows machines 
 
 **What to do.** Not fixed. A host without hardware encoders cannot offer them.
 
-### Passkey capabilities are the host's
+### Passkey capabilities up to build 159 are the host's
 
-`PublicKeyCredential.getClientCapabilities()` reports the host's answers. Real Windows Chrome reports `extension:payment` (Secure Payment Confirmation) as true; a Windows persona on Linux reports it false. Hybrid transport and the platform authenticator also follow the host.
+In 159.0.8154.113 and earlier, `PublicKeyCredential.getClientCapabilities()` reports the host's answers. Real Windows Chrome reports `extension:payment` (Secure Payment Confirmation) as true; a Windows persona on Linux reports it false. Hybrid transport and the platform authenticator also follow the host. In 160 they are those of the persona's system. A Windows persona on another system reads as a computer without Windows Hello.
 
-**What to do.** Not fixed.
+**What to do.** Use a build of Chromium 160 or later.
 
 ### Cameras and microphones
 

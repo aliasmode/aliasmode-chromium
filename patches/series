@@ -233,3 +233,4 @@
 0245-v8-computed-nan-has-the-sign-of-the-claimed-processor.patch
 0246-v8-relaxed-vector-operations-answer-as-on-the-claimed-processor.patch
 0247-webauthn-passkeys-bluetooth-and-payment-are-those-of-the-claimed-system.patch
+0248-media-the-hardware-codecs-are-those-of-the-claimed-computer.patch

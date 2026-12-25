@@ -1,0 +1,502 @@
+Subject: [PATCH] media: the hardware codecs are those of the claimed computer
+
+Chrome tells a page which videos the computer decodes and encodes in hardware
+in two places: powerEfficient of navigator.mediaCapabilities, and
+isConfigSupported() of WebCodecs with "prefer-hardware". The first followed the
+claimed card (0132), the second the host. A Windows or macOS profile on a
+computer without a video decoder said yes to HEVC, no to HEVC in hardware and
+no to HEVC in software (0182), which no computer does.
+
+Both now follow one rule, which also has the picture sizes and the profiles of
+Chrome's decoders: H.264 up to 4096 x 4096, VP9 up to the same on a Mac.
+
+- VideoDecoder.configure() with "prefer-hardware" uses the software decoder
+  where the claimed card has a decoder and the host has none, and fails where
+  the claimed card has none.
+- VideoEncoder has the H.264 encoder that every card of a Windows or macOS
+  profile has. Chrome on Linux encodes in software.
+- A Qualcomm card decodes AV1, as the three captures in resources/ do.
+- With the host's own card (--fingerprint-gpu-host) every answer is the
+  host's. powerEfficient was still that of a Windows computer with a card.
+
+diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
+index d1aa789..d2f3253 100644
+--- a/media/base/supported_types.cc
++++ b/media/base/supported_types.cc
+@@ -19,6 +19,7 @@
+ #include "media/base/media_util.h"
+ #include "media/media_buildflags.h"
+ #include "media/mojo/buildflags.h"
++#include "ui/gfx/geometry/size.h"
+ #include "ui/gfx/hdr_metadata.h"
+ 
+ #if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
+@@ -688,6 +689,159 @@ bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec) {
+   }
+ }
+ 
++namespace {
++
++// AliasMode (0248): the profile whose computer has the hardware codecs that a
++// page is told of, or null when the host answers for itself.
++const base::apostate::Profile* ClaimedComputer() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile && profile->ua_platform() && profile->gpu_renderer() ? profile
++                                                                      : nullptr;
++}
++
++// Whether the claimed card has a decoder for `codec` that Chrome uses. A
++// profile can name the decoders in media.hw_decode_codecs. A composed profile
++// has no such list and follows what the captures in resources/ answer:
++//  - Windows: H.264, VP9 and HEVC on every card. AV1 came with a generation
++//    of cards: not on the UHD 630 (Intel gen-9), on the RTX 3070 Ti and the
++//    RTX A4500 (NVIDIA ampere), and on the three Qualcomm ones.
++//  - macOS: all four on the M4 Max. M1 and M2 have no AV1 decoder.
++//  - Linux: none on all five, because Chrome there leaves the card's decoder
++//    off.
++//  - VP8: none anywhere. Neither Chrome's D3D11 decoder nor its VideoToolbox
++//    one knows it.
++bool HasClaimedDecoder(const base::apostate::Profile& claimed,
++                       VideoCodec codec) {
++  if (const std::set<std::string>& listed = claimed.hw_decode_codecs();
++      !listed.empty()) {
++    switch (codec) {
++      case VideoCodec::kH264:
++        return listed.contains("h264");
++      case VideoCodec::kVP8:
++        return listed.contains("vp8");
++      case VideoCodec::kVP9:
++        return listed.contains("vp9");
++      case VideoCodec::kHEVC:
++        return listed.contains("hevc");
++      default:
++        return listed.contains("av1");
++    }
++  }
++  const std::string& platform = *claimed.ua_platform();
++  if (platform == "Linux" || codec == VideoCodec::kVP8) {
++    return false;
++  }
++  if (codec != VideoCodec::kAV1) {
++    return true;
++  }
++  const std::string& vendor = claimed.webgpu_vendor();
++  const std::string& architecture = claimed.webgpu_architecture();
++  if (vendor == "apple") {
++    const std::string& renderer = *claimed.gpu_renderer();
++    return !renderer.contains("Apple M1") && !renderer.contains("Apple M2");
++  }
++  if (vendor == "intel") {
++    // Gen12 was Intel's first AV1 decoder. Dawn names the generations before
++    // it gen-7 to gen-11 and the ones after it xe-*.
++    return !architecture.starts_with("gen-") ||
++           architecture.starts_with("gen-12");
++  }
++  if (vendor == "nvidia") {
++    return architecture == "ampere" || architecture == "lovelace" ||
++           architecture == "blackwell";
++  }
++  if (vendor == "amd") {
++    return architecture == "rdna-2" || architecture == "rdna-3" ||
++           architecture == "rdna-4";
++  }
++  return vendor == "qualcomm";
++}
++
++}  // namespace
++
++std::optional<bool> IsClaimedHardwareDecode(VideoCodecProfile profile,
++                                            const gfx::Size& size) {
++  const base::apostate::Profile* claimed = ClaimedComputer();
++  if (!claimed) {
++    return std::nullopt;
++  }
++  const bool mac = *claimed->ua_platform() == "macOS";
++  const std::string& vendor = claimed->webgpu_vendor();
++  // The limits of Chrome: VideoToolboxVideoDecoder on an Apple chip, and
++  // supported_profile_helpers.cc with what today's drivers for Windows allow.
++  int smallest = vendor == "qualcomm" ? 96 : 64;
++  int largest = 8192;
++  switch (profile) {
++    case H264PROFILE_BASELINE:
++    case H264PROFILE_MAIN:
++    case H264PROFILE_HIGH:
++      largest = 4096;
++      break;
++    case VP8PROFILE_ANY:
++      break;
++    case VP9PROFILE_PROFILE0:
++    case VP9PROFILE_PROFILE2:
++      largest = mac ? 4096 : 8192;
++      [[fallthrough]];
++    case AV1PROFILE_PROFILE_MAIN:
++      smallest = vendor == "nvidia" ? 128 : smallest;
++      break;
++    case HEVCPROFILE_MAIN:
++    case HEVCPROFILE_MAIN10:
++    case HEVCPROFILE_MAIN_STILL_PICTURE:
++      smallest = mac ? 16 : vendor == "nvidia" ? 144 : smallest;
++      break;
++    default:
++      return std::nullopt;
++  }
++  return HasClaimedDecoder(*claimed, VideoCodecProfileToVideoCodec(profile)) &&
++         size.width() >= smallest && size.height() >= smallest &&
++         size.width() <= largest && size.height() <= largest;
++}
++
++std::optional<bool> IsClaimedHardwareEncode(VideoCodecProfile profile,
++                                            const gfx::Size& size) {
++  const base::apostate::Profile* claimed = ClaimedComputer();
++  if (!claimed) {
++    return std::nullopt;
++  }
++  const std::string& platform = *claimed->ua_platform();
++  if (platform == "Linux") {
++    return false;
++  }
++  switch (profile) {
++    case H264PROFILE_BASELINE:
++    case H264PROFILE_MAIN:
++    case H264PROFILE_HIGH: {
++      // The smallest pictures are those of vt_video_encode_accelerator_mac.mm
++      // and of mf_video_encoder_util.cc.
++      const std::string& vendor = claimed->webgpu_vendor();
++      const gfx::Size smallest = platform == "macOS"    ? gfx::Size(16, 16)
++                                 : vendor == "nvidia"   ? gfx::Size(146, 50)
++                                 : vendor == "intel"    ? gfx::Size(18, 18)
++                                 : vendor == "qualcomm" ? gfx::Size(96, 96)
++                                                        : gfx::Size(128, 128);
++      const auto fits = [&](int width, int height) {
++        return width >= smallest.width() && height >= smallest.height() &&
++               width <= 4096 && height <= 2304;
++      };
++      return fits(size.width(), size.height()) ||
++             fits(size.height(), size.width());
++    }
++    case VP8PROFILE_ANY:
++      return false;
++    default: {
++      // This browser has no HEVC encoder to stand in for the card's, so the
++      // host answers. A Mac has no encoder for VP9 and AV1.
++      const VideoCodec codec = VideoCodecProfileToVideoCodec(profile);
++      return platform == "macOS" &&
++                     (codec == VideoCodec::kVP9 || codec == VideoCodec::kAV1)
++                 ? std::optional<bool>(false)
++                 : std::nullopt;
++    }
++  }
++}
++
+ void UpdateDefaultDecoderSupportedVideoProfiles(
+     const base::flat_set<media::VideoCodecProfile>& profiles) {
+   GetSupplementalDecoderVideoProfileCache()->UpdateCache(profiles);
+diff --git a/media/base/supported_types.h b/media/base/supported_types.h
+index 1b81a15..42b3300 100644
+--- a/media/base/supported_types.h
++++ b/media/base/supported_types.h
+@@ -5,10 +5,16 @@
+ #ifndef MEDIA_BASE_SUPPORTED_TYPES_H_
+ #define MEDIA_BASE_SUPPORTED_TYPES_H_
+ 
++#include <optional>
++
+ #include "base/containers/flat_set.h"
+ #include "media/base/media_export.h"
+ #include "media/base/media_types.h"
+ 
++namespace gfx {
++class Size;
++}
++
+ namespace media {
+ 
+ // These functions will attempt to delegate to MediaClient (when present) to
+@@ -40,6 +46,17 @@ MEDIA_EXPORT bool IsDecoderBuiltInVideoCodec(VideoCodec codec);
+ // a platform software encoder, and we also allow to select this encoder.
+ MEDIA_EXPORT bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec);
+ 
++// AliasMode (0248): whether Chrome on the computer that the profile claims
++// decodes, or encodes, such a video in hardware. nullopt leaves the answer to
++// the host: there is no profile, it draws with the host's own card
++// (--fingerprint-gpu-host), or only the host can tell.
++MEDIA_EXPORT std::optional<bool> IsClaimedHardwareDecode(
++    VideoCodecProfile profile,
++    const gfx::Size& size);
++MEDIA_EXPORT std::optional<bool> IsClaimedHardwareEncode(
++    VideoCodecProfile profile,
++    const gfx::Size& size);
++
+ // This function lets the caller add additional video decoder codec profiles to
+ // those supported by default. Used primarily to add platform supported codec
+ // profiles once support is known.
+diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
+index 79ce5fc..22ed8ed 100644
+--- a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
++++ b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
+@@ -4,7 +4,6 @@
+ 
+ #include "third_party/blink/renderer/modules/media_capabilities/media_capabilities.h"
+ 
+-#include "base/apostate/profile.h"
+ 
+ #include <memory>
+ #include <optional>
+@@ -129,95 +128,6 @@ bool UseGpuFactoriesForPowerEfficient(
+       media::kMediaCapabilitiesQueryGpuFactories);
+ }
+ 
+-// Whether the claimed machine decodes `codec` in fixed-function hardware, which
+-// decodingInfo() reports as powerEfficient. nullopt leaves the host's answer:
+-// no profile is configured, or the codec is not one the table covers.
+-//
+-// A profile can name the decoders outright in media.hw_decode_codecs. A
+-// composed profile carries no such list, so the answer comes from the claimed
+-// platform and GPU, which is what the references measured:
+-//  - Windows answers true for H.264, VP9 and HEVC on every GPU the catalogue
+-//    offers. AV1 arrived with a GPU generation: the UHD 630 reference (Intel
+-//    gen-9) answers false and the RTX 3070 Ti and RTX A4500 references
+-//    (NVIDIA ampere) answer true.
+-//  - macOS answers true for all four on the M4 Max reference. M1 and M2 have
+-//    no AV1 decoder.
+-//  - Linux answers false for every video codec on all five Linux references,
+-//    because Chrome on Linux does not use the GPU's decoder by default.
+-//  - VP8 is false everywhere: neither Chrome's D3D11 decoder nor VideoToolbox
+-//    has a VP8 path.
+-std::optional<bool> ClaimedHardwareDecode(media::VideoCodec codec) {
+-  const base::apostate::Profile* profile = base::apostate::Profile::Get();
+-  if (!profile) {
+-    return std::nullopt;
+-  }
+-  const char* name = nullptr;
+-  switch (codec) {
+-    case media::VideoCodec::kH264:
+-      name = "h264";
+-      break;
+-    case media::VideoCodec::kVP8:
+-      name = "vp8";
+-      break;
+-    case media::VideoCodec::kVP9:
+-      name = "vp9";
+-      break;
+-    case media::VideoCodec::kHEVC:
+-      name = "hevc";
+-      break;
+-    case media::VideoCodec::kAV1:
+-      name = "av1";
+-      break;
+-    default:
+-      return std::nullopt;
+-  }
+-  if (!profile->hw_decode_codecs().empty()) {
+-    return profile->hw_decode_codecs().count(name) > 0;
+-  }
+-
+-  const std::optional<std::string>& platform = profile->ua_platform();
+-  if (!platform) {
+-    return std::nullopt;
+-  }
+-  if (*platform == "Linux") {
+-    return false;
+-  }
+-  if (*platform != "Windows" && *platform != "macOS") {
+-    return std::nullopt;
+-  }
+-  if (codec == media::VideoCodec::kVP8) {
+-    return false;
+-  }
+-  if (codec != media::VideoCodec::kAV1) {
+-    return true;
+-  }
+-
+-  const std::string& vendor = profile->webgpu_vendor();
+-  const std::string& architecture = profile->webgpu_architecture();
+-  if (*platform == "macOS") {
+-    const std::string renderer =
+-        profile->gpu_renderer().value_or(std::string());
+-    return vendor == "apple" &&
+-           renderer.find("Apple M1") == std::string::npos &&
+-           renderer.find("Apple M2") == std::string::npos;
+-  }
+-  if (vendor == "intel") {
+-    // Gen12 was Intel's first AV1 decoder. Dawn names the generations before
+-    // it gen-7 to gen-11 and the ones after it xe-*.
+-    return !architecture.starts_with("gen-") ||
+-           architecture.starts_with("gen-12");
+-  }
+-  if (vendor == "nvidia") {
+-    return architecture == "ampere" || architecture == "lovelace" ||
+-           architecture == "blackwell";
+-  }
+-  if (vendor == "amd") {
+-    return architecture == "rdna-2" || architecture == "rdna-3" ||
+-           architecture == "rdna-4";
+-  }
+-  return false;
+-}
+-
+ // Utility function that will create a MediaCapabilitiesDecodingInfo object with
+ // all the values set to either true or false.
+ MediaCapabilitiesDecodingInfo* CreateDecodingInfoWith(bool value) {
+@@ -1567,7 +1477,10 @@ void MediaCapabilities::GetGpuFactoriesSupport(
+   }
+   PendingCallbackState* pending_cb = pending_cb_map_.at(callback_id);
+   if (!pending_cb->is_builtin_video_codec.has_value()) {
++    // AliasMode (0248): Chrome has no HEVC decoder of its own. The one here
++    // stands in for the card's.
+     pending_cb->is_builtin_video_codec =
++        video_codec != media::VideoCodec::kHEVC &&
+         media::IsDecoderBuiltInVideoCodec(video_codec);
+   }
+ 
+@@ -1585,6 +1498,14 @@ void MediaCapabilities::GetGpuFactoriesSupport(
+   DCHECK(UseGpuFactoriesForPowerEfficient(execution_context,
+                                           pending_cb->key_system_access));
+ 
++  // AliasMode (0248): the decoders of the claimed card.
++  if (const std::optional<bool> claimed = media::IsClaimedHardwareDecode(
++          video_profile, gfx::Size(decoding_config->video()->width(),
++                                   decoding_config->video()->height()))) {
++    OnGpuFactoriesSupport(callback_id, *claimed, video_codec);
++    return;
++  }
++
+   media::GpuVideoAcceleratorFactories* gpu_factories =
+       Platform::Current()->GetGpuFactories();
+   if (!gpu_factories) {
+@@ -1722,25 +1643,6 @@ void MediaCapabilities::OnGpuFactoriesSupport(int callback_id,
+   }
+   PendingCallbackState* pending_cb = pending_cb_map_.at(callback_id);
+ 
+-  // Apostate: powerEfficient follows the claimed GPU's fixed-function decoder
+-  // set rather than this host's.
+-  //
+-  // is_supported here is GpuVideoAcceleratorFactories' answer and it becomes
+-  // decodingInfo().powerEfficient verbatim. On a software rasteriser it is
+-  // false for every codec, which contradicts any profile claiming a GPU with a
+-  // video engine — and the contradiction is legible, because which codecs a
+-  // GPU decodes is a property of its generation. The reference Intel UHD 630
+-  // answers true for H.264, VP9 and HEVC and false for AV1, which is exactly
+-  // what Gen9.5 decodes.
+-  //
+-  // Only powerEfficient is touched. `supported` stays whatever this build can
+-  // really do: efficiency is a hint no page can check, while support is a
+-  // capability, and claiming a decoder we do not have is falsified by playing
+-  // one file.
+-  if (const std::optional<bool> claimed = ClaimedHardwareDecode(video_codec)) {
+-    is_supported = *claimed;
+-  }
+-
+   pending_cb->is_gpu_factories_supported = is_supported;
+   ResolveCallbackIfReady(callback_id);
+ }
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
+index 127a100..4b9135e 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
+@@ -82,6 +82,15 @@ void DecoderSupport_OnKnown(
+     std::unique_ptr<VideoDecoder::MediaConfigType> media_config,
+     ScriptPromiseResolver<VideoDecoderSupport>* resolver,
+     media::GpuVideoAcceleratorFactories* gpu_factories) {
++  // AliasMode (0248): the decoders of the claimed card. VideoDecoderBroker
++  // decodes in software what the host's card does not.
++  if (const std::optional<bool> claimed = media::IsClaimedHardwareDecode(
++          media_config->profile(), media_config->coded_size())) {
++    support->setSupported(*claimed);
++    resolver->Resolve(support);
++    return;
++  }
++
+   if (!gpu_factories) {
+     support->setSupported(false);
+     resolver->Resolve(support);
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
+index 572b891..4f49b63 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
+@@ -125,6 +125,20 @@ class MediaVideoTaskWrapper {
+         (hardware_preference_ == HardwarePreference::kPreferSoftware ||
+          !media::IsDecoderSupportedVideoType(
+              media::VideoType::FromDecoderConfig(config)));
++
++    // AliasMode (0248): with a wish for a hardware decoder, those of the
++    // claimed card. The software ones stand in for them where the host has
++    // none.
++    if (hardware_preference_ == HardwarePreference::kPreferHardware) {
++      const std::optional<bool> claimed =
++          media::IsClaimedHardwareDecode(config.profile(), config.coded_size());
++      no_decoder_ |= !claimed.value_or(true);
++      if (software_stands_in_ != claimed.value_or(false)) {
++        software_stands_in_ = !software_stands_in_;
++        decoder_factory_needs_update_ = true;
++      }
++    }
++
+     selector_ = std::make_unique<WebCodecsVideoDecoderSelector>(
+         media_task_runner_,
+         // TODO(chcunningham): Its ugly that we don't use a WeakPtr here, but
+@@ -219,7 +233,8 @@ class MediaVideoTaskWrapper {
+ #endif
+     }
+ 
+-    if (hardware_preference_ == HardwarePreference::kPreferHardware) {
++    if (hardware_preference_ == HardwarePreference::kPreferHardware &&
++        !software_stands_in_) {
+       decoder_factory_ = std::move(external_decoder_factory);
+       return;
+     }
+@@ -336,6 +351,7 @@ class MediaVideoTaskWrapper {
+   HardwarePreference hardware_preference_ = HardwarePreference::kNoPreference;
+   bool decoder_factory_needs_update_ = true;
+   bool no_decoder_ = false;
++  bool software_stands_in_ = false;
+ 
+ #if BUILDFLAG(IS_FUCHSIA)
+   mojo::PendingRemote<media::mojom::FuchsiaMediaCodecProvider>
+diff --git a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
+index 296ecba..e875be7 100644
+--- a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
++++ b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
+@@ -189,6 +189,12 @@ media::EncoderStatus IsAcceleratedConfigurationSupported(
+     const media::VideoEncoder::Options& options,
+     media::GpuVideoAcceleratorFactories* gpu_factories,
+     EncoderType required_encoder_type) {
++  // AliasMode (0248): an encoder that the claimed computer does not have.
++  if (!media::IsClaimedHardwareEncode(profile, options.frame_size)
++           .value_or(true)) {
++    return media::EncoderStatus::Codes::kEncoderUnsupportedConfig;
++  }
++
+   if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
+     return media::EncoderStatus::Codes::kEncoderAccelerationSupportMissing;
+   }
+@@ -850,7 +856,12 @@ VideoEncoder::CreateMediaVideoEncoder(
+       media::MayHaveAndAllowSelectOSSoftwareEncoder(config.codec)) {
+     auto result = CreateAcceleratedVideoEncoder(config.profile, config.options,
+                                                 gpu_factories, config.hw_pref);
+-    if (config.hw_pref == HardwarePreference::kPreferHardware) {
++    // AliasMode (0248): the software encoder stands in for one that the
++    // claimed card has and the host's does not.
++    if (config.hw_pref == HardwarePreference::kPreferHardware &&
++        (result.has_value() || !media::IsClaimedHardwareEncode(
++                                    config.profile, config.options.frame_size)
++                                    .value_or(false))) {
+       return result;
+     } else if (result.has_value()) {
+       // 'no-preference' or 'prefer-software' and we have OS software encoders.
+@@ -1887,6 +1898,15 @@ static void isConfigSupportedWithHardwareOnly(
+       IsAcceleratedConfigurationSupported(config->profile, config->options,
+                                           gpu_factories, required_encoder_type)
+           .is_ok();
++  // AliasMode (0248): see CreateMediaVideoEncoder().
++  if (!supported && config->hw_pref == HardwarePreference::kPreferHardware &&
++      media::IsClaimedHardwareEncode(config->profile,
++                                     config->options.frame_size)
++          .value_or(false)) {
++    isConfigSupportedWithSoftwareOnly(
++        ConvertToBaseOnceCallback(std::move(callback)), support, config);
++    return;
++  }
+   support->setSupported(supported);
+   std::move(callback).Run(support);
+ }
