@@ -95,7 +95,7 @@ PROBE = """async () => {
         const software = await encoded(config);
         if (typeof software === 'string') continue;
         const decoded = (hardwareAcceleration) => new Promise((resolve) => {
-            const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.displayWidth}x${frame.displayHeight}`); frame.close(); }, error: (e) => resolve(e.name)});
+            const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.codedWidth}x${frame.codedHeight} ${frame.format}`); frame.close(); }, error: (e) => resolve(e.name)});
             decoder.configure({codec, codedWidth: 640, codedHeight: 480, hardwareAcceleration});
             if (decoder.state !== 'configured') return;
             decoder.decode(software[0]);
@@ -181,9 +181,11 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                 assert row["sizes"]["7680x4320"][0] == (codec.startswith("hvc1") or codec.startswith("vp09") and platform == "windows"), codec
                 assert row["sizes"]["32x32"][0] == (codec.startswith("hvc1") and platform == "macos"), codec
             if "decoded" in row:
-                assert row["decoded"] == (row["plain"] if in_hardware else "OperationError"), codec
+                # A card gives NV12. Only the software decoder of VP9 has a margin.
+                picture = "640x480 NV12" if in_hardware else "704x480 I420" if codec.startswith("vp09") else "640x480 I420"
                 # A virtual Mac names a decoder of AV1 that decodes nothing, in stock Chrome too.
-                assert row["plain"] == "640x480" or codec.startswith("av01") and sys.platform == "darwin", codec
+                if not (codec.startswith("av01") and sys.platform == "darwin"):
+                    assert (row["plain"], row["decoded"]) == (picture, picture if in_hardware else "OperationError"), codec
             assert (row["encoded"] == "a picture") == row["encodes"], codec
         assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
 
