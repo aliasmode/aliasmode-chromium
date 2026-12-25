@@ -405,7 +405,7 @@ def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
     assert record["largest"][0] * record["largest"][1] <= width * height / 4 * 1.01
 
 
-@pytest.mark.skipif(harness.NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
+@pytest.mark.skipif(HOST == "windows" or harness.NO_DESKTOP, reason="a headless window on Windows does not have the frame of a real one")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
     """The border of Windows is 13 pixels there, 6.5 of a page's: stock has 6 of them below the page."""
