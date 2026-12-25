@@ -237,3 +237,5 @@
 0250-window-the-size-switches-hold-for-the-first-window.patch
 0251-compose-a-host-has-the-memory-it-was-sold-with.patch
 0252-gl-a-claimed-card-has-its-sample-counts.patch
+0253-pip-a-picture-in-picture-window-fits-the-claimed-computer.patch
+0254-window-a-page-behind-another-tab-reads-its-window-as-claimed.patch

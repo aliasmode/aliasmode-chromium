@@ -385,6 +385,29 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
 
 
+def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
+    """Its page gets the size that it asks for, the next one the size of the last, and no window more than a quarter of the screen (0253)."""
+    system, page = opened
+    if NO_DESKTOP:
+        pytest.skip("the windows of this session do not have the frame of real ones")
+    record["screen"] = page.evaluate("[screen.width, screen.height, devicePixelRatio]")
+    for name, step in (("asked", "await ask({width: 320, height: 240})"), ("next", "await ask()"), ("largest", "pip.resizeTo(9999, 9999)")):
+        record[name] = page.evaluate("""async () => {
+            const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+            const ask = async (size) => { globalThis.pip?.close(); await wait(300); globalThis.pip = await documentPictureInPicture.requestWindow(size); };
+            STEP; await wait(700);
+            return [pip.outerWidth, pip.outerHeight, pip.innerWidth, pip.innerHeight];
+        }""".replace("STEP", step))
+    width, height, ratio = record["screen"]
+    frame = [16, 42] if system == "windows" else [0, 34]
+    if system == HOST == "linux" and record["asked"][0] == 328:
+        frame = [8, 38]  # Without a compositor Chrome draws a border of 4 pixels here.
+    off = 0 if ratio == 1 else 3  # the pixels of this computer
+    for size in (record["asked"], record["next"]):
+        assert all(abs(seen - expected) <= off for seen, expected in zip(size, [320 + frame[0], 240 + frame[1], 320, 240])), size
+    assert record["largest"][0] * record["largest"][1] <= width * height / 4 * 1.01
+
+
 @pytest.mark.skipif(NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):

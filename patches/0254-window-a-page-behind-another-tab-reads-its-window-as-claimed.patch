@@ -1,0 +1,195 @@
+Subject: [PATCH] window: a page behind another tab reads its window as claimed
+
+When the user goes to another tab, the page behind it keeps the numbers of its
+window on Windows and macOS: outerWidth is 945 before and after. Chrome on Linux
+sends it the place of the page itself, so outerWidth and outerHeight become
+innerWidth and innerHeight, and screenY grows by the 87 pixels of the toolbar. A
+Windows profile on Linux had them become innerWidth + 16 and innerHeight + 8,
+which no computer has, and a Linux profile on another system kept its window.
+
+The numbers now change as on the claimed system. On a Mac the page keeps the
+frame of the claimed system too, which it lost with its window.
+
+diff --git a/content/browser/renderer_host/render_widget_host_view_aura.cc b/content/browser/renderer_host/render_widget_host_view_aura.cc
+index 33275d1..245e8d6 100644
+--- a/content/browser/renderer_host/render_widget_host_view_aura.cc
++++ b/content/browser/renderer_host/render_widget_host_view_aura.cc
+@@ -94,6 +94,7 @@
+ #include "ui/base/ui_base_types.h"
+ #include "ui/compositor/layer_solid_color.h"
+ #include "ui/compositor/layer_surface.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/events/blink/blink_event_util.h"
+ #include "ui/events/blink/did_overscroll_params.h"
+@@ -1465,7 +1466,7 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+           top_level, *headless_bounds);
+       // AliasMode (0230): the frame of the claimed system.
+       bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
+-      return bounds;
++      return GetClaimedBounds(bounds);
+     }
+ 
+     RECT window_rect = {0};
+@@ -1492,7 +1493,25 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+ 
+ #endif
+ 
+-  return bounds;
++  return GetClaimedBounds(bounds);
++}
++
++gfx::Rect RenderWidgetHostViewAura::GetClaimedBounds(const gfx::Rect& bounds) {
++  // The topmost window around a page that the user sees is the browser's own
++  // one. Behind another tab only the root of the browser's window is above it.
++  aura::Window* top_level = window_->GetToplevelWindow();
++  const aura::WindowTreeHost* host = top_level->GetHost();
++  if (!host || top_level->GetType() != aura::client::WINDOW_TYPE_CONTROL) {
++    return bounds;
++  }
++#if BUILDFLAG(IS_WIN)
++  const gfx::Rect& window = bounds;
++#else
++  gfx::Rect window = host->window()->GetBoundsInScreen();
++  window.Inset(host->GetInvisibleFrameInsetsInDIP());
++#endif
++  return display::DisplayUtil::GetClaimedBoundsBehind(
++      bounds, window, top_level->GetBoundsInScreen());
+ }
+ 
+ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreenWithoutTransform() {
+@@ -1511,7 +1530,7 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreenWithoutTransform() {
+   if (const aura::WindowTreeHost* host = top_level->GetHost()) {
+     bounds.Inset(host->GetInvisibleFrameInsetsInDIP());
+   }
+-  return bounds;
++  return GetClaimedBounds(bounds);
+ }
+ 
+ void RenderWidgetHostViewAura::WheelEventAck(
+diff --git a/content/browser/renderer_host/render_widget_host_view_aura.h b/content/browser/renderer_host/render_widget_host_view_aura.h
+index 38849ce..3a74682 100644
+--- a/content/browser/renderer_host/render_widget_host_view_aura.h
++++ b/content/browser/renderer_host/render_widget_host_view_aura.h
+@@ -726,6 +726,10 @@ class CONTENT_EXPORT RenderWidgetHostViewAura
+   // Called when the bounds of `window_` relative to the root change.
+   void HandleBoundsInRootChanged();
+ 
++  // AliasMode (0254): `bounds`, or what the claimed system tells a page whose tab
++  // is behind another one.
++  gfx::Rect GetClaimedBounds(const gfx::Rect& bounds);
++
+   // Called when the parent window hierarchy for our window changes.
+   void ParentHierarchyChanged();
+ 
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.h b/content/browser/renderer_host/render_widget_host_view_mac.h
+index 119556d..7a98fb9 100644
+--- a/content/browser/renderer_host/render_widget_host_view_mac.h
++++ b/content/browser/renderer_host/render_widget_host_view_mac.h
+@@ -38,6 +38,7 @@
+ #include "ui/base/mojom/attributed_string.mojom-forward.h"
+ #include "ui/display/display_list.h"
+ #include "ui/events/gesture_detection/filtered_gesture_provider.h"
++#include "ui/gfx/geometry/insets.h"
+ 
+ namespace remote_cocoa {
+ namespace mojom {
+@@ -662,6 +663,10 @@ class CONTENT_EXPORT RenderWidgetHostViewMac
+   // (where the origin is the upper-left corner of Screen::GetPrimaryDisplay).
+   gfx::Rect window_frame_in_screen_dip_;
+ 
++  // AliasMode (0254): the frame of the claimed system around the window that the
++  // page was in last.
++  gfx::Insets claimed_frame_;
++
+   // Whether or not the NSView's NSWindow is the key window.
+   bool is_window_key_ = false;
+ 
+diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
+index e5e9644..68ac64a 100644
+--- a/content/browser/renderer_host/render_widget_host_view_mac.mm
++++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
+@@ -1568,17 +1568,23 @@ gfx::Rect RenderWidgetHostViewMac::GetBoundsInScreen() {
+   // BrowserWidget::GetInvisibleFrameInsets(). Only a popup has a title bar of
+   // the system.
+   NSWindow* window = GetInProcessNSView().window;
+-  if (!window || (window.styleMask & NSWindowStyleMaskFullScreen)) {
+-    return window_frame_in_screen_dip_;
+-  }
+-  const int title_bar =
+-      NSHeight(window.frame) -
+-      NSHeight([window contentRectForFrameRect:window.frame]);
+   gfx::Rect bounds = window_frame_in_screen_dip_;
+-  bounds.Inset(-display::DisplayUtil::GetClaimedFrame(
+-      display::Screen::Get()->GetDisplayMatching(bounds), bounds,
+-      title_bar ? std::optional<int>(title_bar) : std::nullopt));
+-  return bounds;
++  if (window) {
++    claimed_frame_ = gfx::Insets();
++    if (!(window.styleMask & NSWindowStyleMaskFullScreen)) {
++      const int title_bar =
++          NSHeight(window.frame) -
++          NSHeight([window contentRectForFrameRect:window.frame]);
++      claimed_frame_ = display::DisplayUtil::GetClaimedFrame(
++          display::Screen::Get()->GetDisplayMatching(bounds), bounds,
++          title_bar ? std::optional<int>(title_bar) : std::nullopt);
++    }
++  }
++  bounds.Inset(-claimed_frame_);
++  // AliasMode (0254): behind another tab a page is in no window.
++  return window ? bounds
++                : display::DisplayUtil::GetClaimedBoundsBehind(bounds, bounds,
++                                                               GetViewBounds());
+ }
+ 
+ blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
+diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+index d1fda4a..d55f6eb 100644
+--- a/ui/display/display_util.cc
++++ b/ui/display/display_util.cc
+@@ -173,6 +173,27 @@ gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
+   return frame - gfx::Insets::TLBR(0, border, border, border);
+ }
+ 
++// static
++gfx::Rect DisplayUtil::GetClaimedBoundsBehind(const gfx::Rect& bounds,
++                                              const gfx::Rect& window,
++                                              const gfx::Rect& page) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const std::string claimed =
++      profile ? profile->ua_platform().value_or(std::string()) : std::string();
++  if (claimed.empty() || claimed == kThisSystem) {
++    return bounds;
++  }
++  if (claimed == "Linux") {
++    return page;
++  }
++  if (claimed == "macOS" && page.IsEmpty()) {
++    // A new page, which a client can hold before it is in a window. macOS
++    // counts from the lower left corner of the screen.
++    return gfx::Rect(0, profile->screen_height().value_or(0), 0, 0);
++  }
++  return window;
++}
++
+ // static
+ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+                                       const Display& display) {
+diff --git a/ui/display/display_util.h b/ui/display/display_util.h
+index 48b6219..22a6f7e 100644
+--- a/ui/display/display_util.h
++++ b/ui/display/display_util.h
+@@ -50,6 +50,13 @@ class DISPLAY_EXPORT DisplayUtil {
+                                      std::optional<int> title_bar,
+                                      int border = 0);
+ 
++  // AliasMode (0254): what a page reads as its window while its tab is behind
++  // another one, or in no window yet. `bounds` is what it reads on this system,
++  // `window` the window with its tab and `page` the place of the page itself.
++  static gfx::Rect GetClaimedBoundsBehind(const gfx::Rect& bounds,
++                                          const gfx::Rect& window,
++                                          const gfx::Rect& page);
++
+   static void GetNativeViewScreenInfo(display::ScreenInfo* screen_info,
+                                       gfx::NativeView native_view);
+ 

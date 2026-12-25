@@ -1,6 +1,8 @@
-"""A tab in the background reports its window as in stock Chrome.
+"""What a page reads of its window while its tab is not the one that the window shows, as in stock Chrome.
 
-Google Chrome runs the test too when CHROME_BIN names one, or google-chrome is on the PATH.
+A tab that opened behind another one reads 0 for all numbers until it is shown, on every system (0173). A tab that
+was shown and is hidden again keeps the numbers of the window on Windows and macOS. On Linux it has those of the page
+itself (0254). Google Chrome runs the test too when CHROME_BIN names one, or google-chrome is on the PATH.
 """
 
 from __future__ import annotations
@@ -11,47 +13,47 @@ import secrets
 import shutil
 import subprocess
 import sys
-import time
+import urllib.request
 
 import pytest
 
 import harness
 
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the pipe is file descriptors 3 and 4")
-@pytest.mark.parametrize("chrome", ["ours", "google-chrome"])
-def test_a_tab_in_the_background_has_no_size_until_it_is_shown(binary, server, record, tmp_path, chrome):
-    path = binary if chrome == "ours" else os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome")
-    if not path:
-        pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
-    # Playwright makes every tab count as visible, so this opens the tab over a pipe of its own.
-    read, commands = os.pipe()
-    answers, write = os.pipe()
-    start = "import os, sys; os.dup2(int(sys.argv[1]), 3); os.dup2(int(sys.argv[2]), 4); os.execv(sys.argv[3], sys.argv[3:])"
+
+@pytest.mark.parametrize("chrome", ["windows", "macos", "linux", "google-chrome"])
+def test_a_tab_behind_another_reads_its_window_as_on_the_claimed_system(binary, server, record, tmp_path, chrome):
+    path, claim = binary, chrome
+    if chrome == "google-chrome":
+        path, claim = os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome"), HOST
+        if not path:
+            pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
+    # Playwright makes every tab count as visible, so nothing is attached here. The second address opens behind the first,
+    # which Chrome does with a real window only.
+    first, second = secrets.token_hex(8), secrets.token_hex(8)
     process = subprocess.Popen(
-        [sys.executable, "-c", start, str(read), str(write), path, f"--user-data-dir={tmp_path}", "--no-first-run",
-         "--headless=new", "--remote-debugging-pipe", *(["--no-sandbox"] if harness._sandbox_unavailable() else []), "about:blank"],
-        pass_fds=(read, write), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    os.close(read)
-    os.close(write)
-
-    def call(method, **params):
-        os.write(commands, json.dumps({"id": 1, "method": method, "params": params}).encode() + b"\0")
-        answer = b""
-        while not answer.endswith(b"\0"):
-            answer += os.read(answers, 65536) or b"{}\0"
-        return json.loads(answer[:-1])["result"]
-
+        [path, *(harness.switches(harness.Launch(chrome, "42")) if path == binary else []), f"--user-data-dir={tmp_path}", "--no-first-run",
+         "--no-default-browser-check", "--password-store=basic", "--use-mock-keychain", "--remote-debugging-port=0", "--window-size=700,500",
+         *(["--no-sandbox"] if harness._sandbox_unavailable() else []),
+         f"{server.origin}/tab-behind.html?token={first}", f"{server.origin}/tab-behind.html?token={second}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        while not any(target["type"] == "page" for target in call("Target.getTargets")["targetInfos"]):
-            time.sleep(0.1)
-        token = secrets.token_hex(8)
-        call("Target.createTarget", url=f"{server.origin}/window-size.html?token={token}", background=True)
-        size = server.wait(token, 20)
+        shown = server.wait(f"{first}-start-visible", 40)
+        record.update(shown=shown, behind=server.wait(f"{second}-start-hidden", 20))
+        address = f"http://127.0.0.1:{(tmp_path / 'DevToolsActivePort').read_text().split()[0]}/json"
+        with urllib.request.urlopen(f"{address}/list", timeout=20) as answer:
+            tab = next(tab["id"] for tab in json.load(answer) if second in tab["url"])
+        urllib.request.urlopen(f"{address}/activate/{tab}", timeout=20).close()
+        record.update(then_shown=server.wait(f"{second}-visible", 20), hidden=server.wait(f"{first}-hidden", 20))
     finally:
         process.terminate()
-        process.wait(timeout=15)
-        os.close(commands)
-        os.close(answers)
-    record.update(size)
-    assert size == {"state": "hidden", "outer": [0, 0], "at": [0, 0]}
+        process.wait(timeout=20)
+    x, y, width, height, inner_width, inner_height = shown
+    assert width >= inner_width > 0 and height > inner_height > 0
+    assert record["behind"][:4] == [0, 0, 0, 0]
+    assert record["then_shown"][:4] == shown[:4]
+    if claim == "linux":
+        assert record["hidden"][2:4] == record["hidden"][4:] and record["hidden"][1] > y
+    else:
+        assert record["hidden"][:4] == shown[:4]

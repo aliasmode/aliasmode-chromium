@@ -6,15 +6,15 @@ rects while the widget is hidden. Its page read outerWidth and
 outerHeight as 0 next to an innerWidth of 1232.
 
 On Windows a hidden view now sends its rects when it is in a window and
-that window is at least as large as the view. A background tab is in no
-window and a minimised window is smaller than its view; both still wait
-until they are shown, as before.
+that window is at least as large as the view. The page of a tab behind another
+one and a minimised window, which is smaller than its view, still wait until
+they are shown, as before.
 
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
-index 043cc52..c82dde8 100644
+index dffc929..2ee56c7 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -688,7 +688,24 @@ void RenderWidgetHostImpl::SendScreenRects() {
+@@ -727,7 +727,27 @@ void RenderWidgetHostImpl::SendScreenRects() {
    if (is_hidden_) {
      // On GTK, this comes in for backgrounded tabs. Ignore, to match what
      // happens on Win & Mac, and when the view is shown it'll call this again.
@@ -23,13 +23,16 @@ index 043cc52..c82dde8 100644
 +    // in a disconnected remote session or behind other windows, never told
 +    // its renderer where it is, and outerWidth and outerHeight read 0. A
 +    // view that is in a window, and whose window holds it, sends its rects
-+    // while hidden too. A background tab is in no window and a minimised
-+    // window is smaller than its view; both still wait to be shown.
++    // while hidden too. The page of a tab behind another one has only the root
++    // of the window above it, not the browser's own window in it, and a
++    // minimised window is smaller than its view; both still wait to be shown.
 +    const gfx::NativeView native_view = view_->GetNativeView();
 +    const gfx::Rect view_rect = view_->GetViewBoundsWithoutTransform();
 +    const gfx::Rect window_rect = view_->GetBoundsInScreenWithoutTransform();
-+    if (!native_view || !native_view->GetRootWindow() || view_rect.IsEmpty() ||
-+        window_rect.width() < view_rect.width() ||
++    if (!native_view || !native_view->GetRootWindow() ||
++        native_view->GetToplevelWindow()->GetType() ==
++            aura::client::WINDOW_TYPE_CONTROL ||
++        view_rect.IsEmpty() || window_rect.width() < view_rect.width() ||
 +        window_rect.height() < view_rect.height()) {
 +      return;
 +    }

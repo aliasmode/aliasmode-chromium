@@ -1,0 +1,234 @@
+Subject: [PATCH] pip: a picture-in-picture window fits the claimed computer
+
+documentPictureInPicture.requestWindow({width: 320, height: 240}) gave a page
+of 304x232 in a Windows profile on another system, and of 336x248 in a macOS or
+Linux profile on Windows. The bounds of the window go through the frame of the
+claimed system (0230), and here they were computed without it. The size that the
+window keeps for the next request lost the frame each time too.
+
+Its size without a wish, its largest size and its place came from the display of
+this computer: the same numbers in every profile on it, and not those of the
+claimed screen. The same holds for the size of a video in a window. The window of
+a video still stands in the corner of the real display, because no page can read
+its place.
+
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+index d96d3a7..7c6ad7b 100644
+--- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+@@ -19,6 +19,7 @@
+ #include "extensions/buildflags/buildflags.h"
+ #include "net/base/url_util.h"
+ #include "ui/display/display.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/gfx/geometry/resize_utils.h"
+ #include "ui/gfx/geometry/size.h"
+@@ -547,7 +548,9 @@ gfx::Rect
+ PictureInPictureWindowManager::CalculateInitialPictureInPictureWindowBounds(
+     const blink::mojom::PictureInPictureWindowOptions& pip_options,
+     const display::Display& display) {
+-  opener_display_ = display;
++  // AliasMode (0253): the page reads the size and the place of the window, so
++  // they go by the claimed screen.
++  opener_display_ = display::DisplayUtil::GetPageDisplay(display);
+ 
+ #if !BUILDFLAG(IS_ANDROID)
+   RecordDocumentPictureInPictureRequestedSizeMetrics(pip_options,
+diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+index aae263c..855a22c 100644
+--- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
++++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
+@@ -43,6 +43,7 @@
+ #include "ui/base/models/image_model.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/compositor/layer.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/events/event_observer.h"
+ #include "ui/gfx/animation/animation.h"
+@@ -423,14 +424,21 @@ void PictureInPictureBrowserFrameView::OnBrowserViewInitViewsComplete() {
+       GetTopAreaHeight() + FrameBorderInsets().bottom() +
+           platform_border.height());
+ 
++  // AliasMode (0253): these are the bounds that the page reads, with the frame
++  // of the claimed system. GetSavedWindowPlacement() takes it off again (0230).
++  const gfx::Insets page_insets =
++      browser_widget()->GetInvisibleFrameInsets(/*restored=*/true);
++  gfx::Size minimum_size =
++      GetMinimumSize() + gfx::Size(insets.width(), insets.height());
++  minimum_size.Enlarge(-page_insets.width(), -page_insets.height());
++  excluded_margin.Enlarge(-page_insets.width(), -page_insets.height());
++
+   // Remember that this might ignore the pip options if the bounds cache
+   // provides the correct outer size.  This is fine; `excluded_margin` will
+   // simply be ignored and nothing will change.
+   const gfx::Rect window_bounds =
+       PictureInPictureWindowManager::GetInstance()->CalculateOuterWindowBounds(
+-          pip_options.value(),
+-          GetMinimumSize() + gfx::Size(insets.width(), insets.height()),
+-          excluded_margin);
++          pip_options.value(), minimum_size, excluded_margin);
+ 
+   BrowserInitState::From(GetBrowserView()->browser())
+       ->set_override_bounds(window_bounds);
+@@ -519,7 +527,8 @@ gfx::Size PictureInPictureBrowserFrameView::GetMaximumSize() const {
+ 
+   auto display = display::Screen::Get()->GetDisplayNearestWindow(
+       GetWidget()->GetNativeWindow());
+-  return PictureInPictureWindowManager::GetMaximumWindowSize(display);
++  return PictureInPictureWindowManager::GetMaximumWindowSize(
++      display::DisplayUtil::GetPageDisplay(display));
+ }
+ 
+ void PictureInPictureBrowserFrameView::OnThemeChanged() {
+@@ -625,25 +634,33 @@ void PictureInPictureBrowserFrameView::RemovedFromWidget() {
+ }
+ 
+ void PictureInPictureBrowserFrameView::SetFrameBounds(const gfx::Rect& bounds) {
++  // AliasMode (0253): the limits hold for the window that the page reads, on
++  // the claimed screen.
++  const gfx::Insets page_insets =
++      browser_widget()->GetInvisibleFrameInsets(/*restored=*/false);
+   gfx::Rect adjusted_bounds(bounds);
++  adjusted_bounds.Inset(page_insets);
++  const gfx::Size requested_size = adjusted_bounds.size();
+   gfx::Rect current_bounds = GetWidget()->GetWindowBoundsInScreen();
++  current_bounds.Inset(page_insets);
+   bool did_adjust_size = false;
+ 
+-  auto display = display::Screen::Get()->GetDisplayNearestWindow(
+-      GetWidget()->GetNativeWindow());
++  auto display = display::DisplayUtil::GetPageDisplay(
++      display::Screen::Get()->GetDisplayNearestWindow(
++          GetWidget()->GetNativeWindow()));
+ 
+   // If the website is requesting that the window increases in size, then ensure
+   // that it's not increasing beyond the site-requested maximum.
+-  if (bounds.size().width() > current_bounds.size().width() ||
+-      bounds.size().height() > current_bounds.size().height()) {
++  if (requested_size.width() > current_bounds.size().width() ||
++      requested_size.height() > current_bounds.size().height()) {
+     gfx::Size adjusted_new_size =
+         PictureInPictureWindowManager::AdjustRequestedSizeIfNecessary(
+-            bounds.size(), display);
++            requested_size, display);
+ 
+     // If so, then use the adjusted size centered on the current location rather
+     // than centered on the new location (as we only ever expect size to change,
+     // and a large requested size could incidentally move the window).
+-    if (adjusted_new_size != bounds.size()) {
++    if (adjusted_new_size != requested_size) {
+       adjusted_bounds = current_bounds;
+       adjusted_bounds.ToCenteredSize(adjusted_new_size);
+ 
+@@ -653,6 +670,7 @@ void PictureInPictureBrowserFrameView::SetFrameBounds(const gfx::Rect& bounds) {
+       did_adjust_size = true;
+     }
+   }
++  adjusted_bounds.Inset(-page_insets);
+ 
+   if (GetBrowserView()->GetIsPictureInPictureType()) {
+     base::UmaHistogramBoolean(
+@@ -914,7 +932,11 @@ void PictureInPictureBrowserFrameView::OnUserDesiredBoundsChanged(
+   // want to split the PiP window bounds tracking into a separate component to
+   // decouple it from child dialog observation (or generalize the child dialog
+   // observation).
+-  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(bounds,
++  // AliasMode (0253): the cache keeps what the page reads.
++  gfx::Rect page_bounds = bounds;
++  page_bounds.Inset(
++      browser_widget()->GetInvisibleFrameInsets(/*restored=*/false));
++  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(page_bounds,
+                                                                    pip_display);
+ }
+ 
+diff --git a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+index b402f16..6623cba 100644
+--- a/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
++++ b/chrome/browser/ui/views/overlay/video_overlay_window_views.cc
+@@ -66,6 +66,7 @@
+ #include "ui/compositor/compositor.h"
+ #include "ui/compositor/layer_surface.h"
+ #include "ui/display/display.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/screen.h"
+ #include "ui/gfx/canvas.h"
+ #include "ui/gfx/favicon_size.h"
+@@ -160,6 +161,14 @@ gfx::ImageSkia GetCorrectColorTypeImage(const SkBitmap& bitmap) {
+   return gfx::ImageSkia::CreateFrom1xBitmap(color_type_copy);
+ }
+ 
++// AliasMode (0253): a page reads the size of the window, so that goes by the
++// part of the work area that the profile claims.
++gfx::Size GetPageArea(const gfx::Rect& work_area) {
++  return display::DisplayUtil::GetPageWorkArea(
++             display::Screen::Get()->GetDisplayMatching(work_area))
++      .size();
++}
++
+ // Returns the quadrant the VideoOverlayWindowViews is primarily in on the
+ // current work area.
+ VideoOverlayWindowViews::WindowQuadrant GetCurrentWindowQuadrant(
+@@ -494,7 +503,8 @@ gfx::Rect VideoOverlayWindowViews::CalculateAndUpdateWindowBounds() {
+ 
+   gfx::Size window_size = bounds.size();
+   if (!has_been_shown_) {
+-    window_size = gfx::Size(work_area.width() / 5, work_area.height() / 5);
++    const gfx::Size page_area = GetPageArea(work_area);
++    window_size = gfx::Size(page_area.width() / 5, page_area.height() / 5);
+   }
+ 
+   // Even though we define the minimum and maximum sizes for our views::Widget,
+@@ -990,8 +1000,9 @@ void VideoOverlayWindowViews::UpdateMaxSize(const gfx::Rect& work_area) {
+     return;
+   }
+ 
++  const gfx::Size page_area = GetPageArea(work_area);
+   auto new_max_size =
+-      gfx::Size(work_area.width() * 0.8, work_area.height() * 0.8);
++      gfx::Size(page_area.width() * 0.8, page_area.height() * 0.8);
+ 
+   // Ensure |new_max_size| is not smaller than |min_size_|, or else we will
+   // crash.
+diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+index 1485edc..d1fda4a 100644
+--- a/ui/display/display_util.cc
++++ b/ui/display/display_util.cc
+@@ -92,6 +92,21 @@ gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {
+   return display.work_area();
+ }
+ 
++// static
++Display DisplayUtil::GetPageDisplay(const Display& display) {
++  Display page_display = display;
++  page_display.set_work_area(GetPageWorkArea(display));
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && !display.has_profile_geometry() && profile->screen_width() &&
++      profile->screen_height()) {
++    page_display.set_bounds(gfx::IntersectRects(
++        display.bounds(), gfx::Rect(display.bounds().origin(),
++                                    gfx::Size(*profile->screen_width(),
++                                              *profile->screen_height()))));
++  }
++  return page_display;
++}
++
+ // static
+ gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
+                                          const gfx::Rect& window,
+diff --git a/ui/display/display_util.h b/ui/display/display_util.h
+index f4b9b47..48b6219 100644
+--- a/ui/display/display_util.h
++++ b/ui/display/display_util.h
+@@ -35,6 +35,10 @@ class DISPLAY_EXPORT DisplayUtil {
+   // its work area that the profile claims.
+   static gfx::Rect GetPageWorkArea(const display::Display& display);
+ 
++  // AliasMode (0253): `display` with the size and the work area that the
++  // profile claims, where those are the smaller ones.
++  static Display GetPageDisplay(const display::Display& display);
++
+   // AliasMode (0230): the frame, in DIP, that a window of the claimed system
+   // has and one of this system does not; negative where this system's is the
+   // larger one. `window` is the real window, empty for the restored state of

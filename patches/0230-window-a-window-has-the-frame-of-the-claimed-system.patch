@@ -92,7 +92,7 @@ index 27d2638..31d26ff 100644
      *bounds = rect;
      *show_state = ui::mojom::WindowShowState::kNormal;
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
-index 9cf7eea..9d3acfc 100644
+index 9cf7eea..3cc6ca6 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
 +++ b/chrome/browser/ui/views/frame/browser_widget.cc
 @@ -5,6 +5,7 @@
@@ -152,8 +152,8 @@ index 9cf7eea..9d3acfc 100644
 +  }
 +  const display::Display display =
 +      display::Screen::Get()->GetDisplayNearestWindow(GetNativeWindow());
-+  const gfx::Insets frame = display::DisplayUtil::GetClaimedFrame(
-+      display, window, title_bar, border);
++  const gfx::Insets frame =
++      display::DisplayUtil::GetClaimedFrame(display, window, title_bar, border);
 +#if BUILDFLAG(IS_WIN)
 +  // Only here a maximized window reaches out of the work area, by its frame.
 +  if (!restored && !frame.IsEmpty() && IsMaximized()) {
@@ -273,7 +273,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..e725682 100644
+index ba9beb3..1485edc 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -287,7 +287,27 @@ index ba9beb3..e725682 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,95 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -19,6 +22,19 @@
+ 
+ namespace display {
+ 
++namespace {
++
++// AliasMode (0230): this system, as a profile names it.
++#if BUILDFLAG(IS_WIN)
++constexpr std::string_view kThisSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++constexpr std::string_view kThisSystem = "macOS";
++#else
++constexpr std::string_view kThisSystem = "Linux";
++#endif
++
++}  // namespace
++
+ // static
+ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+     const Display& display,
+@@ -60,6 +76,88 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -313,13 +333,6 @@ index ba9beb3..e725682 100644
 +                                         std::optional<int> title_bar,
 +                                         int border) {
 +  constexpr bool kOnWindows = !!BUILDFLAG(IS_WIN);
-+#if BUILDFLAG(IS_WIN)
-+  constexpr std::string_view kSystem = "Windows";
-+#elif BUILDFLAG(IS_MAC)
-+  constexpr std::string_view kSystem = "macOS";
-+#else
-+  constexpr std::string_view kSystem = "Linux";
-+#endif
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
 +  const std::string claimed =
 +      profile ? profile->ua_platform().value_or(std::string()) : std::string();
@@ -328,7 +341,7 @@ index ba9beb3..e725682 100644
 +      profile ? profile->ua_platform_version().value_or(std::string())
 +              : std::string();
 +  const int mac_title_bar = std::atoi(release.c_str()) < 26 ? 28 : 32;
-+  bool same_system = claimed == kSystem;
++  bool same_system = claimed == kThisSystem;
 +#if BUILDFLAG(IS_MAC)
 +  // This Mac may run another release than the profile claims.
 +  same_system &= title_bar.value_or(mac_title_bar) == mac_title_bar;
@@ -338,8 +351,8 @@ index ba9beb3..e725682 100644
 +  }
 +  ScreenInfo screen_info;
 +  DisplayToScreenInfo(&screen_info, display);
-+  // Maximized, or the first window of a Windows profile, which fills the claimed
-+  // work area (0145).
++  // Maximized, or the first window of a Windows profile, which fills the
++  // claimed work area (0145).
 +  const gfx::Rect& area = screen_info.available_rect;
 +  if (window == area || window == display.work_area()) {
 +    return gfx::Insets();
@@ -384,7 +397,7 @@ index ba9beb3..e725682 100644
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index af1f984..a860e34 100644
+index af1f984..f4b9b47 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
 @@ -10,6 +10,7 @@
@@ -403,12 +416,12 @@ index af1f984..a860e34 100644
 +  // its work area that the profile claims.
 +  static gfx::Rect GetPageWorkArea(const display::Display& display);
 +
-+  // AliasMode (0230): the frame, in DIP, that a window of the claimed system has
-+  // and one of this system does not; negative where this system's is the larger
-+  // one. `window` is the real window, empty for the restored state of any.
-+  // `title_bar` is the height of the title bar over a popup's toolbar here; a
-+  // window with tabs has none. `border` is the width of a border that only this
-+  // system has, at the sides and below the page.
++  // AliasMode (0230): the frame, in DIP, that a window of the claimed system
++  // has and one of this system does not; negative where this system's is the
++  // larger one. `window` is the real window, empty for the restored state of
++  // any. `title_bar` is the height of the title bar over a popup's toolbar
++  // here; a window with tabs has none. `border` is the width of a border that
++  // only this system has, at the sides and below the page.
 +  static gfx::Insets GetClaimedFrame(const display::Display& display,
 +                                     const gfx::Rect& window,
 +                                     std::optional<int> title_bar,
