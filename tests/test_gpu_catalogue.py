@@ -1,4 +1,4 @@
-"""The browser draws the GPU the tables in this repository give, from both GPU tables.
+"""The browser draws the GPU, the CPU threads and the memory the tables in this repository give, from both GPU tables.
 
 A build that compiled older tables than the ones here fails: the switch for the second table then stops the
 browser at start, or a seed names another GPU.
@@ -22,12 +22,11 @@ BACKENDS = {"windows": "ANGLE/D3D11", "macos": "ANGLE/Metal", "linux": "ANGLE/Vu
 
 
 def _drawn(binary, persona, seed, catalogue):
-    """The GPU row of --fingerprint-explain, and the host facts it was composed with."""
+    """The rows of the GPU, the CPU and the memory of --fingerprint-explain, and the host facts it was composed with."""
     launch = harness.Launch(persona=persona, seed=seed, args=[f"--fingerprint-gpu-catalogue={catalogue}"])
     text = harness.explain(binary, launch)
     facts = dict(re.findall(r"^  (host \w+|platform persona)\s+(\S+)", text, re.M))
-    row = re.search(r"^(gpu_identity\w*)\s+\S+\s+\S+\s+(\S+)", text, re.M)
-    return facts, row and row.groups()
+    return facts, dict(re.findall(r"^(gpu_identity\w*|cpu|memory)\s+\S+\s+\S+\s+(\S+)", text, re.M))
 
 
 @pytest.mark.parametrize("catalogue", [1, 2])
@@ -45,7 +44,7 @@ def test_the_browser_draws_the_gpu_of_the_table(binary, record, platform, catalo
             "host_logical_cores": int(facts["host cores"]), "host_total_bytes": int(facts["host memory"]),
             "host_architecture": "arm" if facts["host platform"] == "macos" else "x86",
         })["diagnostics"]["axes"]
-        wanted[seed] = (axis, axes[axis]["options"][0])
-    got = {seed: row for seed, (_, row) in drawn.items()}
+        wanted[seed] = {name: (axes[name].get("options") or ["(inherited)"])[0] for name in (axis, "cpu", "memory")}
+    got = {seed: rows for seed, (_, rows) in drawn.items()}
     record.update(drawn=got)
     assert got == wanted

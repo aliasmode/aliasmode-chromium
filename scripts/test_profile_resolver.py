@@ -549,6 +549,17 @@ class CompositionTests(unittest.TestCase):
                     self.assertEqual(first["profile"].get(section), profile.get(section), section)
         self.assertLessEqual({"gen-12lp", "ampere", "blackwell"}, architectures)
 
+    def test_gpu_catalogue_2_counts_the_memory_the_host_was_sold_with(self) -> None:
+        """Mirror of patch 0251: a PC with 32 GB reports 31.8, and stock Chrome reads 32 there."""
+        gib = 1024 ** 3
+        self.assertEqual([resolver.rounded_memory(int(size * gib)) / gib for size in (7.8, 12, 13.9, 15.8, 24, 31.3)],
+                         [8, 12, 16, 16, 24, 32])
+        for catalogue, sizes in ((1, {8 * gib, 16 * gib}), (2, {8 * gib, 16 * gib, 32 * gib})):
+            drawn = {resolver.resolve_with_diagnostics(dict(
+                BASE_CONFIG, fingerprint=f"memory-{seed}", fingerprint_platform="windows", gpu_catalogue=catalogue,
+                host_total_bytes=int(31.8 * gib)))["profile"]["memory"]["total_bytes"] for seed in range(25)}
+            self.assertEqual(drawn, sizes)
+
     def test_a_named_os_release_is_the_only_one_drawn(self) -> None:
         """Mirror of patch 0217: `os_release` keeps the rows of one release of the persona's system."""
         for persona, releases in {"windows": ("10", "11"), "macos": ("15", "26")}.items():

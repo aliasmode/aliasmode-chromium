@@ -820,6 +820,14 @@ def _probe_host_languages() -> str | None:
     return None
 
 
+def rounded_memory(total: int | None) -> int | None:
+    """The memory a computer was sold with, to the nearest power of two (patch 0251)."""
+    if not total:
+        return total
+    lower = 1 << (total.bit_length() - 1)
+    return lower * 2 if total - lower > lower // 2 else total
+
+
 def host_facts(overrides: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """What the host can serve. Absent facts disable the corresponding clamp."""
     overrides = dict(overrides or {})
@@ -1820,6 +1828,8 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
 
     media_catalogue = cfg.get("media_catalogue") or 1
     gpu_catalogue = cfg.get("gpu_catalogue") or 1
+    if gpu_catalogue == 2:
+        host_for_axes["total_bytes"] = rounded_memory(host.get("total_bytes"))
     for axis in AXES:
         if axis == ("media_topology" if media_catalogue == 2 else "media_topology_v2"):
             continue

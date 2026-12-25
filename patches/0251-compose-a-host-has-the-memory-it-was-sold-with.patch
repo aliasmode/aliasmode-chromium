@@ -1,0 +1,50 @@
+Subject: [PATCH] compose: a host has the memory it was sold with
+
+A profile never has more memory than its host. The system reports less
+than what is built in, 31.8 of 32 GB on a Windows PC, so no profile
+there could have the 32 GB that stock Chrome reads, and with 16 GB a GPU
+that ships with 8 or 16 always had 8. Fingerprint Pro makes its visitor
+id mainly from the CPU threads, the memory and the screen, so the
+profiles of one computer need all the values that it can serve.
+
+With the second GPU table (0199) the host's memory is counted as
+navigator.deviceMemory counts it, to the nearest power of two. The first
+table keeps the reported figure, so an older profile keeps its memory.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 8985eab..bcfdb07 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -5,6 +5,7 @@
+ #include "base/apostate/compose.h"
+ 
+ #include <algorithm>
++#include <bit>
+ #include <clocale>
+ #include <cstdint>
+ #include <cstdlib>
+@@ -337,6 +338,13 @@ FilterOutcome FilterServable(const DispersionAxis& axis,
+ 
+ constexpr std::string_view kLayerOverride = "command-line";
+ 
++// The memory a computer was sold with, as navigator.deviceMemory rounds it:
++// the nearest power of two.
++uint64_t RoundedMemory(uint64_t total) {
++  const uint64_t lower = std::bit_floor(total);
++  return total - lower > lower / 2 ? lower * 2 : total;
++}
++
+ // The two GPU tables. One launch draws one of them.
+ constexpr std::string_view kGpuIdentityAxis = "gpu_identity";
+ constexpr std::string_view kGpuIdentityV2Axis = "gpu_identity_v2";
+@@ -2129,6 +2137,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+                               switches::kFingerprintGpuCatalogue) == "2"
+                               ? 2
+                               : 1;
++  if (request.gpu_catalogue == 2) {
++    request.host.total_memory_bytes =
++        RoundedMemory(request.host.total_memory_bytes);
++  }
+   request.media_catalogue = command_line.GetSwitchValueASCII(
+                                 switches::kFingerprintMediaCatalogue) == "2"
+                                 ? 2

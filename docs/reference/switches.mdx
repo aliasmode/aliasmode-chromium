@@ -115,7 +115,7 @@ Presents the host's own GPU. A page reads the host's WebGL vendor and renderer s
 
 ### `--fingerprint-gpu-catalogue`
 
-With `2`, the seed draws the GPU model from the second GPU table. It has the same families as the first and more models in the Windows Intel and Linux NVIDIA families, with the CPU thread counts, memory sizes and machine classes of the processors those Intel parts shipped in. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. The family itself does not change.
+With `2`, the seed draws the GPU model from the second GPU table. It has the same families as the first and more models in the Windows Intel and Linux NVIDIA families, with the CPU thread counts, memory sizes and machine classes of the processors those Intel parts shipped in. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. The family itself does not change. The host's memory counts as `navigator.deviceMemory` counts it, to the nearest power of two: a PC with 16 GB reports a little less, and its profiles can still have 16 GB.
 
 ### `--fingerprint-media-catalogue`
 
