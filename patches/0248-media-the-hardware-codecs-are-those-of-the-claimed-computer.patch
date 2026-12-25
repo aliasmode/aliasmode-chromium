@@ -20,7 +20,7 @@ Chrome's decoders: H.264 up to 4096 x 4096, VP9 up to the same on a Mac.
   host's. powerEfficient was still that of a Windows computer with a card.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
-index d1aa789..d2f3253 100644
+index d1aa789..1d1ddc2 100644
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
 @@ -19,6 +19,7 @@
@@ -31,7 +31,7 @@ index d1aa789..d2f3253 100644
  #include "ui/gfx/hdr_metadata.h"
  
  #if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
-@@ -688,6 +689,159 @@ bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec) {
+@@ -688,6 +689,162 @@ bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec) {
    }
  }
  
@@ -136,6 +136,9 @@ index d1aa789..d2f3253 100644
 +    case HEVCPROFILE_MAIN10:
 +    case HEVCPROFILE_MAIN_STILL_PICTURE:
 +      smallest = mac ? 16 : vendor == "nvidia" ? 144 : smallest;
++      // The level that a Qualcomm card gets in the list of a call takes more
++      // than 8192 x 8192.
++      largest = vendor == "qualcomm" ? 16384 : 8192;
 +      break;
 +    default:
 +      return std::nullopt;

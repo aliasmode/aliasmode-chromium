@@ -93,11 +93,11 @@ On Linux, `navigator.gpu.requestAdapter()` returns `null` in headless mode, for 
 
 **What to do.** On a Linux server, launch headed (`headless=False`, which starts Xvfb) as a regular user when a page uses WebGPU. [Linux servers](/guides/linux-servers#headless-or-headed) compares the two modes.
 
-### Hardware video encoders are the host's
+### Hardware video encoders up to build 159 are the host's
 
-WebRTC's send codecs come from the encoders the host has. Real Windows machines with an Intel or NVIDIA GPU also offer H.264 High and H.265, which a persona on a server without those encoders does not list.
+In 159.0.8154.113 and earlier, WebRTC's send codecs come from the encoders the host has. Real Windows machines with an Intel or NVIDIA GPU also offer H.264 High and H.265, which a persona on a server without those encoders does not list. In 160 a persona offers the formats of its GPU. The software encoder stands in for H.264 High. Without an H.265 encoder on the host, a call goes on with the next format that both sides know.
 
-**What to do.** Not fixed. A host without hardware encoders cannot offer them.
+**What to do.** Use a build of Chromium 160 or later.
 
 ### Passkey capabilities up to build 159 are the host's
 

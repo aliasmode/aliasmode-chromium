@@ -166,7 +166,8 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                 assert asked == efficient, (codec, size)
                 assert supported or not efficient, (codec, size)
             in_hardware = row["sizes"]["1280x720"][0]
-            assert row["sizes"]["16384x16384"][0] is False
+            # A Qualcomm card decodes HEVC of this size.
+            assert codec.startswith("hvc1") or not row["sizes"]["16384x16384"][0], codec
             if codec == "vp8" or platform == "linux":
                 assert not in_hardware, codec
             elif not codec.startswith("av01"):

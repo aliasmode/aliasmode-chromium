@@ -1,0 +1,286 @@
+Subject: [PATCH] webrtc: a call offers the video formats of the claimed computer
+
+Chrome adds the formats that the graphics card encodes and decodes to those of
+its own software: H.264 High and H.265. RTCRtpSender.getCapabilities(),
+RTCRtpReceiver.getCapabilities() and every offer list them, the sender's with
+the level of the card's encoder. The list was the host's. A Windows profile had
+no such format on a server, and on a Mac the levels of a Mac: every Windows
+capture in resources/ has 640032 and every one of a Mac 640034.
+
+A profile that claims a card now has the formats of that card where the host
+has another system or no such card. On a host of the claimed system with a card
+the list stays the host's. Linux profiles offer what Chrome's software knows.
+
+The software encoder and decoder stand in for H.264 High. Nothing stands in for
+H.265: WebRTC then goes on with the next format that both sides know. It is the
+last one in the list, so a call takes it only when both pages ask for it.
+
+mediaCapabilities.decodingInfo() and encodingInfo() of the type "webrtc" follow
+the same list.
+
+diff --git a/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc b/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
+index bdddc38..4b5dfc4 100644
+--- a/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
++++ b/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
+@@ -4,19 +4,24 @@
+ 
+ #include "third_party/blink/renderer/platform/peerconnection/video_codec_factory.h"
+ 
++#include <algorithm>
+ #include <memory>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/logging.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/strings/string_util.h"
+ #include "build/build_config.h"
++#include "media/base/supported_types.h"
+ #include "media/mojo/clients/mojo_video_encoder_metrics_provider.h"
+ #include "media/video/gpu_video_accelerator_factories.h"
++#include "third_party/blink/public/common/buildflags.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/renderer/platform/peerconnection/rtc_video_decoder_factory.h"
+ #include "third_party/blink/renderer/platform/peerconnection/rtc_video_encoder_factory.h"
+@@ -24,6 +29,7 @@
+ #include "third_party/blink/renderer/platform/peerconnection/stats_collecting_encoder.h"
+ #include "third_party/blink/renderer/platform/peerconnection/stats_collector.h"
+ #include "third_party/blink/renderer/platform/peerconnection/webrtc_util.h"
++#include "third_party/blink/renderer/platform/webrtc/webrtc_video_utils.h"
+ #include "third_party/webrtc/api/environment/environment.h"
+ #include "third_party/webrtc/api/video/resolution.h"
+ #include "third_party/webrtc/api/video_codecs/h264_profile_level_id.h"
+@@ -38,6 +44,11 @@
+ #include "third_party/webrtc/media/engine/simulcast_encoder_adapter.h"
+ #include "third_party/webrtc/modules/video_coding/codecs/h264/include/h264.h"
+ #include "third_party/webrtc/video/null_video_decoder.h"
++#include "ui/gfx/geometry/size.h"
++
++#if BUILDFLAG(RTC_USE_H265)
++#include "third_party/webrtc/api/video_codecs/h265_profile_tier_level.h"
++#endif
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ #include "media/base/android/media_codec_util.h"
+@@ -53,6 +64,127 @@ bool IsFormatSupported(const Factory* factory,
+   return factory && format.IsCodecInList(factory->GetSupportedFormats());
+ }
+ 
++// AliasMode (0249): the size that RTCVideoDecoderFactory asks a card about.
++constexpr gfx::Size kCallSize(1280, 720);
++
++constexpr std::string_view kHostPlatform = BUILDFLAG(IS_WIN)   ? "Windows"
++                                           : BUILDFLAG(IS_MAC) ? "macOS"
++                                                               : "Linux";
++
++// AliasMode (0249): the formats that `hardware_factory` would have on the
++// computer that the profile claims, as the captures in resources/ list them.
++// nullopt where its own are right: no card is claimed, or this computer has the
++// claimed system and a card.
++template <typename Factory>
++std::optional<std::vector<webrtc::SdpVideoFormat>> ClaimedHardwareFormats(
++    const Factory* hardware_factory,
++    bool encodes) {
++  const std::optional<bool> has_card =
++      encodes
++          ? media::IsClaimedHardwareEncode(media::H264PROFILE_HIGH, kCallSize)
++          : media::IsClaimedHardwareDecode(media::H264PROFILE_HIGH, kCallSize);
++  if (!has_card) {
++    return std::nullopt;
++  }
++  const base::apostate::Profile& claimed = *base::apostate::Profile::Get();
++  const std::string& platform = *claimed.ua_platform();
++  const bool mac = platform == "macOS";
++  // The levels of Chrome: a decoder gets the one of kCallSize, an encoder that
++  // of its largest picture, 3840 x 2160 on Windows and 4096 x 2304 on a Mac.
++  const webrtc::H264Level level = !encodes ? webrtc::H264Level::kLevel3_1
++                                  : mac    ? webrtc::H264Level::kLevel5_2
++                                           : webrtc::H264Level::kLevel5;
++  const webrtc::SdpVideoFormat high =
++      webrtc::CreateH264Format(webrtc::H264Profile::kProfileHigh, level, "1");
++  if (platform == kHostPlatform &&
++      IsFormatSupported(hardware_factory, high) == *has_card) {
++    return std::nullopt;
++  }
++
++  std::vector<webrtc::SdpVideoFormat> formats;
++  if (!*has_card) {
++    return formats;
++  }
++  const auto add_h264 = [&](webrtc::H264Profile profile) {
++    formats.push_back(webrtc::CreateH264Format(profile, level, "1"));
++    if (!encodes) {
++      formats.push_back(webrtc::CreateH264Format(profile, level, "0"));
++    }
++  };
++  add_h264(webrtc::H264Profile::kProfileBaseline);
++  add_h264(webrtc::H264Profile::kProfileMain);
++  add_h264(webrtc::H264Profile::kProfileHigh);
++#if BUILDFLAG(RTC_USE_H265)
++  if (!encodes &&
++      !media::IsClaimedHardwareDecode(media::HEVCPROFILE_MAIN, kCallSize)
++           .value_or(false)) {
++    return formats;
++  }
++  // A decoder takes pictures of 8192 x 8192, one of Qualcomm larger ones. The
++  // level of an encoder on Windows says which of 1920 x 1080, 3840 x 2160 and
++  // 7680 x 4320 its driver encodes at 30 frames per second.
++  const std::string& vendor = claimed.webgpu_vendor();
++  const std::string& renderer = *claimed.gpu_renderer();
++  webrtc::H265Level h265_level = webrtc::H265Level::kLevel4_1;
++  if (!encodes) {
++    h265_level = vendor == "qualcomm" ? webrtc::H265Level::kLevel6_2
++                                      : webrtc::H265Level::kLevel6;
++  } else if (mac) {
++    h265_level = webrtc::H265Level::kLevel6_2;
++  } else if (vendor == "intel") {
++    h265_level = webrtc::H265Level::kLevel3_1;
++  } else if (renderer.contains("RTX A4500")) {
++    h265_level = webrtc::H265Level::kLevel5_2;
++  } else if (renderer.contains("X2-90")) {
++    h265_level = webrtc::H265Level::kLevel5_1;
++  }
++  const auto add_h265 = [&](webrtc::H265Profile profile) {
++    formats.push_back(webrtc::SdpVideoFormat(
++        webrtc::kH265CodecName,
++        {{webrtc::kH265FmtpProfileId, webrtc::H265ProfileToString(profile)},
++         {webrtc::kH265FmtpTierFlag,
++          webrtc::H265TierToString(webrtc::H265Tier::kTier0)},
++         {webrtc::kH265FmtpLevelId, webrtc::H265LevelToString(h265_level)},
++         {webrtc::kH265FmtpTxMode, "SRST"}}));
++  };
++  add_h265(webrtc::H265Profile::kProfileMain);
++  if (!encodes) {
++    add_h265(webrtc::H265Profile::kProfileMain10);
++  }
++#endif  // BUILDFLAG(RTC_USE_H265)
++  return formats;
++}
++
++// AliasMode (0249): whether an encoder of the claimed card, whose `formats`
++// these are, takes such a video.
++bool IsClaimedCardEncoder(const std::vector<webrtc::SdpVideoFormat>& formats,
++                          const webrtc::SdpVideoFormat& format,
++                          const std::optional<std::string>& scalability_mode,
++                          const std::optional<webrtc::Resolution>& resolution) {
++  const auto card = std::ranges::find_if(
++      formats, [&](const auto& f) { return format.IsSameCodec(f); });
++  if (card == formats.end()) {
++    return false;
++  }
++  const std::string layers = scalability_mode.value_or("L1T1");
++#if BUILDFLAG(RTC_USE_H265)
++  if (card->name == webrtc::kH265CodecName) {
++    const auto asked =
++        webrtc::ParseSdpForH265ProfileTierLevel(format.parameters);
++    const auto known =
++        webrtc::ParseSdpForH265ProfileTierLevel(card->parameters);
++    return asked && known && asked->level <= known->level && layers == "L1T1";
++  }
++#endif  // BUILDFLAG(RTC_USE_H265)
++  const bool mac = *base::apostate::Profile::Get()->ua_platform() == "macOS";
++  return (layers == "L1T1" || layers == "L1T2" || (layers == "L1T3" && !mac)) &&
++         media::IsClaimedHardwareEncode(
++             media::H264PROFILE_HIGH,
++             resolution ? gfx::Size(resolution->width, resolution->height)
++                        : kCallSize)
++             .value_or(false);
++}
++
+ // Merge |formats1| and |formats2|, but avoid adding duplicate formats.
+ std::vector<webrtc::SdpVideoFormat> MergeFormats(
+     std::vector<webrtc::SdpVideoFormat> formats1,
+@@ -124,8 +256,11 @@ class EncoderAdapter : public webrtc::VideoEncoderFactory {
+     // trust supported formats reported by |software_encoder_factory_| and do
+     // not allow profile mismatch when only software encoder factory is used for
+     // creating the simulcast encoder adapter.
++    //
++    // AliasMode (0249): the software encoder also stands in for the encoder of
++    // the claimed card.
+     if (base::EqualsCaseInsensitiveASCII(format.name, webrtc::kH264CodecName) &&
+-        supported_in_hardware) {
++        (supported_in_hardware || format.IsCodecInList(GetHardwareFormats()))) {
+       allow_h264_profile_fallback = IsFormatSupported(
+           &software_encoder_factory_,
+           webrtc::CreateH264Format(
+@@ -156,18 +291,23 @@ class EncoderAdapter : public webrtc::VideoEncoderFactory {
+   }
+ 
+   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
+-    std::vector<webrtc::SdpVideoFormat> software_formats =
+-        software_encoder_factory_.GetSupportedFormats();
+-    return hardware_encoder_factory_
+-               ? MergeFormats(software_formats,
+-                              hardware_encoder_factory_->GetSupportedFormats())
+-               : software_formats;
++    return MergeFormats(software_encoder_factory_.GetSupportedFormats(),
++                        GetHardwareFormats());
+   }
+ 
+   webrtc::VideoEncoderFactory::CodecSupport QueryCodecSupport(
+       const webrtc::SdpVideoFormat& format,
+       std::optional<std::string> scalability_mode,
+       std::optional<webrtc::Resolution> resolution) const override {
++    if (const auto claimed = ClaimedHardwareFormats(
++            hardware_encoder_factory_.get(), /*encodes=*/true)) {
++      if (IsClaimedCardEncoder(*claimed, format, scalability_mode,
++                               resolution)) {
++        return {.is_supported = true, .is_power_efficient = true};
++      }
++      return software_encoder_factory_.QueryCodecSupport(
++          format, scalability_mode, resolution);
++    }
+     webrtc::VideoEncoderFactory::CodecSupport codec_support =
+         hardware_encoder_factory_
+             ? hardware_encoder_factory_->QueryCodecSupport(
+@@ -181,6 +321,16 @@ class EncoderAdapter : public webrtc::VideoEncoderFactory {
+   }
+ 
+  private:
++  std::vector<webrtc::SdpVideoFormat> GetHardwareFormats() const {
++    if (auto claimed = ClaimedHardwareFormats(hardware_encoder_factory_.get(),
++                                              /*encodes=*/true)) {
++      return *std::move(claimed);
++    }
++    return hardware_encoder_factory_
++               ? hardware_encoder_factory_->GetSupportedFormats()
++               : std::vector<webrtc::SdpVideoFormat>();
++  }
++
+   webrtc::InternalEncoderFactory software_encoder_factory_;
+   const std::unique_ptr<RTCVideoEncoderFactory> hardware_encoder_factory_;
+   StatsCollector::StoreProcessingStatsCB stats_callback_;
+@@ -217,6 +367,10 @@ class DecoderAdapter : public webrtc::VideoDecoderFactory {
+   std::vector<webrtc::SdpVideoFormat> GetSupportedFormats() const override {
+     std::vector<webrtc::SdpVideoFormat> software_formats =
+         software_decoder_factory_.GetSupportedFormats();
++    if (const auto claimed = ClaimedHardwareFormats(
++            hardware_decoder_factory_.get(), /*encodes=*/false)) {
++      return MergeFormats(std::move(software_formats), *claimed);
++    }
+     return hardware_decoder_factory_
+                ? MergeFormats(software_formats,
+                               hardware_decoder_factory_->GetSupportedFormats())
+@@ -227,6 +381,17 @@ class DecoderAdapter : public webrtc::VideoDecoderFactory {
+       const webrtc::SdpVideoFormat& format,
+       bool reference_scaling,
+       std::optional<webrtc::Resolution> resolution) const override {
++    if (const std::optional<bool> claimed = media::IsClaimedHardwareDecode(
++            WebRtcVideoFormatToMediaVideoCodecProfile(format),
++            resolution ? gfx::Size(resolution->width, resolution->height)
++                       : kCallSize)) {
++      // No card decodes spatial layers for Chrome.
++      if (*claimed && !reference_scaling) {
++        return {.is_supported = true, .is_power_efficient = true};
++      }
++      return software_decoder_factory_.QueryCodecSupport(
++          format, reference_scaling, resolution);
++    }
+     webrtc::VideoDecoderFactory::CodecSupport codec_support =
+         hardware_decoder_factory_
+             ? hardware_decoder_factory_->QueryCodecSupport(

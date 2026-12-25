@@ -75,7 +75,7 @@ The browser's C++ serves every row, so every API and header that reads the value
 | `speechSynthesis.getVoices()` | `speech` | The voice table, one list per OS release and language. US and UK English have measured lists; any other language gets the US list. |
 | `AudioContext.baseLatency`, `AudioContext.sampleRate` | `audio` | The platform's output buffer size. Every persona runs at 48 kHz. |
 | `navigator.mediaDevices.enumerateDevices()` | `media` | The device table, one list per machine, with cameras, microphones and speakers and their labels. The host's devices are not listed; each persona device opens one of them ([Known gaps](/known-gaps#cameras-and-microphones)). |
-| `MediaCapabilities` `powerEfficient`, `prefer-hardware` of `VideoDecoder` and `VideoEncoder` | none | The persona's GPU and platform. |
+| `MediaCapabilities` `powerEfficient`, `prefer-hardware` of `VideoDecoder` and `VideoEncoder`, the H.264 High and H.265 formats of a WebRTC call | none | The persona's GPU and platform. |
 | `navigator.keyboard.getLayoutMap()` | none | The US layout of the persona's platform. A profile you write can carry another in `keyboard.layout_map`. |
 | `navigator.connection` (`effectiveType`, `rtt`, `downlink`, `saveData`), the `ECT`, `RTT`, `Downlink` and `Save-Data` headers | `network` | One of three 4G connections. |
 | `navigator.getBattery()` | `battery` | The battery table, one list per machine. Desktops report no battery, as desktop Chrome does. |
