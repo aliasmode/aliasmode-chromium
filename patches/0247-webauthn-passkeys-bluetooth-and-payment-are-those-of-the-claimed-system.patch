@@ -1,0 +1,238 @@
+Subject: [PATCH] webauthn: passkeys, Bluetooth and payment are those of the claimed system
+
+Some answers about the hardware are the same on every computer of a system in
+stock Chrome, and came from the machine the browser runs on:
+
+- A Mac has an authenticator of its own that verifies the user, for which the
+  password of the computer is enough. Chrome asks for it with an entitlement
+  that only its own signature has, so this browser answered no, on a Mac too.
+  Chrome on Linux has no such authenticator.
+- A Mac has Bluetooth, so navigator.bluetooth.getAvailability() is true and a
+  passkey can come from a phone nearby (hybridTransport).
+- Secure Payment Confirmation exists on Windows and macOS and not on Linux. Its
+  keys are in the hardware of every Mac and of nearly every Windows computer.
+- BarcodeDetector.getSupportedFormats() has eleven formats on a Mac.
+
+They now follow the platform that the profile claims. What only the computer
+knows stays its own answer: Windows Hello and Bluetooth of a Windows computer,
+and Bluetooth of one with Linux.
+
+diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
+index 879d6ae..8c49d7c 100644
+--- a/chrome/browser/metrics/chrome_feature_list_creator.cc
++++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
+@@ -10,6 +10,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_deref.h"
+ #include "base/command_line.h"
+@@ -255,5 +256,14 @@ ChromeFeatureListCreator::GetExtraFeatureOverrides(
+   // (0179). The switches still win: they are registered before these.
+   overrides.emplace_back(std::cref(features::kInitialWebUI),
+                          base::FeatureList::OVERRIDE_DISABLE_FEATURE);
++  // AliasMode (0247): Secure Payment Confirmation is on where the claimed
++  // system has it. It is off on Linux.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform()) {
++    overrides.emplace_back(std::cref(features::kSecurePaymentConfirmation),
++                           *profile->ua_platform() == "Linux"
++                               ? base::FeatureList::OVERRIDE_DISABLE_FEATURE
++                               : base::FeatureList::OVERRIDE_ENABLE_FEATURE);
++  }
+   return overrides;
+ }
+diff --git a/components/payments/content/secure_payment_confirmation_service.cc b/components/payments/content/secure_payment_confirmation_service.cc
+index e3b7746..ccb063f 100644
+--- a/components/payments/content/secure_payment_confirmation_service.cc
++++ b/components/payments/content/secure_payment_confirmation_service.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ 
++#include "base/apostate/profile.h"
+ #include "base/barrier_callback.h"
+ #include "base/compiler_specific.h"
+ #include "base/feature_list.h"
+@@ -14,6 +15,7 @@
+ #include "base/metrics/histogram_functions.h"
+ #include "base/task/thread_pool.h"
+ #include "base/timer/elapsed_timer.h"
++#include "build/build_config.h"
+ #include "components/payments/content/browser_binding/browser_bound_key.h"
+ #include "components/payments/content/browser_binding/browser_bound_key_store.h"
+ #include "components/payments/core/features.h"
+@@ -334,6 +336,15 @@ void SecurePaymentConfirmationService::OnCreateUnboundKey(
+ 
+ void SecurePaymentConfirmationService::IsBrowserBoundKeyHardwareSupported(
+     base::OnceCallback<void(bool)> callback) {
++  // AliasMode (0247): the Secure Enclave of a Mac, which only a browser with
++  // Chrome's entitlement may ask for, and the TPM of a Windows computer.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    const std::string claimed = profile->ua_platform().value_or(std::string());
++    if (claimed == "macOS" || (claimed == "Windows" && !BUILDFLAG(IS_WIN))) {
++      std::move(callback).Run(/*supported=*/true);
++      return;
++    }
++  }
+   scoped_refptr<BrowserBoundKeyStore> bbk_store = test_browser_bound_key_store_;
+ #if !BUILDFLAG(IS_IOS)
+   if (!bbk_store) {
+diff --git a/content/browser/bluetooth/web_bluetooth_service_impl.cc b/content/browser/bluetooth/web_bluetooth_service_impl.cc
+index 2a038d8..14c4542 100644
+--- a/content/browser/bluetooth/web_bluetooth_service_impl.cc
++++ b/content/browser/bluetooth/web_bluetooth_service_impl.cc
+@@ -15,6 +15,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/containers/queue.h"
+ #include "base/containers/to_vector.h"
+ #include "base/functional/bind.h"
+@@ -855,6 +856,13 @@ void WebBluetoothServiceImpl::GetAvailability(
+     return;
+   }
+ 
++  // AliasMode (0247): every Mac has Bluetooth.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "macOS") {
++    std::move(callback).Run(/*result=*/true);
++    return;
++  }
++
+   if (!BluetoothAdapterFactoryWrapper::Get().IsLowEnergySupported()) {
+     std::move(callback).Run(/*result=*/false);
+     return;
+diff --git a/content/browser/webauth/authenticator_common_impl.cc b/content/browser/webauth/authenticator_common_impl.cc
+index 4fa648a..9a1180e 100644
+--- a/content/browser/webauth/authenticator_common_impl.cc
++++ b/content/browser/webauth/authenticator_common_impl.cc
+@@ -16,6 +16,7 @@
+ #include <variant>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/barrier_callback.h"
+ #include "base/base64url.h"
+ #include "base/check.h"
+@@ -2288,6 +2289,13 @@ void AuthenticatorCommonImpl::GetClientCapabilities(
+ 
+ void AuthenticatorCommonImpl::IsHybridTransportSupported(
+     base::OnceCallback<void(bool)> callback) {
++  // AliasMode (0247): every Mac has Bluetooth.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "macOS") {
++    std::move(callback).Run(true);
++    return;
++  }
++
+   if (!device::BluetoothAdapterFactory::Get()->IsLowEnergySupported()) {
+     std::move(callback).Run(false);
+     return;
+diff --git a/content/browser/webauth/is_uvpaa.cc b/content/browser/webauth/is_uvpaa.cc
+index 0aae875..e0892ca 100644
+--- a/content/browser/webauth/is_uvpaa.cc
++++ b/content/browser/webauth/is_uvpaa.cc
+@@ -4,8 +4,10 @@
+ 
+ #include "content/browser/webauth/is_uvpaa.h"
+ 
++#include <string>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/functional/callback.h"
+ #include "build/build_config.h"
+ 
+@@ -35,6 +37,15 @@ namespace content {
+ void IsUVPlatformAuthenticatorAvailable(
+     [[maybe_unused]] BrowserContext* browser_context,
+     IsUVPlatformAuthenticatorAvailableCallback callback) {
++  // AliasMode (0247): a Mac has one and Chrome on Linux has none, whatever this
++  // computer has. For a profile of Windows its own answer counts.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    const std::string claimed = profile->ua_platform().value_or(std::string());
++    if (claimed == "macOS" || claimed == "Linux") {
++      std::move(callback).Run(claimed == "macOS");
++      return;
++    }
++  }
+ #if BUILDFLAG(IS_MAC)
+   if (base::FeatureList::IsEnabled(
+           device::kWebAuthnICloudKeychainUseDeviceConfiguredForPasskeys) &&
+diff --git a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc b/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
+index 1d1bb92..7c4b634 100644
+--- a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
++++ b/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+ #include "third_party/blink/public/platform/task_type.h"
+@@ -13,6 +14,35 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++Vector<V8BarcodeFormat> ToV8Formats(
++    const Vector<shape_detection::mojom::blink::BarcodeFormat>& formats) {
++  using Format = shape_detection::mojom::blink::BarcodeFormat;
++  Vector<V8BarcodeFormat> results;
++  const auto add = [&results](Format format) {
++    results.push_back(
++        V8BarcodeFormat(BarcodeDetector::BarcodeFormatToEnum(format)));
++  };
++  for (const Format format : formats) {
++    add(format);
++  }
++  // AliasMode (0247): what every Mac reads. Only macOS has a reader, so on
++  // another system the list is empty.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      formats.empty() && profile && profile->ua_platform() == "macOS") {
++    for (const Format format :
++         {Format::AZTEC, Format::CODE_128, Format::CODE_39, Format::CODE_93,
++          Format::DATA_MATRIX, Format::EAN_13, Format::EAN_8, Format::ITF,
++          Format::PDF417, Format::QR_CODE, Format::UPC_E}) {
++      add(format);
++    }
++  }
++  return results;
++}
++
++}  // namespace
++
+ // static
+ const char BarcodeDetectorStatics::kSupplementName[] = "BarcodeDetectorStatics";
+ 
+@@ -82,14 +112,7 @@ void BarcodeDetectorStatics::OnEnumerateSupportedFormats(
+   DCHECK(get_supported_format_requests_.Contains(resolver));
+   get_supported_format_requests_.erase(resolver);
+ 
+-  Vector<V8BarcodeFormat> results;
+-  results.ReserveInitialCapacity(results.size());
+-  for (const auto& format : formats) {
+-    results.push_back(
+-        V8BarcodeFormat(BarcodeDetector::BarcodeFormatToEnum(format)));
+-  }
+-
+-  resolver->Resolve(std::move(results));
++  resolver->Resolve(ToV8Formats(formats));
+ }
+ 
+ void BarcodeDetectorStatics::OnConnectionError() {
+@@ -102,7 +125,7 @@ void BarcodeDetectorStatics::OnConnectionError() {
+     // Return an empty list to indicate that no barcode formats are supported
+     // since this connection failure indicates barcode detection is, in general,
+     // not supported by the platform.
+-    resolver->Resolve(Vector<V8BarcodeFormat>());
++    resolver->Resolve(ToV8Formats({}));
+   }
+ }
+ 

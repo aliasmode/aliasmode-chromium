@@ -90,6 +90,18 @@ NAN = """async () => {
   const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
   return [architecture, r, other];
 }"""
+# What Chrome says about the hardware of a computer and is the same on every computer of a system.
+HARDWARE = """async () => {
+  const caps = await PublicKeyCredential.getClientCapabilities();
+  return {
+    authenticator: [await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+      caps.userVerifyingPlatformAuthenticator, caps.passkeyPlatformAuthenticator],
+    phone: caps.hybridTransport, bluetooth: navigator.bluetooth ? await navigator.bluetooth.getAvailability() : null,
+    payment: [caps["extension:payment"], await PaymentRequest.securePaymentConfirmationAvailability(),
+      await PaymentRequest.getSecurePaymentConfirmationCapabilities().then((c) => c.browserBoundKeyHardware, (e) => e.name)],
+    barcodes: window.BarcodeDetector ? (await BarcodeDetector.getSupportedFormats()).join() : null,
+  };
+}"""
 # Vector operations: relaxed ones, whose result WebAssembly leaves to the processor for some inputs, and NaN in vectors.
 VECTORS = """async () => {
   const lanes = (T, ...v) => [0xfd, 0x0c, ...new Uint8Array(T.of(...v, ...Array(16 / T.BYTES_PER_ELEMENT - v.length).fill(v.at(-1))).buffer)];
@@ -240,6 +252,24 @@ def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
         assert record["aac"] == [True, system == "macos" and HOST == "macos", True]
 
 
+def test_the_hardware_is_what_every_computer_of_the_claimed_system_has(opened, record, request):
+    system, page = opened
+    record.update(page.evaluate(HARDWARE))
+    stock = request.node.callspec.params["opened"] == "google-chrome"
+    if system == "macos":
+        assert record["barcodes"] == "aztec,code_128,code_39,code_93,data_matrix,ean_13,ean_8,itf,pdf417,qr_code,upc_e"
+        if not stock:  # a virtual Mac may have no Bluetooth and no Secure Enclave
+            assert record["authenticator"] == [True, True, True] and record["phone"] and record["bluetooth"]
+            assert record["payment"] == [True, "available", True]
+    elif system == "linux":
+        assert record["authenticator"][:2] == [False, False] and record["bluetooth"] is None and record["barcodes"] is None
+        assert record["payment"] == [False, "unavailable-feature-not-enabled", "NotSupportedError"]
+    else:
+        available, *_ = record["authenticator"]  # Windows Hello, if the user has set it up
+        assert record["payment"][:2] == [True, "available" if available else "unavailable-no-user-verifying-platform-authenticator"]
+        assert record["barcodes"] is None and (HOST == "windows" or record["payment"][2])
+
+
 def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
     system, page = opened
 
@@ -312,8 +342,11 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     if HOST == "windows":
         pytest.skip("a headless window on Windows does not have the frame of a real one")
     (width, height), popup_height = FRAMES[system]
-    if page.evaluate("devicePixelRatio") == 1.25:  # the screen of the profile on a Mac
-        (width, height), popup_height = {"windows": ([14, 94], 72)}.get(system, FRAMES[system])
+    page_height = 349  # Chrome makes the page of a popup one pixel lower than asked
+    if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
+        # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
+        # the popup has 71 and not the 72 of Windows at this scale.
+        (width, height), popup_height, page_height = [14, 94], 71, 350
     if system == "macos":
         popup_height += new_title_bar(page)
     cdp = page.context.new_cdp_session(page)
@@ -333,9 +366,9 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
         assert record[name] == [*expected]
 
     read(page, 60, 40, 700, 500, 700 - width, 500 - height)
-    read(popup, 120, 60, 500 + width, 349 + popup_height, 500, 349)  # Chrome makes the page one pixel lower than asked
+    read(popup, 120, 60, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("moveTo(150, 80)")
-    read(popup, 150, 80, 500 + width, 349 + popup_height, 500, 349)
+    read(popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("resizeTo(600, 480)")
     read(popup, 150, 80, 600, 480, 600 - width, 480 - popup_height)
 
