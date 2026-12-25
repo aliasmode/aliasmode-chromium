@@ -278,7 +278,7 @@
    "file": "dispersion/furniture.json",
    "label": "furniture",
    "option_sets": 7,
-   "options": 19,
+   "options": 64,
    "selection": "single",
    "servability": "none"
   },
@@ -415,11 +415,6 @@
   "note": "A profile never varies these. When one is wrong it is a build or patch defect, not a profile defect (docs/FINGERPRINTS.md section 8).",
   "owner": "the build"
  },
- "language_sets": [
-  "en-US",
-  "en-GB",
-  ""
- ],
  "model": "anchors+dispersion",
  "model_description": "A profile is composed, not selected from a list. Invariants belong to the build, anchors are measured GPU capability clusters taken atomically, and dispersion axes are enumerated real-world options drawn by seed. See docs/FINGERPRINTS.md.",
  "native_loader": {

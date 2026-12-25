@@ -237,7 +237,7 @@ The seed never draws the locale or the timezone. The Python and Node packages fi
 - As in Chrome on the stable channel, `navigator.languages` lists the whole list and `Accept-Language` sends it with q-values, such as `en-US,en;q=0.9`, as the last header of a request.
 - **Default.** `en-US`, never the host's language. Host mode keeps the host's.
 - The browser writes the UI locale into `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` before it starts any other process. `--lang` has no effect on a persona.
-- The speech voices follow the first tag. A Windows persona lists its `en-GB` voice set for `en-GB` and its `en-US` set for every other tag.
+- The speech voices follow the first tag: a Windows persona lists the voices of that language's speech pack, a macOS persona those of a Mac in that language. A tag without a list of its own takes the one of its language, and a language without voices the one of `en-US`.
 
 ### `--fingerprint-timezone`
 

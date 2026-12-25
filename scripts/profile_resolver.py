@@ -479,9 +479,6 @@ def _validate_catalogue_index(catalogue: Mapping[str, Any]) -> None:
         raise ResolverError("catalogue browser_build is missing or invalid")
     if catalogue.get("platforms") != sorted(PLATFORMS):
         raise ResolverError("catalogue platforms must list every supported persona")
-    language_sets = catalogue.get("language_sets")
-    if not isinstance(language_sets, list) or "" not in language_sets:
-        raise ResolverError("catalogue language_sets must include the empty projection key")
 
     anchors = catalogue.get("anchors")
     if not isinstance(anchors, list) or not anchors:
@@ -639,6 +636,17 @@ def _validate_axis(axis: str, doc: Mapping[str, Any]) -> None:
                     )
 
 
+def _expand_voices(doc: dict[str, Any]) -> None:
+    """Mirror of patch 0244: the table writes a voice as `name|language`, and one of Google's
+    network service as `name|language|network`. The first of a list is the default one."""
+    for option_set in doc["option_sets"]:
+        for option in option_set["options"]:
+            speech = option["value"]["speech"]
+            speech["voices"] = [
+                {"name": name, "lang": lang, "default": index == 0, "local_service": not network}
+                for index, (name, lang, *network) in enumerate(voice.split("|") for voice in speech["voices"])]
+
+
 def load_dispersion(base_dir: Path | None = None) -> dict[str, dict[str, Any]]:
     """Load and validate every dispersion table, including each option's value."""
     base = Path(base_dir) if base_dir is not None else DEFAULT_CATALOGUE.parent
@@ -649,6 +657,8 @@ def load_dispersion(base_dir: Path | None = None) -> dict[str, dict[str, Any]]:
         if not path.is_file():
             raise ResolverError(f"dispersion table is missing: {path}")
         doc = _read_object(path, f"dispersion table {axis}")
+        if axis == "voices":
+            _expand_voices(doc)
         _validate_axis(axis, doc)
         tables[axis] = doc
     extra = {p.stem for p in root.glob("*.json")} - set(AXES)
@@ -924,17 +934,22 @@ def _option_set(axis: str, table: Mapping[str, Any], parents: Mapping[str, Any])
     return list(matches[0]["options"])
 
 
-def _language_key(locale_tag: Any, table: Mapping[str, Any]) -> str:
+def _language_key(locale_tag: Any, table: Mapping[str, Any], parents: Mapping[str, str]) -> str:
     """Total projection of the named application locale onto the voices table's keys.
 
     The key is the locale's tag, never the Accept-Language list: a single
     `--fingerprint-locale` tag writes no list, and the voices a machine has
-    installed follow the language it was set up in. Computed before the draw,
-    so it is a key projection and never a fallback after a failed match.
+    installed follow the language it was set up in. A tag without a set of its
+    own takes the set of its language alone, `es` for es-CO (patch 0244).
+    Computed before the draw, so it is a key projection and never a fallback
+    after a failed match.
     """
-    available = {entry["key"]["languages"] for entry in table["option_sets"]}
-    if isinstance(locale_tag, str) and locale_tag in available:
-        return locale_tag
+    available = {entry["key"]["languages"] for entry in table["option_sets"]
+                 if all(parents.get(name) == value for name, value in entry["key"].items() if name != "languages")}
+    if isinstance(locale_tag, str):
+        for key in (locale_tag, locale_tag.split("-", 1)[0]):
+            if key in available:
+                return key
     return ""
 
 
@@ -1479,6 +1494,17 @@ def _member_webgpu(record: Mapping[str, Any], cluster: Mapping[str, Any],
     return section or None
 
 
+# The panels of the MacBooks with a notch, at the sizes of text that the user can
+# pick, and how high the menu bar is there: since macOS 26, and before.
+# base/apostate/compose.cc has the same table.
+NOTCH_PANELS = {
+    (1280, 832): (29, 33), (1352, 878): (30, 34), (1440, 932): (29, 34),
+    (1470, 956): (33, 38), (1496, 967): (29, 34), (1512, 982): (33, 38),
+    (1710, 1107): (34, 39), (1710, 1112): (38, 44), (1728, 1117): (33, 38),
+    (1800, 1169): (39, 44), (1920, 1243): (38, 43), (2056, 1329): (39, 44),
+}
+
+
 def _derive_work_area(profile: dict[str, Any]) -> None:
     """Turn panel geometry plus furniture insets into the avail_* rectangle."""
     screen = profile.get("screen")
@@ -1496,6 +1522,9 @@ def _derive_work_area(profile: dict[str, Any]) -> None:
             # leave the geometry host-inherited.
             profile.pop("screen")
         return
+    platform = profile.get("platform") or {}
+    if platform.get("name") == "macOS" and platform.get("version") and (width, height) in NOTCH_PANELS:
+        top = NOTCH_PANELS[width, height][int(platform["version"].split(".")[0]) < 26]
     # coh: coh.screen-avail-inset - a work area no display could have is rejected
     # here. Only the geometric half: nothing checks the insets against the OS the
     # profile claims, which is the half the edge still carries.
@@ -1803,7 +1832,7 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
             # depends on where in this loop it happens.
             locale_sources = _resolve_locale_surface(profile, cfg, host, locale_entry)
             parents["languages"] = _language_key(
-                _named_locale_tag(profile.get("locale")), table)
+                _named_locale_tag(profile.get("locale")), table, parents)
         options = _option_set(axis, table, parents)
         options = _servable(axis, table["servability"], options, host_for_axes, dropped)
         if axis == "os_release" and cfg.get("os_release"):

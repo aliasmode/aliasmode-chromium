@@ -171,13 +171,10 @@ class CatalogueIntegrityTests(unittest.TestCase):
             expected = {(platform, release)
                         for platform, ids in releases.items() for release in ids}
             self.assertEqual(expected, keys, f"{axis} option sets are not total")
-        language_sets = set(self.catalogue["language_sets"])
-        voice_keys = {(s["key"]["platform"], s["key"]["os_release"], s["key"]["languages"])
-                      for s in self.tables["voices"]["option_sets"]}
-        expected_voices = {(platform, release, languages)
-                           for platform, ids in releases.items()
-                           for release in ids for languages in language_sets}
-        self.assertEqual(expected_voices, voice_keys)
+        # A locale without voices of its own takes those of the empty string.
+        voice_keys = {(s["key"]["platform"], s["key"]["os_release"])
+                      for s in self.tables["voices"]["option_sets"] if s["key"]["languages"] == ""}
+        self.assertEqual({(platform, release) for platform, ids in releases.items() for release in ids}, voice_keys)
         anchor_ids = {anchor["id"] for anchor in self.catalogue["anchors"]}
         identities = set()
         for table in ("gpu_identity", "gpu_identity_v2"):
@@ -985,9 +982,10 @@ class CompositionTests(unittest.TestCase):
 
     def test_voices_are_keyed_on_the_named_application_locale(self) -> None:
         table = resolver.load_dispersion()["voices"]
-        self.assertEqual("en-US", resolver._language_key("en-US", table))
-        self.assertEqual("", resolver._language_key("fr-FR", table))
-        self.assertEqual("", resolver._language_key(None, table))
+        windows = {"platform": "windows", "os_release": "windows-11"}
+        self.assertEqual("en-US", resolver._language_key("en-US", table, windows))
+        self.assertEqual("", resolver._language_key("sw-KE", table, windows))
+        self.assertEqual("", resolver._language_key(None, table, windows))
         # A single tag keys on itself and a list on its first tag. The table
         # used to be keyed on whole lists, so the bare tag the launchers pass
         # matched no key and the persona lost its own voice set.

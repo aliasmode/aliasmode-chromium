@@ -1,0 +1,116 @@
+Subject: [PATCH] speech: the voices are those of a system in the profile's language
+
+Only en-US and en-GB had voices of their own. A German or a Japanese Windows
+profile listed the three English voices, and every macOS profile the voices of an
+English Mac with Albert first, where stock Chrome puts the voice of the system.
+The table now has the lists of real systems per language: a macOS translates the
+names of its voices, and a Windows has the voices of its language pack. A tag
+that the table does not have takes the set of its language alone: es-CO has the
+voices of es-MX.
+
+The table writes a voice as "name|language", and one of Google's network service
+as "name|language|network". The first voice of a list is the default one, as it
+is in every Chrome.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 12c7c0a..3c16705 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "base/apostate/compose.h"
+ 
++#include <algorithm>
+ #include <clocale>
+ #include <cstdint>
+ #include <cstdlib>
+@@ -33,6 +34,7 @@
+ #include "base/notreached.h"
+ #include "base/process/process.h"
+ #include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+ #include "base/values.h"
+ #include "build/build_config.h"
+@@ -137,6 +139,28 @@ std::string_view DefaultPersonaForHost(std::string_view host_platform) {
+   return host_platform;
+ }
+ 
++// AliasMode (0244): the voices table writes a voice as "name|language", and one
++// of Google's network service as "name|language|network". The first voice of a
++// list is the default one, as it is in every Chrome.
++void ExpandVoices(DictValue& fragment) {
++  ListValue* voices = fragment.FindListByDottedPath("speech.voices");
++  if (!voices) {
++    return;
++  }
++  ListValue expanded;
++  for (const Value& voice : *voices) {
++    const std::vector<std::string_view> parts = SplitStringPiece(
++        voice.GetString(), "|", KEEP_WHITESPACE, SPLIT_WANT_ALL);
++    CHECK_GE(parts.size(), 2u);
++    expanded.Append(DictValue()
++                        .Set("name", parts[0])
++                        .Set("lang", parts[1])
++                        .Set("default", expanded.empty())
++                        .Set("local_service", parts.size() == 2));
++  }
++  *voices = std::move(expanded);
++}
++
+ // Parses one option's profile fragment.
+ //
+ // A fragment that does not parse is a defect in the compiled catalogue, not a
+@@ -151,6 +175,9 @@ DictValue ParseFragment(std::string_view axis, std::string_view json) {
+                << "' carries a value that is not a JSON object; the binary was "
+                   "built with a broken catalogue";
+   }
++  if (axis == "voices") {
++    ExpandVoices(*parsed);
++  }
+   return std::move(*parsed);
+ }
+ 
+@@ -181,6 +208,9 @@ ClaimedIdentity IdentityFromProfile(const DictValue& profile) {
+ // table's own keys: `en-GB` for a launch that named en-GB, whether as a single
+ // tag or as the first tag of a list.
+ //
++// AliasMode (0244): a tag without a set of its own takes the set of its
++// language alone, `es` for es-CO, if the release of the system has one.
++//
+ // Keyed on the locale rather than on the Accept-Language list, because a single
+ // tag writes no list, and the voices a machine has installed follow the
+ // language it was set up in rather than the list its browser sends.
+@@ -190,11 +220,19 @@ ClaimedIdentity IdentityFromProfile(const DictValue& profile) {
+ // there is never a miss to recover from. A locale nobody measured, and a launch
+ // that named none, project onto the empty-string set.
+ std::string ProjectLanguages(const DispersionAxis& axis,
++                             const std::map<std::string, std::string>& resolved,
+                              std::string_view locale_tag) {
+-  for (const DispersionOptionSet& option_set : axis.option_sets) {
+-    for (const ConditionKey& entry : option_set.key) {
+-      if (entry.name == "languages" && entry.value == locale_tag) {
+-        return std::string(locale_tag);
++  for (const std::string_view languages :
++       {locale_tag, locale_tag.substr(0, locale_tag.find('-'))}) {
++    for (const DispersionOptionSet& option_set : axis.option_sets) {
++      if (std::ranges::all_of(option_set.key, [&](const ConditionKey& entry) {
++            if (entry.name == "languages") {
++              return entry.value == languages;
++            }
++            const auto it = resolved.find(std::string(entry.name));
++            return it != resolved.end() && it->second == entry.value;
++          })) {
++        return std::string(languages);
+       }
+     }
+   }
+@@ -1483,7 +1521,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+           locale_tag = ComposedLocaleTag(*list);
+         }
+       }
+-      resolved["languages"] = ProjectLanguages(axis, locale_tag);
++      resolved["languages"] = ProjectLanguages(axis, resolved, locale_tag);
+     }
+ 
+     // An axis that hangs off the anchor has nothing to hang off when the GPU

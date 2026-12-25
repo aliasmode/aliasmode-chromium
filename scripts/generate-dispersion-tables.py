@@ -1039,8 +1039,9 @@ def check_conditioning(axes: list[dict]) -> None:
     build failures.
 
     Only parents that are themselves dispersion axes can be checked here:
-    `platform`, `anchor` and `languages` are resolved by the compositor from the
-    host, the corpus and the locale policy.
+    `platform` and `anchor` are resolved by the compositor from the host and the
+    corpus. `languages` is the launch's locale where a release has a set for it,
+    else the empty string, so every release needs that one.
     """
     option_ids = {
         axis["axis"]: {
@@ -1067,6 +1068,11 @@ def check_conditioning(axes: list[dict]) -> None:
                     f"axis {axis['axis']!r} is conditioned on {parent!r} and has option "
                     f"sets keyed on {unknown}, which {parent!r} cannot resolve"
                 )
+            if "languages" in axis["conditioned_on"]:
+                used = {
+                    option_set["key"][parent] for option_set in axis["option_sets"]
+                    if option_set["key"]["languages"] == ""
+                }
             missing = sorted(option_ids[parent] - used)
             if missing:
                 raise GeneratorError(
@@ -1133,12 +1139,6 @@ def emit_header(meta: dict) -> str:
     out.append(
         f"inline constexpr std::string_view kCatalogueDigest = {cpp_string(meta['catalogue_digest'])};"
     )
-    out.append("")
-    out.append("// The application locales the voices table has measured option sets")
-    out.append("// for. A named locale that is not one of these projects onto the")
-    out.append("// empty-string set before the draw, which keeps option-set matching exact")
-    out.append("// and total instead of recovering from a failed match.")
-    out.append("BASE_EXPORT span<const std::string_view> LanguageSets();")
     out.append("")
     out.append("// Dotted profile paths whose arrays are unioned rather than replaced when")
     out.append("// two option fragments both carry them. Everything else replaces, so a")
@@ -1324,7 +1324,6 @@ def emit_source(axes: list[dict], anchors: list[dict], meta: dict) -> str:
     out.append("namespace {")
     out.append("")
 
-    emit_string_array(out, "kLanguageSets", list(meta["language_sets"]))
     emit_string_array(out, "kUnionArrayPaths", list(meta["union_array_paths"]))
 
     # `theme` only. The catalogue's locale policies are not compiled in: the
@@ -1363,13 +1362,6 @@ def emit_source(axes: list[dict], anchors: list[dict], meta: dict) -> str:
         out.append("")
 
     out.append("}  // namespace")
-    out.append("")
-    out.append("span<const std::string_view> LanguageSets() {")
-    if meta["language_sets"]:
-        out.append("  return span<const std::string_view>(kLanguageSets);")
-    else:
-        out.append("  return {};")
-    out.append("}")
     out.append("")
     out.append("span<const std::string_view> UnionArrayPaths() {")
     if meta["union_array_paths"]:
@@ -1507,19 +1499,6 @@ def parse_catalogue(path: Path, pinned_version: str) -> dict:
             f"Chromium version {pinned_version!r}",
         )
 
-    language_sets = raw.get("language_sets")
-    if not isinstance(language_sets, list) or not all(
-        isinstance(item, str) for item in language_sets
-    ):
-        die(path, "`language_sets` must be a list of strings")
-    if "" not in language_sets:
-        die(
-            path,
-            "`language_sets` must contain the empty-string key: it is what "
-            "every unmeasured locale projects onto, and without "
-            "it option-set matching stops being total",
-        )
-
     # The catalogue's locale policies are still parsed and validated below --
     # scripts/profile_resolver.py's --locale-policy selects one by id, so a
     # malformed one is still a catalogue defect worth failing the build over --
@@ -1532,7 +1511,6 @@ def parse_catalogue(path: Path, pinned_version: str) -> dict:
         "profile_schema_version": str(raw["profile_schema_version"]),
         "catalogue_version": str(raw["catalogue_version"]),
         "chromium_version": browser_build,
-        "language_sets": sorted(set(language_sets)),
         "union_array_paths": list(UNION_ARRAY_PATHS),
         "locale_policies": parse_policies(path, raw, "locale"),
         "theme_policies": parse_policies(path, raw, "theme"),

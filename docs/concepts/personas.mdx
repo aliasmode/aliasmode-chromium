@@ -48,7 +48,7 @@ Each platform draws from its own tables. The counts are those of Apostate 0.4.4,
 | Machines | desktop tower, small desktop, 15-inch laptop | MacBook Air, MacBook Pro, Mac mini, Mac Studio | desktop tower |
 | Screens | 1280x720 to 3440x1440, pixel ratio 1 to 1.5, taskbar at the bottom | each Mac's built-in display, Studio Display, external 1080p and 1440p, with menu bar and Dock | 1920x1080 to 3840x2160, GNOME, KDE or no panel |
 | Font families | 90 to 96 | 184 | 9, plus 4 from an optional Ubuntu pack |
-| Voices | 22, from a US or UK English install | 199 | 19 network voices |
+| Voices | 20 to 29, those of a Windows in the profile's language | 199 on macOS 26, 210 on macOS 15, with their names in the profile's language | 19 network voices |
 | Audio buffer | 480 frames | 256 frames | 512 frames |
 
 [GPU models](/reference/gpu-models) and [Font lists](/reference/font-lists) list every model and family.
@@ -141,7 +141,7 @@ apostate run -- --fingerprint=42 --fingerprint-platform=windows --fingerprint-ex
     locale.application        composed-default  native-derived         en-US
     locale.accept_languages   composed-default  native-derived         (the en-US bundle's default)
     locale.timezone           host-inherited    host-inherited         (inherited)
-    voices                    dispersion        physical-ground-truth  macos-bundled
+    voices                    dispersion        compatibility-capture  macos-bundled
     extensions                dispersion        physical-ground-truth  absent
     theme                     dispersion        catalogue-value        light
     ```
