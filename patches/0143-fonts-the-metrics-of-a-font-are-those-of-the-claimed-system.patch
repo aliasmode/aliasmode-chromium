@@ -12,7 +12,7 @@ MetricsForClaimedSystem() gives the numbers that its font library takes:
   them, or the typo numbers of a font with USE_TYPO_METRICS; the heights
   of letters from the OS/2 table, from the outlines of "x" and "H", or a
   half and seven tenths of the em.
-- macOS: always the hhea line.
+- macOS: always the hhea line, whose gap may be below zero.
 - Linux: hhea, or the typo numbers with USE_TYPO_METRICS, and the average
   width of the OS/2 table.
 
@@ -24,15 +24,16 @@ on the three systems, with fonts in which every number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b5829..64d88af 100644
+index 76b5829..0b855cb 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -29,6 +29,12 @@
+@@ -29,6 +29,13 @@
  
  #include "third_party/blink/renderer/platform/fonts/font_metrics.h"
  
 +#include <algorithm>
 +#include <array>
++#include <cmath>
 +#include <optional>
 +#include <string>
 +
@@ -40,7 +41,7 @@ index 76b5829..64d88af 100644
  #include "base/compiler_specific.h"
  #include "base/containers/span.h"
  #include "build/build_config.h"
-@@ -37,6 +43,7 @@
+@@ -37,6 +44,7 @@
  #include "third_party/blink/renderer/platform/wtf/math_extras.h"
  #include "third_party/skia/include/core/SkFont.h"
  #include "third_party/skia/include/core/SkFontMetrics.h"
@@ -48,7 +49,7 @@ index 76b5829..64d88af 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  namespace blink {
-@@ -47,6 +54,128 @@ namespace blink {
+@@ -47,6 +55,145 @@ namespace blink {
  static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
  #endif
  
@@ -124,11 +125,27 @@ index 76b5829..64d88af 100644
 +  }
 +  const float scale = font.getSize() / units_per_em;
 +
++  // A number of the line at this size, with the steps that decide a half:
++  // DirectWrite multiplies first. CoreText has the numbers of a font with
++  // TrueType outlines as 16.16 fractions of the em, so an ascent of 0.9 em is
++  // 13 at 15px there, not 14.
++  const bool fixed =
++      system == System::kMac &&
++      face.getTableSize(SkSetFourByteTag('g', 'l', 'y', 'f')) > 0;
++  const auto scaled = [&](int units) -> float {
++    if (fixed) {
++      return std::round(units * 65536.0 / units_per_em) / 65536 *
++             font.getSize();
++    }
++    return font.getSize() * units / units_per_em;
++  };
++
 +  // The line. DirectWrite takes usWinAscent and usWinDescent, and the gap is
 +  // what is left of the hhea line beyond them, never negative. With
 +  // USE_TYPO_METRICS it takes the typo numbers, also from an OS/2 table older
-+  // than version 4, such as that of Cambria Math. CoreText takes hhea, and so
-+  // does Linux, but with that bit the typo numbers.
++  // than version 4, such as that of Cambria Math. CoreText takes hhea, with a
++  // gap below zero as it is, and so does Linux, but with that bit the typo
++  // numbers.
 +  const bool typo =
 +      system != System::kMac && (os2.U16(62) & 0x80) && os2.S16(68) > 0;
 +  int ascent = typo ? os2.S16(68) : hhea.S16(4);
@@ -140,9 +157,10 @@ index 76b5829..64d88af 100644
 +    descent = os2.U16(76);
 +  }
 +  if (ascent > 0 && descent > 0) {
-+    metrics.fAscent = -ascent * scale;
-+    metrics.fDescent = descent * scale;
-+    metrics.fLeading = std::max(line_gap, 0) * scale;
++    metrics.fAscent = -scaled(ascent);
++    metrics.fDescent = scaled(descent);
++    metrics.fLeading =
++        scaled(system == System::kMac ? line_gap : std::max(line_gap, 0));
 +  }
 +
 +  // The widest character, and the average one, which only Linux takes from the
@@ -177,7 +195,7 @@ index 76b5829..64d88af 100644
  void FontMetrics::AscentDescentWithHacks(
      float& ascent,
      float& descent,
-@@ -58,8 +187,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -58,8 +205,7 @@ void FontMetrics::AscentDescentWithHacks(
    SkTypeface* face = font.getTypeface();
    DCHECK(face);
  
@@ -187,7 +205,7 @@ index 76b5829..64d88af 100644
  
    if (ascent_override)
      metrics.fAscent = -platform_data.size() * ascent_override.value();
-@@ -77,7 +205,8 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -77,7 +223,8 @@ void FontMetrics::AscentDescentWithHacks(
    static const uint32_t kVdmxTag = SkSetFourByteTag('V', 'D', 'M', 'X');
    int pixel_size = ClampTo<int>(platform_data.size() + 0.5);
    // TODO(xiaochengh): How do we support ascent/descent override with VDMX?
@@ -197,7 +215,7 @@ index 76b5829..64d88af 100644
        (font.getHinting() == SkFontHinting::kFull ||
         font.getHinting() == SkFontHinting::kNormal)) {
      size_t vdmx_size = face->getTableSize(kVdmxTag);
-@@ -126,7 +255,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -126,7 +273,7 @@ void FontMetrics::AscentDescentWithHacks(
      // the descent part of the glyph may be truncated when displayed in a
      // 'overflow: hidden' container.  To avoid that, borrow 1 unit from the
      // ascent when possible.
@@ -206,7 +224,7 @@ index 76b5829..64d88af 100644
          platform_data.GetFontRenderStyle().use_subpixel_positioning &&
          ascent >= 1) {
        ++descent;
-@@ -144,9 +273,10 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -144,9 +291,10 @@ void FontMetrics::AscentDescentWithHacks(
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
    String family_name = platform_data.FontFamilyName();

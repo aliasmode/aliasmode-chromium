@@ -1031,10 +1031,10 @@ index 02e7504..671c2e7 100644
    CharacterFallbackCache character_fallback_cache_;
    HashSet<AtomicString> unavailable_font_families_;
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index a6733e4..ecca4d2 100644
+index 854999e..9598a0e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -267,7 +267,6 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -286,7 +286,6 @@ void FontMetrics::AscentDescentWithHacks(
  #endif
    }
  
@@ -1042,7 +1042,7 @@ index a6733e4..ecca4d2 100644
    // We are preserving this ascent hack to match Safari's ascent adjustment
    // in their SimpleFontDataMac.mm, for details see crbug.com/445830.
    // We need to adjust Times, Helvetica, and Courier to closely match the
-@@ -275,13 +274,14 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -294,13 +293,14 @@ void FontMetrics::AscentDescentWithHacks(
    // web standard. The AppKit adjustment of 20% is too big and is
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.

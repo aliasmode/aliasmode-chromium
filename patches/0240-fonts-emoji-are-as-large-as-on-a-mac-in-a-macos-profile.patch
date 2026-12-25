@@ -11,21 +11,22 @@ The font of the emoji now follows these rules where Fontations works by
 those of CoreText, for the width, the box, the picture and the line.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 64d88af..a6733e4 100644
+index 0b855cb..854999e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -141,7 +141,10 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+@@ -158,7 +158,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
      ascent = os2.U16(74);
      descent = os2.U16(76);
    }
 -  if (ascent > 0 && descent > 0) {
 +  // The line of the emoji of macOS follows their pictures, see Fontations.
-+  const bool emoji = system == System::kMac &&
-+                     face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
++  const bool emoji =
++      system == System::kMac &&
++      face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
 +  if (ascent > 0 && descent > 0 && !emoji) {
-     metrics.fAscent = -ascent * scale;
-     metrics.fDescent = descent * scale;
-     metrics.fLeading = std::max(line_gap, 0) * scale;
+     metrics.fAscent = -scaled(ascent);
+     metrics.fDescent = scaled(descent);
+     metrics.fLeading =
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 index 0054351..b7289a1 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp

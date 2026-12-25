@@ -47,23 +47,31 @@ CHARACTERS = {
 }
 # The width of a text in the system font, which has its own shapes for small text, and the height of a line.
 SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
-LINES = {"Arial": 115, "Times": 115, "Helvetica": 115, "Courier": 115, "Menlo": 117, "'PingFang SC'": 140, "system-ui": 118}
-READ = """([same, unlisted, characters, system, lines]) => {
+LINES = {"100px Arial": 115, "100px Times": 115, "100px Helvetica": 115, "100px Courier": 115, "100px Menlo": 117,
+         "100px 'PingFang SC'": 140, "100px system-ui": 118, "16px 'Myanmar Sangam MN'": 22}
+# A line above and below its baseline, where one of the two ends in a half: only a CFF font rounds it up.
+HALVES = {"15px 'PT Sans'": [13, 4], "20px AppleGothic": [18, 6], "100px Herculanum": [79, 21], "15px SignPainter": [11, 3]}
+READ = """([same, unlisted, characters, system, lines, halves]) => {
   const text = document.createElement("canvas").getContext("2d");
   const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
-  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, hyphen: {} };
+  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, halves: {}, hyphen: {} };
   for (const [one, other] of Object.entries(same)) r.same[one] = [one, other].map((font) => wide(font, "Hamburgefonstiv 0123"));
   for (const name of unlisted) r.unlisted[name] = [name, "No Such Font"].map((family) => wide(`100px '${family}'`, "Hamburgefonstiv 0123"));
   for (const [base, letters] of Object.entries(characters)) for (const [letter, font] of Object.entries(letters))
     r.characters[`${base} ${letter}`] = [base, font].map((family) => wide(`100px '${family}'`, letter));
   for (const font of system) r.system[font] = wide(`${font} system-ui`, "Hamburgefonstiv 0123");
-  for (const family of lines) {
+  for (const font of lines) {
     const line = document.createElement("p");
-    line.style.cssText = `position:absolute;margin:0;font:100px ${family}`;
+    line.style.cssText = `position:absolute;margin:0;font:${font}`;
     line.textContent = "x";
     document.body.append(line);
-    r.lines[family] = line.getBoundingClientRect().height;
+    r.lines[font] = line.getBoundingClientRect().height;
     line.remove();
+  }
+  for (const font of halves) {
+    text.font = font;
+    const box = text.measureText("x");
+    r.halves[font] = [box.fontBoundingBoxAscent, box.fontBoundingBoxDescent];
   }
   // Arial has no hyphen but the minus of the keyboard.
   for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
@@ -82,7 +90,8 @@ def page(binary, server, tmp_path):
 
     if not (MAC or FOLDER):
         pytest.skip("set ALIASMODE_MAC_FONTS to a folder with the fonts of macOS and their index")
-    args = harness.switches(harness.Launch("macos", "42"))
+    # The numbers are of a screen with one pixel per CSS pixel.
+    args = [*harness.switches(harness.Launch("macos", "42")), "--force-device-scale-factor=1"]
     if FOLDER and not MAC:
         args.append(f"--aliasmode-mac-fonts={FOLDER}")
     with sync_playwright() as playwright:
@@ -94,7 +103,7 @@ def page(binary, server, tmp_path):
 
 
 def test_a_font_answers_as_on_a_mac(page, record):
-    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES)]))
+    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES), list(HALVES)]))
     for one, (width, other) in record["same"].items():
         assert width == pytest.approx(other, abs=0.01), f"{one} is not {SAME[one]}"
     for name, (width, other) in record["unlisted"].items():
@@ -106,6 +115,7 @@ def test_a_font_answers_as_on_a_mac(page, record):
         assert width == pytest.approx(minus, abs=0.01), f"U+{hyphen.upper()} is from another font"
     assert record["system"] == pytest.approx(SYSTEM, abs=0.01)
     assert record["lines"] == pytest.approx(LINES, abs=0.01)
+    assert record["halves"] == HALVES
 
 
 def test_a_font_is_local_under_its_full_names(page, record):
