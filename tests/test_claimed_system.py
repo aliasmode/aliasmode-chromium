@@ -564,6 +564,30 @@ def test_a_notch_of_the_wheel_is_the_one_of_the_claimed_system(binary, server, t
     assert sideways == ([step, 0, -120, 0, 0] if system == "macos" else down)
 
 
+@pytest.mark.skipif(not (HOST == "windows" and os.environ.get("APOSTATE_TOUCH_SCREEN") == "1"),
+                    reason="gives the computer a touch screen (set APOSTATE_TOUCH_SCREEN=1 on a throwaway Windows computer)")
+def test_only_a_profile_of_this_system_shows_the_touch_screen(binary, server, tmp_path, record):
+    """No Mac has a touch screen: a site takes a Mac with touch points for an iPad."""
+    import ctypes
+
+    from playwright.sync_api import sync_playwright
+
+    screen = ctypes.windll.user32.CreateSyntheticPointerDevice(2, 10, 1)  # PT_TOUCH, 10 fingers, POINTER_FEEDBACK_DEFAULT
+    assert screen, ctypes.get_last_error()
+    with sync_playwright() as playwright:
+        for system in [*SYSTEMS, None]:
+            args = harness.switches(harness.Launch(system, "42")) if system else ["--no-first-run"]
+            context = playwright.chromium.launch_persistent_context(
+                str(tmp_path / str(system)), executable_path=binary if system else os.environ["CHROME_BIN"], headless=False, no_viewport=True, args=args)
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            record[str(system)] = page.evaluate("""() => [navigator.maxTouchPoints, ...["(any-pointer: coarse)", "(any-pointer: fine)", "(pointer: fine)",
+                "(any-hover: hover)", "(hover: hover)"].map((query) => matchMedia(query).matches), "ontouchstart" in window]""")
+            context.close()
+    assert record["windows"] == record["None"] == [10, True, True, True, True, True, False]
+    assert record["macos"] == record["linux"] == [0, False, True, True, True, True, False]
+
+
 @pytest.mark.skipif(not (HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")), reason="moves the pointer of an X display")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, tmp_path, record, system):

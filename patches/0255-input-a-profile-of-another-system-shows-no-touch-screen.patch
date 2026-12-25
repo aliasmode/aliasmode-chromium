@@ -1,0 +1,59 @@
+Subject: [PATCH] input: a profile of another system shows no touch screen
+
+On a laptop with a touch screen every profile read navigator.maxTouchPoints 10
+and (any-pointer: coarse). That is right for a Windows profile on Windows, which
+is what stock Chrome says there. No Mac has a touch screen, and a site takes a
+Mac with touch points for an iPad. A profile of another system than the
+computer's now has a mouse and no touch screen.
+
+diff --git a/content/browser/web_contents/slow_web_preference_cache.cc b/content/browser/web_contents/slow_web_preference_cache.cc
+index 03e0b37..80f6206 100644
+--- a/content/browser/web_contents/slow_web_preference_cache.cc
++++ b/content/browser/web_contents/slow_web_preference_cache.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/web_contents/slow_web_preference_cache.h"
+ 
++#include <string_view>
++
+ #include "base/apostate/profile.h"
+ 
+ #include "base/command_line.h"
+@@ -32,6 +34,20 @@ namespace content {
+ 
+ namespace {
+ 
++// AliasMode (0255): whether the profile claims another operating system.
++bool ClaimsOtherSystem() {
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kThisSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kThisSystem = "macOS";
++#else
++  constexpr std::string_view kThisSystem = "Linux";
++#endif
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile && profile->ua_platform() &&
++         *profile->ua_platform() != kThisSystem;
++}
++
+ // These values are persisted to logs. Entries should not be renumbered and
+ // numeric values should never be reused.
+ enum class AllPointerTypes {
+@@ -208,6 +224,16 @@ bool SlowWebPreferenceCache::Update() {
+ 
+   pointer_events_max_touch_points_ = ui::MaxTouchPoints();
+ 
++  // AliasMode (0255): a Mac with the touch screen of this computer would be an
++  // iPad to a site.
++  if (ClaimsOtherSystem()) {
++    available_pointer_types_ = ui::POINTER_TYPE_FINE;
++    available_hover_types_ = ui::HOVER_TYPE_HOVER;
++    primary_pointer_type_ = blink::mojom::PointerType::kPointerFineType;
++    primary_hover_type_ = blink::mojom::HoverType::kHoverHoverType;
++    pointer_events_max_touch_points_ = 0;
++  }
++
+   number_of_cpu_cores_ = base::SysInfo::NumberOfProcessors();
+ 
+   AllPointerTypes all_pointer_types = AllPointerTypes::kNone;
