@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import pickle
 import re
 import platform as _platform_module
 import sys
@@ -689,7 +690,8 @@ def load_anchors(catalogue: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     return anchors
 
 
-_CATALOGUE_CACHE: dict[tuple[str, int], tuple[dict[str, Any], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]] = {}
+# Pickled: a caller gets its own copy, and pickle makes one several times faster than copy.deepcopy.
+_CATALOGUE_CACHE: dict[tuple[str, int], bytes] = {}
 
 
 def _catalogue_stamp(catalogue_path: Path) -> int:
@@ -704,7 +706,7 @@ def _load_catalogue(path: Path | str | None = None) -> tuple[dict[str, Any], dic
     cache_key = (str(catalogue_path), _catalogue_stamp(catalogue_path))
     cached = _CATALOGUE_CACHE.get(cache_key)
     if cached is not None:
-        return copy.deepcopy(cached)
+        return pickle.loads(cached)
     catalogue = _read_object(catalogue_path, "catalogue")
     _validate_catalogue_index(catalogue)
     tables = load_dispersion(catalogue_path.parent)
@@ -717,8 +719,8 @@ def _load_catalogue(path: Path | str | None = None) -> tuple[dict[str, Any], dic
                 entry["options"] != sum(len(s["options"]) for s in doc["option_sets"]):
             raise ResolverError(f"catalogue axis counts for {entry['axis']} disagree with its table")
     anchors = load_anchors(catalogue)
-    _CATALOGUE_CACHE[cache_key] = (catalogue, tables, anchors)
-    return copy.deepcopy((catalogue, tables, anchors))
+    _CATALOGUE_CACHE[cache_key] = pickle.dumps((catalogue, tables, anchors), pickle.HIGHEST_PROTOCOL)
+    return catalogue, tables, anchors
 
 
 def load_catalogue(path: Path | str | None = None) -> dict[str, Any]:
