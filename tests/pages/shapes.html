@@ -1,0 +1,34 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shapes</title>
+<body>
+<script>
+// Arcs, a curve and gradients on a canvas that the processor draws, and on an ordinary one.
+(async () => {
+  const value = {};
+  for (const [name, options] of [["processor", { willReadFrequently: true }], ["ordinary", {}]]) {
+    const canvas = document.createElement("canvas"), c = canvas.getContext("2d", options);
+    canvas.width = canvas.height = 128;
+    const linear = c.createLinearGradient(3, 5, 120, 101), radial = c.createRadialGradient(64, 64, 4, 64, 64, 60);
+    for (const gradient of [linear, radial]) {
+      gradient.addColorStop(0, "#fa3");
+      gradient.addColorStop(1, "#13c");
+    }
+    c.fillStyle = linear;
+    c.fillRect(0, 0, 128, 128);
+    c.fillStyle = radial;
+    c.beginPath();
+    c.arc(50.3, 48.7, 40.2, 0, 7);
+    c.fill();
+    c.strokeStyle = "#0a5";
+    c.lineWidth = 3;
+    c.beginPath();
+    c.moveTo(4, 100);
+    c.bezierCurveTo(30, 20, 90, 140, 124, 30);
+    c.stroke();
+    const digest = await crypto.subtle.digest("SHA-256", c.getImageData(0, 0, 128, 128).data);
+    value[name] = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(value) });
+})();
+</script>

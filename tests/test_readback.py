@@ -3,7 +3,7 @@
 Readback round trips are exact with --fingerprint-noise (0184), a draw reaches every pixel and a
 shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), native
 line endings are the persona's platform's (0188), and a shape is the same by every route a page has
-to it (0185).
+to it, and the same in every profile where the processor draws it (0185).
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 import sys
 
 import pytest
+
+import harness
 
 GL_NO_ERROR = 0
 GL_INVALID_VALUE = 0x0501
@@ -79,7 +81,7 @@ GPU_CANVAS = ("--ignore-gpu-blocklist", "--enable-gpu-rasterization", "--use-gl=
 
 @pytest.mark.parametrize("gpu_canvas", [False, True], ids=["host", "gpu-canvas"])
 def test_a_shape_is_the_same_by_every_route(persona_seed, gpu_canvas, probes, record):
-    """With --fingerprint-noise a curve and a gradient vary where they are rasterised (0185).
+    """With --fingerprint-noise a curve and a gradient vary where the GPU process draws them (0185).
 
     So a shape is the same from a canvas path, a Path2D, a clip and an SVG image of it (drawn,
     made into an ImageBitmap, a pattern or a WebGL texture, under a transform, inside saves and
@@ -108,6 +110,16 @@ def test_a_shape_is_the_same_by_every_route(persona_seed, gpu_canvas, probes, re
         different = {name: value for name, value in exact.items()
                      if name not in ("twoPlaces", "bothEnds") and value != 0}
         assert not different, canvas
+
+
+def test_the_processor_draws_a_shape_as_in_every_chrome(server, binary):
+    """No card and no driver has a part in it, so every computer gives these pixels and a checker holds them (0185)."""
+    gpu = GPU_CANVAS if sys.platform.startswith("linux") else ()
+    launches = [["--fingerprint=42"], ["--fingerprint=42", "--fingerprint-noise=2"], ["--fingerprint=77", "--fingerprint-noise=2"]]
+    shapes = [harness.read_page(server, binary, "shapes.html", [*switches, *gpu]) for switches in launches]
+    assert len({shape["processor"] for shape in shapes}) == 1
+    if gpu:
+        assert len({shape["ordinary"] for shape in shapes}) == 3
 
 
 @pytest.mark.parametrize("seed", ["1", "2", "3"])

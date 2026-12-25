@@ -18,7 +18,21 @@ value; with the GPU-family rule that is rare.
 
 MAX_VIEWPORT_DIMS keeps the claim. No driver refuses a viewport, it
 clamps one, and the lower value beside an ANGLE Direct3D11 renderer is
-the pair a live detector caught (SM5 mandates 32767).
+the pair a live detector caught (SM5 mandates 32767). The ranges of the
+point size and the line width keep it for the same reason.
+
+So do the limits that a page reads and hardly ever reaches: the vertex
+uniform vectors and components, the combined uniform components, the
+interleaved components of transform feedback, and MAX_ELEMENTS_VERTICES,
+MAX_ELEMENTS_INDICES and MAX_ELEMENT_INDEX, which no call checks.
+FingerprintJS and others hash the whole list, so one low value beside a
+Direct3D 11 card made a list that no computer has: a Windows profile on
+Linux had points up to 256 and 1024 vertex vectors, where every Windows
+card has 1024 and 4096, and on a Mac 511 and 1024. ANGLE's OpenGL and
+Metal backends now also take what these claim: OpenGL as many vertex
+vectors as its driver has, where ANGLE stops at 1024 for the time a
+conformance test takes, and Metal 4096 vertex vectors and uniform blocks
+of 64 KB.
 
 MAX_SAMPLES is lowered inside ANGLE (0039's ApplyProfileIntegerCaps),
 and Context::updateCaps drops each format's sample counts above the
@@ -37,10 +51,10 @@ Profiles whose anchor claims more than the host backend reports read
 the lower value from the next launch.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 3c09a77..71d8f78 100644
+index 3c09a77..4e8f63f 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
-@@ -1227,10 +1227,11 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1227,10 +1227,12 @@ std::optional<Composition> Compose(const ComposeRequest& request,
        composition.limitations.push_back(
            "anchor " + std::string(anchor->id) + " serves " +
            NumberToString(served) +
@@ -51,8 +65,9 @@ index 3c09a77..71d8f78 100644
 +          " numeric GL capability limits; each context, WebGL included, is "
 +          "served the lower of the claim and this host's backend (the higher "
 +          "for a floor), so a limit above what the host does reads as the "
-+          "host's value; MAX_VIEWPORT_DIMS is served as claimed, and a "
-+          "viewport above the host's maximum is clamped");
++          "host's value; the limits a page can only look up are served as "
++          "claimed, and so is a size that a driver clamps, such as "
++          "MAX_VIEWPORT_DIMS");
      }
      composition.surfaces.push_back({
          .surface = "anchor",
@@ -134,11 +149,225 @@ index 6eeb16e..b1b8354 100644
              // We may have limited the max samples for some required renderbuffer formats due to
              // non-conformant formats. In this case MAX_SAMPLES needs to be lowered accordingly.
              GLuint formatMaxSamples = formatCaps.sampleCounts.getMaxSamples();
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+index 9795ff0..4ee4965 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+@@ -34,6 +34,7 @@
+ #include "libANGLE/renderer/gl/FunctionsGL.h"
+ #include "libANGLE/renderer/gl/QueryGL.h"
+ #include "libANGLE/renderer/gl/formatutilsgl.h"
++#include "libANGLE/renderer/renderer_utils.h"
+ #include "platform/autogen/FeaturesGL_autogen.h"
+ #include "platform/autogen/FrontendFeatures_autogen.h"
+ 
+@@ -1493,7 +1494,11 @@ void GenerateCaps(const FunctionsGL *functions,
+     // TODO(geofflang): The gl-uniform-arrays WebGL conformance test struggles to complete on time
+     // if the max uniform vectors is too large.  Artificially limit the maximum until the test is
+     // updated.
+-    caps->maxVertexUniformVectors = std::min(1024, caps->maxVertexUniformVectors);
++    // AliasMode (0187): a card with Direct3D 11 has up to 4096 vectors for a vertex shader. A
++    // profile that claims one gets as many as this driver has.
++    caps->maxVertexUniformVectors =
++        std::min(std::max(1024, GetProfileLimit("MAX_VERTEX_UNIFORM_VECTORS")),
++                 caps->maxVertexUniformVectors);
+     caps->maxShaderUniformComponents[gl::ShaderType::Vertex] =
+         std::min(caps->maxVertexUniformVectors * 4,
+                  caps->maxShaderUniformComponents[gl::ShaderType::Vertex]);
+diff --git a/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
+index aa8b5ef..cc11237 100644
+--- a/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
++++ b/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
+@@ -838,8 +838,18 @@ void DisplayMtl::ensureCapsInitialized() const
+ 
+     // Uniforms are implemented using a uniform buffer, so the max number of uniforms we can
+     // support is the max buffer range divided by the size of a single uniform (4X float).
+-    mNativeCaps.maxVertexUniformVectors                              = maxDefaultUniformVectors;
+-    mNativeCaps.maxShaderUniformComponents[gl::ShaderType::Vertex]   = maxDefaultUniformComponents;
++    // AliasMode (0187): a card with Direct3D 11 has up to 4096 vectors for a vertex shader, and
++    // uniform blocks of 64 KB. Metal takes a buffer of either size, so a profile that claims such
++    // a card gets both.
++    const GLuint maxVertexUniformVectors =
++        std::clamp<GLuint>(GetProfileLimit("MAX_VERTEX_UNIFORM_VECTORS"), maxDefaultUniformVectors,
++                           mtl::kMaxProfileUniformsSize / (sizeof(GLfloat) * 4));
++    const GLuint maxUniformBlockSize =
++        std::clamp<GLuint>(GetProfileLimit("MAX_UNIFORM_BLOCK_SIZE"), mtl::kMaxUBOSize,
++                           gl::IMPLEMENTATION_MAX_UNIFORM_BLOCK_SIZE);
++
++    mNativeCaps.maxVertexUniformVectors                              = maxVertexUniformVectors;
++    mNativeCaps.maxShaderUniformComponents[gl::ShaderType::Vertex]   = maxVertexUniformVectors * 4;
+     mNativeCaps.maxFragmentUniformVectors                            = maxDefaultUniformVectors;
+     mNativeCaps.maxShaderUniformComponents[gl::ShaderType::Fragment] = maxDefaultUniformComponents;
+ 
+@@ -866,7 +876,7 @@ void DisplayMtl::ensureCapsInitialized() const
+     // Fill in additional limits for UBOs and SSBOs.
+     mNativeCaps.maxUniformBufferBindings = mNativeCaps.maxCombinedUniformBlocks;
+     static_assert(mtl::kMaxUBOSize <= gl::IMPLEMENTATION_MAX_UNIFORM_BLOCK_SIZE);
+-    mNativeCaps.maxUniformBlockSize = mtl::kMaxUBOSize;  // Default according to GLES 3.0 spec.
++    mNativeCaps.maxUniformBlockSize = maxUniformBlockSize;  // Default according to GLES 3.0 spec.
+     if (supportsAppleGPUFamily(1))
+     {
+         mNativeCaps.uniformBufferOffsetAlignment =
+@@ -885,11 +895,13 @@ void DisplayMtl::ensureCapsInitialized() const
+ 
+     // UBO plus default uniform limits
+     const uint32_t maxCombinedUniformComponents =
+-        maxDefaultUniformComponents + mtl::kMaxUBOSize * mtl::kMaxShaderUBOs / 4;
++        maxDefaultUniformComponents + maxUniformBlockSize * mtl::kMaxShaderUBOs / 4;
+     for (gl::ShaderType shaderType : gl::kAllGraphicsShaderTypes)
+     {
+         mNativeCaps.maxCombinedShaderUniformComponents[shaderType] = maxCombinedUniformComponents;
+     }
++    mNativeCaps.maxCombinedShaderUniformComponents[gl::ShaderType::Vertex] +=
++        maxVertexUniformVectors * 4 - maxDefaultUniformComponents;
+ 
+     mNativeCaps.maxCombinedShaderOutputResources = 0;
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
+index ee1f190..b8e6f56 100644
+--- a/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
++++ b/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
+@@ -792,7 +792,7 @@ angle::Result ProgramExecutableMtl::resizeDefaultUniformBlocksMemory(
+     {
+         if (requiredBufferSize[shaderType] > 0)
+         {
+-            ASSERT(requiredBufferSize[shaderType] <= mtl::kDefaultUniformsMaxSize);
++            ASSERT(requiredBufferSize[shaderType] <= mtl::kMaxProfileUniformsSize);
+ 
+             ANGLE_CHECK_GL_ALLOC(context, mDefaultUniformBlocks[shaderType].uniformData.resize(
+                                               requiredBufferSize[shaderType]));
+@@ -1090,7 +1090,7 @@ angle::Result ProgramExecutableMtl::commitUniforms(ContextMtl *context,
+             mtl::BufferPool *bufferPool = getBufferPool(context, shaderType);
+             bufferPool->releaseInFlightBuffers(context);
+ 
+-            ASSERT(uniformBlock.uniformData.size() <= mtl::kDefaultUniformsMaxSize);
++            ASSERT(uniformBlock.uniformData.size() <= mtl::kMaxProfileUniformsSize);
+             mtl::BufferSlice uniformBuffer;
+             angle::Span<uint8_t> mapped;
+             ANGLE_TRY(bufferPool->allocateAndMap(context, uniformBlock.uniformData.size(), &mapped,
+diff --git a/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h b/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
+index 61f7b14..793e034 100644
+--- a/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
++++ b/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
+@@ -116,6 +116,8 @@ constexpr uint32_t kMaxShaderBuffers     = 31;
+ constexpr uint32_t kMaxShaderSamplers    = 16;
+ constexpr size_t kInlineConstDataMaxSize = 4 * 1024;
+ constexpr size_t kDefaultUniformsMaxSize = 16 * 1024;
++// AliasMode (0187): the same for a vertex shader of a profile that claims a Direct3D 11 card.
++constexpr size_t kMaxProfileUniformsSize = 64 * 1024;
+ constexpr uint32_t kMaxViewports         = 1;
+ constexpr uint32_t kMaxShaderImages      = gl::IMPLEMENTATION_MAX_PIXEL_LOCAL_STORAGE_PLANES;
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
+index 9fcfb13..f69f047 100644
+--- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
++++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
+@@ -2396,6 +2396,17 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+     }
+ }
+ 
++GLint GetProfileLimit(const char *name)
++{
++    angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++    int64_t limit                    = 0;
++    if (platform == nullptr || !platform->getProfileIntegerCapV1(platform, name, &limit))
++    {
++        return 0;
++    }
++    return static_cast<GLint>(std::clamp<int64_t>(limit, 0, std::numeric_limits<GLint>::max()));
++}
++
+ const WebGLPlacement &GetWebGLPlacement()
+ {
+     // Asked once, of the embedder's profile, through the same callback as the profile's GL caps.
+diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
+index 0cbdfc9..73b5510 100644
+--- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
++++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
+@@ -635,6 +635,9 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
+     return static_cast<GLuint>(std::min<uint64_t>(adjusted, std::numeric_limits<GLuint>::max()));
+ }
+ 
++// AliasMode (0187): the limit \p name of the graphics card that the profile claims, or 0.
++GLint GetProfileLimit(const char *name);
++
+ // AliasMode: where the vertices of a WebGL context land, a fraction of a pixel, at most an eighth,
+ // from where the shader puts them, as on a GPU or driver that rounds otherwise. The embedder
+ // answers the profile caps APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_MORE_X/_Y in 1/65536 of a
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index 7b01ea3..9519557 100644
+index cec215c..52ff685 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
-@@ -314,7 +314,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -258,6 +258,11 @@ struct ApostateGlLimit {
+   // claiming -8 where the driver allows -32 is the *narrower* claim, and
+   // std::min would serve the driver's wider -32 and discard the claim.
+   bool is_minimum = false;
++  // True when the claim is served whole, above the driver's value too (0187).
++  // For a limit that a page reads and hardly ever reaches: a hint that no call
++  // checks, or a count that no page uses up. A page finds the driver's lower
++  // value beside the claimed card's name with one lookup.
++  bool serve_claim = false;
+ };
+ 
+ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -269,20 +274,25 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     {GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, "MAX_COMBINED_TEXTURE_IMAGE_UNITS"},
+     {GL_MAX_VERTEX_ATTRIBS, "MAX_VERTEX_ATTRIBS"},
+     {GL_MAX_VARYING_VECTORS, "MAX_VARYING_VECTORS"},
+-    {GL_MAX_VERTEX_UNIFORM_VECTORS, "MAX_VERTEX_UNIFORM_VECTORS"},
++    // Direct3D 11 has up to 4096, where OpenGL drivers and Metal have 1024.
++    // ANGLE's backends give a page as many as the driver takes.
++    {GL_MAX_VERTEX_UNIFORM_VECTORS, "MAX_VERTEX_UNIFORM_VECTORS",
++     /*is_minimum=*/false, /*serve_claim=*/true},
+     {GL_MAX_FRAGMENT_UNIFORM_VECTORS, "MAX_FRAGMENT_UNIFORM_VECTORS"},
+     {GL_MAX_3D_TEXTURE_SIZE, "MAX_3D_TEXTURE_SIZE"},
+     {GL_MAX_ARRAY_TEXTURE_LAYERS, "MAX_ARRAY_TEXTURE_LAYERS"},
+     {GL_MAX_DRAW_BUFFERS, "MAX_DRAW_BUFFERS"},
+     {GL_MAX_COLOR_ATTACHMENTS, "MAX_COLOR_ATTACHMENTS"},
+     {GL_MAX_SAMPLES, "MAX_SAMPLES"},
+-    {GL_MAX_ELEMENTS_INDICES, "MAX_ELEMENTS_INDICES"},
+-    {GL_MAX_ELEMENTS_VERTICES, "MAX_ELEMENTS_VERTICES"},
++    {GL_MAX_ELEMENTS_INDICES, "MAX_ELEMENTS_INDICES", /*is_minimum=*/false,
++     /*serve_claim=*/true},
++    {GL_MAX_ELEMENTS_VERTICES, "MAX_ELEMENTS_VERTICES", /*is_minimum=*/false,
++     /*serve_claim=*/true},
+     // Read through glGetInteger64v, so these only take effect with the 64-bit
+-    // hook above. MAX_ELEMENT_INDEX is listed for completeness: the reference
+-    // claims more than SwiftShader supports, so the clamp keeps ours and the
+-    // row stays red, which is the correct outcome rather than a missing entry.
+-    {GL_MAX_ELEMENT_INDEX, "MAX_ELEMENT_INDEX"},
++    // hook above. No buffer a page can make holds a vertex with an index this
++    // high.
++    {GL_MAX_ELEMENT_INDEX, "MAX_ELEMENT_INDEX", /*is_minimum=*/false,
++     /*serve_claim=*/true},
+     // A GLfloat, so it is reachable only through the glGetFloatv hook.
+     {GL_MAX_TEXTURE_LOD_BIAS, "MAX_TEXTURE_LOD_BIAS"},
+     // WebGL2's uniform-block, varying and shader-interface limits. Added after
+@@ -293,9 +303,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     // clamp handles that on its own — nothing here can over-claim.
+     {GL_MAX_COMBINED_UNIFORM_BLOCKS, "MAX_COMBINED_UNIFORM_BLOCKS"},
+     {GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS,
+-     "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS"},
++     "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS", /*is_minimum=*/false,
++     /*serve_claim=*/true},
+     {GL_MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS,
+-     "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS"},
++     "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS", /*is_minimum=*/false,
++     /*serve_claim=*/true},
+     {GL_MAX_UNIFORM_BUFFER_BINDINGS, "MAX_UNIFORM_BUFFER_BINDINGS"},
+     {GL_MAX_VERTEX_UNIFORM_BLOCKS, "MAX_VERTEX_UNIFORM_BLOCKS"},
+     {GL_MAX_FRAGMENT_UNIFORM_BLOCKS, "MAX_FRAGMENT_UNIFORM_BLOCKS"},
+@@ -304,7 +316,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     {GL_MAX_FRAGMENT_INPUT_COMPONENTS, "MAX_FRAGMENT_INPUT_COMPONENTS"},
+     {GL_MAX_VARYING_COMPONENTS, "MAX_VARYING_COMPONENTS"},
+     {GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS,
+-     "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS"},
++     "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS", /*is_minimum=*/false,
++     /*serve_claim=*/true},
+     // Added by 0112. Every one of these was measured in the anchor and
+     // reaching the compiled table, and every one was still served from the
+     // host because nothing consulted the table for it -- the same shape as
+@@ -314,7 +327,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // 256 and the anchors measure 256, where a software rasteriser reports 16.
      // A page reads it in one call beside an ANGLE Direct3D11 renderer string
      // and needs no GL work at all to call the pair impossible.
@@ -152,7 +381,17 @@ index 7b01ea3..9519557 100644
      {GL_MAX_PROGRAM_TEXEL_OFFSET, "MAX_PROGRAM_TEXEL_OFFSET"},
      {GL_MIN_PROGRAM_TEXEL_OFFSET, "MIN_PROGRAM_TEXEL_OFFSET",
       /*is_minimum=*/true},
-@@ -344,23 +349,26 @@ struct ApostateGlRange {
+@@ -329,7 +347,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     // vertex uniform components and the per-stage *vectors*, and the
+     // per-stage *components* fell between them. The anchors measure 16384
+     // where a software rasteriser reports 4096.
+-    {GL_MAX_VERTEX_UNIFORM_COMPONENTS, "MAX_VERTEX_UNIFORM_COMPONENTS"},
++    {GL_MAX_VERTEX_UNIFORM_COMPONENTS, "MAX_VERTEX_UNIFORM_COMPONENTS",
++     /*is_minimum=*/false, /*serve_claim=*/true},
+ };
+ 
+ // Two-element limits, and the pair of profile keys each is stored under. A
+@@ -344,45 +363,49 @@ struct ApostateGlRange {
    // is two independent ceilings -- MAX_VIEWPORT_DIMS is a width and a height,
    // not a range, and taking the higher of two widths would over-claim.
    bool is_interval;
@@ -172,8 +411,8 @@ index 7b01ea3..9519557 100644
 -// Metal, it would clamp the anchor's 32767 straight back to 16384 and
 -// change nothing. The enforcement test below is what makes the claim
 -// servable, and it lives on this path.
-+// It is the one limit served as claimed, above the driver's value too
-+// (0187). A driver never refuses a viewport: one above its maximum is
++// It is served as claimed, above the driver's value too (0187). A driver
++// never refuses a viewport: one above its maximum is
 +// clamped, so no call fails, and the residual is a viewport set above the
 +// host's maximum reading back clamped. The lower value would instead be a
 +// pair a page names in one lookup. Nothing in the GPU process sizes a
@@ -188,8 +427,21 @@ index 7b01ea3..9519557 100644
  };
  
  // Both are GLfloat ranges, so only the glGetFloatv hook sees them. The line
-@@ -373,16 +381,11 @@ constexpr ApostateGlRange kApostateGlFloatRanges[] = {
-      "ALIASED_POINT_SIZE_RANGE_MAX", /*is_interval=*/true},
+ // width range is measured [1,1] on all four anchors against [1,255] on a
+ // software rasteriser, and the point size range [1,1024] against [1,256].
++//
++// Both are served as claimed (0187), for the reason MAX_VIEWPORT_DIMS is: no
++// driver refuses a size, it clamps one. Every Windows card has points up to
++// 1024, Metal has 511.
+ constexpr ApostateGlRange kApostateGlFloatRanges[] = {
+     {GL_ALIASED_LINE_WIDTH_RANGE, "ALIASED_LINE_WIDTH_RANGE_MIN",
+-     "ALIASED_LINE_WIDTH_RANGE_MAX", /*is_interval=*/true},
++     "ALIASED_LINE_WIDTH_RANGE_MAX", /*is_interval=*/true,
++     /*serve_claim=*/true},
+     {GL_ALIASED_POINT_SIZE_RANGE, "ALIASED_POINT_SIZE_RANGE_MIN",
+-     "ALIASED_POINT_SIZE_RANGE_MAX", /*is_interval=*/true},
++     "ALIASED_POINT_SIZE_RANGE_MAX", /*is_interval=*/true,
++     /*serve_claim=*/true},
  };
  
 -// Combine a claim with what the driver reports. In a WebGL-compatibility
@@ -209,7 +461,7 @@ index 7b01ea3..9519557 100644
    return is_minimum ? std::max(claimed, real) : std::min(claimed, real);
  }
  
-@@ -413,7 +416,6 @@ std::optional<double> ApostateClaimedLimit(
+@@ -413,7 +436,6 @@ std::optional<double> ApostateClaimedLimit(
  template <typename T>
  bool ApostateServeRange(const base::apostate::Profile* profile,
                          const ApostateGlRange& range,
@@ -217,7 +469,7 @@ index 7b01ea3..9519557 100644
                          T* params) {
    const std::optional<double> low = ApostateClaimedLimit(profile, range.low);
    const std::optional<double> high = ApostateClaimedLimit(profile, range.high);
-@@ -428,13 +430,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
+@@ -428,13 +450,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
    // range and there is no reason to be the first to break it.
    std::array<T, 2> real = {};
    std::copy_n(params, real.size(), real.begin());
@@ -239,7 +491,7 @@ index 7b01ea3..9519557 100644
                            /*is_minimum=*/false)};
    std::copy_n(served.begin(), served.size(), params);
    return true;
-@@ -469,72 +477,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
+@@ -469,72 +497,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
  
  // Serve one query in place, whichever entry point asked.
  //
@@ -310,8 +562,8 @@ index 7b01ea3..9519557 100644
 +// MAX_RENDERBUFFER_SIZE failed the same way, and MAX_SAMPLES 8 sat beside a
 +// getInternalformatParameter(SAMPLES) list topping out at 4. Stock Chrome
 +// accepts every operation up to the limits it reports, so each refusal named
-+// the browser. Now every served limit is one the backend honours, except
-+// MAX_VIEWPORT_DIMS (see kApostateGlIntegerRanges). Where the host is less
++// the browser. Now every served limit is one the backend honours, except the
++// ones with serve_claim, which no page tries out. Where the host is less
 +// capable than the claimed device, a page reads the host's lower value; with
 +// a GPU in the host's family that is rare. Where the host is more capable,
 +// the claim is served, as before. MAX_SAMPLES and each format's sample
@@ -327,7 +579,7 @@ index 7b01ea3..9519557 100644
                            const ApostateGlRange (&ranges)[N],
                            GLenum pname,
                            T* params,
-@@ -549,7 +512,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -549,7 +532,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      if (available >= 0 && available < 2) {
        return;
      }
@@ -336,7 +588,7 @@ index 7b01ea3..9519557 100644
      return;
    }
    if (available == 0) {
-@@ -566,23 +529,17 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -566,23 +549,21 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      }
      const T real = *params;
      const T claimed = static_cast<T>(*value);
@@ -349,6 +601,10 @@ index 7b01ea3..9519557 100644
 -    // will refuse if a page exercises it.
 -    if (serve_composed &&
 -        (limit.is_minimum ? claimed < real : claimed > real)) {
++    if (limit.serve_claim) {
++      *params = claimed;
++      return;
++    }
 +    *params = ApostateServedLimit(claimed, real, limit.is_minimum);
 +    // Logged once, not per query: this runs on every compositor and raster
 +    // lookup of a served pname.
@@ -366,7 +622,7 @@ index 7b01ea3..9519557 100644
        }
      }
      return;
-@@ -591,39 +548,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -591,39 +572,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
  
  }  // namespace
  
@@ -406,7 +662,7 @@ index 7b01ea3..9519557 100644
  void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    if (disabled_exts_.size()) {
      if (pname == GL_NUM_EXTENSIONS) {
-@@ -640,8 +564,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -640,8 +588,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
  
    GLApiBase::glGetIntegervFn(pname, params);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -416,7 +672,7 @@ index 7b01ea3..9519557 100644
                           /*available=*/-1);
    }
  }
-@@ -656,8 +579,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
+@@ -656,8 +603,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
    // the table is one, and rounding a float claim would invent a value the
    // profile never carried.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -426,7 +682,7 @@ index 7b01ea3..9519557 100644
                           /*available=*/-1);
    }
  }
-@@ -673,8 +595,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
+@@ -673,8 +619,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
    // added to the table and kept reporting the host's value, because nothing
    // consulted the table for them.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -436,7 +692,7 @@ index 7b01ea3..9519557 100644
                           /*available=*/-1);
    }
  }
-@@ -700,8 +621,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
+@@ -700,8 +645,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
                                             GLint* data) {
    GLApiBase::glGetIntegervRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -447,7 +703,7 @@ index 7b01ea3..9519557 100644
    }
  }
  
-@@ -711,8 +632,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
+@@ -711,8 +656,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
                                           GLfloat* data) {
    GLApiBase::glGetFloatvRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -457,7 +713,7 @@ index 7b01ea3..9519557 100644
    }
  }
  
-@@ -722,8 +642,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
+@@ -722,8 +666,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
                                               GLint64* data) {
    GLApiBase::glGetInteger64vRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {

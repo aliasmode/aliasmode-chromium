@@ -16,7 +16,7 @@ DOCS = "https://docs.apostate.dev/known-gaps"
 GAPS = {
     "apple-gpu-limits": (
         "On an Apple silicon host, a Windows or Linux persona reports the Apple GPU's value for "
-        "WebGL MAX_UNIFORM_BLOCK_SIZE and for some WebGPU adapter limits and features.",
+        "some WebGPU adapter limits and features.",
         f"{DOCS}#webgl-and-webgpu-limits-on-apple-silicon",
     ),
     "host-gl-limits": (

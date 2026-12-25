@@ -31,6 +31,14 @@ def profile_of(case):
 #: WebGL limits that are floors: serving one above the claim is the safe direction.
 FLOOR_LIMITS = {"UNIFORM_BUFFER_OFFSET_ALIGNMENT"}
 
+#: WebGL limits that a page can only look up, or that a driver clamps: the claim on every host (0187).
+LOOKED_UP_LIMITS = {
+    "ALIASED_LINE_WIDTH_RANGE_MAX", "ALIASED_POINT_SIZE_RANGE_MAX", "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS",
+    "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS", "MAX_ELEMENTS_INDICES", "MAX_ELEMENTS_VERTICES", "MAX_ELEMENT_INDEX",
+    "MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS", "MAX_VERTEX_UNIFORM_COMPONENTS", "MAX_VERTEX_UNIFORM_VECTORS",
+    "MAX_VIEWPORT_DIMS_HEIGHT", "MAX_VIEWPORT_DIMS_WIDTH",
+}
+
 
 def compare(record, pairs, gap=None, allowed=()):
     """Every pair must match. Mismatches only in *allowed* are the known *gap*."""
@@ -155,13 +163,10 @@ def test_webgl(case, record):
     # where the host's backend accepts less than the claimed GPU (0187).
     host_bound = tuple(
         name for name, (got, want) in pairs.items()
-        if name.startswith("limit ") and isinstance(got, (int, float)) and isinstance(want, (int, float))
+        if name.startswith("limit ") and name[len("limit "):] not in LOOKED_UP_LIMITS
+        and isinstance(got, (int, float)) and isinstance(want, (int, float))
         and (got > want if name[len("limit "):] in FLOOR_LIMITS else got < want))
-    apple = gaps.apple_host() and case.launch.persona != "macos"
-    if apple:
-        compare(record, pairs, "apple-gpu-limits", ("limit MAX_UNIFORM_BLOCK_SIZE",) + host_bound)
-    else:
-        compare(record, pairs, "host-gl-limits", host_bound)
+    compare(record, pairs, "host-gl-limits", host_bound)
 
 
 def test_webgpu(case, record):

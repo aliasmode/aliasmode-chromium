@@ -48,6 +48,7 @@ PROBE = """async () => {
         for (const [name, test] of [
             ['MAX_VARYING_VECTORS', varyings],
             ['MAX_FRAGMENT_UNIFORM_VECTORS', uniforms],
+            ['MAX_VERTEX_UNIFORM_VECTORS', (count) => links(`uniform vec4 u[${count}]; void main() { gl_Position = u[int(u[0].x)]; }`, 'out vec4 c; void main() { c = vec4(1.); }')],
             ['MAX_VERTEX_TEXTURE_IMAGE_UNITS', (count) => inVertex(textures(count))],
             ['MAX_TEXTURE_IMAGE_UNITS', (count) => inFragment(textures(count))],
             ['MAX_VERTEX_UNIFORM_BLOCKS', (count) => inVertex(blocks(count))],

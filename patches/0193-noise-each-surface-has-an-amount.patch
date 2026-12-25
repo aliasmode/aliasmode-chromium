@@ -184,10 +184,10 @@ index 775607f..8418f18 100644
  
  // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
-index 8af24c6..bd914ff 100644
+index 57194e7..3d2f7b4 100644
 --- a/cc/paint/apostate_raster_variation.cc
 +++ b/cc/paint/apostate_raster_variation.cc
-@@ -43,12 +43,26 @@ uint64_t ProfileBits() {
+@@ -39,12 +39,26 @@ uint64_t ProfileBits() {
    return bits;
  }
  
@@ -216,7 +216,7 @@ index 8af24c6..bd914ff 100644
  }
  
  // The profile's one draw for a kind of drawing. Nothing about the geometry
-@@ -65,17 +79,20 @@ float Unit(uint64_t draw) {
+@@ -61,17 +75,20 @@ float Unit(uint64_t draw) {
    return static_cast<float>((draw >> 8) & 0xFFFFFFu) / 16777216.0f;
  }
  
@@ -243,7 +243,7 @@ index 8af24c6..bd914ff 100644
    return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
  
-@@ -767,7 +784,7 @@ void VaryTwoPointConicalGradient(SkPoint& start,
+@@ -447,7 +464,7 @@ void VaryTwoPointConicalGradient(SkPoint& start,
  
  float SweepGradientTurnDegrees() {
    const uint64_t draw = DrawFor(ProfileBits(), Kind::kConicGradient);
