@@ -1,8 +1,11 @@
 <!doctype html><title>tab behind</title>
 <script>
-// Posts the window that this page reads at the start, and half a second after its tab is shown or hidden.
+// Posts the window that this page reads at the start, when its tab is shown or hidden, and half a second later.
 const token = new URLSearchParams(location.search).get("token");
 const post = (step) => fetch(`/result?token=${token}-${step}`, {method: "POST", body: JSON.stringify([screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight])});
 addEventListener("load", () => setTimeout(post, 800, `start-${document.visibilityState}`));
-addEventListener("visibilitychange", () => setTimeout(post, 500, document.visibilityState));
+addEventListener("visibilitychange", () => {
+  post(`${document.visibilityState}-event`);
+  setTimeout(post, 500, document.visibilityState);
+});
 </script>

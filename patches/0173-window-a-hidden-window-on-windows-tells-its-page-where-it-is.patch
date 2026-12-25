@@ -8,13 +8,15 @@ outerHeight as 0 next to an innerWidth of 1232.
 On Windows a hidden view now sends its rects when it is in a window and
 that window is at least as large as the view. The page of a tab behind another
 one and a minimised window, which is smaller than its view, still wait until
-they are shown, as before.
+they are shown, as before. The rects go in a task of their own: a tab that is
+shown for the first time is in its window before it is visible, and stock tells
+its page that it is visible before it tells where.
 
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
-index dffc929..2ee56c7 100644
+index dffc929..15dced4 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -727,7 +727,27 @@ void RenderWidgetHostImpl::SendScreenRects() {
+@@ -727,7 +727,44 @@ void RenderWidgetHostImpl::SendScreenRects() {
    if (is_hidden_) {
      // On GTK, this comes in for backgrounded tabs. Ignore, to match what
      // happens on Win & Mac, and when the view is shown it'll call this again.
@@ -34,6 +36,23 @@ index dffc929..2ee56c7 100644
 +            aura::client::WINDOW_TYPE_CONTROL ||
 +        view_rect.IsEmpty() || window_rect.width() < view_rect.width() ||
 +        window_rect.height() < view_rect.height()) {
++      return;
++    }
++    // A tab that is shown for the first time gets its place in the window
++    // while it is hidden still. Stock tells its page that it is visible first
++    // and where it is after, so wait for the end of this task.
++    static bool is_sending_hidden_rects = false;
++    if (!is_sending_hidden_rects) {
++      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++          FROM_HERE, base::BindOnce(
++                         [](base::WeakPtr<RenderWidgetHostImpl> host) {
++                           if (host && host->is_hidden_) {
++                             base::AutoReset<bool> sending(
++                                 &is_sending_hidden_rects, true);
++                             host->SendScreenRects();
++                           }
++                         },
++                         weak_factory_.GetWeakPtr()));
 +      return;
 +    }
 +#else

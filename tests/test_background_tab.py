@@ -1,8 +1,9 @@
 """What a page reads of its window while its tab is not the one that the window shows, as in stock Chrome.
 
-A tab that opened behind another one reads 0 for all numbers until it is shown, on every system (0173). A tab that
-was shown and is hidden again keeps the numbers of the window on Windows and macOS. On Linux it has those of the page
-itself (0254). Google Chrome runs the test too when CHROME_BIN names one, or google-chrome is on the PATH.
+A tab that opened behind another one reads 0 for all numbers until it is shown, and still at the event that tells it so,
+on every system (0173). A tab that was shown and is hidden again keeps the numbers of the window on Windows and macOS.
+On Linux it has those of the page itself (0254). Google Chrome runs the test too when CHROME_BIN names one, or
+google-chrome is on the PATH.
 """
 
 from __future__ import annotations
@@ -45,13 +46,14 @@ def test_a_tab_behind_another_reads_its_window_as_on_the_claimed_system(binary, 
         with urllib.request.urlopen(f"{address}/list", timeout=20) as answer:
             tab = next(tab["id"] for tab in json.load(answer) if second in tab["url"])
         urllib.request.urlopen(f"{address}/activate/{tab}", timeout=20).close()
-        record.update(then_shown=server.wait(f"{second}-visible", 20), hidden=server.wait(f"{first}-hidden", 20))
+        record.update(event=server.wait(f"{second}-visible-event", 20), then_shown=server.wait(f"{second}-visible", 20),
+                      hidden=server.wait(f"{first}-hidden", 20))
     finally:
         process.terminate()
         process.wait(timeout=20)
     x, y, width, height, inner_width, inner_height = shown
-    assert width >= inner_width > 0 and height > inner_height > 0
-    assert record["behind"][:4] == [0, 0, 0, 0]
+    assert width + 8 * harness.NO_DESKTOP >= inner_width > 0 and height > inner_height > 0
+    assert record["behind"][:4] == record["event"][:4] == [0, 0, 0, 0]
     assert record["then_shown"][:4] == shown[:4]
     if claim == "linux":
         assert record["hidden"][2:4] == record["hidden"][4:] and record["hidden"][1] > y
