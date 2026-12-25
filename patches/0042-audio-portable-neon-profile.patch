@@ -45,18 +45,19 @@ index d19707c8fe..9d1bd987bd 100644
      CHECK(InitializeBuffers());
    }
 diff --git a/third_party/blink/renderer/platform/audio/rustfft_ffi.rs b/third_party/blink/renderer/platform/audio/rustfft_ffi.rs
-index 4c1776f38e..b08478a486 100644
+index f385c33853..4a9a0e9613 100644
 --- a/third_party/blink/renderer/platform/audio/rustfft_ffi.rs
 +++ b/third_party/blink/renderer/platform/audio/rustfft_ffi.rs
-@@ -8,19 +8,19 @@
- //! `rustfft` crate, designed to be called from C++ WebAudio code.
+@@ -12,7 +12,7 @@ chromium::import! {
+ }
  
  use rustfft::num_complex::Complex;
 -use rustfft::{Fft, FftPlanner};
 +use rustfft::{Fft, FftPlanner, FftPlannerPortableNeon};
+ use safe_conversions::FloatCast;
  use std::collections::HashMap;
  use std::sync::{Arc, OnceLock, RwLock};
- 
+@@ -20,12 +20,12 @@ use std::sync::{Arc, OnceLock, RwLock};
  /// A pair of FFT plans: (Forward, Inverse).
  type FftPair = (Arc<dyn Fft<f32>>, Arc<dyn Fft<f32>>);
  
@@ -72,7 +73,7 @@ index 4c1776f38e..b08478a486 100644
      CACHE.get_or_init(|| RwLock::new(HashMap::new()))
  }
  
-@@ -29,20 +29,39 @@ fn get_cache() -> &'static RwLock<HashMap<usize, FftPair>> {
+@@ -34,20 +34,39 @@ fn get_cache() -> &'static RwLock<HashMap<usize, FftPair>> {
  ///
  /// This uses double-checked locking to minimize lock contention. Planning is
  /// done outside the write lock, allowing parallel planning for different sizes.
@@ -119,7 +120,7 @@ index 4c1776f38e..b08478a486 100644
  }
  
  /// Strategy for computing the FFT based on the input size.
-@@ -80,9 +99,15 @@ pub struct RustFft {
+@@ -85,9 +104,15 @@ pub struct RustFft {
  /// For even sizes, it initializes the `Even` strategy which uses a half-size
  /// FFT.
  pub fn rustfft_new(size: usize) -> Box<RustFft> {
@@ -136,7 +137,7 @@ index 4c1776f38e..b08478a486 100644
          let complex_data = vec![Complex::new(0.0, 0.0); half_size];
          let scratch_len = std::cmp::max(
              fft_forward.get_inplace_scratch_len(),
-@@ -117,7 +142,7 @@ pub fn rustfft_new(size: usize) -> Box<RustFft> {
+@@ -123,7 +148,7 @@ pub fn rustfft_new(size: usize) -> Box<RustFft> {
              size,
          })
      } else {
@@ -145,7 +146,7 @@ index 4c1776f38e..b08478a486 100644
          let complex_data = vec![Complex::new(0.0, 0.0); size];
          let scratch_len = std::cmp::max(
              fft_forward.get_inplace_scratch_len(),
-@@ -430,6 +455,7 @@ pub mod ffi {
+@@ -436,6 +461,7 @@ pub mod ffi {
      extern "Rust" {
          type RustFft;
          fn rustfft_new(size: usize) -> Box<RustFft>;

@@ -12,10 +12,10 @@ heap limit follows the profile's memory, clamped to the host, so
 performance.memory agrees with navigator.deviceMemory.
 
 diff --git a/content/browser/devtools/devtools_http_handler.cc b/content/browser/devtools/devtools_http_handler.cc
-index e63f76cf84..97940856fb 100644
+index 9853818210..45fb114bf5 100644
 --- a/content/browser/devtools/devtools_http_handler.cc
 +++ b/content/browser/devtools/devtools_http_handler.cc
-@@ -126,6 +126,65 @@ bool RequestIsSafeToServe(const net::HttpServerRequestInfo& info) {
+@@ -137,6 +137,65 @@ bool RequestIsSafeToServe(const net::HttpServerRequestInfo& info) {
    return url.HostIsIPAddress() || net::IsLocalHostname(url.GetHost());
  }
  
@@ -81,7 +81,7 @@ index e63f76cf84..97940856fb 100644
  // Returns the (incorrectly named, for historical reasons) WebKit version, in
  // the form "major.minor (@chromium_git_revision)".
  std::string GetWebKitVersion() {
-@@ -459,6 +518,16 @@ static std::string_view GetMimeType(std::string_view filename) {
+@@ -484,6 +543,16 @@ static std::string_view GetMimeType(std::string_view filename) {
  
  void ServerWrapper::OnHttpRequest(int connection_id,
                                    const net::HttpServerRequestInfo& info) {
@@ -98,7 +98,7 @@ index e63f76cf84..97940856fb 100644
    if (!RequestIsSafeToServe(info)) {
      Send500(connection_id,
              "Host header is specified and is not an IP address or localhost.");
-@@ -514,6 +583,14 @@ void ServerWrapper::OnHttpRequest(int connection_id,
+@@ -538,6 +607,14 @@ void ServerWrapper::OnHttpRequest(int connection_id,
  void ServerWrapper::OnWebSocketRequest(
      int connection_id,
      const net::HttpServerRequestInfo& request) {
@@ -114,7 +114,7 @@ index e63f76cf84..97940856fb 100644
      Send500(connection_id,
              "Host header is specified and is not an IP address or localhost.");
 diff --git a/gin/isolate_holder.cc b/gin/isolate_holder.cc
-index 9157a6b020..0d5a353592 100644
+index 77c34b0563..79e6b0babd 100644
 --- a/gin/isolate_holder.cc
 +++ b/gin/isolate_holder.cc
 @@ -8,10 +8,12 @@
@@ -130,10 +130,10 @@ index 9157a6b020..0d5a353592 100644
  #include "base/byte_size.h"
  #include "base/check_op.h"
  #include "base/system/sys_info.h"
-@@ -189,8 +191,37 @@ IsolateHolder::getDefaultIsolateParams() {
+@@ -187,8 +189,37 @@ IsolateHolder::getDefaultIsolateParams() {
+   // supports the move constructor on CreateParams.
    std::unique_ptr<v8::Isolate::CreateParams> params =
        std::make_unique<v8::Isolate::CreateParams>();
-   params->code_event_handler = DebugImpl::GetJitCodeEventHandler();
 +  // Apostate: V8 sizes its heap from installed memory, and the resulting
 +  // ceiling is readable from JavaScript as performance.memory.jsHeapSizeLimit
 +  // and console.memory.jsHeapSizeLimit. Left on the host's figure it is a
@@ -170,7 +170,7 @@ index 9157a6b020..0d5a353592 100644
    params->array_buffer_allocator = g_array_buffer_allocator;
    params->allow_atomics_wait = true;
 diff --git a/v8/src/inspector/v8-debugger.cc b/v8/src/inspector/v8-debugger.cc
-index 346c6c94a6..46152c888c 100644
+index e9ff8f2654..43fdcdd5dc 100644
 --- a/v8/src/inspector/v8-debugger.cc
 +++ b/v8/src/inspector/v8-debugger.cc
 @@ -111,6 +111,11 @@ void V8Debugger::enable() {
@@ -195,7 +195,7 @@ index 346c6c94a6..46152c888c 100644
  }
  
  bool V8Debugger::isPausedInContextGroup(int contextGroupId) const {
-@@ -1082,25 +1090,19 @@ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
+@@ -1155,25 +1163,19 @@ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
      m_maxCallStackSizeToCaptureMap[agent] = size;
    }
  
@@ -230,7 +230,7 @@ index 346c6c94a6..46152c888c 100644
    } else {
      m_maxCallStackSizeToCapture = 0;
      for (auto const& pair : m_maxCallStackSizeToCaptureMap) {
-@@ -1108,9 +1110,39 @@ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
+@@ -1181,9 +1183,39 @@ void V8Debugger::setMaxCallStackSizeToCapture(V8RuntimeAgentImpl* agent,
          m_maxCallStackSizeToCapture = pair.second;
        }
      }
@@ -272,7 +272,7 @@ index 346c6c94a6..46152c888c 100644
  }
  
  void V8Debugger::asyncParentFor(int stackTraceId,
-@@ -1395,9 +1427,26 @@ std::unique_ptr<V8StackTraceImpl> V8Debugger::captureStackTrace(
+@@ -1467,9 +1499,26 @@ std::unique_ptr<V8StackTraceImpl> V8Debugger::captureStackTrace(
    if (fullStack) {
      stackSize = V8StackTraceImpl::kDefaultMaxCallStackSizeToCapture;
    } else {
@@ -301,10 +301,10 @@ index 346c6c94a6..46152c888c 100644
            }
          });
 diff --git a/v8/src/inspector/v8-debugger.h b/v8/src/inspector/v8-debugger.h
-index 0172067e82..70ee0b6a71 100644
+index 11f75f98aa..6c48e9f39b 100644
 --- a/v8/src/inspector/v8-debugger.h
 +++ b/v8/src/inspector/v8-debugger.h
-@@ -229,6 +229,10 @@ class V8Debugger : public v8::debug::DebugDelegate,
+@@ -237,6 +237,10 @@ class V8Debugger : public v8::debug::DebugDelegate,
  
    int currentContextGroupId();
  
@@ -316,7 +316,7 @@ index 0172067e82..70ee0b6a71 100644
  
    void quitMessageLoopIfAgentsFinishedInstrumentation();
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
-index b9fcf2bc09..256e46d05c 100644
+index 8f20f4a8ee..138fb91070 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -329,6 +329,27 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {

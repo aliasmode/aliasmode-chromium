@@ -36,7 +36,7 @@ aliasmode_profile_badge.h holds the look the three platforms share.
   protocol as the window's icon.
 
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 4772cd2..5e144a2 100644
+index b2fa4ef575..a1e1347003 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
 @@ -88,6 +88,7 @@
@@ -47,7 +47,7 @@ index 4772cd2..5e144a2 100644
  #include "chrome/browser/ui/cocoa/handoff_observer.h"
  #import "chrome/browser/ui/cocoa/history_menu_bridge.h"
  #import "chrome/browser/ui/cocoa/profiles/profile_menu_controller.h"
-@@ -1306,6 +1307,14 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
+@@ -1335,6 +1336,14 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
  
    [self setUpdateCheckInterval];
  
@@ -64,7 +64,7 @@ index 4772cd2..5e144a2 100644
    _quitWithAppsController = new QuitWithAppsController();
 diff --git a/chrome/browser/ui/aliasmode_profile_badge.h b/chrome/browser/ui/aliasmode_profile_badge.h
 new file mode 100644
-index 0000000..cfc27af
+index 0000000000..cfc27af787
 --- /dev/null
 +++ b/chrome/browser/ui/aliasmode_profile_badge.h
 @@ -0,0 +1,127 @@
@@ -196,7 +196,7 @@ index 0000000..cfc27af
 +
 +#endif  // CHROME_BROWSER_UI_ALIASMODE_PROFILE_BADGE_H_
 diff --git a/chrome/browser/ui/cocoa/dock_icon.h b/chrome/browser/ui/cocoa/dock_icon.h
-index 3d5103d..25d3f91 100644
+index 3d5103dcd2..25d3f91af9 100644
 --- a/chrome/browser/ui/cocoa/dock_icon.h
 +++ b/chrome/browser/ui/cocoa/dock_icon.h
 @@ -21,6 +21,10 @@
@@ -211,7 +211,7 @@ index 3d5103d..25d3f91 100644
  
  // Indicates how many downloads are in progress.
 diff --git a/chrome/browser/ui/cocoa/dock_icon.mm b/chrome/browser/ui/cocoa/dock_icon.mm
-index 4813226..0e830af 100644
+index 4813226a96..0e830af9be 100644
 --- a/chrome/browser/ui/cocoa/dock_icon.mm
 +++ b/chrome/browser/ui/cocoa/dock_icon.mm
 @@ -7,10 +7,19 @@
@@ -384,7 +384,7 @@ index 4813226..0e830af 100644
  
 diff --git a/chrome/browser/ui/views/aliasmode_badged_icon.h b/chrome/browser/ui/views/aliasmode_badged_icon.h
 new file mode 100644
-index 0000000..f80b9d6
+index 0000000000..f80b9d6230
 --- /dev/null
 +++ b/chrome/browser/ui/views/aliasmode_badged_icon.h
 @@ -0,0 +1,89 @@
@@ -478,7 +478,7 @@ index 0000000..f80b9d6
 +
 +#endif  // CHROME_BROWSER_UI_VIEWS_ALIASMODE_BADGED_ICON_H_
 diff --git a/chrome/browser/ui/views/chrome_views_delegate_linux.cc b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
-index 4835c7c..fb6d084 100644
+index 4835c7c9dd..fb6d084928 100644
 --- a/chrome/browser/ui/views/chrome_views_delegate_linux.cc
 +++ b/chrome/browser/ui/views/chrome_views_delegate_linux.cc
 @@ -7,13 +7,17 @@
@@ -521,7 +521,7 @@ index 4835c7c..fb6d084 100644
  #endif  // BUILDFLAG(IS_LINUX)
  
 diff --git a/chrome/browser/ui/views/chrome_views_delegate_win.cc b/chrome/browser/ui/views/chrome_views_delegate_win.cc
-index 5df3498..9e442f1 100644
+index 5df349874c..9e442f117c 100644
 --- a/chrome/browser/ui/views/chrome_views_delegate_win.cc
 +++ b/chrome/browser/ui/views/chrome_views_delegate_win.cc
 @@ -7,14 +7,20 @@
@@ -583,7 +583,7 @@ index 5df3498..9e442f1 100644
  
  views::NativeWidget* ChromeViewsDelegate::CreateNativeWidget(
 diff --git a/chrome/browser/ui/views/toolbar/toolbar_view.cc b/chrome/browser/ui/views/toolbar/toolbar_view.cc
-index 6c8c3d3..3c39fbe 100644
+index 7861519b9e..5662f63ee2 100644
 --- a/chrome/browser/ui/views/toolbar/toolbar_view.cc
 +++ b/chrome/browser/ui/views/toolbar/toolbar_view.cc
 @@ -18,6 +18,7 @@
@@ -594,7 +594,7 @@ index 6c8c3d3..3c39fbe 100644
  #include "base/strings/utf_string_conversions.h"
  #include "base/trace_event/trace_event.h"
  #include "build/build_config.h"
-@@ -156,11 +157,14 @@
+@@ -158,11 +159,14 @@
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/actions/action_view_controller.h"
  #include "ui/views/background.h"
@@ -609,7 +609,7 @@ index 6c8c3d3..3c39fbe 100644
  #include "ui/views/layout/flex_layout_view.h"
  #include "ui/views/layout/proposed_layout.h"
  #include "ui/views/mouse_watcher.h"
-@@ -468,6 +472,50 @@ void ToolbarView::Init() {
+@@ -463,6 +467,50 @@ void ToolbarView::Init() {
          AddChildView(std::make_unique<SplitTabsToolbarButton>(browser_));
    }
  

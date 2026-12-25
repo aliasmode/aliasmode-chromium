@@ -27,7 +27,7 @@ updated does. The first launch gets only onInstalled with reason
 from any other location are unchanged.
 
 diff --git a/extensions/browser/api/runtime/runtime_api.cc b/extensions/browser/api/runtime/runtime_api.cc
-index 6189afb..513c252 100644
+index ee72c33f27..8e42e78897 100644
 --- a/extensions/browser/api/runtime/runtime_api.cc
 +++ b/extensions/browser/api/runtime/runtime_api.cc
 @@ -55,6 +55,7 @@
@@ -56,7 +56,7 @@ index 6189afb..513c252 100644
        ->DispatchEventToExtension(extension_id, std::move(event));
  }
 diff --git a/extensions/browser/extension_registrar.cc b/extensions/browser/extension_registrar.cc
-index e92dc92..be139d1 100644
+index e92dc924ba..be139d16e7 100644
 --- a/extensions/browser/extension_registrar.cc
 +++ b/extensions/browser/extension_registrar.cc
 @@ -316,6 +316,14 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
@@ -75,7 +75,7 @@ index e92dc92..be139d1 100644
  
    delayed_install_manager_->Remove(extension->id());
 diff --git a/extensions/browser/process_manager.cc b/extensions/browser/process_manager.cc
-index 017b510..08acf78 100644
+index 017b5107b3..08acf78c23 100644
 --- a/extensions/browser/process_manager.cc
 +++ b/extensions/browser/process_manager.cc
 @@ -43,6 +43,7 @@

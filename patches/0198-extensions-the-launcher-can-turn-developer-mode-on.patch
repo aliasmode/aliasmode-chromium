@@ -13,10 +13,10 @@ Secure Preferences to the plain file by itself, so a profile that has
 developer mode on keeps it. Nothing a page can read changes.
 
 diff --git a/chrome/browser/prefs/chrome_pref_service_factory.cc b/chrome/browser/prefs/chrome_pref_service_factory.cc
-index acae8a3..cab2d71 100644
+index 5a79ce9e0d..1ad6d05a89 100644
 --- a/chrome/browser/prefs/chrome_pref_service_factory.cc
 +++ b/chrome/browser/prefs/chrome_pref_service_factory.cc
-@@ -183,7 +183,10 @@ const auto kTrackedPrefs = std::to_array<prefs::TrackedPreferenceMetadata>({
+@@ -191,7 +191,10 @@ const auto kTrackedPrefs = std::to_array<prefs::TrackedPreferenceMetadata>({
       EnforcementLevel::ENFORCE_ON_LOAD, PrefTrackingStrategy::ATOMIC,
       ValueType::IMPERSONAL},
  #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)

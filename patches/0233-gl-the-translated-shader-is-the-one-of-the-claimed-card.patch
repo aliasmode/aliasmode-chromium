@@ -19,10 +19,10 @@ inputs and outputs filled in, is not there. A Linux profile on Windows or
 macOS still has the text of the host.
 
 diff --git a/third_party/angle/gni/angle.gni b/third_party/angle/gni/angle.gni
-index f747ef7..4ada502 100644
+index 8084e546d0..e6350bd069 100644
 --- a/third_party/angle/gni/angle.gni
 +++ b/third_party/angle/gni/angle.gni
-@@ -347,10 +347,11 @@ declare_args() {
+@@ -356,10 +356,11 @@ declare_args() {
    angle_enable_swiftshader = angle_enable_vulkan && !is_android && is_clang
  
    # Translator backend support:
@@ -37,7 +37,7 @@ index f747ef7..4ada502 100644
    angle_enable_trace_android_logcat = false
    angle_enable_trace_events = false
 diff --git a/third_party/angle/src/compiler/translator/Compiler.h b/third_party/angle/src/compiler/translator/Compiler.h
-index 981b562..d86139b 100644
+index 981b5627f7..d86139b595 100644
 --- a/third_party/angle/src/compiler/translator/Compiler.h
 +++ b/third_party/angle/src/compiler/translator/Compiler.h
 @@ -33,12 +33,8 @@ namespace sh
@@ -70,10 +70,10 @@ index 981b562..d86139b 100644
    protected:
      // Memory allocator. Allocates and tracks memory required by the compiler.
 diff --git a/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp b/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
-index 451467d..079ce19 100644
+index 16521cfd00..08839b9dcf 100644
 --- a/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
 +++ b/third_party/angle/src/compiler/translator/msl/EmitMetal.cpp
-@@ -2845,7 +2845,9 @@ bool sh::EmitMetal(TCompiler &compiler,
+@@ -2852,7 +2852,9 @@ bool sh::EmitMetal(TCompiler &compiler,
  
                  std::vector<char> buff;
                  buff.resize(fileSize + 1);
@@ -85,7 +85,7 @@ index 451467d..079ce19 100644
  
                  fclose(file);
 diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
-index a235ff3..184925b 100644
+index 031d0d048a..c80967e149 100644
 --- a/third_party/angle/src/libANGLE/Shader.cpp
 +++ b/third_party/angle/src/libANGLE/Shader.cpp
 @@ -32,6 +32,7 @@
@@ -96,7 +96,7 @@ index a235ff3..184925b 100644
  #include "platform/autogen/FrontendFeatures_autogen.h"
  
  namespace gl
-@@ -82,6 +83,34 @@ void GetSourceImpl(const std::string &source, GLsizei bufSize, GLsizei *length,
+@@ -69,6 +70,34 @@ void GetSourceImpl(const std::string &source, GLsizei bufSize, GLsizei *length,
      }
  }
  
@@ -275,7 +275,7 @@ index a235ff3..184925b 100644
      GetSourceImpl(debugInfo, bufSize, length, buffer);
  }
  
-@@ -690,6 +812,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+@@ -695,6 +817,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
          options.clampPointSize = true;
      }
  
@@ -292,7 +292,7 @@ index a235ff3..184925b 100644
      Compiler *compiler = context->getCompiler();
      setShaderKey(context, options, compiler->getShaderOutputType(),
 diff --git a/third_party/angle/src/libANGLE/Shader.h b/third_party/angle/src/libANGLE/Shader.h
-index 45f37c6..0a63acf 100644
+index 14fa99f5ed..7f54031831 100644
 --- a/third_party/angle/src/libANGLE/Shader.h
 +++ b/third_party/angle/src/libANGLE/Shader.h
 @@ -211,6 +211,17 @@ class Shader final : angle::NonCopyable, public LabeledObject
@@ -327,7 +327,7 @@ index 45f37c6..0a63acf 100644
  };
  
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index f7454c1..ca960f4 100644
+index f7454c18c9..ca960f4649 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -5,6 +5,7 @@

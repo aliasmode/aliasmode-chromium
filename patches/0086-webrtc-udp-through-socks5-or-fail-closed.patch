@@ -11,10 +11,10 @@ Rewriting candidate text alone leaves packets arriving from the host's
 real IP, which any peer can read.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 2f41e6c54f..8eab82af3c 100644
+index 4890c7f1b7..1a8e953c54 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -2944,6 +2944,10 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3290,6 +3290,10 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
        // per-process-type list.
        ::switches::kApostateProfile,
        "fingerprint-webrtc-ip",
@@ -26,10 +26,10 @@ index 2f41e6c54f..8eab82af3c 100644
    command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
  
 diff --git a/net/BUILD.gn b/net/BUILD.gn
-index e81e322f82..4d1f780815 100644
+index b2801cf401..83cd0b4637 100644
 --- a/net/BUILD.gn
 +++ b/net/BUILD.gn
-@@ -1032,6 +1032,7 @@ component("net") {
+@@ -1193,6 +1193,7 @@ component("net") {
      "socket/connection_attempts.h",
      "socket/datagram_client_socket.cc",
      "socket/datagram_client_socket.h",
@@ -37,7 +37,7 @@ index e81e322f82..4d1f780815 100644
      "socket/datagram_server_socket.h",
      "socket/datagram_socket.h",
      "socket/delayed_client_socket_factory.cc",
-@@ -1070,6 +1071,8 @@ component("net") {
+@@ -1231,6 +1232,8 @@ component("net") {
      "socket/socks5_client_socket.h",
      "socket/socks5_datagram_client_socket.cc",
      "socket/socks5_datagram_client_socket.h",
@@ -1321,7 +1321,7 @@ index 0000000000..b776b78705
 +
 +#endif  // NET_SOCKET_SOCKS5_DATAGRAM_SERVER_SOCKET_H_
 diff --git a/services/network/p2p/socket.cc b/services/network/p2p/socket.cc
-index 1c18e75637..66954d3501 100644
+index e621b7f88a..44a413ef5e 100644
 --- a/services/network/p2p/socket.cc
 +++ b/services/network/p2p/socket.cc
 @@ -140,12 +140,15 @@ std::unique_ptr<P2PSocket> P2PSocket::Create(
@@ -1342,7 +1342,7 @@ index 1c18e75637..66954d3501 100644
      case P2P_SOCKET_SSLTCP_CLIENT:
      case P2P_SOCKET_TLS_CLIENT:
 diff --git a/services/network/p2p/socket.h b/services/network/p2p/socket.h
-index 4c0398c7eb..335174284f 100644
+index 15fd2d0386..7044d9820c 100644
 --- a/services/network/p2p/socket.h
 +++ b/services/network/p2p/socket.h
 @@ -13,6 +13,7 @@
@@ -1378,10 +1378,10 @@ index 4c0398c7eb..335174284f 100644
  
    P2PSocket(const P2PSocket&) = delete;
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index 3a814c12d1..8f0b649770 100644
+index 3f1ff92b95..bfde8ca8b6 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
-@@ -9,6 +9,8 @@
+@@ -10,6 +10,8 @@
  #include <optional>
  #include <utility>
  
@@ -1390,8 +1390,8 @@ index 3a814c12d1..8f0b649770 100644
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/memory/raw_ptr.h"
-@@ -16,22 +18,32 @@
- #include "base/task/thread_pool.h"
+@@ -20,23 +22,33 @@
+ #include "build/build_config.h"
  #include "net/base/address_family.h"
  #include "net/base/address_list.h"
 +#include "net/base/host_port_pair.h"
@@ -1419,11 +1419,12 @@ index 3a814c12d1..8f0b649770 100644
  #include "net/url_request/url_request_context.h"
  #include "net/url_request/url_request_context_getter.h"
  #include "services/network/p2p/socket.h"
+ #include "services/network/p2p/socket_tcp.h"
 +#include "services/network/p2p/socket_udp.h"
  #include "services/network/proxy_resolving_client_socket_factory.h"
  #include "services/network/public/cpp/p2p_param_traits.h"
- #include "third_party/webrtc/media/base/rtp_utils.h"
-@@ -56,6 +68,177 @@ const int kMaxSimultaneousSockets = 3000;
+ #include "services/network/throttling/throttling_controller.h"
+@@ -63,6 +75,177 @@ const int kMaxSimultaneousSockets = 3000;
  const size_t kMinRtcpHeaderLength = 8;
  const size_t kDtlsRecordHeaderLength = 13;
  
@@ -1601,11 +1602,10 @@ index 3a814c12d1..8f0b649770 100644
  bool IsDtlsPacket(base::span<const uint8_t> data) {
    return data.size() >= kDtlsRecordHeaderLength &&
           (data[0] > 19 && data[0] < 64);
-@@ -440,11 +623,49 @@ void P2PSocketManager::CreateSocket(
-     LOG(ERROR) << "Too many sockets created";
-     return;
+@@ -508,11 +691,48 @@ void P2PSocketManager::CreateSocket(
+     }
    }
-+
+ 
 +  // Which socket a UDP request gets, or whether it gets one at all. Every TCP
 +  // type already reaches the network through proxy_resolving_socket_factory_,
 +  // so only this branch was ever unproxied.
@@ -1647,13 +1647,13 @@ index 3a814c12d1..8f0b649770 100644
        this, std::move(client), std::move(receiver), type,
        net::NetworkTrafficAnnotationTag(traffic_annotation),
        url_request_context_->net_log(), proxy_resolving_socket_factory_.get(),
--      &throttler_, devtools_token);
-+      &throttler_, udp_socket_factory, devtools_token);
+-      &throttler_, devtools_token_);
++      &throttler_, udp_socket_factory, devtools_token_);
  
    if (!socket)
      return;
 diff --git a/services/network/p2p/socket_udp.cc b/services/network/p2p/socket_udp.cc
-index 2590a4d0fb..77373a1bfd 100644
+index cfd4e3d74c..fda366d853 100644
 --- a/services/network/p2p/socket_udp.cc
 +++ b/services/network/p2p/socket_udp.cc
 @@ -107,17 +107,6 @@ const char* GetTransientErrorName(int error) {
@@ -1766,10 +1766,10 @@ index 2590a4d0fb..77373a1bfd 100644
    recv_buffer_ =
        base::MakeRefCounted<net::IOBufferWithSize>(kUdpReadBufferSize);
 diff --git a/services/network/p2p/socket_udp.h b/services/network/p2p/socket_udp.h
-index 6cd46c4693..29b177ea86 100644
+index c72c9a7116..fb21c18e7a 100644
 --- a/services/network/p2p/socket_udp.h
 +++ b/services/network/p2p/socket_udp.h
-@@ -79,13 +79,13 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketUdp : public P2PSocket {
+@@ -79,13 +79,13 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketUdp final : public P2PSocket {
                 net::NetLog* net_log,
                 const DatagramServerSocketFactory& socket_factory,
                 std::optional<base::UnguessableToken> devtools_token);
@@ -1790,7 +1790,7 @@ index 6cd46c4693..29b177ea86 100644
  
    P2PSocketUdp(const P2PSocketUdp&) = delete;
    P2PSocketUdp& operator=(const P2PSocketUdp&) = delete;
-@@ -111,6 +111,11 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketUdp : public P2PSocket {
+@@ -111,6 +111,11 @@ class COMPONENT_EXPORT(NETWORK_SERVICE) P2PSocketUdp final : public P2PSocket {
  
    typedef std::set<net::IPEndPoint> ConnectedPeerSet;
  

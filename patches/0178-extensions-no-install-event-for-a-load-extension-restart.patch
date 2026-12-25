@@ -23,7 +23,7 @@ no such event, so on a restart the state store keeps them, as it does
 for an installed extension when Chrome restarts.
 
 diff --git a/extensions/browser/events/lazy_event_dispatch_util.cc b/extensions/browser/events/lazy_event_dispatch_util.cc
-index 4f62815..80aa48e 100644
+index 4f62815a67..80aa48eb86 100644
 --- a/extensions/browser/events/lazy_event_dispatch_util.cc
 +++ b/extensions/browser/events/lazy_event_dispatch_util.cc
 @@ -112,6 +112,22 @@ void LazyEventDispatchUtil::StorePendingOnInstallInfoToPref(
@@ -50,10 +50,10 @@ index 4f62815..80aa48e 100644
                                previous_version.IsValid()
                                    ? previous_version.GetString()
 diff --git a/extensions/browser/extension_registrar.cc b/extensions/browser/extension_registrar.cc
-index 49fa880..884dae3 100644
+index 14285aa888..e92dc924ba 100644
 --- a/extensions/browser/extension_registrar.cc
 +++ b/extensions/browser/extension_registrar.cc
-@@ -276,9 +276,34 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
+@@ -289,9 +289,34 @@ void ExtensionRegistrar::AddNewOrUpdatedExtension(
    DCHECK_CURRENTLY_ON(content::BrowserThread::UI);
    base::flat_set<int> disable_reasons =
        delegate_->GetDisableReasonsOnInstalled(extension, install_flags);
@@ -89,7 +89,7 @@ index 49fa880..884dae3 100644
    delayed_install_manager_->Remove(extension->id());
  
 diff --git a/extensions/browser/state_store.cc b/extensions/browser/state_store.cc
-index 88937a4..8f682b6 100644
+index 88937a4e1e..8f682b626a 100644
 --- a/extensions/browser/state_store.cc
 +++ b/extensions/browser/state_store.cc
 @@ -6,19 +6,23 @@

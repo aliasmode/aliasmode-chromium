@@ -64,7 +64,7 @@ index c482e2baa2..77bd5b3bad 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index e708504315..4a2e3c5367 100644
+index af3eec5e89..5467265926 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
 @@ -4,6 +4,8 @@
@@ -76,7 +76,7 @@ index e708504315..4a2e3c5367 100644
  #include "base/apostate/profile.h"
  #include "base/no_destructor.h"
  
-@@ -241,6 +243,39 @@ void RealGLApi::Initialize(DriverGL* driver) {
+@@ -237,6 +239,39 @@ void RealGLApi::Initialize(DriverGL* driver) {
    InitializeBase(driver);
  }
  
@@ -116,7 +116,7 @@ index e708504315..4a2e3c5367 100644
  void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    if (disabled_exts_.size()) {
      if (pname == GL_NUM_EXTENSIONS) {
-@@ -254,7 +289,44 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -250,7 +285,44 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
        return;
      }
    }

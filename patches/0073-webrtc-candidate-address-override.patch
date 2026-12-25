@@ -9,10 +9,10 @@ the host address by relaying WebRTC UDP through SOCKS5, and this switch
 pins the candidate text to a chosen value across launches.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 11e9ad76cd..2f41e6c54f 100644
+index d9a90fa8e1..4890c7f1b7 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -2943,6 +2943,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3289,6 +3289,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
        // child, which is why the switch belongs here rather than in a
        // per-process-type list.
        ::switches::kApostateProfile,
@@ -21,10 +21,10 @@ index 11e9ad76cd..2f41e6c54f 100644
    command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
  
 diff --git a/third_party/webrtc/api/BUILD.gn b/third_party/webrtc/api/BUILD.gn
-index ee042f2734..2317f822a9 100644
+index c5aff921cb..6480e7596c 100644
 --- a/third_party/webrtc/api/BUILD.gn
 +++ b/third_party/webrtc/api/BUILD.gn
-@@ -205,6 +205,9 @@ rtc_library("candidate") {
+@@ -207,6 +207,9 @@ rtc_library("candidate") {
      "//third_party/abseil-cpp/absl/strings",
      "//third_party/abseil-cpp/absl/strings:string_view",
    ]

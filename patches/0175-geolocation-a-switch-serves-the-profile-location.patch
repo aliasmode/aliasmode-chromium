@@ -21,7 +21,7 @@ range, gives POSITION_UNAVAILABLE and never the host's location.
 Without the switch nothing changes.
 
 diff --git a/chrome/browser/browser_process_platform_part_mac.mm b/chrome/browser/browser_process_platform_part_mac.mm
-index 5587cf6..7d5ca9e 100644
+index 5587cf6e83..7d5ca9ee00 100644
 --- a/chrome/browser/browser_process_platform_part_mac.mm
 +++ b/chrome/browser/browser_process_platform_part_mac.mm
 @@ -4,6 +4,9 @@
@@ -64,7 +64,7 @@ index 5587cf6..7d5ca9e 100644
  }
  
 diff --git a/chrome/browser/chrome_browser_main_win.cc b/chrome/browser/chrome_browser_main_win.cc
-index 04619a6..bf13d90 100644
+index 08902d9496..66deffc04a 100644
 --- a/chrome/browser/chrome_browser_main_win.cc
 +++ b/chrome/browser/chrome_browser_main_win.cc
 @@ -13,6 +13,7 @@
@@ -75,7 +75,7 @@ index 04619a6..bf13d90 100644
  #include <optional>
  #include <string_view>
  #include <utility>
-@@ -122,6 +123,7 @@
+@@ -125,6 +126,7 @@
  #include "sandbox/policy/switches.h"
  #include "sandbox/win/src/sandbox.h"
  #include "sandbox/win/src/sandbox_factory.h"
@@ -83,7 +83,7 @@ index 04619a6..bf13d90 100644
  #include "services/device/public/cpp/geolocation/geolocation_system_permission_manager.h"
  #include "services/device/public/cpp/geolocation/system_geolocation_source_win.h"
  #include "ui/base/l10n/l10n_util.h"
-@@ -751,9 +753,17 @@ void ChromeBrowserMainPartsWin::PreProfileInit() {
+@@ -730,9 +732,17 @@ void ChromeBrowserMainPartsWin::PreProfileInit() {
    SetupModuleDatabase(&module_watcher_);
  
    if (!device::GeolocationSystemPermissionManager::GetInstance()) {
@@ -102,10 +102,10 @@ index 04619a6..bf13d90 100644
 +    }
 +    device::GeolocationSystemPermissionManager::SetInstance(std::move(manager));
    }
- }
  
+   component_updater::MaybeLoadInstalledPlatformRuntimeComponent();
 diff --git a/services/device/geolocation/BUILD.gn b/services/device/geolocation/BUILD.gn
-index 728b970..1511474 100644
+index 817802c0be..cbb3b06a29 100644
 --- a/services/device/geolocation/BUILD.gn
 +++ b/services/device/geolocation/BUILD.gn
 @@ -17,6 +17,8 @@ source_set("geolocation") {
@@ -119,7 +119,7 @@ index 728b970..1511474 100644
      "geolocation_impl.cc",
 diff --git a/services/device/geolocation/fixed_location_provider.cc b/services/device/geolocation/fixed_location_provider.cc
 new file mode 100644
-index 0000000..bb5a292
+index 0000000000..8b28feaab8
 --- /dev/null
 +++ b/services/device/geolocation/fixed_location_provider.cc
 @@ -0,0 +1,135 @@
@@ -260,7 +260,7 @@ index 0000000..bb5a292
 +}  // namespace device
 diff --git a/services/device/geolocation/fixed_location_provider.h b/services/device/geolocation/fixed_location_provider.h
 new file mode 100644
-index 0000000..048ab0a
+index 0000000000..5cfd472d51
 --- /dev/null
 +++ b/services/device/geolocation/fixed_location_provider.h
 @@ -0,0 +1,68 @@
@@ -333,7 +333,7 @@ index 0000000..048ab0a
 +
 +#endif  // SERVICES_DEVICE_GEOLOCATION_FIXED_LOCATION_PROVIDER_H_
 diff --git a/services/device/geolocation/location_provider_manager.cc b/services/device/geolocation/location_provider_manager.cc
-index fc299cb..df8942e 100644
+index fc299cb971..df8942e128 100644
 --- a/services/device/geolocation/location_provider_manager.cc
 +++ b/services/device/geolocation/location_provider_manager.cc
 @@ -18,6 +18,7 @@
@@ -364,7 +364,7 @@ index fc299cb..df8942e 100644
      if (custom_location_provider_) {
        provider_manager_mode_ = kCustomOnly;
 diff --git a/services/device/public/cpp/geolocation/BUILD.gn b/services/device/public/cpp/geolocation/BUILD.gn
-index 5a357d9..1686559 100644
+index 5a357d9acb..168655958e 100644
 --- a/services/device/public/cpp/geolocation/BUILD.gn
 +++ b/services/device/public/cpp/geolocation/BUILD.gn
 @@ -25,7 +25,11 @@ component("geolocation") {
@@ -382,7 +382,7 @@ index 5a357d9..1686559 100644
      sources += [
 diff --git a/services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc b/services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc
 new file mode 100644
-index 0000000..1e4fca9
+index 0000000000..1e4fca9cd1
 --- /dev/null
 +++ b/services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc
 @@ -0,0 +1,61 @@
@@ -449,7 +449,7 @@ index 0000000..1e4fca9
 +}  // namespace device
 diff --git a/services/device/public/cpp/geolocation/allowed_system_geolocation_source.h b/services/device/public/cpp/geolocation/allowed_system_geolocation_source.h
 new file mode 100644
-index 0000000..e832206
+index 0000000000..e8322061bf
 --- /dev/null
 +++ b/services/device/public/cpp/geolocation/allowed_system_geolocation_source.h
 @@ -0,0 +1,52 @@

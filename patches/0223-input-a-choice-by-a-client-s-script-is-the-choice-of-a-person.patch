@@ -6,7 +6,7 @@ and the control did not have the focus. Both events of such a script are now tho
 of a person's choice. A page's own events stay untrusted.
 
 diff --git a/third_party/blink/renderer/core/dom/events/event_target.cc b/third_party/blink/renderer/core/dom/events/event_target.cc
-index db606d1..3954705 100644
+index 431fb5dede..c2160a9944 100644
 --- a/third_party/blink/renderer/core/dom/events/event_target.cc
 +++ b/third_party/blink/renderer/core/dom/events/event_target.cc
 @@ -52,6 +52,7 @@
@@ -25,7 +25,7 @@ index db606d1..3954705 100644
  #include "third_party/blink/renderer/core/inspector/console_message.h"
  #include "third_party/blink/renderer/core/pointer_type_names.h"
  #include "third_party/blink/renderer/core/probe/core_probes.h"
-@@ -73,6 +75,7 @@
+@@ -74,6 +76,7 @@
  #include "third_party/blink/renderer/core/workers/worker_or_worklet_global_scope.h"
  #include "third_party/blink/renderer/platform/bindings/exception_state.h"
  #include "third_party/blink/renderer/platform/bindings/script_forbidden_scope.h"

@@ -7,10 +7,10 @@ headless mode, and every header and JavaScript value built from the
 User-Agent follows.
 
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 5d96c60405..4a54b67dcf 100644
+index afd1e4c4d2..6fd695330c 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
-@@ -215,9 +215,12 @@ const blink::UserAgentBrandList GetUserAgentBrandFullVersionListInternal(
+@@ -449,9 +449,12 @@ std::string BuildUserAgentFromProduct(const std::string& product) {
  // depending on the Reduce User-Agent reduction phase features.
  std::string GetUserAgentInternal() {
    std::string product = GetProductAndVersion();

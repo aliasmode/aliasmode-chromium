@@ -36,6 +36,7 @@ When a client asks for the properties of an object, browser getters run as
 before, except the one of error.stack.
 
 diff --git a/v8/src/debug/debug-interface.cc b/v8/src/debug/debug-interface.cc
+index 6118a28fe2..c3d03b483e 100644
 --- a/v8/src/debug/debug-interface.cc
 +++ b/v8/src/debug/debug-interface.cc
 @@ -24,11 +24,13 @@
@@ -52,7 +53,7 @@ diff --git a/v8/src/debug/debug-interface.cc b/v8/src/debug/debug-interface.cc
  #include "src/objects/script-inl.h"
  #include "src/objects/shared-function-info-inl.h"
  #include "src/objects/templates-inl.h"
-@@ -1371,6 +1373,66 @@ bool IsBuiltinOrApiFunction(v8::Local<v8::Value> value) {
+@@ -1370,6 +1372,66 @@ bool IsBuiltinOrApiFunction(v8::Local<v8::Value> value) {
    return IsBuiltinOrApiFunction(value.As<v8::Function>());
  }
  
@@ -120,9 +121,10 @@ diff --git a/v8/src/debug/debug-interface.cc b/v8/src/debug/debug-interface.cc
                               std::vector<v8::Global<v8::String>>* names) {
    auto context = Utils::OpenDirectHandle(*v8_context);
 diff --git a/v8/src/debug/debug-interface.h b/v8/src/debug/debug-interface.h
+index 7bbdde009c..063cd18dd4 100644
 --- a/v8/src/debug/debug-interface.h
 +++ b/v8/src/debug/debug-interface.h
-@@ -564,6 +564,27 @@ V8_EXPORT_PRIVATE bool IsAPIFunctionWithSideEffects(v8::Local<v8::Value> value);
+@@ -565,6 +565,27 @@ V8_EXPORT_PRIVATE bool IsAPIFunctionWithSideEffects(v8::Local<v8::Value> value);
  V8_EXPORT_PRIVATE bool IsBuiltinOrApiFunction(v8::Local<v8::Function> function);
  V8_EXPORT_PRIVATE bool IsBuiltinOrApiFunction(v8::Local<v8::Value> value);
  
@@ -151,9 +153,10 @@ diff --git a/v8/src/debug/debug-interface.h b/v8/src/debug/debug-interface.h
                               std::vector<v8::Global<v8::String>>* names);
  
 diff --git a/v8/src/execution/messages.cc b/v8/src/execution/messages.cc
+index 57881a9ecc..1112e215e7 100644
 --- a/v8/src/execution/messages.cc
 +++ b/v8/src/execution/messages.cc
-@@ -1195,6 +1195,57 @@ void ErrorUtils::SetFormattedStack(Isolate* isolate,
+@@ -1224,6 +1224,57 @@ void ErrorUtils::SetFormattedStack(Isolate* isolate,
    }
  }
  
@@ -212,6 +215,7 @@ diff --git a/v8/src/execution/messages.cc b/v8/src/execution/messages.cc
  MaybeHandle<Object> ErrorUtils::CaptureStackTrace(Isolate* isolate,
                                                    DirectHandle<JSObject> object,
 diff --git a/v8/src/execution/messages.h b/v8/src/execution/messages.h
+index 274701acb9..0df0be3353 100644
 --- a/v8/src/execution/messages.h
 +++ b/v8/src/execution/messages.h
 @@ -148,6 +148,12 @@ class ErrorUtils : public AllStatic {
@@ -228,9 +232,10 @@ diff --git a/v8/src/execution/messages.h b/v8/src/execution/messages.h
    // Collects the stack trace and installs the stack property accessors.
    static MaybeHandle<Object> CaptureStackTrace(Isolate* isolate,
 diff --git a/v8/src/inspector/injected-script.cc b/v8/src/inspector/injected-script.cc
+index 00d6e080ec..086cd83a40 100644
 --- a/v8/src/inspector/injected-script.cc
 +++ b/v8/src/inspector/injected-script.cc
-@@ -803,7 +803,13 @@ std::unique_ptr<protocol::Runtime::RemoteObject> InjectedScript::wrapTable(
+@@ -822,7 +822,13 @@ std::unique_ptr<protocol::Runtime::RemoteObject> InjectedScript::wrapTable(
      v8::TryCatch tryCatch(isolate);
      for (uint32_t i = 0; i < v8Columns->Length(); ++i) {
        v8::Local<v8::Value> column;
@@ -246,6 +251,7 @@ diff --git a/v8/src/inspector/injected-script.cc b/v8/src/inspector/injected-scr
          if (columnSet.find(name) == columnSet.end()) {
            columnSet.insert(name);
 diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-console-message.cc
+index f65c04ddf0..662b958d1a 100644
 --- a/v8/src/inspector/v8-console-message.cc
 +++ b/v8/src/inspector/v8-console-message.cc
 @@ -16,10 +16,12 @@
@@ -286,6 +292,7 @@ diff --git a/v8/src/inspector/v8-console-message.cc b/v8/src/inspector/v8-consol
          }
          if (tryCatch.HasTerminated()) return nullptr;
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
+index 138fb91070..d9caef7ea8 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -329,27 +329,13 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
@@ -452,6 +459,7 @@ diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
        if (lengthValue->IsInt32()) {
          return std::make_unique<ObjectMirror>(
 diff --git a/v8/src/inspector/value-mirror.h b/v8/src/inspector/value-mirror.h
+index 1c550a2f52..84e0163c6c 100644
 --- a/v8/src/inspector/value-mirror.h
 +++ b/v8/src/inspector/value-mirror.h
 @@ -84,7 +84,8 @@ class ValueMirror {

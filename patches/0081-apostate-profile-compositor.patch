@@ -12,10 +12,10 @@ comes from those the host's graphics backend can serve, and
 --fingerprint-explain prints how it chose each value.
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index ab7103a8f8..7b7f024743 100644
+index c04e7822e5..c91f7453d7 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1642,6 +1642,35 @@ component("base") {
+@@ -1661,6 +1661,35 @@ _base = {
    ]
    public_deps += [ "//third_party/boringssl" ]
  
@@ -51,7 +51,7 @@ index ab7103a8f8..7b7f024743 100644
    sources += [
      "base_paths.cc",
      "base_paths.h",
-@@ -6683,3 +6712,32 @@ process_version("check_version_internal") {
+@@ -7008,3 +7037,32 @@ process_version("check_version_internal") {
      ]
    }
  }

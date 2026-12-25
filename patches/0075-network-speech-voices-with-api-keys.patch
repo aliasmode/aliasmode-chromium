@@ -9,10 +9,10 @@ build without keys lists no network voices, since a listed voice that
 cannot speak fails a page's speak() call.
 
 diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
-index 80927be5ad..30b1173d1f 100644
+index 348e6c244c..d5e7d21b4e 100644
 --- a/chrome/browser/extensions/component_loader.cc
 +++ b/chrome/browser/extensions/component_loader.cc
-@@ -64,6 +64,7 @@
+@@ -65,6 +65,7 @@
  #include "extensions/common/extension_l10n_util.h"
  #include "extensions/common/file_util.h"
  #include "extensions/common/manifest_constants.h"
@@ -20,7 +20,7 @@ index 80927be5ad..30b1173d1f 100644
  #include "pdf/buildflags.h"
  #include "printing/buildflags/buildflags.h"
  #include "ui/accessibility/accessibility_features.h"
-@@ -787,10 +788,24 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+@@ -822,10 +823,24 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
    AddGlicExtension();
    AddContextualTasksExtension();
  

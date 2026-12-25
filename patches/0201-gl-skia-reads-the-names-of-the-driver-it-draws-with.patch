@@ -11,9 +11,10 @@ Skia now reads the driver's own two names. WebGL, GPUInfo and the
 blocklist read the profile's card as before.
 
 diff --git a/ui/gl/init/create_gr_gl_interface.cc b/ui/gl/init/create_gr_gl_interface.cc
+index 4d432160bf..06cbac0cb3 100644
 --- a/ui/gl/init/create_gr_gl_interface.cc
 +++ b/ui/gl/init/create_gr_gl_interface.cc
-@@ -255,6 +255,16 @@
+@@ -255,6 +255,16 @@ struct BindWithTraits {
    }
  };
  
@@ -30,7 +31,7 @@ diff --git a/ui/gl/init/create_gr_gl_interface.cc b/ui/gl/init/create_gr_gl_inte
  const GLubyte* GetStringHook(const char* gl_version_string,
                               const char* glsl_version_string,
                               GLenum name) {
-@@ -264,7 +274,7 @@
+@@ -264,7 +274,7 @@ const GLubyte* GetStringHook(const char* gl_version_string,
      case GL_SHADING_LANGUAGE_VERSION:
        return reinterpret_cast<const GLubyte*>(glsl_version_string);
      default:
@@ -39,7 +40,7 @@ diff --git a/ui/gl/init/create_gr_gl_interface.cc b/ui/gl/init/create_gr_gl_inte
    }
  }
  
-@@ -314,7 +324,7 @@
+@@ -314,7 +324,7 @@ sk_sp<GrGLInterface> CreateGrGLInterface(
        return GetStringHook(version.gl_version, version.glsl_version, name);
      };
    } else {

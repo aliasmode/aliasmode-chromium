@@ -50,10 +50,10 @@ index 24932ffa42..e06c5a0b60 100644
         << kAttributeCandidateRport << " " << candidate.related_address().port()
         << " ";
 diff --git a/third_party/webrtc/p2p/BUILD.gn b/third_party/webrtc/p2p/BUILD.gn
-index eafa80180a..97b19ea1d5 100644
+index 7f9b2b3f7e..6587085623 100644
 --- a/third_party/webrtc/p2p/BUILD.gn
 +++ b/third_party/webrtc/p2p/BUILD.gn
-@@ -164,6 +164,13 @@ rtc_library("basic_port_allocator") {
+@@ -163,6 +163,13 @@ rtc_library("basic_port_allocator") {
      "//third_party/abseil-cpp/absl/memory",
      "//third_party/abseil-cpp/absl/strings:string_view",
    ]
@@ -68,7 +68,7 @@ index eafa80180a..97b19ea1d5 100644
  
  rtc_source_set("candidate_pair_interface") {
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index 3b36570b20..a282a1b373 100644
+index d0a9db5b0b..9b215dd078 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
 @@ -54,6 +54,12 @@
@@ -84,7 +84,7 @@ index 3b36570b20..a282a1b373 100644
  
  namespace webrtc {
  namespace {
-@@ -171,6 +177,114 @@ std::string NetworksToString(const std::vector<const Network*>& networks) {
+@@ -173,6 +179,114 @@ std::string NetworksToString(const std::vector<const Network*>& networks) {
    return ost.Release();
  }
  
@@ -199,7 +199,7 @@ index 3b36570b20..a282a1b373 100644
  }  // namespace
  
  const uint32_t DISABLE_ALL_PHASES =
-@@ -1438,7 +1552,57 @@ void AllocationSequence::Process(int epoch) {
+@@ -1442,7 +1556,57 @@ Port::Callbacks BasicPortAllocatorSession::GetPortCallbacks() {
  }
  
  void AllocationSequence::CreateUDPPorts() {

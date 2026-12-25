@@ -11,7 +11,7 @@ A press without a force had the pressure 0, and a pointer stood on any fraction 
 a pixel. A mouse has the pressure 0.5 and stands on whole pixels of the screen.
 
 diff --git a/components/input/mouse_wheel_event_queue.cc b/components/input/mouse_wheel_event_queue.cc
-index bf38397..d31dce9 100644
+index bf38397879..d31dce9bc6 100644
 --- a/components/input/mouse_wheel_event_queue.cc
 +++ b/components/input/mouse_wheel_event_queue.cc
 @@ -60,7 +60,9 @@ void MouseWheelEventQueue::QueueEvent(
@@ -26,7 +26,7 @@ index bf38397..d31dce9 100644
        event.latency.Terminate();
  
 diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
-index 7332a44..f2e37ea 100644
+index 81adcb93bd..024ca6222c 100644
 --- a/content/browser/devtools/protocol/input_handler.cc
 +++ b/content/browser/devtools/protocol/input_handler.cc
 @@ -13,6 +13,7 @@
@@ -51,7 +51,7 @@ index 7332a44..f2e37ea 100644
  #include "content/browser/renderer_host/input/touch_emulator_impl.h"
  #include "content/browser/renderer_host/render_frame_host_impl.h"
  #include "content/browser/renderer_host/render_widget_host_impl.h"
-@@ -482,14 +485,29 @@ CreateWebMouseEvent(const std::string& event_type,
+@@ -521,14 +524,29 @@ CreateWebMouseEvent(const std::string& event_type,
      }
      wheel_event->delta_x = static_cast<float>(scaled_delta_x);
      wheel_event->delta_y = static_cast<float>(scaled_delta_y);
@@ -89,7 +89,7 @@ index 7332a44..f2e37ea 100644
      wheel_event->dispatch_type = blink::WebInputEvent::DispatchType::kBlocking;
      mouse_event = std::move(wheel_event);
    } else {
-@@ -506,7 +524,9 @@ CreateWebMouseEvent(const std::string& event_type,
+@@ -545,7 +563,9 @@ CreateWebMouseEvent(const std::string& event_type,
    mouse_event->button = event_button;
    mouse_event->click_count = click_count.value_or(0);
    mouse_event->pointer_type = GetPointerType(pointer_type.value_or(""));
@@ -100,7 +100,7 @@ index 7332a44..f2e37ea 100644
    mouse_event->tangential_pressure = tangential_pressure.value_or(0);
    mouse_event->tilt_x = tilt_x.value_or(0);
    mouse_event->tilt_y = tilt_y.value_or(0);
-@@ -738,16 +758,6 @@ class InputHandler::InputInjector
+@@ -792,16 +812,6 @@ class InputHandler::InputInjector
        MaybeSelfDestruct();
        return;
      }
@@ -117,7 +117,7 @@ index 7332a44..f2e37ea 100644
    }
  
    void InjectMouseEvent(const blink::WebMouseEvent& mouse_event,
-@@ -853,6 +863,13 @@ class InputHandler::InputInjector
+@@ -907,6 +917,13 @@ class InputHandler::InputInjector
      if ((event.GetModifiers() & blink::WebInputEvent::kFromDebugger) == 0)
        return;
  
@@ -131,7 +131,7 @@ index 7332a44..f2e37ea 100644
      if (blink::WebInputEvent::IsKeyboardEventType(event.GetType()) &&
          !pending_key_callbacks_.empty()) {
        pending_key_callbacks_.front()->sendSuccess();
-@@ -1447,7 +1464,20 @@ void InputHandler::DispatchMouseEvent(
+@@ -1524,7 +1541,20 @@ void InputHandler::DispatchMouseEvent(
      return;
    }
  
@@ -153,7 +153,7 @@ index 7332a44..f2e37ea 100644
  }
  
  void InputHandler::HandleMouseEvent(
-@@ -1683,6 +1713,57 @@ Response InputHandler::SetInterceptDrags(bool enabled) {
+@@ -1769,6 +1799,57 @@ Response InputHandler::SetInterceptDrags(bool enabled) {
    return Response::Success();
  }
  
@@ -211,7 +211,7 @@ index 7332a44..f2e37ea 100644
  void InputHandler::OnWidgetForDispatchMouseEvent(
      std::unique_ptr<DispatchMouseEventCallback> callback,
      std::unique_ptr<blink::WebMouseEvent> event,
-@@ -1692,6 +1773,10 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+@@ -1778,6 +1859,10 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
      callback->sendFailure(Response::InternalError());
      return;
    }
@@ -222,7 +222,7 @@ index 7332a44..f2e37ea 100644
    event->SetPositionInWidget(*point);
    event->SetPositionInScreen(
        ConvertWidgetPointToScreenPoint(CHECK_DEREF(target.get()), *point));
-@@ -1699,9 +1784,11 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+@@ -1785,9 +1870,11 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
    RenderWidgetHostImpl* widget_host =
        RenderWidgetHostImpl::From(target->GetRenderWidgetHost());
    if (event->GetType() == blink::WebInputEvent::Type::kMouseWheel) {
@@ -236,7 +236,7 @@ index 7332a44..f2e37ea 100644
    } else {
      EnsureInjector(widget_host)->InjectMouseEvent(*event, std::move(callback));
    }
-@@ -2364,6 +2451,7 @@ void InputHandler::SynthesizeTapGesture(
+@@ -2542,6 +2629,7 @@ void InputHandler::SynthesizeTapGesture(
  }
  
  void InputHandler::ClearInputState() {
@@ -245,7 +245,7 @@ index 7332a44..f2e37ea 100644
      (*injectors_.begin())->Cleanup();
    // TODO(dgozman): cleanup touch callbacks as well?
 diff --git a/content/browser/devtools/protocol/input_handler.h b/content/browser/devtools/protocol/input_handler.h
-index a100cff..5bbdb0b 100644
+index a100cff08f..5bbdb0be99 100644
 --- a/content/browser/devtools/protocol/input_handler.h
 +++ b/content/browser/devtools/protocol/input_handler.h
 @@ -16,6 +16,7 @@

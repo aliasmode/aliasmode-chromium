@@ -8,10 +8,10 @@ backs the call, so share() rejects, and patch 0094 makes that rejection
 read as a cancelled share.
 
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
-index 783556a1ad..5909848bf3 100644
+index 005dcf2e9e..91772758d2 100644
 --- a/content/child/runtime_features.cc
 +++ b/content/child/runtime_features.cc
-@@ -443,6 +443,31 @@ void SetCustomizedRuntimeFeaturesFromCombinedArgs(
+@@ -438,6 +438,31 @@ void SetCustomizedRuntimeFeaturesFromCombinedArgs(
      }
    }
  

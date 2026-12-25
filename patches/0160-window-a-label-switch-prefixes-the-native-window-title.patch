@@ -18,7 +18,7 @@ trims the whitespace around every argument, so a label passed as
 "Work — " arrived as "Work —" and the title read "Work —Inbox".
 
 diff --git a/chrome/browser/ui/window_metadata/window_metadata_controller.cc b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
-index 2e7435b..ad922b8 100644
+index 3a41b2269f..172f2f4c4c 100644
 --- a/chrome/browser/ui/window_metadata/window_metadata_controller.cc
 +++ b/chrome/browser/ui/window_metadata/window_metadata_controller.cc
 @@ -6,6 +6,9 @@
@@ -31,7 +31,7 @@ index 2e7435b..ad922b8 100644
  #include "base/strings/utf_string_conversions.h"
  #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
  #include "chrome/browser/sessions/session_service.h"
-@@ -36,6 +39,33 @@ namespace {
+@@ -37,6 +40,33 @@ namespace {
  
  using gfx::GetStringWidth;
  
@@ -65,7 +65,7 @@ index 2e7435b..ad922b8 100644
  }  // namespace
  
  DEFINE_USER_DATA(WindowMetadataController);
-@@ -77,8 +107,16 @@ gfx::Image WindowMetadataController::GetCurrentPageIcon() const {
+@@ -78,8 +108,16 @@ gfx::Image WindowMetadataController::GetCurrentPageIcon() const {
  
  std::u16string WindowMetadataController::GetWindowTitleForCurrentTab(
      bool include_app_name) const {

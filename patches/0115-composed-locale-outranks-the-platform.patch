@@ -371,7 +371,7 @@ index afdd0f0f1a..bd80331476 100644
  }  // namespace
  }  // namespace base::apostate
 diff --git a/ui/base/l10n/l10n_util.cc b/ui/base/l10n/l10n_util.cc
-index f5a68518b1..87ddac3b7c 100644
+index 3a8eb2215f..9083e4e3a9 100644
 --- a/ui/base/l10n/l10n_util.cc
 +++ b/ui/base/l10n/l10n_util.cc
 @@ -12,6 +12,7 @@
@@ -382,7 +382,7 @@ index f5a68518b1..87ddac3b7c 100644
  #include "base/check_op.h"
  #include "base/command_line.h"
  #include "base/compiler_specific.h"
-@@ -207,7 +208,70 @@ std::optional<std::string> CheckAndResolveLocale(std::string_view locale,
+@@ -201,7 +202,70 @@ std::optional<std::string> CheckAndResolveLocale(std::string_view locale) {
        });
  }
  
@@ -454,10 +454,10 @@ index f5a68518b1..87ddac3b7c 100644
    std::optional<LanguageTag> preferred_tag = GetPreferredTag(pref_locale);
    // If `preferred_tag`, it attempts to get a match for it, even if it is not
 diff --git a/ui/base/l10n/l10n_util_unittest.cc b/ui/base/l10n/l10n_util_unittest.cc
-index d0272a1..c1de5df 100644
+index 9359f2efc0..79012ab854 100644
 --- a/ui/base/l10n/l10n_util_unittest.cc
 +++ b/ui/base/l10n/l10n_util_unittest.cc
-@@ -13,6 +13,10 @@
+@@ -15,6 +15,10 @@
  #include <string_view>
  #include <thread>
  
@@ -468,7 +468,7 @@ index d0272a1..c1de5df 100644
  #include "base/containers/flat_set.h"
  #include "base/containers/span.h"
  #include "base/environment.h"
-@@ -31,6 +35,7 @@
+@@ -35,6 +39,7 @@
  #include "base/strings/strcat.h"
  #include "base/strings/string_util.h"
  #include "base/strings/utf_string_conversions.h"
@@ -476,7 +476,7 @@ index d0272a1..c1de5df 100644
  #include "base/test/scoped_path_override.h"
  #include "build/build_config.h"
  #include "testing/gmock/include/gmock/gmock.h"
-@@ -551,6 +556,108 @@ TEST_F(L10nUtilTest, GetAppLocaleWin) {
+@@ -550,6 +555,108 @@ TEST_F(L10nUtilTest, GetAppLocaleWin) {
  using L10nUtilTest = PlatformTest;
  #endif  // !BUILDFLAG(IS_APPLE)
  

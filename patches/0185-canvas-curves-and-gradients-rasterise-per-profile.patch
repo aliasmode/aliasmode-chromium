@@ -62,7 +62,7 @@ A matrix with perspective is drawn as it is. isPointInPath keeps the
 page's own path, at most 1/32 of a pixel away.
 
 diff --git a/cc/paint/BUILD.gn b/cc/paint/BUILD.gn
-index 36d859f..ab4451f 100644
+index 36d859f603..ab4451f702 100644
 --- a/cc/paint/BUILD.gn
 +++ b/cc/paint/BUILD.gn
 @@ -10,6 +10,8 @@ cc_component("paint") {
@@ -76,7 +76,7 @@ index 36d859f..ab4451f 100644
      "color_filter.cc",
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
 new file mode 100644
-index 0000000..57194e7
+index 0000000000..57194e719e
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.cc
 @@ -0,0 +1,489 @@
@@ -571,7 +571,7 @@ index 0000000..57194e7
 +}  // namespace cc::apostate_raster_variation
 diff --git a/cc/paint/apostate_raster_variation.h b/cc/paint/apostate_raster_variation.h
 new file mode 100644
-index 0000000..07b6295
+index 0000000000..07b6295f05
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.h
 @@ -0,0 +1,134 @@
@@ -710,7 +710,7 @@ index 0000000..07b6295
 +
 +#endif  // CC_PAINT_APOSTATE_RASTER_VARIATION_H_
 diff --git a/cc/paint/paint_op_buffer_serializer.cc b/cc/paint/paint_op_buffer_serializer.cc
-index 6d1dd16..39f4d86 100644
+index 6d1dd16712..39f4d86209 100644
 --- a/cc/paint/paint_op_buffer_serializer.cc
 +++ b/cc/paint/paint_op_buffer_serializer.cc
 @@ -6,13 +6,17 @@
@@ -861,7 +861,7 @@ index 6d1dd16..39f4d86 100644
    // Playback on analysis canvas first to make sure the canvas transform is set
    // correctly for analysis of records in filters.
 diff --git a/cc/paint/paint_op_writer.cc b/cc/paint/paint_op_writer.cc
-index e7db45f..8f8a113 100644
+index e7db45f1ad..8f8a1133f5 100644
 --- a/cc/paint/paint_op_writer.cc
 +++ b/cc/paint/paint_op_writer.cc
 @@ -13,6 +13,7 @@
@@ -913,7 +913,7 @@ index e7db45f..8f8a113 100644
    WriteSimple(shader->end_degrees_);
    Write(shader->gradient_interpolation_);
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 5408938..f1f3265 100644
+index 1149c0b4f6..60c0bee43b 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -39,6 +39,7 @@
@@ -924,7 +924,7 @@ index 5408938..f1f3265 100644
  #include "cc/paint/paint_canvas.h"
  #include "cc/paint/paint_flags.h"
  #include "cc/paint/paint_image.h"
-@@ -984,6 +985,10 @@ void BaseRenderingContext2D::RasterRecordToSharedImage(
+@@ -974,6 +975,10 @@ void BaseRenderingContext2D::RasterRecordToSharedImage(
              &BaseRenderingContext2D::ApplyAnimatedImageFrameIndexesForId,
              WrapWeakPersistent(this));
  

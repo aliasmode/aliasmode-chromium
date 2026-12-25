@@ -51,7 +51,7 @@ Profiles whose anchor claims more than the host backend reports read
 the lower value from the next launch.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 3c09a77..4e8f63f 100644
+index 3c09a77e64..4e8f63fe16 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -1227,10 +1227,12 @@ std::optional<Composition> Compose(const ComposeRequest& request,
@@ -72,10 +72,10 @@ index 3c09a77..4e8f63f 100644
      composition.surfaces.push_back({
          .surface = "anchor",
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 6eeb16e..b1b8354 100644
+index e03d036aa9..5f5925fc3a 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -128,6 +128,39 @@ void ApplyProfileIntegerCaps(Caps *caps)
+@@ -130,6 +130,39 @@ void ApplyProfileIntegerCaps(Caps *caps)
              static_cast<GLint>(std::min<int64_t>(caps->maxViewportHeight, height));
      }
  
@@ -115,7 +115,7 @@ index 6eeb16e..b1b8354 100644
      int64_t blockSize = 0;
      if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
      {
-@@ -4870,6 +4903,10 @@ void Context::updateCaps()
+@@ -4890,6 +4923,10 @@ void Context::updateCaps()
      caps->compressedTextureFormats.clear();
      textureCaps->clear();
  
@@ -126,31 +126,23 @@ index 6eeb16e..b1b8354 100644
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
-@@ -4905,6 +4942,22 @@ void Context::updateCaps()
-         }
-         else
-         {
+@@ -4930,6 +4967,14 @@ void Context::updateCaps()
+             {
+                 formatCaps.sampleCounts.limitMaxSamples(kCaptureMaxSamples);
+             }
 +            // AliasMode (0187): no format supports a count above the claimed
 +            // MAX_SAMPLES, so a renderbuffer above it is refused as on the
 +            // claimed device.
 +            if (profileLimitsSamples)
 +            {
-+                SupportedSampleSet kept;
-+                for (GLint count : formatCaps.sampleCounts.sampleCounts())
-+                {
-+                    if (count <= profileMaxSamples)
-+                    {
-+                        kept.insert(static_cast<GLuint>(count));
-+                    }
-+                }
-+                formatCaps.sampleCounts = kept;
++                formatCaps.sampleCounts.limitMaxSamples(static_cast<GLuint>(profileMaxSamples));
 +            }
 +
              // We may have limited the max samples for some required renderbuffer formats due to
              // non-conformant formats. In this case MAX_SAMPLES needs to be lowered accordingly.
              GLuint formatMaxSamples = formatCaps.sampleCounts.getMaxSamples();
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
-index 9795ff0..4ee4965 100644
+index 6f49c4ed8c..b583db6e2c 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
 @@ -34,6 +34,7 @@
@@ -161,7 +153,7 @@ index 9795ff0..4ee4965 100644
  #include "platform/autogen/FeaturesGL_autogen.h"
  #include "platform/autogen/FrontendFeatures_autogen.h"
  
-@@ -1493,7 +1494,11 @@ void GenerateCaps(const FunctionsGL *functions,
+@@ -1508,7 +1509,11 @@ void GenerateCaps(const FunctionsGL *functions,
      // TODO(geofflang): The gl-uniform-arrays WebGL conformance test struggles to complete on time
      // if the max uniform vectors is too large.  Artificially limit the maximum until the test is
      // updated.
@@ -175,10 +167,10 @@ index 9795ff0..4ee4965 100644
          std::min(caps->maxVertexUniformVectors * 4,
                   caps->maxShaderUniformComponents[gl::ShaderType::Vertex]);
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
-index aa8b5ef..cc11237 100644
+index 7d44d4d0d8..4314cea0ab 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/DisplayMtl.mm
-@@ -838,8 +838,18 @@ void DisplayMtl::ensureCapsInitialized() const
+@@ -874,8 +874,18 @@ void DisplayMtl::ensureCapsInitialized() const
  
      // Uniforms are implemented using a uniform buffer, so the max number of uniforms we can
      // support is the max buffer range divided by the size of a single uniform (4X float).
@@ -199,7 +191,7 @@ index aa8b5ef..cc11237 100644
      mNativeCaps.maxFragmentUniformVectors                            = maxDefaultUniformVectors;
      mNativeCaps.maxShaderUniformComponents[gl::ShaderType::Fragment] = maxDefaultUniformComponents;
  
-@@ -866,7 +876,7 @@ void DisplayMtl::ensureCapsInitialized() const
+@@ -902,7 +912,7 @@ void DisplayMtl::ensureCapsInitialized() const
      // Fill in additional limits for UBOs and SSBOs.
      mNativeCaps.maxUniformBufferBindings = mNativeCaps.maxCombinedUniformBlocks;
      static_assert(mtl::kMaxUBOSize <= gl::IMPLEMENTATION_MAX_UNIFORM_BLOCK_SIZE);
@@ -208,7 +200,7 @@ index aa8b5ef..cc11237 100644
      if (supportsAppleGPUFamily(1))
      {
          mNativeCaps.uniformBufferOffsetAlignment =
-@@ -885,11 +895,13 @@ void DisplayMtl::ensureCapsInitialized() const
+@@ -921,11 +931,13 @@ void DisplayMtl::ensureCapsInitialized() const
  
      // UBO plus default uniform limits
      const uint32_t maxCombinedUniformComponents =
@@ -224,7 +216,7 @@ index aa8b5ef..cc11237 100644
      mNativeCaps.maxCombinedShaderOutputResources = 0;
  
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
-index ee1f190..b8e6f56 100644
+index ee1f190f15..b8e6f565b6 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm
 @@ -792,7 +792,7 @@ angle::Result ProgramExecutableMtl::resizeDefaultUniformBlocksMemory(
@@ -246,7 +238,7 @@ index ee1f190..b8e6f56 100644
              angle::Span<uint8_t> mapped;
              ANGLE_TRY(bufferPool->allocateAndMap(context, uniformBlock.uniformData.size(), &mapped,
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h b/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
-index 61f7b14..793e034 100644
+index 61f7b143d1..793e0348a1 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
 +++ b/third_party/angle/src/libANGLE/renderer/metal/mtl_common.h
 @@ -116,6 +116,8 @@ constexpr uint32_t kMaxShaderBuffers     = 31;
@@ -259,10 +251,10 @@ index 61f7b14..793e034 100644
  constexpr uint32_t kMaxShaderImages      = gl::IMPLEMENTATION_MAX_PIXEL_LOCAL_STORAGE_PLANES;
  
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-index 9fcfb13..f69f047 100644
+index 073f1cdbae..585b34cf0e 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-@@ -2396,6 +2396,17 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+@@ -2397,6 +2397,17 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
      }
  }
  
@@ -281,7 +273,7 @@ index 9fcfb13..f69f047 100644
  {
      // Asked once, of the embedder's profile, through the same callback as the profile's GL caps.
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-index 0cbdfc9..73b5510 100644
+index 0cbdfc956e..73b5510f55 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 @@ -635,6 +635,9 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
@@ -295,10 +287,10 @@ index 0cbdfc9..73b5510 100644
  // from where the shader puts them, as on a GPU or driver that rounds otherwise. The embedder
  // answers the profile caps APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_MORE_X/_Y in 1/65536 of a
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index cec215c..52ff685 100644
+index 01ca4d4dde..e2113bb8ca 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
-@@ -258,6 +258,11 @@ struct ApostateGlLimit {
+@@ -257,6 +257,11 @@ struct ApostateGlLimit {
    // claiming -8 where the driver allows -32 is the *narrower* claim, and
    // std::min would serve the driver's wider -32 and discard the claim.
    bool is_minimum = false;
@@ -310,7 +302,7 @@ index cec215c..52ff685 100644
  };
  
  constexpr ApostateGlLimit kApostateGlLimits[] = {
-@@ -269,20 +274,25 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -268,20 +273,25 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      {GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, "MAX_COMBINED_TEXTURE_IMAGE_UNITS"},
      {GL_MAX_VERTEX_ATTRIBS, "MAX_VERTEX_ATTRIBS"},
      {GL_MAX_VARYING_VECTORS, "MAX_VARYING_VECTORS"},
@@ -343,7 +335,7 @@ index cec215c..52ff685 100644
      // A GLfloat, so it is reachable only through the glGetFloatv hook.
      {GL_MAX_TEXTURE_LOD_BIAS, "MAX_TEXTURE_LOD_BIAS"},
      // WebGL2's uniform-block, varying and shader-interface limits. Added after
-@@ -293,9 +303,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -292,9 +302,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // clamp handles that on its own — nothing here can over-claim.
      {GL_MAX_COMBINED_UNIFORM_BLOCKS, "MAX_COMBINED_UNIFORM_BLOCKS"},
      {GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS,
@@ -357,7 +349,7 @@ index cec215c..52ff685 100644
      {GL_MAX_UNIFORM_BUFFER_BINDINGS, "MAX_UNIFORM_BUFFER_BINDINGS"},
      {GL_MAX_VERTEX_UNIFORM_BLOCKS, "MAX_VERTEX_UNIFORM_BLOCKS"},
      {GL_MAX_FRAGMENT_UNIFORM_BLOCKS, "MAX_FRAGMENT_UNIFORM_BLOCKS"},
-@@ -304,7 +316,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -303,7 +315,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      {GL_MAX_FRAGMENT_INPUT_COMPONENTS, "MAX_FRAGMENT_INPUT_COMPONENTS"},
      {GL_MAX_VARYING_COMPONENTS, "MAX_VARYING_COMPONENTS"},
      {GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS,
@@ -367,7 +359,7 @@ index cec215c..52ff685 100644
      // Added by 0112. Every one of these was measured in the anchor and
      // reaching the compiled table, and every one was still served from the
      // host because nothing consulted the table for it -- the same shape as
-@@ -314,7 +327,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -313,7 +326,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // 256 and the anchors measure 256, where a software rasteriser reports 16.
      // A page reads it in one call beside an ANGLE Direct3D11 renderer string
      // and needs no GL work at all to call the pair impossible.
@@ -381,7 +373,7 @@ index cec215c..52ff685 100644
      {GL_MAX_PROGRAM_TEXEL_OFFSET, "MAX_PROGRAM_TEXEL_OFFSET"},
      {GL_MIN_PROGRAM_TEXEL_OFFSET, "MIN_PROGRAM_TEXEL_OFFSET",
       /*is_minimum=*/true},
-@@ -329,7 +347,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -328,7 +346,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // vertex uniform components and the per-stage *vectors*, and the
      // per-stage *components* fell between them. The anchors measure 16384
      // where a software rasteriser reports 4096.
@@ -391,7 +383,7 @@ index cec215c..52ff685 100644
  };
  
  // Two-element limits, and the pair of profile keys each is stored under. A
-@@ -344,45 +363,49 @@ struct ApostateGlRange {
+@@ -343,45 +362,49 @@ struct ApostateGlRange {
    // is two independent ceilings -- MAX_VIEWPORT_DIMS is a width and a height,
    // not a range, and taking the higher of two widths would over-claim.
    bool is_interval;
@@ -461,7 +453,7 @@ index cec215c..52ff685 100644
    return is_minimum ? std::max(claimed, real) : std::min(claimed, real);
  }
  
-@@ -413,7 +436,6 @@ std::optional<double> ApostateClaimedLimit(
+@@ -412,7 +435,6 @@ std::optional<double> ApostateClaimedLimit(
  template <typename T>
  bool ApostateServeRange(const base::apostate::Profile* profile,
                          const ApostateGlRange& range,
@@ -469,7 +461,7 @@ index cec215c..52ff685 100644
                          T* params) {
    const std::optional<double> low = ApostateClaimedLimit(profile, range.low);
    const std::optional<double> high = ApostateClaimedLimit(profile, range.high);
-@@ -428,13 +450,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
+@@ -427,13 +449,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
    // range and there is no reason to be the first to break it.
    std::array<T, 2> real = {};
    std::copy_n(params, real.size(), real.begin());
@@ -491,7 +483,7 @@ index cec215c..52ff685 100644
                            /*is_minimum=*/false)};
    std::copy_n(served.begin(), served.size(), params);
    return true;
-@@ -469,72 +497,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
+@@ -468,72 +496,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
  
  // Serve one query in place, whichever entry point asked.
  //
@@ -579,7 +571,7 @@ index cec215c..52ff685 100644
                            const ApostateGlRange (&ranges)[N],
                            GLenum pname,
                            T* params,
-@@ -549,7 +532,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -548,7 +531,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      if (available >= 0 && available < 2) {
        return;
      }
@@ -588,7 +580,7 @@ index cec215c..52ff685 100644
      return;
    }
    if (available == 0) {
-@@ -566,23 +549,21 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -565,23 +548,21 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      }
      const T real = *params;
      const T claimed = static_cast<T>(*value);
@@ -622,7 +614,7 @@ index cec215c..52ff685 100644
        }
      }
      return;
-@@ -591,39 +572,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -590,39 +571,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
  
  }  // namespace
  
@@ -662,7 +654,7 @@ index cec215c..52ff685 100644
  void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    if (disabled_exts_.size()) {
      if (pname == GL_NUM_EXTENSIONS) {
-@@ -640,8 +588,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -639,8 +587,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
  
    GLApiBase::glGetIntegervFn(pname, params);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -672,7 +664,7 @@ index cec215c..52ff685 100644
                           /*available=*/-1);
    }
  }
-@@ -656,8 +603,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
+@@ -655,8 +602,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
    // the table is one, and rounding a float claim would invent a value the
    // profile never carried.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -682,7 +674,7 @@ index cec215c..52ff685 100644
                           /*available=*/-1);
    }
  }
-@@ -673,8 +619,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
+@@ -672,8 +618,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
    // added to the table and kept reporting the host's value, because nothing
    // consulted the table for them.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -692,7 +684,7 @@ index cec215c..52ff685 100644
                           /*available=*/-1);
    }
  }
-@@ -700,8 +645,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
+@@ -699,8 +644,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
                                             GLint* data) {
    GLApiBase::glGetIntegervRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -703,7 +695,7 @@ index cec215c..52ff685 100644
    }
  }
  
-@@ -711,8 +656,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
+@@ -710,8 +655,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
                                           GLfloat* data) {
    GLApiBase::glGetFloatvRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -713,7 +705,7 @@ index cec215c..52ff685 100644
    }
  }
  
-@@ -722,8 +666,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
+@@ -721,8 +665,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
                                               GLint64* data) {
    GLApiBase::glGetInteger64vRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -725,10 +717,10 @@ index cec215c..52ff685 100644
  }
  
 diff --git a/ui/gl/gl_gl_api_implementation.h b/ui/gl/gl_gl_api_implementation.h
-index 379b81b..cad7dcc 100644
+index 62395ce356..6b2a32174e 100644
 --- a/ui/gl/gl_gl_api_implementation.h
 +++ b/ui/gl/gl_gl_api_implementation.h
-@@ -174,13 +174,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+@@ -172,13 +172,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
    // from |disabled_exts_|.
    void InitializeFilteredRequestableExtensionsIfNeeded();
  
@@ -742,7 +734,7 @@ index 379b81b..cad7dcc 100644
    const bool logging_enabled_;
    std::vector<std::string> disabled_exts_;
    // Filtered GL_EXTENSIONS we return to glGetString(i) calls.
-@@ -191,11 +184,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+@@ -189,11 +182,6 @@ class GL_EXPORT RealGLApi : public GLApiBase {
    std::string filtered_requestable_exts_str_;
  
    std::unique_ptr<GLVersionInfo> version_;

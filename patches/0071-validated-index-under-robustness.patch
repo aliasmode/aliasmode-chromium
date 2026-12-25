@@ -9,10 +9,10 @@ the smaller of the profile claim and the validated backend limit, and
 the test expectation follows the profile limit.
 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 05fbbbe8da..425f87d356 100644
+index 9c6025f6bf..e03d036aa9 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -5044,7 +5044,15 @@ void Context::updateCaps()
+@@ -5054,7 +5054,15 @@ void Context::updateCaps()
          // validation cache. Unprofiled and unvalidated contexts retain defaults.
          caps->maxElementIndex = mImplementation->getNativeCaps().maxElementIndex;
          int64_t requested = 0;
@@ -30,7 +30,7 @@ index 05fbbbe8da..425f87d356 100644
          {
              caps->maxElementIndex =
 diff --git a/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp b/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp
-index fa2817242f..bcbd2f63b6 100644
+index fce7733445..95237714ec 100644
 --- a/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp
 +++ b/third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp
 @@ -300,7 +300,10 @@ TEST_P(LargeElementIndexNativeTest, DefaultLimitUnchanged)

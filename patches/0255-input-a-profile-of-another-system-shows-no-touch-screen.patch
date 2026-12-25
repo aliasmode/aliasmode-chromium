@@ -7,7 +7,7 @@ Mac with touch points for an iPad. A profile of another system than the
 computer's now has a mouse and no touch screen.
 
 diff --git a/content/browser/web_contents/slow_web_preference_cache.cc b/content/browser/web_contents/slow_web_preference_cache.cc
-index 03e0b37..80f6206 100644
+index 03e0b37f67..80f6206034 100644
 --- a/content/browser/web_contents/slow_web_preference_cache.cc
 +++ b/content/browser/web_contents/slow_web_preference_cache.cc
 @@ -4,6 +4,8 @@

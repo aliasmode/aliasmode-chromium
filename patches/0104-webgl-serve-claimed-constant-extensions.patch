@@ -11,7 +11,7 @@ calling one would fail. Extensions the profile does not claim are
 removed.
 
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 13b994417a..766e916ac5 100644
+index 3d2946d19c..c5294980ca 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -25,7 +25,9 @@
@@ -24,7 +24,7 @@ index 13b994417a..766e916ac5 100644
  
  #include "base/apostate/profile.h"
  
-@@ -3854,8 +3856,74 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+@@ -4034,8 +4036,74 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
    if (tracker->Developer() &&
        !RuntimeEnabledFeatures::WebGLDeveloperExtensionsEnabled())
      return false;
@@ -101,7 +101,7 @@ index 13b994417a..766e916ac5 100644
    if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
      return false;
  
-@@ -3866,18 +3934,12 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+@@ -4046,18 +4114,12 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
    // D3D11 machine never exposes. The extension list is hashed by fingerprinting
    // scripts, so three extra entries make the hash match no real Windows Chrome.
    //

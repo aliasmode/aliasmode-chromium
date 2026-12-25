@@ -7,7 +7,7 @@ has. When no bundled or recorded CDM exists, the browser also registers
 <exe dir>/WidevineCdm, where the launcher copies Google's CDM.
 
 diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
-index 60a79ace42..3429642a0a 100644
+index 469d3c29fc..eca37e540f 100644
 --- a/chrome/common/media/cdm_registration.cc
 +++ b/chrome/common/media/cdm_registration.cc
 @@ -8,6 +8,7 @@
@@ -18,7 +18,7 @@ index 60a79ace42..3429642a0a 100644
  #include "base/check.h"
  #include "base/command_line.h"
  #include "base/feature_list.h"
-@@ -220,7 +221,28 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
+@@ -221,7 +222,28 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
              << hinted_widevine->capability->version;
      cdms->push_back(*hinted_widevine);
    } else if (!bundled_widevine && !hinted_widevine) {

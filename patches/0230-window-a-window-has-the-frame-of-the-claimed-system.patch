@@ -22,7 +22,7 @@ edge of the real one the numbers of a popup told the size of this
 computer's screen, the same for every profile on it.
 
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
-index 234e7a3..1f20354 100644
+index 234e7a390a..1f20354766 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc
 @@ -336,6 +336,15 @@ int BrowserDesktopWindowTreeHostWin::GetInitialShowState() const {
@@ -57,7 +57,7 @@ index 234e7a3..1f20354 100644
      }
      *insets = gfx::Insets::TLBR(top_thickness, frame_thickness, frame_thickness,
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
-index 2f5e7d4..62ceabd 100644
+index 2f5e7d43e3..62ceabd342 100644
 --- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
 +++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.h
 @@ -62,6 +62,7 @@ class BrowserDesktopWindowTreeHostWin
@@ -69,10 +69,10 @@ index 2f5e7d4..62ceabd 100644
                             int frame_thickness) const override;
    bool GetDwmFrameInsetsInPixels(gfx::Insets* insets) const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d2638..31d26ff 100644
+index 1ade9deef5..50a3e3eaff 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -331,6 +331,7 @@
+@@ -329,6 +329,7 @@
  #include "ui/compositor/layer.h"
  #include "ui/compositor/paint_recorder.h"
  #include "ui/content_accelerators/accelerator_util.h"
@@ -80,7 +80,7 @@ index 27d2638..31d26ff 100644
  #include "ui/display/screen.h"
  #include "ui/display/types/display_constants.h"
  #include "ui/events/event_utils.h"
-@@ -4002,8 +4003,9 @@ bool BrowserView::GetSavedWindowPlacement(
+@@ -4089,8 +4090,9 @@ bool BrowserView::GetSavedWindowPlacement(
      // Constrain the final bounds to the target screen's available area. Bounds
      // enforcement applied earlier does not know the specific frame dimensions,
      // but generally yields bounds on the appropriate screen.
@@ -92,7 +92,7 @@ index 27d2638..31d26ff 100644
      *bounds = rect;
      *show_state = ui::mojom::WindowShowState::kNormal;
 diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
-index 9cf7eea..3cc6ca6 100644
+index bc465ccd05..2a1fda5725 100644
 --- a/chrome/browser/ui/views/frame/browser_widget.cc
 +++ b/chrome/browser/ui/views/frame/browser_widget.cc
 @@ -5,6 +5,7 @@
@@ -103,17 +103,17 @@ index 9cf7eea..3cc6ca6 100644
  #include <utility>
  
  #include "base/command_line.h"
-@@ -40,6 +41,9 @@
- #include "ui/base/mojom/window_show_state.mojom.h"
- #include "ui/base/ui_base_features.h"
+@@ -45,6 +46,9 @@
  #include "ui/color/color_provider_key.h"
+ #include "ui/color/color_provider_manager.h"
+ #include "ui/color/color_provider_utils.h"
 +#include "ui/display/display.h"
 +#include "ui/display/display_util.h"
 +#include "ui/display/screen.h"
+ #include "ui/native_theme/native_theme.h"
  #include "ui/views/controls/menu/menu_runner.h"
  #include "ui/views/input_protection/widget_stationarity_monitor.h"
- #include "ui/views/widget/native_widget.h"
-@@ -495,9 +499,47 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
+@@ -523,9 +527,47 @@ ui::MenuModel* BrowserWidget::GetSystemMenuModel() {
  }
  
  gfx::Insets BrowserWidget::GetInvisibleFrameInsets(bool restored) const {
@@ -165,10 +165,10 @@ index 9cf7eea..3cc6ca6 100644
  
  void BrowserWidget::SetTabDragKind(TabDragKind tab_drag_kind) {
 diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
-index bb45975..cff0c7a 100644
+index 0e486c4aa6..0d1f663479 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer.cc
-@@ -262,6 +262,10 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
+@@ -294,6 +294,10 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
    const std::string platform = profile->ua_platform().value_or(std::string());
    *fills_work_area = platform == "Windows";
    if (*fills_work_area) {
@@ -180,7 +180,7 @@ index bb45975..cff0c7a 100644
    }
  
 diff --git a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
-index 9329875..978c73c 100644
+index 932987568a..978c73c240 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer_unittest.cc
 @@ -196,7 +196,12 @@ TEST(WindowSizerTest, WindowsPersonaFillsTheClaimedWorkArea) {
@@ -197,10 +197,10 @@ index 9329875..978c73c 100644
    {  // The first window.
      EXPECT_EQ(claimed, WindowSizerTestUtil()
 diff --git a/content/browser/renderer_host/render_widget_host_view_aura.cc b/content/browser/renderer_host/render_widget_host_view_aura.cc
-index dc2a10a..33275d1 100644
+index 4183e47ea3..343cbbfc41 100644
 --- a/content/browser/renderer_host/render_widget_host_view_aura.cc
 +++ b/content/browser/renderer_host/render_widget_host_view_aura.cc
-@@ -1461,8 +1461,11 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+@@ -1512,8 +1512,11 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
      // regular ones below.
      if (gfx::Rect* headless_bounds =
              host->window()->GetProperty(aura::client::kHeadlessBoundsKey)) {
@@ -214,7 +214,7 @@ index dc2a10a..33275d1 100644
      }
  
      RECT window_rect = {0};
-@@ -1483,6 +1486,8 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
+@@ -1534,6 +1537,8 @@ gfx::Rect RenderWidgetHostViewAura::GetBoundsInScreen() {
      // Pixels come back from GetWindowHost, so we need to convert those back to
      // DIPs here.
      bounds = display::Screen::Get()->ScreenToDIPRectInWindow(top_level, bounds);
@@ -224,10 +224,10 @@ index dc2a10a..33275d1 100644
  
  #endif
 diff --git a/content/browser/renderer_host/render_widget_host_view_mac.mm b/content/browser/renderer_host/render_widget_host_view_mac.mm
-index 71a351a..e5e9644 100644
+index fe61f76214..bfbd024629 100644
 --- a/content/browser/renderer_host/render_widget_host_view_mac.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_mac.mm
-@@ -1564,7 +1564,21 @@ void RenderWidgetHostViewMac::TransformPointToRootSurface(gfx::PointF* point) {
+@@ -1580,7 +1580,21 @@ void RenderWidgetHostViewMac::TransformPointToRootSurface(gfx::PointF* point) {
  }
  
  gfx::Rect RenderWidgetHostViewMac::GetBoundsInScreen() {
@@ -251,10 +251,10 @@ index 71a351a..e5e9644 100644
  
  blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
-index 2765c34..8b9ce05 100644
+index 3ea77d9a61..8c837a2f23 100644
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -234,6 +234,7 @@
+@@ -238,6 +238,7 @@
  #include "ui/color/color_provider_manager.h"
  #include "ui/color/color_provider_utils.h"
  #include "ui/compositor/compositor.h"
@@ -262,7 +262,7 @@ index 2765c34..8b9ce05 100644
  #include "ui/display/screen.h"
  #include "ui/display/types/display_constants.h"
  #include "ui/events/base_event_utils.h"
-@@ -567,7 +568,8 @@ int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHost* host) {
+@@ -559,7 +560,8 @@ int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHostImpl* host) {
      gfx::NativeView view = host->GetOutermostMainFrame()->GetNativeView();
      display = screen->GetDisplayNearestView(view);
    }
@@ -273,7 +273,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..1485edc 100644
+index ba9beb32b6..1485edc54e 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -397,7 +397,7 @@ index ba9beb3..1485edc 100644
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index af1f984..f4b9b47 100644
+index af1f9847eb..f4b9b47fe5 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
 @@ -10,6 +10,7 @@

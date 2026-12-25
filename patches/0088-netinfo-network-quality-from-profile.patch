@@ -11,7 +11,7 @@ usual, and a profile without a network section leaves the host's link in
 place.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index df1ad45..c3a12cd 100644
+index df1ad45dac..c3a12cd5a3 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -648,6 +648,34 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -50,7 +50,7 @@ index df1ad45..c3a12cd 100644
  }
  
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 8c8c903..47798bd 100644
+index 8c8c90329b..47798bddcc 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -396,6 +396,38 @@ class BASE_EXPORT Profile {
@@ -104,7 +104,7 @@ index 8c8c903..47798bd 100644
    std::optional<bool> has_hover_;
    std::optional<uint32_t> css_highlight_argb_;
 diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.cc b/third_party/blink/renderer/platform/network/network_state_notifier.cc
-index 76ecb3b..894dd4f 100644
+index 76ecb3b113..894dd4f418 100644
 --- a/third_party/blink/renderer/platform/network/network_state_notifier.cc
 +++ b/third_party/blink/renderer/platform/network/network_state_notifier.cc
 @@ -25,9 +25,13 @@
@@ -299,7 +299,7 @@ index 76ecb3b..894dd4f 100644
    // The random number should be a function of the hostname to reduce
    // cross-origin fingerprinting. The random number should also be a function
 diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.h b/third_party/blink/renderer/platform/network/network_state_notifier.h
-index 290b4ec..8d946af 100644
+index 290b4ec012..8d946af8f3 100644
 --- a/third_party/blink/renderer/platform/network/network_state_notifier.h
 +++ b/third_party/blink/renderer/platform/network/network_state_notifier.h
 @@ -125,7 +125,9 @@ class PLATFORM_EXPORT NetworkStateNotifier {

@@ -40,7 +40,7 @@ index 053af21966..43720e1e77 100644
      composition.surfaces.push_back({
          .surface = "anchor",
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index a4c787e6f8..97f3e65069 100644
+index 9d1d4bf89a..01ca4d4dde 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
 @@ -11,12 +11,12 @@
@@ -57,7 +57,7 @@ index a4c787e6f8..97f3e65069 100644
  #include "ui/gl/gl_context.h"
  #include "ui/gl/gl_implementation.h"
  #include "ui/gl/gl_state_restorer.h"
-@@ -368,80 +368,14 @@ constexpr ApostateGlRange kApostateGlFloatRanges[] = {
+@@ -372,80 +372,14 @@ constexpr ApostateGlRange kApostateGlFloatRanges[] = {
       "ALIASED_POINT_SIZE_RANGE_MAX", /*is_interval=*/true},
  };
  
@@ -145,7 +145,7 @@ index a4c787e6f8..97f3e65069 100644
      return claimed;
    }
    return is_minimum ? std::max(claimed, real) : std::min(claimed, real);
-@@ -474,7 +408,7 @@ std::optional<double> ApostateClaimedLimit(
+@@ -478,7 +412,7 @@ std::optional<double> ApostateClaimedLimit(
  template <typename T>
  bool ApostateServeRange(const base::apostate::Profile* profile,
                          const ApostateGlRange& range,
@@ -154,7 +154,7 @@ index a4c787e6f8..97f3e65069 100644
                          T* params) {
    const std::optional<double> low = ApostateClaimedLimit(profile, range.low);
    const std::optional<double> high = ApostateClaimedLimit(profile, range.high);
-@@ -493,9 +427,9 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
+@@ -497,9 +431,9 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
    // Intersecting an interval takes the higher floor and the lower ceiling.
    // A pair of independent ceilings takes the lower of each.
    const std::array<T, 2> served = {
@@ -166,7 +166,7 @@ index a4c787e6f8..97f3e65069 100644
                            /*is_minimum=*/false)};
    std::copy_n(served.begin(), served.size(), params);
    return true;
-@@ -530,34 +464,72 @@ const base::apostate::Profile* ApostateProfileForLimits() {
+@@ -534,34 +468,72 @@ const base::apostate::Profile* ApostateProfileForLimits() {
  
  // Serve one query in place, whichever entry point asked.
  //
@@ -259,7 +259,7 @@ index a4c787e6f8..97f3e65069 100644
                            const ApostateGlRange (&ranges)[N],
                            GLenum pname,
                            T* params,
-@@ -572,7 +544,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -576,7 +548,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      if (available >= 0 && available < 2) {
        return;
      }
@@ -268,7 +268,7 @@ index a4c787e6f8..97f3e65069 100644
      return;
    }
    if (available == 0) {
-@@ -589,14 +561,24 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -593,14 +565,24 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      }
      const T real = *params;
      const T claimed = static_cast<T>(*value);
@@ -301,7 +301,7 @@ index a4c787e6f8..97f3e65069 100644
      }
      return;
    }
-@@ -604,15 +586,37 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -608,15 +590,37 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
  
  }  // namespace
  
@@ -348,7 +348,7 @@ index a4c787e6f8..97f3e65069 100644
  }
  
  void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
-@@ -624,8 +628,9 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -635,8 +639,9 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
  
    GLApiBase::glGetIntegervFn(pname, params);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -360,7 +360,7 @@ index a4c787e6f8..97f3e65069 100644
    }
  }
  
-@@ -639,8 +644,9 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
+@@ -650,8 +655,9 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
    // the table is one, and rounding a float claim would invent a value the
    // profile never carried.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -372,7 +372,7 @@ index a4c787e6f8..97f3e65069 100644
    }
  }
  
-@@ -655,8 +661,9 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
+@@ -666,8 +672,9 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
    // added to the table and kept reporting the host's value, because nothing
    // consulted the table for them.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -384,7 +384,7 @@ index a4c787e6f8..97f3e65069 100644
    }
  }
  
-@@ -681,8 +688,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
+@@ -692,8 +699,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
                                             GLint* data) {
    GLApiBase::glGetIntegervRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -395,7 +395,7 @@ index a4c787e6f8..97f3e65069 100644
    }
  }
  
-@@ -692,8 +699,8 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
+@@ -703,8 +710,8 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
                                           GLfloat* data) {
    GLApiBase::glGetFloatvRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -406,7 +406,7 @@ index a4c787e6f8..97f3e65069 100644
    }
  }
  
-@@ -703,8 +710,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
+@@ -714,8 +721,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
                                               GLint64* data) {
    GLApiBase::glGetInteger64vRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -418,7 +418,7 @@ index a4c787e6f8..97f3e65069 100644
  }
  
 diff --git a/ui/gl/gl_gl_api_implementation.h b/ui/gl/gl_gl_api_implementation.h
-index b305d7d67c..379b81bcd9 100644
+index 7d53aed71d..62395ce356 100644
 --- a/ui/gl/gl_gl_api_implementation.h
 +++ b/ui/gl/gl_gl_api_implementation.h
 @@ -6,6 +6,7 @@
@@ -429,7 +429,7 @@ index b305d7d67c..379b81bcd9 100644
  #include <vector>
  
  #include "base/memory/raw_ptr.h"
-@@ -173,10 +174,12 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+@@ -171,10 +172,12 @@ class GL_EXPORT RealGLApi : public GLApiBase {
    // from |disabled_exts_|.
    void InitializeFilteredRequestableExtensionsIfNeeded();
  
@@ -446,7 +446,7 @@ index b305d7d67c..379b81bcd9 100644
  
    const bool logging_enabled_;
    std::vector<std::string> disabled_exts_;
-@@ -188,6 +191,11 @@ class GL_EXPORT RealGLApi : public GLApiBase {
+@@ -186,6 +189,11 @@ class GL_EXPORT RealGLApi : public GLApiBase {
    std::string filtered_requestable_exts_str_;
  
    std::unique_ptr<GLVersionInfo> version_;

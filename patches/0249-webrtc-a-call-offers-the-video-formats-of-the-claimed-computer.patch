@@ -19,7 +19,7 @@ mediaCapabilities.decodingInfo() and encodingInfo() of the type "webrtc" follow
 the same list.
 
 diff --git a/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc b/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
-index bdddc38..4b5dfc4 100644
+index bdddc38575..4b5dfc4306 100644
 --- a/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
 +++ b/third_party/blink/renderer/platform/peerconnection/video_codec_factory.cc
 @@ -4,19 +4,24 @@

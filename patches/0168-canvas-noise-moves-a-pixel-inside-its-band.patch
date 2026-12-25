@@ -29,13 +29,13 @@ edge pixels key as in a read of the whole buffer. Signed, float and wider
 stores keep a one-step rule.
 
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-index 5180d5c..f380d4d 100644
+index 08615fabec..e164d81753 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-@@ -6,6 +6,7 @@
- 
+@@ -7,6 +7,7 @@
  #include <algorithm>
  #include <array>
+ #include <bit>
 +#include <limits>
  #include <optional>
  #include <string_view>
@@ -48,7 +48,7 @@ index 5180d5c..f380d4d 100644
  #include "ui/gfx/skia_span_util.h"
  
  namespace blink::apostate_readback_noise {
-@@ -351,15 +353,25 @@ void StepChannel(base::span<uint8_t> pixel,
+@@ -380,15 +382,25 @@ void StepChannel(base::span<uint8_t> pixel,
    }
  }
  
@@ -79,7 +79,7 @@ index 5180d5c..f380d4d 100644
      for (int byte = 0; byte < 8; ++byte) {
        hash ^= (value >> (byte * 8)) & 0xFFu;
        hash *= kFnvPrime;
-@@ -370,7 +382,7 @@ uint64_t CanonicalPixelKey(base::span<const uint8_t> pixel,
+@@ -399,7 +411,7 @@ uint64_t CanonicalPixelKey(base::span<const uint8_t> pixel,
  
  // True when every pixel of the rectangle carries the same bytes. A solid fill
  // is the one case a page can check without knowing anything about the machine,
@@ -88,7 +88,7 @@ index 5180d5c..f380d4d 100644
  // same answer; this is the cheap path and the explicit guarantee.
  bool WholeSurfaceIsOneValue(const Surface& surface) {
    const size_t row_bytes = surface.pixel_stride *
-@@ -400,13 +412,36 @@ base::span<uint8_t> PixelAt(const Surface& surface, int32_t x, int32_t y) {
+@@ -429,13 +441,36 @@ base::span<uint8_t> PixelAt(const Surface& surface, int32_t x, int32_t y) {
        surface.pixel_stride);
  }
  
@@ -128,7 +128,7 @@ index 5180d5c..f380d4d 100644
  std::optional<Channels> ChannelsForColorType(SkColorType color_type,
                                               SkAlphaType alpha_type) {
    constexpr uint8_t kNone = Channels::kAbsent;
-@@ -483,120 +518,339 @@ std::optional<Channels> ChannelsForColorType(SkColorType color_type,
+@@ -512,120 +547,339 @@ std::optional<Channels> ChannelsForColorType(SkColorType color_type,
    }
  }
  
@@ -209,7 +209,7 @@ index 5180d5c..f380d4d 100644
 +    DigestRow(surface, region.top + 1, row_at(region.top + 1));
    }
  
-   const NoiseHash origin{NoiseToken(Seed())};
+   const NoiseHash origin(Seed());
 -  for (int32_t y = 0; y < surface.height; ++y) {
 -    if (y >= 1 && y + 1 < surface.height) {
 -      DigestRow(surface, y + 1,
@@ -545,7 +545,7 @@ index 5180d5c..f380d4d 100644
    }
    Surface surface;
    surface.bytes = gfx::SkPixmapToWritableSpan(pixmap);
-@@ -605,12 +859,52 @@ void ApplyToPixmap(const SkPixmap& pixmap) {
+@@ -634,12 +888,52 @@ void ApplyToPixmap(const SkPixmap& pixmap) {
    surface.row_stride = pixmap.rowBytes();
    surface.pixel_stride = static_cast<size_t>(pixmap.info().bytesPerPixel());
    surface.channels = *channels;
@@ -601,7 +601,7 @@ index 5180d5c..f380d4d 100644
      return snapshot;
    }
    sk_sp<SkImage> source = snapshot->PaintImageForCurrentFrame().GetSwSkImage();
-@@ -618,7 +912,7 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
+@@ -647,7 +941,7 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
      return snapshot;
    }
    const SkImageInfo info = source->imageInfo();
@@ -610,7 +610,7 @@ index 5180d5c..f380d4d 100644
      return snapshot;
    }
    SkBitmap perturbed;
-@@ -626,7 +920,9 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
+@@ -655,7 +949,9 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
        !source->readPixels(nullptr, perturbed.pixmap(), 0, 0)) {
      return snapshot;
    }
@@ -621,7 +621,7 @@ index 5180d5c..f380d4d 100644
    perturbed.setImmutable();
    sk_sp<SkImage> image = perturbed.asImage();
    if (!image) {
-@@ -645,37 +941,51 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
+@@ -674,37 +970,51 @@ scoped_refptr<StaticBitmapImage> ApplyToSnapshot(
  bool ReadPixelsForPage(const cc::PaintImage& image,
                         const SkPixmap& dst,
                         int src_x,
@@ -693,7 +693,7 @@ index 5180d5c..f380d4d 100644
  
  }  // namespace apostate_readback_noise
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
-index 57f924c..9fb0fd2 100644
+index 57f924c3fa..9fb0fd2901 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 @@ -24,40 +24,34 @@ class StaticBitmapImage;
@@ -857,10 +857,10 @@ index 57f924c..9fb0fd2 100644
  }  // namespace apostate_readback_noise
  
 diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
-index 43ae742..89886cb 100644
+index 8c6f5ac56e..4e67e1bf43 100644
 --- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
 +++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context.h
-@@ -193,6 +193,11 @@ class CORE_EXPORT CanvasRenderingContext
+@@ -195,6 +195,11 @@ class CORE_EXPORT CanvasRenderingContext
      NOTREACHED();
    }
    virtual bool IsPaintable() const = 0;
@@ -873,10 +873,10 @@ index 43ae742..89886cb 100644
      const CanvasRenderingContextHost* const host = Host();
      return DidDraw(host ? gfx::Rect(host->Size()) : gfx::Rect(), draw_type);
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 9f9c067..41274f4 100644
+index 289c11a0be..916d5d723a 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-@@ -1481,7 +1481,9 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1485,7 +1485,9 @@ String HTMLCanvasElement::ToDataURLInternal(
      // about to be encoded, on a copy, so the canvas keeps a clean backing
      // store and this route agrees pixel for pixel with getImageData.
      image_bitmap =
@@ -887,7 +887,7 @@ index 9f9c067..41274f4 100644
      std::unique_ptr<ImageDataBuffer> data_buffer =
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
-@@ -1586,7 +1588,9 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
+@@ -1590,7 +1592,9 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
    scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(kBackBuffer);
    if (image_bitmap) {
      image_bitmap =
@@ -899,7 +899,7 @@ index 9f9c067..41274f4 100644
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
      async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
 diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
-index 4cf7feb..6008d93 100644
+index 2c25e3792e..8f720eb5a8 100644
 --- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 +++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 @@ -24,6 +24,7 @@
@@ -938,10 +938,10 @@ index 4cf7feb..6008d93 100644
  }
  
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-index 17cc9bf..a3cd09a 100644
+index f846cee01e..692d31a529 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-@@ -391,7 +391,10 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
+@@ -393,7 +393,10 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
      // own output, and perturbing here as well would apply the policy twice.
      // What it carries instead is the fact that it came out of a canvas, so
      // that a byte copy taken out of it later is treated as the readback it is.
@@ -953,7 +953,7 @@ index 17cc9bf..a3cd09a 100644
    }
  
    return image;
-@@ -612,7 +615,8 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
+@@ -614,7 +617,8 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
      // Apostate: same boundary as HTMLCanvasElement::toBlob -- a perturbed copy
      // goes to the encoder and the canvas keeps its own pixels.
      image_bitmap =
@@ -964,10 +964,10 @@ index 17cc9bf..a3cd09a 100644
          script_state, exception_state.GetContext());
      CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 771dd82..aafa46f 100644
+index d695b608c9..3f30d7422b 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-@@ -1683,14 +1683,15 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1673,14 +1673,15 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
      // and with it on it perturbs the pixels the canvas HOLDS and then lets
      // Skia unpremultiply, rather than perturbing the straight-alpha result.
      // An encoded snapshot of the same canvas is perturbed at the same point
@@ -988,7 +988,7 @@ index 771dd82..aafa46f 100644
      if (!read_pixels_successful) {
        SkIRect bounds =
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
-@@ -1768,6 +1769,11 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
+@@ -1758,6 +1759,11 @@ void BaseRenderingContext2D::putImageData(ImageData* data,
  
    gfx::Rect source_rect = dest_rect;
    source_rect.Offset(-dest_offset);
@@ -1001,10 +1001,10 @@ index 771dd82..aafa46f 100644
    SkPixmap data_pixmap = data->GetSkPixmap();
  
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-index f590ec7..46b17ee 100644
+index f1a25e638b..aa8d50f77b 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
-@@ -833,6 +833,7 @@ void Canvas2DRecorderContext::ResetState() {
+@@ -834,6 +834,7 @@ void Canvas2DRecorderContext::ResetState() {
    state_stack_.resize(1);
    state_stack_.front() = MakeGarbageCollected<CanvasRenderingContext2DState>();
    layer_count_ = 0;
@@ -1012,7 +1012,7 @@ index f590ec7..46b17ee 100644
    SetIsTransformInvertible(true);
  
    CanvasPath::Clear();
-@@ -1779,6 +1780,27 @@ void Canvas2DRecorderContext::fillRect(double x,
+@@ -1845,6 +1846,27 @@ void Canvas2DRecorderContext::fillRect(double x,
    CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
    gfx::RectF rect(ClampTo<float>(x), ClampTo<float>(y), ClampTo<float>(width),
                    ClampTo<float>(height));
@@ -1040,7 +1040,7 @@ index f590ec7..46b17ee 100644
    Draw<OverdrawOp::kNone>(
        /*draw_func=*/
        [rect](MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
-@@ -1789,6 +1811,9 @@ void Canvas2DRecorderContext::fillRect(double x,
+@@ -1855,6 +1877,9 @@ void Canvas2DRecorderContext::fillRect(double x,
        has_pattern ? CanvasRenderingContext2DState::kNonOpaqueImage
                    : CanvasRenderingContext2DState::kNoImage,
        CanvasPerformanceMonitor::DrawType::kRectangle, /*resolve_filter=*/true);
@@ -1050,7 +1050,7 @@ index f590ec7..46b17ee 100644
  }
  
  static void StrokeRectOnCanvas(const gfx::RectF& rect,
-@@ -2016,6 +2041,11 @@ void Canvas2DRecorderContext::clearRect(double x,
+@@ -2082,6 +2107,11 @@ void Canvas2DRecorderContext::clearRect(double x,
        host->ClearRenderedText(canvas_clear_rect);
      }
    }
@@ -1063,10 +1063,10 @@ index f590ec7..46b17ee 100644
      CheckOverdraw(&clear_flags, CanvasRenderingContext2DState::kNoImage,
                    OverdrawOp::kClearRect);
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-index 0b6007d..c755aeb 100644
+index 535ba993ac..38010e0c87 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.h
-@@ -177,6 +177,11 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
+@@ -179,6 +179,11 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
    // draw the bitmap.
    void endLayer(ExceptionState& exception_state);
    int LayerCount() const { return layer_count_; }
@@ -1078,7 +1078,7 @@ index 0b6007d..c755aeb 100644
    virtual void reset();          // Called by the javascript interface
    virtual void ResetInternal();  // Called from within blink
    void ClearCanvas(gfx::Size size);
-@@ -441,6 +446,8 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
+@@ -443,6 +448,8 @@ class MODULES_EXPORT Canvas2DRecorderContext : public CanvasPath {
    HeapVector<Member<CanvasRenderingContext2DState>> state_stack_;
    // Counts how many states have been pushed with BeginLayer.
    int layer_count_ = 0;
@@ -1087,7 +1087,7 @@ index 0b6007d..c755aeb 100644
    AntiAliasingMode clip_antialiasing_ = kNotAntiAliased;
    // The paint worklet canvas operates on CSS pixels, and that's different than
    // the HTML canvas which operates on physical pixels. In other words, the
-@@ -813,6 +820,7 @@ void Canvas2DRecorderContext::Draw(
+@@ -815,6 +822,7 @@ void Canvas2DRecorderContext::Draw(
    if (!paint_canvas || !paint_canvas->getDeviceClipBounds(&clip_bounds)) {
      return;
    }
@@ -1096,7 +1096,7 @@ index 0b6007d..c755aeb 100644
    DCHECK(!origin_tainted_by_content_ || !GetCanvasRenderingContextHost() ||
           !OriginClean());
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
-index 32e7888..f519b22 100644
+index 32e7888418..f519b22e64 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_rendering_context_2d.h
 @@ -199,6 +199,7 @@ class MODULES_EXPORT CanvasRenderingContext2D final
@@ -1108,7 +1108,7 @@ index 32e7888..f519b22 100644
  
    void WillDrawImage(CanvasImageSource*, bool image_is_texture_backed) final;
 diff --git a/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h b/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
-index 538ddc3..67a8856 100644
+index 538ddc3325..67a8856502 100644
 --- a/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
 +++ b/third_party/blink/renderer/modules/canvas/offscreencanvas2d/offscreen_canvas_rendering_context_2d.h
 @@ -99,6 +99,7 @@ class MODULES_EXPORT OffscreenCanvasRenderingContext2D final
@@ -1120,7 +1120,7 @@ index 538ddc3..67a8856 100644
  
    scoped_refptr<ExportedCanvasResource> ProduceCanvasResource(FlushReason);
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc
-index 0235130..99ad35b 100644
+index 02351309dd..99ad35b852 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc
 @@ -5,8 +5,12 @@
@@ -1229,7 +1229,7 @@ index 0235130..99ad35b 100644
                                      GLsizei width,
                                      GLsizei height,
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h
-index c8e4461..92bece1 100644
+index c8e4461f75..92bece1e37 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h
 +++ b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h
 @@ -12,6 +12,10 @@
@@ -1267,7 +1267,7 @@ index c8e4461..92bece1 100644
  // route, which recorded it when readPixels wrote the buffer. `rectangle`
  // begins at pixel (0, 0).
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 87853fe..8e94233 100644
+index 5993d69d67..96fea9df01 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -81,6 +81,7 @@
@@ -1278,7 +1278,7 @@ index 87853fe..8e94233 100644
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
-@@ -5588,20 +5589,35 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5628,20 +5629,35 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
    if (isContextLost() || !GetDrawingBuffer())
      return;
  

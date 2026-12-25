@@ -126,7 +126,7 @@ index a634531649..319d60145f 100644
    std::vector<MediaDevice> media_devices_;
    std::map<std::string, std::string> keyboard_layout_map_;
 diff --git a/media/audio/audio_manager_base.cc b/media/audio/audio_manager_base.cc
-index cc91ad55c5..cfacaca7a6 100644
+index eb946b3328..6cd9b2f122 100644
 --- a/media/audio/audio_manager_base.cc
 +++ b/media/audio/audio_manager_base.cc
 @@ -9,6 +9,7 @@
@@ -134,10 +134,10 @@ index cc91ad55c5..cfacaca7a6 100644
  
  #include "base/apostate/media_devices.h"
 +#include "base/apostate/profile.h"
+ #include "base/check.h"
  #include "base/command_line.h"
  #include "base/functional/bind.h"
- #include "base/functional/callback_helpers.h"
-@@ -292,7 +293,8 @@ void AudioManagerBase::LogAudioManagerStartup() {
+@@ -311,7 +312,8 @@ void AudioManagerBase::LogAudioManagerStartup() {
  
  namespace {
  
@@ -147,7 +147,7 @@ index cc91ad55c5..cfacaca7a6 100644
  //
  // Here, rather than where enumerateDevices() answers, because this is the list
  // the audio service itself works from: the same descriptions feed the
-@@ -300,7 +302,9 @@ namespace {
+@@ -319,7 +321,9 @@ namespace {
  // lookup that runs before a stream is opened. A device added above this layer
  // is a device the audio service has never heard of, which is how a device can
  // enumerate and then fail to open.
@@ -158,7 +158,7 @@ index cc91ad55c5..cfacaca7a6 100644
    // The virtual "default" and "communications" entries are not hardware, so
    // they do not count towards what the host really has.
    size_t host_devices = 0;
-@@ -312,29 +316,44 @@ void AppendProfileInputDevices(AudioDeviceDescriptions* descriptions) {
+@@ -331,29 +335,44 @@ void AppendProfileInputDevices(AudioDeviceDescriptions* descriptions) {
    }
  
    const std::vector<base::apostate::SyntheticMediaDevice> synthetic =
@@ -212,7 +212,7 @@ index cc91ad55c5..cfacaca7a6 100644
      first = false;
    }
  }
-@@ -349,7 +368,8 @@ void AudioManagerBase::GetAudioInputDeviceDescriptions(
+@@ -368,7 +387,8 @@ void AudioManagerBase::GetAudioInputDeviceDescriptions(
        &AudioManagerBase::GetDefaultInputDeviceID,
        &AudioManagerBase::GetCommunicationsInputDeviceID,
        &AudioManagerBase::GetGroupIDInput);
@@ -222,7 +222,7 @@ index cc91ad55c5..cfacaca7a6 100644
    base::UmaHistogramEnumeration(
        "Media.Audio.InputDeviceEnumerationOutcome",
        GetDeviceEnumerationOutcome(
-@@ -365,6 +385,8 @@ void AudioManagerBase::GetAudioOutputDeviceDescriptions(
+@@ -384,6 +404,8 @@ void AudioManagerBase::GetAudioOutputDeviceDescriptions(
        &AudioManagerBase::GetDefaultOutputDeviceID,
        &AudioManagerBase::GetCommunicationsOutputDeviceID,
        &AudioManagerBase::GetGroupIDOutput);
@@ -231,7 +231,7 @@ index cc91ad55c5..cfacaca7a6 100644
    base::UmaHistogramEnumeration(
        "Media.Audio.OutputDeviceEnumerationOutcome",
        GetDeviceEnumerationOutcome(
-@@ -658,6 +680,14 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
+@@ -677,6 +699,14 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
      output_params.set_format(AudioParameters::AUDIO_FAKE);
    }
  

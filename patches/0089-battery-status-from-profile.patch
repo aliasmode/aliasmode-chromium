@@ -112,7 +112,7 @@ index 47798bddcc..a4ef2af8bb 100644
    std::optional<bool> has_hover_;
    std::optional<uint32_t> css_highlight_argb_;
 diff --git a/third_party/blink/renderer/modules/battery/battery_dispatcher.cc b/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
-index 86be964..9763c3d 100644
+index 86be964c01..9763c3d967 100644
 --- a/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
 +++ b/third_party/blink/renderer/modules/battery/battery_dispatcher.cc
 @@ -4,6 +4,11 @@
@@ -201,7 +201,7 @@ index 86be964..9763c3d 100644
    DCHECK(!monitor_.is_bound());
    // See https://bit.ly/2S0zRAS for task types.
 diff --git a/third_party/blink/renderer/modules/battery/battery_dispatcher.h b/third_party/blink/renderer/modules/battery/battery_dispatcher.h
-index 192f2d6..f2e2535 100644
+index 192f2d602e..f2e253541e 100644
 --- a/third_party/blink/renderer/modules/battery/battery_dispatcher.h
 +++ b/third_party/blink/renderer/modules/battery/battery_dispatcher.h
 @@ -5,6 +5,8 @@

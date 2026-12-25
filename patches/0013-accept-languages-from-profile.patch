@@ -55,7 +55,7 @@ index 4c856b5978..e14ab5210c 100644
    std::optional<uint32_t> css_highlight_text_argb_;
    std::string source_id_;
 diff --git a/chrome/browser/net/profile_network_context_service.cc b/chrome/browser/net/profile_network_context_service.cc
-index 31b1f2b2b0..1393945538 100644
+index 21777fe87d..1a002f536a 100644
 --- a/chrome/browser/net/profile_network_context_service.cc
 +++ b/chrome/browser/net/profile_network_context_service.cc
 @@ -4,6 +4,8 @@
@@ -67,7 +67,7 @@ index 31b1f2b2b0..1393945538 100644
  #include <memory>
  #include <optional>
  #include <string>
-@@ -206,8 +208,17 @@ std::vector<std::string> TranslateStringArray(const base::ListValue& list) {
+@@ -202,8 +204,17 @@ std::vector<std::string> TranslateStringArray(const base::ListValue& list) {
  }
  
  std::string ComputeAcceptLanguageFromPref(const std::string& language_pref) {
@@ -88,7 +88,7 @@ index 31b1f2b2b0..1393945538 100644
  }
  
 diff --git a/chrome/browser/renderer_preferences_util.cc b/chrome/browser/renderer_preferences_util.cc
-index 8a64a3bcb6..343fc14881 100644
+index b2f347c127..b55fd11660 100644
 --- a/chrome/browser/renderer_preferences_util.cc
 +++ b/chrome/browser/renderer_preferences_util.cc
 @@ -4,6 +4,8 @@
@@ -99,8 +99,8 @@ index 8a64a3bcb6..343fc14881 100644
 +
  #include <stdint.h>
  
- #include <string>
-@@ -205,8 +207,19 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
+ #include <optional>
+@@ -211,8 +213,19 @@ void UpdateFromSystemSettings(blink::RendererPreferences* prefs,
                   &prefs->webrtc_udp_min_port, &prefs->webrtc_udp_max_port);
    prefs->webrtc_local_ips_allowed_urls = GetLocalIpsAllowedUrls(
        pref_service->GetList(prefs::kWebRtcLocalIpsAllowedUrls));

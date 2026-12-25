@@ -13,7 +13,7 @@ A macOS profile now gets the dark pair in dark mode, on every host. The
 light pair, and the colours of Windows and Linux profiles, are unchanged.
 
 diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
-index af78171..06c9a70 100644
+index af78171902..06c9a705f6 100644
 --- a/ui/color/css_system_color_mixer.cc
 +++ b/ui/color/css_system_color_mixer.cc
 @@ -54,8 +54,14 @@ bool MapPersonaColorsToCssSystemColors(ColorMixer& mixer,

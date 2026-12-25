@@ -7,10 +7,10 @@ runs. The test bodies and expectations are unchanged, no sanitizer is
 turned off, and nothing changes in the browser.
 
 diff --git a/third_party/angle/src/tests/BUILD.gn b/third_party/angle/src/tests/BUILD.gn
-index 79f77bda33..1aa017b79a 100644
+index a7a3112727..34c5cd16cd 100644
 --- a/third_party/angle/src/tests/BUILD.gn
 +++ b/third_party/angle/src/tests/BUILD.gn
-@@ -401,6 +401,33 @@ if (is_win || is_linux || is_chromeos || is_android || is_fuchsia || is_apple) {
+@@ -442,6 +442,33 @@ if (is_win || is_linux || is_chromeos || is_android || is_fuchsia || is_apple) {
    }
  }
  

@@ -12,7 +12,7 @@ returns a host face under the name itself, and src:local() checks names as
 listed.
 
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index df122249d3..d26d3406c1 100644
+index eaeaed2626..f388c9fb97 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -11,6 +11,7 @@
@@ -94,7 +94,7 @@ index ab909958f6..3b77755639 100644
    return family_name;
  }
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index b97e65d4c6..b68ee5713c 100644
+index 8f251e571b..cee677c5d2 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -31,6 +31,7 @@
@@ -105,7 +105,7 @@ index b97e65d4c6..b68ee5713c 100644
  #include <limits>
  #include <memory>
  #include <string>
-@@ -44,6 +45,7 @@
+@@ -45,6 +46,7 @@
  #include "base/notreached.h"
  #include "base/numerics/safe_conversions.h"
  #include "base/strings/escape.h"
@@ -113,7 +113,7 @@ index b97e65d4c6..b68ee5713c 100644
  #include "base/strings/string_util.h"
  #include "base/system/sys_info.h"
  #include "base/timer/elapsed_timer.h"
-@@ -102,6 +104,10 @@ constexpr std::string_view kWeightSuffixes[] = {
+@@ -103,6 +105,10 @@ constexpr std::string_view kWeightSuffixes[] = {
      " thin",      " extralight", " ultralight", " light",
      " regular",   " medium",     " demibold",   " semibold",
      " extrabold", " ultrabold",  " black",      " heavy"};
@@ -124,7 +124,7 @@ index b97e65d4c6..b68ee5713c 100644
  constexpr std::string_view kStretchSuffixes[] = {
      " ultracondensed", " extracondensed", " condensed",
      " narrow",         " semicondensed",  " semiexpanded",
-@@ -119,6 +125,10 @@ bool StripOneSuffix(std::string_view& name,
+@@ -120,6 +126,10 @@ bool StripOneSuffix(std::string_view& name,
    return false;
  }
  
@@ -135,7 +135,7 @@ index b97e65d4c6..b68ee5713c 100644
  // Apostate: the family `system-ui` resolves to on the platform the profile
  // claims, or empty to keep this build's own answer. Windows Chrome takes it
  // from the shell's menu font, Segoe UI, and Linux Chrome from the desktop
-@@ -153,12 +163,47 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -154,12 +164,47 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
      return false;
    }
  
@@ -183,7 +183,7 @@ index b97e65d4c6..b68ee5713c 100644
    // Some family names are resolved by stripping a recognised suffix and
    // matching the base family instead, so the allowlist has to be consulted
    // for the name the platform will actually look up. On Windows a host with
-@@ -196,6 +241,51 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -215,6 +260,51 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
    return true;
  }
  
@@ -236,10 +236,10 @@ index b97e65d4c6..b68ee5713c 100644
  extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index 2b3c1593c6..8b325a00b6 100644
+index 85c44560cf..1f21a5298e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -72,6 +72,7 @@ class FontFaceCreationParams;
+@@ -78,6 +78,7 @@ class FontFaceCreationParams;
  class FontFallbackMap;
  class FontGlobalContext;
  class FontPlatformData;
@@ -247,7 +247,7 @@ index 2b3c1593c6..8b325a00b6 100644
  class SimpleFontData;
  class WebFontPrewarmer;
  
-@@ -133,11 +134,13 @@ class PLATFORM_EXPORT FontCache final {
+@@ -139,11 +140,13 @@ class PLATFORM_EXPORT FontCache final {
    // Whether the profile's font enumeration allowlist hides `family` from the
    // families a page is allowed to observe.
    //
@@ -264,7 +264,7 @@ index 2b3c1593c6..8b325a00b6 100644
    //
    // Subtractive only. A true answer declines to look a family up; it never
    // makes an absent family resolve, because the platform matcher still has to
-@@ -145,6 +148,20 @@ class PLATFORM_EXPORT FontCache final {
+@@ -151,6 +154,20 @@ class PLATFORM_EXPORT FontCache final {
    // not recognised here.
    static bool ProfileHidesFamily(const AtomicString& family);
  
@@ -285,9 +285,9 @@ index 2b3c1593c6..8b325a00b6 100644
    static String FirstAvailableOrFirst(const String&);
  
    void AddClient(FontCacheClient*);
-@@ -300,6 +317,14 @@ class PLATFORM_EXPORT FontCache final {
-                                    const FontFaceCreationParams&,
-                                    std::string& name);
+@@ -367,6 +384,14 @@ class PLATFORM_EXPORT FontCache final {
+       const FontDescription&);
+ #endif
  
 +#if BUILDFLAG(IS_LINUX)
 +  // Apostate: CreateTypeface for a family name under a Windows persona,
@@ -301,14 +301,13 @@ index 2b3c1593c6..8b325a00b6 100644
    // SkFontMgr_FCI::onMatchFamilyStyleCharacter always crashes.
    static const FontPlatformData* CreateFontPlatformDataForCharacter(
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index 3c8bc3925a..9f728d02c7 100644
+index 9fd4afb8f7..42080cf6c6 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-@@ -124,6 +124,19 @@ bool WindowsStretchSuffix(const AtomicString& family,
-   }
+@@ -128,6 +128,19 @@ bool WindowsStretchSuffix(const AtomicString& family,
    return false;
  }
-+
+ 
 +// Whether a lookup answers family names the way Windows does: a family name,
 +// not a unique face name, for a Windows persona, and not the last-resort
 +// search, which has to find some face.
@@ -321,10 +320,11 @@ index 3c8bc3925a..9f728d02c7 100644
 +         alternate_name != AlternateFontName::kLocalUniqueFace &&
 +         alternate_name != AlternateFontName::kLastResort;
 +}
++
+ }  // namespace
  #endif  // BUILDFLAG(IS_LINUX)
  
- const FontPlatformData* CreateFontPlatformDataForTypeface(
-@@ -363,6 +376,81 @@ sk_sp<SkTypeface> FontCache::CreateTypeface(
+@@ -367,6 +380,81 @@ sk_sp<SkTypeface> FontCache::CreateTypeface(
    return typeface;
  }
  
@@ -406,7 +406,7 @@ index 3c8bc3925a..9f728d02c7 100644
  #if !BUILDFLAG(IS_WIN)
  const FontPlatformData* FontCache::CreateFontPlatformData(
      const FontDescription& font_description,
-@@ -388,6 +476,11 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -391,6 +479,11 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
    if (alternate_name == AlternateFontName::kLocalUniqueFace ||
        noto_color_emoji_from_gmscore) {
      typeface = CreateTypefaceFromUniqueName(creation_params);
@@ -418,7 +418,7 @@ index 3c8bc3925a..9f728d02c7 100644
    } else {
      typeface = CreateTypeface(font_description, creation_params, name);
    }
-@@ -395,29 +488,6 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -398,29 +491,6 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
    typeface = CreateTypeface(font_description, creation_params, name);
  #endif
  

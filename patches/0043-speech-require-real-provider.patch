@@ -77,10 +77,10 @@ index 41a18d7069..0d2f2244a9 100644
    std::optional<std::string> timezone_;
    std::optional<bool> prefers_dark_;
 diff --git a/content/browser/speech/tts_controller_impl.cc b/content/browser/speech/tts_controller_impl.cc
-index c82e2c880b..d2ede427d1 100644
+index 44ae9166be..8e55e0f5cb 100644
 --- a/content/browser/speech/tts_controller_impl.cc
 +++ b/content/browser/speech/tts_controller_impl.cc
-@@ -12,11 +12,13 @@
+@@ -13,11 +13,13 @@
  #include <string_view>
  #include <vector>
  
@@ -94,7 +94,7 @@ index c82e2c880b..d2ede427d1 100644
  #include "base/metrics/histogram_macros.h"
  #include "base/metrics/user_metrics.h"
  #include "base/observer_list.h"
-@@ -465,6 +467,23 @@ void TtsControllerImpl::GetVoices(BrowserContext* browser_context,
+@@ -474,6 +476,23 @@ void TtsControllerImpl::GetVoices(BrowserContext* browser_context,
                         [](const VoiceData& voice) { return voice.remote; });
      out_voices->resize(it - out_voices->begin());
    }
@@ -118,7 +118,7 @@ index c82e2c880b..d2ede427d1 100644
  }
  
  bool TtsControllerImpl::IsSpeaking() {
-@@ -635,6 +654,18 @@ void TtsControllerImpl::SpeakNow(std::unique_ptr<TtsUtterance> utterance) {
+@@ -644,6 +663,18 @@ void TtsControllerImpl::SpeakNow(std::unique_ptr<TtsUtterance> utterance) {
    // TODO(katie): Move most of the GetMatchingVoice logic into content/ and
    // use the TTS controller delegate to get chrome-specific info as needed.
    int index = GetMatchingVoice(utterance.get(), voices);
@@ -138,7 +138,7 @@ index c82e2c880b..d2ede427d1 100644
    if (index >= 0) {
      voice = voices[index];
 diff --git a/content/browser/speech/tts_controller_unittest.cc b/content/browser/speech/tts_controller_unittest.cc
-index 337e7a6a65..5a743fc75c 100644
+index d7c56c8188..4da3d04d68 100644
 --- a/content/browser/speech/tts_controller_unittest.cc
 +++ b/content/browser/speech/tts_controller_unittest.cc
 @@ -4,6 +4,9 @@
@@ -151,7 +151,7 @@ index 337e7a6a65..5a743fc75c 100644
  #include <optional>
  
  #include "base/i18n/language_tag.h"
-@@ -27,7 +30,44 @@
+@@ -30,7 +33,44 @@
  #include "content/public/browser/tts_controller_delegate_chromeos.h"
  #endif
  
@@ -196,7 +196,7 @@ index 337e7a6a65..5a743fc75c 100644
  
  // Platform Tts implementation that does nothing.
  class MockTtsPlatformImpl : public TtsPlatform {
-@@ -51,6 +91,7 @@ class MockTtsPlatformImpl : public TtsPlatform {
+@@ -54,6 +94,7 @@ class MockTtsPlatformImpl : public TtsPlatform {
        const VoiceData& voice,
        const UtteranceContinuousParameters& params,
        base::OnceCallback<void(bool)> did_start_speaking_callback) override {
@@ -204,7 +204,7 @@ index 337e7a6a65..5a743fc75c 100644
      utterance_id_ = utterance_id;
      did_start_speaking_callback_ = std::move(did_start_speaking_callback);
      utterance_voice_ = voice;
-@@ -82,6 +123,8 @@ class MockTtsPlatformImpl : public TtsPlatform {
+@@ -85,6 +126,8 @@ class MockTtsPlatformImpl : public TtsPlatform {
    // Returns the VoiceData passed in by mock Speak API.
    VoiceData get_utterance_voice() const { return utterance_voice_; }
  
@@ -213,7 +213,7 @@ index 337e7a6a65..5a743fc75c 100644
    // Returns the amount of calls to Mock API.
    int pause_called() const { return pause_called_; }
    int resume_called() const { return resume_called_; }
-@@ -114,6 +157,7 @@ class MockTtsPlatformImpl : public TtsPlatform {
+@@ -117,6 +160,7 @@ class MockTtsPlatformImpl : public TtsPlatform {
    int pause_called_ = 0;
    int resume_called_ = 0;
    int stop_speaking_called_ = 0;
@@ -221,9 +221,9 @@ index 337e7a6a65..5a743fc75c 100644
    std::string error_;
    base::OnceCallback<void(bool)> did_start_speaking_callback_;
  };
-@@ -1463,4 +1507,139 @@ TEST_F(TtsControllerTest, SpeakWhenLoadingBuiltInEngine) {
+@@ -1748,4 +1792,139 @@ TEST_F(TtsSsmlTest, TestStripSSML) {
+       "I would like to have a hamburger.");
  }
- #endif  // !BUILDFLAG(IS_ANDROID)
  
 +TEST_F(TtsControllerTest, ProfileVoicesRequireActualProviderAndLocality) {
 +  ScopedSpeechProfile profile(R"({"speech":{"voices":[
@@ -362,7 +362,7 @@ index 337e7a6a65..5a743fc75c 100644
 +
  }  // namespace content
 diff --git a/content/browser/speech/tts_linux.cc b/content/browser/speech/tts_linux.cc
-index f65de2b687..8b7ea7c688 100644
+index e5d32e7691..f5567f17cf 100644
 --- a/content/browser/speech/tts_linux.cc
 +++ b/content/browser/speech/tts_linux.cc
 @@ -9,6 +9,7 @@
@@ -382,7 +382,7 @@ index f65de2b687..8b7ea7c688 100644
  #include "content/browser/speech/tts_platform_impl.h"
  #include "content/public/browser/browser_task_traits.h"
  #include "content/public/browser/browser_thread.h"
-@@ -126,8 +125,6 @@ class TtsPlatformImplLinux : public TtsPlatformImpl {
+@@ -142,8 +141,6 @@ class TtsPlatformImplLinux : public TtsPlatformImpl {
    void Shutdown() override;
  
    void OnInitialized(bool success, PlatformVoices voices);
@@ -391,7 +391,7 @@ index f65de2b687..8b7ea7c688 100644
    void OnSpeakScheduled(base::OnceCallback<void(bool)> on_speak_finished,
                          bool success);
    void OnSpeakFinished(int utterance_id);
-@@ -419,45 +416,11 @@ TtsPlatformImplLinux::TtsPlatformImplLinux()
+@@ -446,45 +443,11 @@ TtsPlatformImplLinux::TtsPlatformImplLinux()
    worker_.AsyncCall(&TtsPlatformImplBackgroundWorker::Initialize);
  }
  
@@ -437,7 +437,7 @@ index f65de2b687..8b7ea7c688 100644
    return is_initialized_;
  }
  
-@@ -477,37 +440,6 @@ void TtsPlatformImplLinux::Speak(
+@@ -504,37 +467,6 @@ void TtsPlatformImplLinux::Speak(
      return;
    }
  
@@ -475,7 +475,7 @@ index f65de2b687..8b7ea7c688 100644
    // Flag that a utterance is getting emitted. The |is_speaking_| flag will be
    // set back to false when the utterance will be fully spoken, stopped or if
    // the voice synthetizer was not able to emit it.
-@@ -524,33 +456,11 @@ void TtsPlatformImplLinux::Speak(
+@@ -551,33 +483,11 @@ void TtsPlatformImplLinux::Speak(
                                      std::move(on_speak_finished))));
  }
  
@@ -509,7 +509,7 @@ index f65de2b687..8b7ea7c688 100644
    worker_.AsyncCall(&TtsPlatformImplBackgroundWorker::StopSpeaking);
    paused_ = false;
  
-@@ -593,25 +503,6 @@ void TtsPlatformImplLinux::GetVoices(std::vector<VoiceData>* out_voices) {
+@@ -620,25 +530,6 @@ void TtsPlatformImplLinux::GetVoices(std::vector<VoiceData>* out_voices) {
          base::NotFatalUntil::M159);
    CHECK(PlatformImplInitialized(), base::NotFatalUntil::M159);
  
@@ -535,7 +535,7 @@ index f65de2b687..8b7ea7c688 100644
    for (auto it = voices_.begin(); it != voices_.end(); ++it) {
      out_voices->push_back(VoiceData());
      VoiceData& voice = out_voices->back();
-@@ -686,6 +577,15 @@ void TtsPlatformImplLinux::ProcessSpeech(
+@@ -715,6 +606,15 @@ void TtsPlatformImplLinux::ProcessSpeech(
  
    SPDChromeVoice matched_voice;
    auto it = voices_.find(voice.name);

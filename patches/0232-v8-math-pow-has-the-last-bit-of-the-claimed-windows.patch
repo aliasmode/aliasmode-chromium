@@ -13,7 +13,7 @@ the same on all systems and still come from the C library.
 All other functions of Math are V8's own and have the same bits everywhere.
 
 diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
-index b3cf358..a108e4d 100644
+index 03c91489ad..01c050ae0a 100644
 --- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 @@ -30,6 +30,7 @@
@@ -24,15 +24,15 @@ index b3cf358..a108e4d 100644
  #include "base/memory/scoped_refptr.h"
  #include "base/no_destructor.h"
  #include "base/numerics/safe_conversions.h"
-@@ -108,6 +109,7 @@
- #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+@@ -110,6 +111,7 @@
  #include "tools/v8_context_snapshot/buildflags.h"
+ #include "v8/include/v8-initialization.h"
  #include "v8/include/v8-profiler.h"
 +#include "v8/include/v8-windows-pow.h"
  #include "v8/include/v8.h"
  
  #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
-@@ -991,6 +993,13 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+@@ -998,6 +1000,13 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
      create_histogram_callback = CreateHistogram;
      add_histogram_sample_callback = AddHistogramSample;
    }
@@ -47,10 +47,10 @@ index b3cf358..a108e4d 100644
        scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskRunner(),
        scheduler->V8BestEffortTaskRunner(), snapshot_mode,
 diff --git a/v8/BUILD.gn b/v8/BUILD.gn
-index 4413363..fc410ad 100644
+index c0959939f7..d281613dcd 100644
 --- a/v8/BUILD.gn
 +++ b/v8/BUILD.gn
-@@ -4115,6 +4115,7 @@ v8_header_set("v8_headers") {
+@@ -4112,6 +4112,7 @@ v8_header_set("v8_headers") {
      "include/v8-value.h",
      "include/v8-wasm.h",
      "include/v8-weak-callback-info.h",
@@ -58,7 +58,7 @@ index 4413363..fc410ad 100644
      "include/v8.h",
    ]
  
-@@ -4849,6 +4850,7 @@ v8_header_set("v8_internal_headers") {
+@@ -4844,6 +4845,7 @@ v8_header_set("v8_internal_headers") {
      "src/numbers/hash-seed.h",
      "src/numbers/ieee754.h",
      "src/numbers/math-random.h",
@@ -66,7 +66,7 @@ index 4413363..fc410ad 100644
      "src/objects/all-objects-inl.h",
      "src/objects/all-objects.h",
      "src/objects/allocation-site-inl.h",
-@@ -6731,6 +6733,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
+@@ -6726,6 +6728,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
      "src/numbers/hash-seed.cc",
      "src/numbers/ieee754.cc",
      "src/numbers/math-random.cc",
@@ -76,7 +76,7 @@ index 4413363..fc410ad 100644
      "src/objects/bigint.cc",
 diff --git a/v8/include/v8-windows-pow.h b/v8/include/v8-windows-pow.h
 new file mode 100644
-index 0000000..66e3a7d
+index 0000000000..66e3a7da32
 --- /dev/null
 +++ b/v8/include/v8-windows-pow.h
 @@ -0,0 +1,21 @@
@@ -102,7 +102,7 @@ index 0000000..66e3a7d
 +
 +#endif  // INCLUDE_V8_WINDOWS_POW_H_
 diff --git a/v8/src/numbers/ieee754.cc b/v8/src/numbers/ieee754.cc
-index 381c6c0..6b964ab 100644
+index 381c6c062e..6b964abde6 100644
 --- a/v8/src/numbers/ieee754.cc
 +++ b/v8/src/numbers/ieee754.cc
 @@ -8,6 +8,7 @@
@@ -123,7 +123,7 @@ index 381c6c0..6b964ab 100644
    return base::ieee754::legacy::pow(x, y);
 diff --git a/v8/src/numbers/windows-pow.cc b/v8/src/numbers/windows-pow.cc
 new file mode 100644
-index 0000000..b003c6a
+index 0000000000..b003c6a878
 --- /dev/null
 +++ b/v8/src/numbers/windows-pow.cc
 @@ -0,0 +1,529 @@
@@ -658,7 +658,7 @@ index 0000000..b003c6a
 +}  // namespace v8
 diff --git a/v8/src/numbers/windows-pow.h b/v8/src/numbers/windows-pow.h
 new file mode 100644
-index 0000000..3df39d7
+index 0000000000..3df39d71aa
 --- /dev/null
 +++ b/v8/src/numbers/windows-pow.h
 @@ -0,0 +1,20 @@

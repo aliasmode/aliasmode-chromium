@@ -10,7 +10,7 @@ pixels now, on Wayland too, which has fractions as well. In a macOS profile it
 stands on such a step inside its pixel, also when a script moves it.
 
 diff --git a/components/input/web_input_event_builders_mac.mm b/components/input/web_input_event_builders_mac.mm
-index 121d43e..fd923c2 100644
+index 22f10ce3af..9e9a6059de 100644
 --- a/components/input/web_input_event_builders_mac.mm
 +++ b/components/input/web_input_event_builders_mac.mm
 @@ -427,6 +427,8 @@ blink::WebMouseEvent WebMouseEventBuilder::Build(
@@ -23,7 +23,7 @@ index 121d43e..fd923c2 100644
        ([event subtype] != NSEventSubtypeTabletPoint &&
         [event subtype] != NSEventSubtypeTabletProximity)) {
 diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
-index f9e1a42..a5f7da8 100644
+index d06b44b862..5d3a311efe 100644
 --- a/content/browser/devtools/protocol/input_handler.cc
 +++ b/content/browser/devtools/protocol/input_handler.cc
 @@ -54,6 +54,7 @@
@@ -34,7 +34,7 @@ index f9e1a42..a5f7da8 100644
  #include "ui/events/blink/web_input_event_traits.h"
  #include "ui/events/event_constants.h"
  #include "ui/events/gesture_detection/gesture_provider_config_helper.h"
-@@ -1804,6 +1805,7 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
+@@ -1890,6 +1891,7 @@ void InputHandler::OnWidgetForDispatchMouseEvent(
      EnsureInjector(widget_host)
          ->InjectWheelEvent(wheel_event, std::move(callback));
    } else {
@@ -43,10 +43,10 @@ index f9e1a42..a5f7da8 100644
    }
  }
 diff --git a/content/browser/renderer_host/render_widget_host_view_event_handler.cc b/content/browser/renderer_host/render_widget_host_view_event_handler.cc
-index a90b9cb..bb2f45b 100644
+index 1bbbfbd9ac..7e7c09d6ba 100644
 --- a/content/browser/renderer_host/render_widget_host_view_event_handler.cc
 +++ b/content/browser/renderer_host/render_widget_host_view_event_handler.cc
-@@ -447,6 +447,8 @@ void RenderWidgetHostViewEventHandler::OnMouseEvent(ui::MouseEvent* event) {
+@@ -450,6 +450,8 @@ void RenderWidgetHostViewEventHandler::OnMouseEvent(ui::MouseEvent* event) {
  
        blink::WebMouseEvent mouse_event = ui::MakeWebMouseEvent(*event);
        ModifyEventMovementAndCoords(*event, &mouse_event);
@@ -56,7 +56,7 @@ index a90b9cb..bb2f45b 100644
          host_->GetInputEventRouter()->RouteMouseEvent(host_view_, &mouse_event,
                                                        *event->latency());
 diff --git a/ui/events/blink/blink_event_util.cc b/ui/events/blink/blink_event_util.cc
-index af535d8..74d5fba 100644
+index af535d8be4..74d5fba64e 100644
 --- a/ui/events/blink/blink_event_util.cc
 +++ b/ui/events/blink/blink_event_util.cc
 @@ -18,6 +18,7 @@
@@ -122,7 +122,7 @@ index af535d8..74d5fba 100644
 +
  }  // namespace ui
 diff --git a/ui/events/blink/blink_event_util.h b/ui/events/blink/blink_event_util.h
-index 93c0edc..f8e14ad 100644
+index 93c0edce7d..f8e14ad322 100644
 --- a/ui/events/blink/blink_event_util.h
 +++ b/ui/events/blink/blink_event_util.h
 @@ -86,6 +86,10 @@ float IfNanUseMaxFloat(float value);

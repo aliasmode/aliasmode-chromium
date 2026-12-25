@@ -86,7 +86,7 @@ index 52bd72fd33..82ecce0f96 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/content/browser/speech/tts_linux.cc b/content/browser/speech/tts_linux.cc
-index f613b03e89..f65de2b687 100644
+index aa51cb61da..e5d32e7691 100644
 --- a/content/browser/speech/tts_linux.cc
 +++ b/content/browser/speech/tts_linux.cc
 @@ -21,6 +21,8 @@
@@ -98,7 +98,7 @@ index f613b03e89..f65de2b687 100644
  #include "content/browser/speech/tts_platform_impl.h"
  #include "content/public/browser/browser_task_traits.h"
  #include "content/public/browser/browser_thread.h"
-@@ -124,6 +126,8 @@ class TtsPlatformImplLinux : public TtsPlatformImpl {
+@@ -140,6 +142,8 @@ class TtsPlatformImplLinux : public TtsPlatformImpl {
    void Shutdown() override;
  
    void OnInitialized(bool success, PlatformVoices voices);
@@ -107,7 +107,7 @@ index f613b03e89..f65de2b687 100644
    void OnSpeakScheduled(base::OnceCallback<void(bool)> on_speak_finished,
                          bool success);
    void OnSpeakFinished(int utterance_id);
-@@ -415,11 +419,45 @@ TtsPlatformImplLinux::TtsPlatformImplLinux()
+@@ -442,11 +446,45 @@ TtsPlatformImplLinux::TtsPlatformImplLinux()
    worker_.AsyncCall(&TtsPlatformImplBackgroundWorker::Initialize);
  }
  
@@ -153,7 +153,7 @@ index f613b03e89..f65de2b687 100644
    return is_initialized_;
  }
  
-@@ -439,6 +477,37 @@ void TtsPlatformImplLinux::Speak(
+@@ -466,6 +504,37 @@ void TtsPlatformImplLinux::Speak(
      return;
    }
  
@@ -191,7 +191,7 @@ index f613b03e89..f65de2b687 100644
    // Flag that a utterance is getting emitted. The |is_speaking_| flag will be
    // set back to false when the utterance will be fully spoken, stopped or if
    // the voice synthetizer was not able to emit it.
-@@ -455,11 +524,33 @@ void TtsPlatformImplLinux::Speak(
+@@ -482,11 +551,33 @@ void TtsPlatformImplLinux::Speak(
                                      std::move(on_speak_finished))));
  }
  
@@ -225,7 +225,7 @@ index f613b03e89..f65de2b687 100644
    worker_.AsyncCall(&TtsPlatformImplBackgroundWorker::StopSpeaking);
    paused_ = false;
  
-@@ -502,6 +593,25 @@ void TtsPlatformImplLinux::GetVoices(std::vector<VoiceData>* out_voices) {
+@@ -529,6 +620,25 @@ void TtsPlatformImplLinux::GetVoices(std::vector<VoiceData>* out_voices) {
          base::NotFatalUntil::M159);
    CHECK(PlatformImplInitialized(), base::NotFatalUntil::M159);
  

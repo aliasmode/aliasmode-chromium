@@ -8,129 +8,92 @@ icon and message-box stay Arial at the default size, which is what macOS
 and Linux report for all six. A Windows build gives a macOS or Linux
 profile the same Arial answer instead of its own shell fonts.
 
-diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-index 26eaf04..c530855 100644
---- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-+++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-@@ -37,7 +37,7 @@ namespace blink {
- 
- namespace {
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
+index 964ff305dc..714cc69a0e 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
+@@ -81,17 +81,17 @@ float DefaultFontSize(const Document* document) {
+   return FontSizeFunctions::FontSizeForKeyword(document, keyword, is_monospace);
+ }
  
 -// Apostate: CSS system fonts from the profile.
 +// Apostate: CSS system fonts from the profile or the claimed platform.
  //
- // This file is the default provider, compiled on every platform that has no
- // native one — Linux included. It answers every system font keyword with
-@@ -47,14 +47,13 @@ namespace {
- //
- // That is a compile-time platform gate, so a Linux build claiming Windows
- // cannot reach the right answer by any runtime path: the code that would have
--// produced it is not in the binary. The profile carries the resolved values and
--// this provider serves them, which keeps one file correct for any claimed
--// platform instead of compiling in a second per-platform table.
-+// produced it is not in the binary. So this provider serves the profile's
-+// values when it carries them, and the claimed platform's otherwise.
+ // Only a Windows build can ask the shell for the fonts of its menus, small
+ // captions and status bars. Every other build answers all six keywords with
+ // Arial at the default size, so a Linux build claiming Windows cannot reach the
+-// right answer by itself. The profile carries the resolved values, and they
+-// come first on every platform.
++// right answer by itself. The profile's values come first when it carries them,
++// and the claimed platform's otherwise.
  //
 -// Measured against the reference Windows machine: menu, small-caption and
 -// status-bar are "Segoe UI" at 12px while caption, icon and message-box are
--// Arial at 16px — the same three that Chromium's Windows provider special-cases
--// and the same three we were getting wrong.
+-// Arial at 16px.
 +// On every Windows capture we hold, menu, small-caption and status-bar are
-+// "Segoe UI" at 12px while caption, icon and message-box are Arial at 16px,
-+// the same three that Chromium's Windows provider special-cases. macOS and
-+// Linux report Arial at 16px for all six, which is this provider's own answer.
- 
++// "Segoe UI" at 12px while caption, icon and message-box are Arial at 16px.
++// macOS and Linux report Arial at 16px for all six.
  const char* ApostateFontKey(CSSValueID id) {
    switch (id) {
-@@ -99,6 +98,21 @@ const ApostateFontTable& GetApostateFontTable() {
+     case CSSValueID::kCaption:
+@@ -135,6 +135,20 @@ const ApostateFontTable& GetApostateFontTable() {
    return *table;
  }
  
-+constexpr char kWindowsNonClientFamily[] = "Segoe UI";
-+constexpr float kWindowsNonClientSizePx = 12;
-+
-+// Whether `id` is one of the three keywords Windows answers from the shell's
-+// non-client metrics, for a profile that claims Windows.
-+bool IsWindowsNonClientFont(CSSValueID id) {
-+  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  if (!profile || !profile->ua_platform() ||
-+      *profile->ua_platform() != "Windows") {
-+    return false;
-+  }
++// The three keywords that Windows answers from its shell's non-client metrics.
++bool IsShellFont(CSSValueID id) {
 +  return id == CSSValueID::kMenu || id == CSSValueID::kSmallCaption ||
 +         id == CSSValueID::kStatusBar;
 +}
 +
- }  // namespace
- 
- // static
-@@ -110,6 +124,11 @@ const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
-     if (it != table.family.end()) {
-       return it->value;
-     }
-+    if (IsWindowsNonClientFont(system_font_id)) {
-+      static const base::NoDestructor<AtomicString> family(
-+          kWindowsNonClientFamily);
-+      return *family;
-+    }
-   }
-   return DefaultGUIFont();
- }
-@@ -125,6 +144,9 @@ float LayoutThemeFontProvider::SystemFontSize(CSSValueID system_font_id,
-         return static_cast<float>(it->second.size_px);
-       }
-     }
-+    if (IsWindowsNonClientFont(system_font_id)) {
-+      return kWindowsNonClientSizePx;
-+    }
-   }
-   switch (system_font_id) {
-     case CSSValueID::kWebkitMiniControl:
-diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-index 89c4266..94cd872 100644
---- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-+++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-@@ -25,6 +25,7 @@
- 
- #include "third_party/blink/renderer/core/layout/layout_theme_font_provider.h"
- 
-+#include "base/apostate/profile.h"
- #include "third_party/blink/renderer/core/css_value_keywords.h"
- #include "third_party/blink/renderer/platform/fonts/font_cache.h"
- #include "third_party/blink/renderer/platform/fonts/font_description.h"
-@@ -39,9 +40,22 @@ static float PointsToPixels(float points) {
-   return points / kPointsPerInch * kPixelsPerInch;
- }
- 
-+// Apostate: the shell's non-client metrics answer menu, small-caption and
-+// status-bar only when no profile claims another platform. Real macOS and
-+// Linux Chrome report the default GUI font at the default size for all six
-+// keywords, so a profile claiming either gets that here too.
-+static bool ServesNonClientMetrics() {
++bool ClaimsWindows() {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  return !profile || !profile->ua_platform() ||
-+         *profile->ua_platform() == "Windows";
++  if (profile && profile->ua_platform()) {
++    return *profile->ua_platform() == "Windows";
++  }
++  return BUILDFLAG(IS_WIN);
 +}
 +
- // static
- const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
-     CSSValueID system_font_id) {
-+  if (!ServesNonClientMetrics()) {
-+    return DefaultGUIFont();
+ }  // namespace
+ 
+ const AtomicString& SystemFontFamily(CSSValueID system_font_id) {
+@@ -146,6 +160,10 @@ const AtomicString& SystemFontFamily(CSSValueID system_font_id) {
+     }
+   }
+ #if BUILDFLAG(IS_WIN)
++  // A profile of another system gets that system's answer, not the shell's.
++  if (IsShellFont(system_font_id) && !ClaimsWindows()) {
++    return DefaultGuiFont();
 +  }
    switch (system_font_id) {
      case CSSValueID::kSmallCaption:
        return FontCache::SmallCaptionFontFamily();
-@@ -57,6 +71,12 @@ const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
- // static
- float LayoutThemeFontProvider::SystemFontSize(CSSValueID system_font_id,
-                                               const Document* document) {
-+  if (!ServesNonClientMetrics() &&
-+      (system_font_id == CSSValueID::kSmallCaption ||
-+       system_font_id == CSSValueID::kMenu ||
-+       system_font_id == CSSValueID::kStatusBar)) {
+@@ -156,6 +174,12 @@ const AtomicString& SystemFontFamily(CSSValueID system_font_id) {
+     default:
+       break;
+   }
++#else
++  if (IsShellFont(system_font_id) && ClaimsWindows()) {
++    static const base::NoDestructor<AtomicString> family(
++        AtomicString::FromLiteral<"Segoe UI">());
++    return *family;
++  }
+ #endif
+   return DefaultGuiFont();
+ }
+@@ -170,6 +194,15 @@ float SystemFontSize(CSSValueID system_font_id, const Document* document) {
+       }
+     }
+   }
++#if BUILDFLAG(IS_WIN)
++  if (IsShellFont(system_font_id) && !ClaimsWindows()) {
 +    return DefaultFontSize(document);
 +  }
++#else
++  if (IsShellFont(system_font_id) && ClaimsWindows()) {
++    return 12;
++  }
++#endif
    switch (system_font_id) {
+ #if BUILDFLAG(IS_WIN)
      case CSSValueID::kSmallCaption:
-       return FontCache::SmallCaptionFontHeight();

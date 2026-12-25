@@ -8,10 +8,10 @@ so all frames of one launch write the same candidate address. Like patch
 address alone.
 
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index b8d41ae535..beb9b2bad1 100644
+index 1b39fb6c76..712e522963 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -3766,6 +3766,14 @@ void RenderProcessHostImpl::AppendRendererCommandLine(
+@@ -3943,6 +3943,14 @@ void RenderProcessHostImpl::AppendRendererCommandLine(
          switches::kGpuClientId, base::NumberToString(gpu_client_->client_id()));
    }
  

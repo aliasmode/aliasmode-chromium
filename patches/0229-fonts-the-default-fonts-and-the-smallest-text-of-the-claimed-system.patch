@@ -19,15 +19,15 @@ A Windows profile no longer needs a generic_family_map: that of the
 personas held the fonts of an English interface, also for a Japanese one.
 
 diff --git a/chrome/browser/ui/prefs/prefs_tab_helper.cc b/chrome/browser/ui/prefs/prefs_tab_helper.cc
-index 593e5de..7e63763 100644
+index a92ea8f49f..41e8fb84d0 100644
 --- a/chrome/browser/ui/prefs/prefs_tab_helper.cc
 +++ b/chrome/browser/ui/prefs/prefs_tab_helper.cc
-@@ -8,15 +8,19 @@
+@@ -8,16 +8,19 @@
  #include <stdint.h>
  
  #include <array>
 +#include <map>
-+#include <optional>
+ #include <optional>
  #include <string>
  #include <string_view>
  #include <utility>
@@ -39,10 +39,10 @@ index 593e5de..7e63763 100644
  #include "base/compiler_specific.h"
  #include "base/containers/flat_set.h"
 +#include "base/containers/span.h"
+ #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/strings/string_number_conversions.h"
- #include "base/strings/string_util.h"
-@@ -275,6 +279,189 @@ UScriptCode GetScriptOfFontPref(const char* pref_name) {
+@@ -285,6 +288,189 @@ UScriptCode GetScriptOfFontPref(const char* pref_name) {
    return static_cast<UScriptCode>(code);
  }
  
@@ -232,7 +232,7 @@ index 593e5de..7e63763 100644
  // Returns the primary script used by the browser's UI locale.  For example, if
  // the locale is "ru", the function returns USCRIPT_CYRILLIC, and if the locale
  // is "en", the function returns USCRIPT_LATIN.
-@@ -345,6 +532,20 @@ void RegisterLocalizedFontPref(user_prefs::PrefRegistrySyncable* registry,
+@@ -355,6 +541,20 @@ void RegisterLocalizedFontPref(user_prefs::PrefRegistrySyncable* registry,
    CHECK(success, base::NotFatalUntil::M162);
    registry->RegisterIntegerPref(path, val);
  }
@@ -253,10 +253,10 @@ index 593e5de..7e63763 100644
  #endif
  
  // Returns the profile whose prefs `contents` uses. For a WebContents in
-@@ -466,7 +667,27 @@ void PrefsTabHelper::RegisterProfilePrefs(
-       base::FeatureList::IsEnabled(features::kDeferScriptFontPrefResolution);
- #endif
-   UScriptCode browser_script = GetScriptOfBrowserLocale(locale);
+@@ -490,7 +690,28 @@ void PrefsTabHelper::RegisterProfilePrefs(
+   // it. GetScriptOfBrowserLocale() never returns USCRIPT_COMMON (it returns
+   // USCRIPT_INVALID_CODE on failure), so prefs for it are never suppressed.
+   std::optional<UScriptCode> browser_script;
 -  for (FontDefault pref : kFontDefaults) {
 +  base::span<const FontDefault> font_defaults = kFontDefaults;
 +  if (const base::span<const ClaimedFontDefault> claimed_defaults =
@@ -269,8 +269,9 @@ index 593e5de..7e63763 100644
 +        claimed_fonts[font.pref_name] = font.fonts;
 +      }
 +    }
++    browser_script = GetScriptOfBrowserLocale(locale);
 +    for (const auto& [pref_name, fonts] : claimed_fonts) {
-+      if (browser_script != GetScriptOfFontPref(pref_name.data())) {
++      if (*browser_script != GetScriptOfFontPref(pref_name.data())) {
 +        // The renderer finds the first font of a list.
 +        registry->RegisterStringPref(std::string(pref_name),
 +                                     std::string(fonts));
@@ -282,7 +283,7 @@ index 593e5de..7e63763 100644
  #if BUILDFLAG(IS_WIN)
      if (pref.pref_name == prefs::kWebKitFixedFontFamily) {
        if (ShouldUseAlternateDefaultFixedFont(
-@@ -515,8 +736,7 @@ void PrefsTabHelper::RegisterProfilePrefs(
+@@ -548,8 +769,7 @@ void PrefsTabHelper::RegisterProfilePrefs(
    registry->RegisterIntegerPref(prefs::kWebKitDefaultFontSize, 16);
    registry->RegisterIntegerPref(prefs::kWebKitDefaultFixedFontSize, 13);
    registry->RegisterIntegerPref(prefs::kWebKitMinimumFontSize, 0);
@@ -293,7 +294,7 @@ index 593e5de..7e63763 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 5af5f7a..ab039cc 100644
+index 517708767d..f6f8abb7db 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -36,6 +36,7 @@

@@ -7,10 +7,10 @@ the profile has an id, so host mode and launches without the switch stay
 stock. The font, audio and canvas patches that follow draw from it.
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index 9196368..2a8ef85 100644
+index d1c6972c82..b3675c585b 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1717,6 +1717,8 @@ component("base") {
+@@ -1735,6 +1735,8 @@ _base = {
      "apostate/media_devices.h",
      "apostate/profile.cc",
      "apostate/profile.h",
@@ -21,7 +21,7 @@ index 9196368..2a8ef85 100644
      "system/sys_info_internal.h",
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
 new file mode 100644
-index 0000000..0c5ff9a
+index 0000000000..0c5ff9a2ad
 --- /dev/null
 +++ b/base/apostate/profile_noise.cc
 @@ -0,0 +1,67 @@
@@ -94,7 +94,7 @@ index 0000000..0c5ff9a
 +}  // namespace base::apostate
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
 new file mode 100644
-index 0000000..c65ce30
+index 0000000000..c65ce30094
 --- /dev/null
 +++ b/base/apostate/profile_noise.h
 @@ -0,0 +1,30 @@

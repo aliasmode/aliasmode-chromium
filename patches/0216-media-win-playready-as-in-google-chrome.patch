@@ -10,9 +10,10 @@ Windows 11 computer.
 
 ---
 diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
+index d6bab76248..5c3b2be860 100644
 --- a/chrome/common/media/cdm_registration.cc
 +++ b/chrome/common/media/cdm_registration.cc
-@@ -52,6 +52,7 @@
+@@ -53,6 +53,7 @@
  #endif  // BUILDFLAG(IS_WIN)
  
  #if BUILDFLAG(ENABLE_PLAYREADY)
@@ -20,7 +21,7 @@ diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_r
  #include "base/file_version_info_win.h"
  #include "components/cdm/common/playready_cdm_common.h"
  #include "media/base/win/mf_feature_checks.h"
-@@ -402,9 +403,23 @@ void AddExternalClearKey(std::vector<content::CdmInfo>* cdms) {
+@@ -403,9 +404,23 @@ void AddExternalClearKey(std::vector<content::CdmInfo>* cdms) {
  
  #if BUILDFLAG(IS_WIN)
  #if BUILDFLAG(ENABLE_PLAYREADY)

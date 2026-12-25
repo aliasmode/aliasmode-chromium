@@ -9,10 +9,10 @@ BarcodeDetector stays off on Linux, because it has no Linux backend and
 would be present but broken.
 
 diff --git a/third_party/blink/renderer/platform/runtime_enabled_features.json5 b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-index 2d83908b85..dafbdf13aa 100644
+index a104278ef2..2ac8ff362c 100644
 --- a/third_party/blink/renderer/platform/runtime_enabled_features.json5
 +++ b/third_party/blink/renderer/platform/runtime_enabled_features.json5
-@@ -6938,6 +6938,20 @@
+@@ -8387,6 +8387,20 @@
  
      // WebBluetooth is enabled by default on Android, ChromeOS, iOS, macOS and
      // Windows.
@@ -33,7 +33,7 @@ index 2d83908b85..dafbdf13aa 100644
      {
        name: "WebBluetooth",
        public: true,
-@@ -6945,6 +6959,7 @@
+@@ -8394,6 +8408,7 @@
          "Android": "stable",
          "ChromeOS": "stable",
          "iOS": "stable",

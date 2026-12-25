@@ -30,10 +30,10 @@ common child switches.
 Without the switch nothing changes.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 4b015f9..f408fa5 100644
+index aca7b9e1f5..8bd0a92921 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -3147,6 +3147,9 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3294,6 +3294,9 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
        // sockets are relayed through the configured proxy, sent directly, or
        // not created at all.
        "fingerprint-webrtc-udp",
@@ -44,7 +44,7 @@ index 4b015f9..f408fa5 100644
    command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
  
 diff --git a/services/network/BUILD.gn b/services/network/BUILD.gn
-index ebc6e17..6d1763f 100644
+index c86bf6cb3d..c0872c8462 100644
 --- a/services/network/BUILD.gn
 +++ b/services/network/BUILD.gn
 @@ -15,6 +15,8 @@ component("network_service") {
@@ -58,7 +58,7 @@ index ebc6e17..6d1763f 100644
      "connection_change_observer.cc",
 diff --git a/services/network/closed_loopback_ports.cc b/services/network/closed_loopback_ports.cc
 new file mode 100644
-index 0000000..26c81b9
+index 0000000000..26c81b937e
 --- /dev/null
 +++ b/services/network/closed_loopback_ports.cc
 @@ -0,0 +1,317 @@
@@ -381,7 +381,7 @@ index 0000000..26c81b9
 +}  // namespace network
 diff --git a/services/network/closed_loopback_ports.h b/services/network/closed_loopback_ports.h
 new file mode 100644
-index 0000000..607cc6d
+index 0000000000..607cc6d106
 --- /dev/null
 +++ b/services/network/closed_loopback_ports.h
 @@ -0,0 +1,58 @@
@@ -444,10 +444,10 @@ index 0000000..607cc6d
 +
 +#endif  // SERVICES_NETWORK_CLOSED_LOOPBACK_PORTS_H_
 diff --git a/services/network/p2p/socket_tcp.cc b/services/network/p2p/socket_tcp.cc
-index e88d8af..261f7ce 100644
+index 921ac2b073..84d02c3755 100644
 --- a/services/network/p2p/socket_tcp.cc
 +++ b/services/network/p2p/socket_tcp.cc
-@@ -24,6 +24,7 @@
+@@ -29,6 +29,7 @@
  #include "net/socket/client_socket_handle.h"
  #include "net/socket/ssl_client_socket.h"
  #include "net/socket/tcp_client_socket.h"
@@ -455,7 +455,7 @@ index e88d8af..261f7ce 100644
  #include "services/network/proxy_resolving_client_socket.h"
  #include "services/network/proxy_resolving_client_socket_factory.h"
  #include "services/network/public/cpp/p2p_param_traits.h"
-@@ -107,6 +108,10 @@ void P2PSocketTcpBase::Init(
+@@ -170,6 +171,10 @@ void P2PSocketTcpBase::Init(
      dest_host_port_pair =
          net::HostPortPair::FromIPEndPoint(remote_address.ip_address);
    }
@@ -467,10 +467,10 @@ index e88d8af..261f7ce 100644
    // TODO(mallinath) - We are ignoring local_address altogether. We should
    // find a way to inject this into ProxyResolvingClientSocket. This could be
 diff --git a/services/network/url_loader.cc b/services/network/url_loader.cc
-index a03063d..dc5fea5 100644
+index 28c3d07540..bd5a0398e2 100644
 --- a/services/network/url_loader.cc
 +++ b/services/network/url_loader.cc
-@@ -87,6 +87,7 @@
+@@ -90,6 +90,7 @@
  #include "net/url_request/url_request_context_getter.h"
  #include "net/url_request/url_request_http_transaction_factory_override.h"
  #include "services/network/accept_ch_frame_interceptor.h"
@@ -478,7 +478,7 @@ index a03063d..dc5fea5 100644
  #include "services/network/cookie_settings.h"
  #include "services/network/devtools_durable_msg_writer.h"
  #include "services/network/file_opener_for_upload.h"
-@@ -467,8 +468,14 @@ URLLoader::URLLoader(
+@@ -477,8 +478,14 @@ URLLoader::URLLoader(
    receiver_.set_disconnect_handler(
        base::BindOnce(&URLLoader::OnMojoDisconnect, base::Unretained(this)));
  
@@ -495,7 +495,7 @@ index a03063d..dc5fea5 100644
            net::handles::kInvalidNetworkHandle),
        /*is_for_websockets=*/false, request.net_log_create_info);
 diff --git a/services/network/websocket.cc b/services/network/websocket.cc
-index 016192d..3ffd449 100644
+index 7e044bed71..9057f11cc4 100644
 --- a/services/network/websocket.cc
 +++ b/services/network/websocket.cc
 @@ -48,6 +48,7 @@

@@ -19,6 +19,7 @@ Only Google Chrome's own build can sign, so the signing steps of the build
 stay off.
 
 diff --git a/chrome/common/media/cdm_host_file_path.cc b/chrome/common/media/cdm_host_file_path.cc
+index e6cea8c3ff..ed0a959264 100644
 --- a/chrome/common/media/cdm_host_file_path.cc
 +++ b/chrome/common/media/cdm_host_file_path.cc
 @@ -7,10 +7,8 @@
@@ -59,6 +60,7 @@ diff --git a/chrome/common/media/cdm_host_file_path.cc b/chrome/common/media/cdm
 -
 -#endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 diff --git a/third_party/widevine/cdm/widevine.gni b/third_party/widevine/cdm/widevine.gni
+index e8427c4843..e805d37bd9 100644
 --- a/third_party/widevine/cdm/widevine.gni
 +++ b/third_party/widevine/cdm/widevine.gni
 @@ -55,8 +55,11 @@ declare_args() {

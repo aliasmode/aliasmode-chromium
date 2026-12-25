@@ -18,6 +18,7 @@ validation would not match, and for a release whose value is not in the
 table yet.
 
 diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
+index 7c0ce453fc..efedf76ddf 100644
 --- a/base/apostate/chrome_release.h
 +++ b/base/apostate/chrome_release.h
 @@ -18,12 +18,16 @@ namespace base::apostate {
@@ -41,9 +42,10 @@ diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
  
  // The release of the persona's system. Null without a persona.
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 7ab4973b2d..b806c8bda3 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -10249,6 +10249,8 @@ void ChromeContentBrowserClient::ModifyRequestHeadersForPrefetch(
+@@ -10555,6 +10555,8 @@ void ChromeContentBrowserClient::ModifyRequestHeadersForPrefetch(
                                                   modified_cors_exempt_headers);
    }
  #endif
@@ -52,7 +54,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  }
  
  void ChromeContentBrowserClient::UpdateCorsExemptHeaderForPrefetch(
-@@ -10261,6 +10263,7 @@ void ChromeContentBrowserClient::UpdateCorsExemptHeaderForPrefetch(
+@@ -10567,6 +10569,7 @@ void ChromeContentBrowserClient::UpdateCorsExemptHeaderForPrefetch(
          UpdateCorsExemptHeaders(params);
    }
  #endif
@@ -61,6 +63,7 @@ diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/ch
  }
  
 diff --git a/chrome/common/google_url_loader_throttle.cc b/chrome/common/google_url_loader_throttle.cc
+index 9c53ad36ac..3906e388ab 100644
 --- a/chrome/common/google_url_loader_throttle.cc
 +++ b/chrome/common/google_url_loader_throttle.cc
 @@ -7,6 +7,8 @@
@@ -156,6 +159,7 @@ diff --git a/chrome/common/google_url_loader_throttle.cc b/chrome/common/google_
    // service is enabled. The non-network service path handles this in
    // ChromeNetworkDelegate.
 diff --git a/chrome/common/google_url_loader_throttle.h b/chrome/common/google_url_loader_throttle.h
+index c5f6f03209..489c1541fa 100644
 --- a/chrome/common/google_url_loader_throttle.h
 +++ b/chrome/common/google_url_loader_throttle.h
 @@ -6,6 +6,7 @@

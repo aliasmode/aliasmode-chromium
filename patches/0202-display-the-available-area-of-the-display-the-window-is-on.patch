@@ -16,6 +16,7 @@ another display, which is the Windows 11 default. A maximized window is
 it. In every other case the size of the area stays the profile's.
 
 diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
+index 64b9cd1593..0e486c4aa6 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer.cc
 @@ -27,6 +27,7 @@
@@ -26,7 +27,7 @@ diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/
  #include "ui/display/screen.h"
  
  #if BUILDFLAG(IS_CHROMEOS)
-@@ -247,13 +248,12 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
+@@ -279,13 +280,12 @@ std::optional<gfx::Rect> ClaimedWindowBounds(
    const bool from_profile = !display.has_profile_geometry();
    gfx::Rect work_area = display.work_area();
    if (from_profile) {
@@ -45,6 +46,7 @@ diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/
    if (work_area.IsEmpty()) {
      return std::nullopt;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
+index cee1ff9c80..ba9beb32b6 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,6 +4,8 @@
@@ -134,6 +136,7 @@ diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
        // A forced scale factor is the scale the window is drawn at. The browser
        // window, the compositor and the Sec-CH-DPR header already use it, so a
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
+index ce1bafff48..af1f9847eb 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
 @@ -5,11 +5,18 @@

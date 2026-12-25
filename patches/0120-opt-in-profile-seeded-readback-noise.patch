@@ -10,7 +10,7 @@ the same canvas hash, which lets a site link them. Without the switch or
 a profile id, pixels are stock.
 
 diff --git a/base/base_switches.h b/base/base_switches.h
-index 44e0e7f..c211767 100644
+index 44e0e7f8d7..c2117676b6 100644
 --- a/base/base_switches.h
 +++ b/base/base_switches.h
 @@ -19,6 +19,15 @@ namespace switches {
@@ -30,10 +30,10 @@ index 44e0e7f..c211767 100644
  inline constexpr char kDisableBreakpad[] = "disable-breakpad";
  
 diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
-index a68dc8e..ff6c8fd 100644
+index 712e522963..66187321da 100644
 --- a/content/browser/renderer_host/render_process_host_impl.cc
 +++ b/content/browser/renderer_host/render_process_host_impl.cc
-@@ -3994,6 +3994,9 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+@@ -4094,6 +4094,9 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
        switches::kEnableWebGLDraftExtensions,
        switches::kEnableWebGPUDeveloperFeatures,
        switches::kFileUrlPathAlias,
@@ -43,12 +43,34 @@ index a68dc8e..ff6c8fd 100644
        switches::kForceDeviceScaleFactor,
        switches::kForceDisplayColorProfile,
        switches::kForceHighContrast,
+diff --git a/third_party/blink/renderer/core/BUILD.gn b/third_party/blink/renderer/core/BUILD.gn
+index 2b891ab39f..c8c7b77083 100644
+--- a/third_party/blink/renderer/core/BUILD.gn
++++ b/third_party/blink/renderer/core/BUILD.gn
+@@ -23,6 +23,7 @@ import("//third_party/blink/renderer/core/ad_tracker/build.gni")
+ import("//third_party/blink/renderer/core/animation/build.gni")
+ import("//third_party/blink/renderer/core/animation_frame/build.gni")
+ import("//third_party/blink/renderer/core/annotation/build.gni")
++import("//third_party/blink/renderer/core/canvas_interventions/build.gni")
+ import("//third_party/blink/renderer/core/clipboard/build.gni")
+ import("//third_party/blink/renderer/core/content_capture/build.gni")
+ import("//third_party/blink/renderer/core/context_features/build.gni")
+@@ -275,6 +276,9 @@ component("core") {
+   sources +=
+       rebase_path(blink_core_sources_animation_frame, "", "animation_frame")
+   sources += rebase_path(blink_core_sources_annotation, "", "annotation")
++  sources += rebase_path(blink_core_sources_canvas_interventions,
++                         "",
++                         "canvas_interventions")
+   sources += rebase_path(blink_core_sources_clipboard, "", "clipboard")
+   sources +=
+       rebase_path(blink_core_sources_content_capture, "", "content_capture")
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 new file mode 100644
-index 0000000..5180d5c
+index 0000000000..08615fabec
 --- /dev/null
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,710 @@
 +// Copyright 2026 The Apostate Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -57,19 +79,19 @@ index 0000000..5180d5c
 +
 +#include <algorithm>
 +#include <array>
++#include <bit>
 +#include <optional>
 +#include <string_view>
 +
 +#include "base/apostate/profile.h"
 +#include "base/base_switches.h"
++#include "base/check_op.h"
 +#include "base/command_line.h"
 +#include "base/containers/span.h"
 +#include "base/hash/hash.h"
 +#include "base/numerics/safe_conversions.h"
 +#include "base/strings/strcat.h"
 +#include "cc/paint/paint_image.h"
-+#include "third_party/blink/public/common/fingerprinting_protection/noise_token.h"
-+#include "third_party/blink/renderer/core/canvas_interventions/noise_hash.h"
 +#include "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"
 +#include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
 +#include "third_party/blink/renderer/platform/wtf/vector.h"
@@ -85,6 +107,35 @@ index 0000000..5180d5c
 +
 +constexpr uint64_t kFnvOffset = 0xcbf29ce484222325ull;
 +constexpr uint64_t kFnvPrime = 0x00000100000001b3ull;
++
++// FNV-1a as a source of small numbers. Chromium had this class for its own
++// canvas noise up to version 160. The numbers stay the same, so a profile
++// keeps its pictures when the engine moves on.
++class NoiseHash {
++ public:
++  explicit NoiseHash(uint64_t seed) : hash_(seed) {}
++
++  void Update(uint64_t value) {
++    hash_ ^= value;
++    hash_ *= kFnvPrime;
++    remaining_bits_ = 64;
++  }
++
++  // A number below `max_value`. Each call uses up bits of the hash, so call
++  // Update() before they run out.
++  int GetValueBelow(int max_value) {
++    const int required_bits =
++        std::bit_width(base::checked_cast<uint64_t>(max_value));
++    CHECK_GE(remaining_bits_, required_bits);
++    const int value = (hash_ >> (64 - remaining_bits_)) % max_value;
++    remaining_bits_ -= required_bits;
++    return value;
++  }
++
++ private:
++  uint64_t hash_;
++  int remaining_bits_ = 0;
++};
 +
 +// The switch, the profile and the seed, resolved once. Nothing here can change
 +// during a launch: the command line is fixed before the renderer starts and
@@ -581,7 +632,7 @@ index 0000000..5180d5c
 +    DigestRow(surface, 1, base::span<uint64_t>(rows[1]));
 +  }
 +
-+  const NoiseHash origin{NoiseToken(Seed())};
++  const NoiseHash origin(Seed());
 +  for (int32_t y = 0; y < surface.height; ++y) {
 +    if (y >= 1 && y + 1 < surface.height) {
 +      DigestRow(surface, y + 1,
@@ -732,7 +783,7 @@ index 0000000..5180d5c
 +}  // namespace apostate_readback_noise
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 new file mode 100644
-index 0000000..57f924c
+index 0000000000..57f924c3fa
 --- /dev/null
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 @@ -0,0 +1,155 @@
@@ -892,20 +943,21 @@ index 0000000..57f924c
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_CORE_CANVAS_INTERVENTIONS_APOSTATE_READBACK_NOISE_H_
 diff --git a/third_party/blink/renderer/core/canvas_interventions/build.gni b/third_party/blink/renderer/core/canvas_interventions/build.gni
-index 799b6b7..81cc750 100644
---- a/third_party/blink/renderer/core/canvas_interventions/build.gni
+new file mode 100644
+index 0000000000..becf857e9b
+--- /dev/null
 +++ b/third_party/blink/renderer/core/canvas_interventions/build.gni
-@@ -3,6 +3,8 @@
- # found in the LICENSE file.
- 
- blink_core_sources_canvas_interventions = [
+@@ -0,0 +1,8 @@
++# Copyright 2026 The Apostate Authors
++# Use of this source code is governed by a GPL-3.0 license that can be
++# found in the LICENSE file.
++
++blink_core_sources_canvas_interventions = [
 +  "apostate_readback_noise.cc",
 +  "apostate_readback_noise.h",
-   "noise_hash.cc",
-   "noise_hash.h",
-   "noise_helper.cc",
++]
 diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
-index 1229944..9f9c067 100644
+index 53ed02b236..289c11a0be 100644
 --- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 +++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
 @@ -25,6 +25,7 @@
@@ -916,7 +968,7 @@ index 1229944..9f9c067 100644
  #include "third_party/blink/renderer/core/html/canvas/html_canvas_element.h"
  
  #include <math.h>
-@@ -1475,6 +1476,12 @@ String HTMLCanvasElement::ToDataURLInternal(
+@@ -1479,6 +1480,12 @@ String HTMLCanvasElement::ToDataURLInternal(
  
    scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(source_buffer);
    if (image_bitmap) {
@@ -929,7 +981,7 @@ index 1229944..9f9c067 100644
      std::unique_ptr<ImageDataBuffer> data_buffer =
          ImageDataBuffer::Create(image_bitmap);
      if (!data_buffer)
-@@ -1578,6 +1585,8 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
+@@ -1582,6 +1589,8 @@ void HTMLCanvasElement::toBlob(V8BlobCallback* callback,
    CanvasAsyncBlobCreator* async_creator = nullptr;
    scoped_refptr<StaticBitmapImage> image_bitmap = Snapshot(kBackBuffer);
    if (image_bitmap) {
@@ -939,7 +991,7 @@ index 1229944..9f9c067 100644
      options->setType(ImageEncoderUtils::MimeTypeName(encoding_mime_type));
      async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
 diff --git a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
-index b24ccdd..4cf7feb 100644
+index b9b102255a..2c25e3792e 100644
 --- a/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 +++ b/third_party/blink/renderer/core/imagebitmap/image_bitmap.cc
 @@ -22,6 +22,7 @@
@@ -1006,7 +1058,7 @@ index b24ccdd..4cf7feb 100644
  
  unsigned ImageBitmap::width() const {
 diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
-index 0c218d7..17cc9bf 100644
+index f92d901040..f846cee01e 100644
 --- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 +++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
 @@ -22,6 +22,7 @@
@@ -1017,7 +1069,7 @@ index 0c218d7..17cc9bf 100644
  #include "third_party/blink/renderer/core/css/css_font_selector.h"
  #include "third_party/blink/renderer/core/css/offscreen_font_selector.h"
  #include "third_party/blink/renderer/core/css/style_engine.h"
-@@ -384,6 +385,13 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
+@@ -386,6 +387,13 @@ ImageBitmap* OffscreenCanvas::transferToImageBitmap(
      // Undocumented exception (not in spec).
      exception_state.ThrowDOMException(DOMExceptionCode::kUnknownError,
                                        "ImageBitmap construction failed");
@@ -1031,7 +1083,7 @@ index 0c218d7..17cc9bf 100644
    }
  
    return image;
-@@ -601,6 +609,10 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
+@@ -603,6 +611,10 @@ ScriptPromise<Blob> OffscreenCanvas::convertToBlob(
  
    scoped_refptr<StaticBitmapImage> image_bitmap = context_->GetImage();
    if (image_bitmap) {
@@ -1043,7 +1095,7 @@ index 0c218d7..17cc9bf 100644
          script_state, exception_state.GetContext());
      CanvasAsyncBlobCreator::ToBlobFunctionType function_type =
 diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
-index 545555d..771dd82 100644
+index bedec6144e..d695b608c9 100644
 --- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 +++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
 @@ -72,6 +72,7 @@
@@ -1054,7 +1106,7 @@ index 545555d..771dd82 100644
  #include "third_party/blink/renderer/core/css/properties/computed_style_utils.h"
  #include "third_party/blink/renderer/core/css/style_change_reason.h"
  #include "third_party/blink/renderer/core/dom/dom_node_ids.h"
-@@ -1678,9 +1679,18 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
+@@ -1668,9 +1669,18 @@ ImageData* BaseRenderingContext2D::getImageDataInternal(
        return image_data;
      }
  
@@ -1076,7 +1128,7 @@ index 545555d..771dd82 100644
        SkIRect bounds =
            snapshot->PaintImageForCurrentFrame().GetSkImageInfo().bounds();
 diff --git a/third_party/blink/renderer/modules/webgl/BUILD.gn b/third_party/blink/renderer/modules/webgl/BUILD.gn
-index 7c80852..ffe9694 100644
+index 4051e62aaa..ea5c485602 100644
 --- a/third_party/blink/renderer/modules/webgl/BUILD.gn
 +++ b/third_party/blink/renderer/modules/webgl/BUILD.gn
 @@ -146,6 +146,8 @@ blink_modules_sources("webgl") {
@@ -1089,7 +1141,7 @@ index 7c80852..ffe9694 100644
      "webgl_render_shared_exponent.h",
      "webgl_renderbuffer.cc",
 diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
-index 9eb36fe..9658aa1 100644
+index f53e29fe7e..23c3c14b8f 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
 @@ -15,6 +15,7 @@
@@ -1206,7 +1258,7 @@ index 9eb36fe..9658aa1 100644
  }
  
  void WebGL2RenderingContextBase::blitFramebuffer(GLint src_x0,
-@@ -922,6 +1001,25 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
+@@ -927,6 +1006,25 @@ void WebGL2RenderingContextBase::readPixels(GLint x,
      ContextGL()->ReadPixels(x, y, width, height, format, type,
                              reinterpret_cast<void*>(offset));
    }
@@ -1233,7 +1285,7 @@ index 9eb36fe..9658aa1 100644
  
  void WebGL2RenderingContextBase::RenderbufferStorageHelper(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_buffer.cc b/third_party/blink/renderer/modules/webgl/webgl_buffer.cc
-index ef889b1..5d51ab6 100644
+index ef889b10fd..5d51ab675b 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_buffer.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_buffer.cc
 @@ -25,11 +25,22 @@
@@ -1350,7 +1402,7 @@ index ef889b1..5d51ab6 100644
 +
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_buffer.h b/third_party/blink/renderer/modules/webgl/webgl_buffer.h
-index 6c2611f..e0bf1e7 100644
+index 6c2611fc2a..e0bf1e742f 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_buffer.h
 +++ b/third_party/blink/renderer/modules/webgl/webgl_buffer.h
 @@ -27,6 +27,7 @@
@@ -1412,7 +1464,7 @@ index 6c2611f..e0bf1e7 100644
  }  // namespace blink
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc
 new file mode 100644
-index 0000000..0235130
+index 0000000000..02351309dd
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.cc
 @@ -0,0 +1,230 @@
@@ -1648,7 +1700,7 @@ index 0000000..0235130
 +}  // namespace blink
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h
 new file mode 100644
-index 0000000..c8e4461
+index 0000000000..c8e4461f75
 --- /dev/null
 +++ b/third_party/blink/renderer/modules/webgl/webgl_readback_noise.h
 @@ -0,0 +1,70 @@
@@ -1723,7 +1775,7 @@ index 0000000..c8e4461
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_READBACK_NOISE_H_
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 7d5cbc5..87853fe 100644
+index c5294980ca..5993d69d67 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -137,6 +137,7 @@
@@ -1734,7 +1786,7 @@ index 7d5cbc5..87853fe 100644
  #include "third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_shader.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_shader_precision_format.h"
-@@ -2934,6 +2935,8 @@ void WebGLRenderingContextBase::BufferDataImpl(GLenum target,
+@@ -2982,6 +2983,8 @@ void WebGLRenderingContextBase::BufferDataImpl(GLenum target,
      return;
  
    buffer->SetSize(size);
@@ -1743,7 +1795,7 @@ index 7d5cbc5..87853fe 100644
  
    ContextGL()->BufferData(target, static_cast<GLsizeiptr>(size), data, usage);
  }
-@@ -2988,6 +2991,8 @@ void WebGLRenderingContextBase::BufferSubDataImpl(GLenum target,
+@@ -3036,6 +3039,8 @@ void WebGLRenderingContextBase::BufferSubDataImpl(GLenum target,
      SynthesizeGLError(GL_INVALID_VALUE, "bufferSubData", "buffer overflow");
      return;
    }
@@ -1752,7 +1804,7 @@ index 7d5cbc5..87853fe 100644
  
    ContextGL()->BufferSubData(target, static_cast<GLintptr>(offset),
                               static_cast<GLintptr>(size), data);
-@@ -5590,6 +5595,17 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5630,6 +5635,17 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
@@ -1771,10 +1823,10 @@ index 7d5cbc5..87853fe 100644
  
  void WebGLRenderingContextBase::RenderbufferStorageImpl(
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
-index af48236..d3632a3 100644
+index 2cbfc3a29a..b78b6ad704 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_webgpu_base.cc
-@@ -32,6 +32,7 @@
+@@ -35,6 +35,7 @@
  #include "third_party/blink/renderer/modules/webgl/webgl_object.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_program.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_query.h"
@@ -1782,7 +1834,7 @@ index af48236..d3632a3 100644
  #include "third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_sampler.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_shader.h"
-@@ -4443,6 +4444,19 @@ void WebGLRenderingContextWebGPUBase::readPixels(
+@@ -4611,6 +4612,19 @@ void WebGLRenderingContextWebGPUBase::readPixels(
    GLFN(driver_, glReadPixelsRobustANGLE)(x, y, width, height, format, type,
                                           bufSize, nullptr, nullptr, nullptr,
                                           data_at_offset.data());
@@ -1803,12 +1855,12 @@ index af48236..d3632a3 100644
  
  // **************************************************************************
 diff --git a/third_party/blink/renderer/platform/graphics/static_bitmap_image.h b/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
-index 7070c4d..0468f9b 100644
+index 59e0d64b2f..f93777e62b 100644
 --- a/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
 +++ b/third_party/blink/renderer/platform/graphics/static_bitmap_image.h
-@@ -113,6 +113,14 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
-   Vector<uint8_t> CopyImageData(const SkImageInfo& info,
-                                 bool apply_orientation);
+@@ -125,6 +125,14 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
+   // unspecified.
+   bool ReadPixelsWithOrientation(const SkPixmap& dst_pixmap);
  
 +  // Apostate: set when this image is a canvas's page-visible output, so that a
 +  // byte copy taken out of it is a canvas readback rather than an ordinary
@@ -1821,7 +1873,7 @@ index 7070c4d..0468f9b 100644
    virtual gfx::Size GetSize() const = 0;
    virtual SkAlphaType GetAlphaType() const = 0;
    virtual gfx::ColorSpace GetColorSpace() const = 0;
-@@ -144,6 +152,9 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
+@@ -156,6 +164,9 @@ class PLATFORM_EXPORT StaticBitmapImage : public Image {
    // AcceleratedStaticBitmapImage. To change this property, the call site would
    // have to call SetOriginClean().
    bool is_origin_clean_ = true;

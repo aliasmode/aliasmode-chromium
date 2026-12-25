@@ -13,10 +13,10 @@ path. That instance loads only SwiftShader from the one trusted directory
 forceFallbackAdapter on it, so pages still cannot ask for SwiftShader.
 
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 3aad7aa67a..7d2b44eb2e 100644
+index 2bfa172676..a79a4e93ed 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-@@ -2147,9 +2147,13 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
+@@ -2132,9 +2132,13 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
      wgpu::FeatureLevel feature_level,
      bool webgpu_on_vk_gl_interop) const {
    // The fallback adapter is SwiftShader, which is only allowed with

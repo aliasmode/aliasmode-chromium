@@ -16,7 +16,7 @@ query reaches no server a page controls. Every other STUN server is
 answered as before, with no packet and no lookup leaving the machine.
 
 diff --git a/third_party/webrtc/p2p/BUILD.gn b/third_party/webrtc/p2p/BUILD.gn
-index 87d5774..1541f5f 100644
+index 6587085623..f4ad63ce41 100644
 --- a/third_party/webrtc/p2p/BUILD.gn
 +++ b/third_party/webrtc/p2p/BUILD.gn
 @@ -161,6 +161,7 @@ rtc_library("basic_port_allocator") {
@@ -28,7 +28,7 @@ index 87d5774..1541f5f 100644
    ]
    if (build_with_chromium) {
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index ae98e18..ab7e99e 100644
+index ae98e18a12..ab7e99ef85 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
 @@ -24,6 +24,7 @@

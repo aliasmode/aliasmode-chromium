@@ -8,12 +8,12 @@ Device-Memory header comes from the browser and navigator.deviceMemory
 from the renderer.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 19045777b3..448ed5078e 100644
+index 2cd14e1ea1..8ff32ae649 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -2933,6 +2933,15 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
-   static const char* const kCommonSwitchNames[] = {
+@@ -3279,6 +3279,15 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
        embedder_support::kUserAgent,
+       switches::kDisableCrashpadForTesting,
        switches::kUserDataDir,  // Make logs go to the right file.
 +      // Apostate: the device profile must reach every process type, not just
 +      // renderers. deviceMemory is the worked example — it is computed

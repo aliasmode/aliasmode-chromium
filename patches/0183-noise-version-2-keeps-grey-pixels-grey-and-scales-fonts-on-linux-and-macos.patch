@@ -21,7 +21,7 @@ Mac host shared their text metrics and font width hashes. The draw is
 the one Windows uses.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 0c5ff9a..2e0b4e5 100644
+index 0c5ff9a2ad..2e0b4e5c0d 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -12,6 +12,7 @@
@@ -62,7 +62,7 @@ index 0c5ff9a..2e0b4e5 100644
    const std::string& identity = Identity();
    if (identity.empty()) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index c65ce30..a0a76fe 100644
+index c65ce30094..a0a76feae9 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -16,11 +16,25 @@ namespace base::apostate {
@@ -92,10 +92,10 @@ index c65ce30..a0a76fe 100644
  // one ProfileNoiseBits() value.
  BASE_EXPORT uint64_t MixProfileNoise(uint64_t bits, uint64_t value);
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-index 3782862..c8138f6 100644
+index 8be958d68f..e21d682afa 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-@@ -43,6 +43,8 @@ constexpr uint64_t kFnvPrime = 0x00000100000001b3ull;
+@@ -72,6 +72,8 @@ class NoiseHash {
  // Profile::Get() is installed before the first page loads.
  struct Policy {
    bool enabled = false;
@@ -104,7 +104,7 @@ index 3782862..c8138f6 100644
    uint64_t seed = 0;
  };
  
-@@ -71,6 +73,9 @@ Policy ResolvePolicy() {
+@@ -100,6 +102,9 @@ Policy ResolvePolicy() {
        (static_cast<uint64_t>(base::PersistentHash(material)) << 32) |
        base::PersistentHash(base::StrCat({material, "/2"}));
    policy.enabled = true;
@@ -114,7 +114,7 @@ index 3782862..c8138f6 100644
    return policy;
  }
  
-@@ -724,6 +729,7 @@ void ApplyBands(const Surface& surface, const Region& region) {
+@@ -753,6 +758,7 @@ void ApplyBands(const Surface& surface, const Region& region) {
    const uint32_t offset = BandOffset();
    const uint32_t half_opaque_band = BandOf(128, offset);
    const uint64_t seed = Seed();
@@ -122,7 +122,7 @@ index 3782862..c8138f6 100644
  
    // The coarse values of three rows, one pixel wider on each side.
    const wtf_size_t span = base::checked_cast<wtf_size_t>(surface.width) + 2;
-@@ -815,6 +821,16 @@ void ApplyBands(const Surface& surface, const Region& region) {
+@@ -844,6 +850,16 @@ void ApplyBands(const Surface& surface, const Region& region) {
        // that varies around it. A zero channel stays zero and a full one stays
        // full, so a pure colour keeps its exact hue.
        const bool colour_moves = BandOf(rgba[3], offset) >= half_opaque_band;
@@ -139,7 +139,7 @@ index 3782862..c8138f6 100644
        for (size_t c = 0; c < 3; ++c) {
          if (channels.logical[c] == Channels::kAbsent) {
            continue;
-@@ -827,10 +843,12 @@ void ApplyBands(const Surface& surface, const Region& region) {
+@@ -856,10 +872,12 @@ void ApplyBands(const Surface& surface, const Region& region) {
            moved = alpha;
          } else if (!premultiplied && value == 255) {
            continue;
@@ -157,7 +157,7 @@ index 3782862..c8138f6 100644
            moved = std::min(value, alpha);
          }
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-index 6a82cf2..931cbc3 100644
+index 6a82cf258b..931cbc306c 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 @@ -37,6 +37,7 @@
@@ -185,13 +185,13 @@ index 6a82cf2..931cbc3 100644
    if (alternate_name == AlternateFontName::kLocalUniqueFace) {
      matched_font = MatchUniqueFont(creation_params.Family(), size);
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index bc2ecdb..c66c75a 100644
+index 42080cf6c6..b6f42d6c14 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-@@ -31,9 +31,11 @@
- #include <unicode/locid.h>
+@@ -32,9 +32,11 @@
  
  #include <memory>
+ #include <string>
 +#include <string_view>
  #include <utility>
  
@@ -200,7 +200,7 @@ index bc2ecdb..c66c75a 100644
  #include "base/check_op.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/no_destructor.h"
-@@ -61,6 +63,7 @@
+@@ -62,6 +64,7 @@
  #include "third_party/blink/renderer/platform/wtf/wtf.h"
  #include "third_party/skia/include/core/SkFontMgr.h"
  #include "third_party/skia/include/core/SkStream.h"
@@ -208,7 +208,7 @@ index bc2ecdb..c66c75a 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  #if BUILDFLAG(IS_MAC)
-@@ -498,6 +501,17 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -508,6 +511,17 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
                            font_description.GetFontSynthesisStyle() ==
                                FontDescription::kAutoFontSynthesisStyle;
  

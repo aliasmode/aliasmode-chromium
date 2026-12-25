@@ -12,6 +12,7 @@ without the switch nothing changes.
 
 ---
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 5affd22fc9..a0d4cdb73d 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -306,6 +306,24 @@ bool IsGpuIdentityAxis(std::string_view axis) {
@@ -47,7 +48,7 @@ diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
      switches::kFingerprintGpuHost,
      switches::kFingerprintGpuCatalogue,
      switches::kFingerprintMediaCatalogue,
-@@ -1574,6 +1593,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1575,6 +1594,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
        return std::nullopt;
      }
  
@@ -58,7 +59,7 @@ diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
      if (axis.selection == Selection::kSingle) {
        std::vector<uint32_t> weights;
        weights.reserve(outcome.options.size());
-@@ -2025,6 +2048,8 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2026,6 +2049,8 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.state_directory = state_directory;
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
@@ -68,6 +69,7 @@ diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
    request.gpu_catalogue = command_line.GetSwitchValueASCII(
                                switches::kFingerprintGpuCatalogue) == "2"
 diff --git a/base/apostate/compose.h b/base/apostate/compose.h
+index 1f15a724df..bd91b3d84a 100644
 --- a/base/apostate/compose.h
 +++ b/base/apostate/compose.h
 @@ -84,6 +84,13 @@ inline constexpr char kFingerprintPlatform[] = "fingerprint-platform";
@@ -94,6 +96,7 @@ diff --git a/base/apostate/compose.h b/base/apostate/compose.h
    bool gpu_host = false;
    // --fingerprint-gpu-catalogue: which GPU table is drawn, 1 (gpu_identity) or
 diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+index ba10bd3e8d..bda9104c2a 100644
 --- a/base/apostate/compose_unittest.cc
 +++ b/base/apostate/compose_unittest.cc
 @@ -543,6 +543,29 @@ TEST(ApostateComposeTest, AnUpgradeKeepsTheSeedsMachine) {

@@ -13,10 +13,10 @@ command came with it, as for a user at the keyboard. A press with Command keeps
 its command, so scripts written for a Mac work as well.
 
 diff --git a/content/browser/devtools/protocol/input_handler.cc b/content/browser/devtools/protocol/input_handler.cc
-index f2e37ea..f9e1a42 100644
+index 024ca6222c..d06b44b862 100644
 --- a/content/browser/devtools/protocol/input_handler.cc
 +++ b/content/browser/devtools/protocol/input_handler.cc
-@@ -1349,6 +1349,20 @@ void InputHandler::DispatchKeyEvent(
+@@ -1420,6 +1420,20 @@ void InputHandler::DispatchKeyEvent(
    else
      event.skip_if_unhandled = true;
  

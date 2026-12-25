@@ -19,7 +19,7 @@ Linux profile on a Linux host. Before, they were hidden and drew in the
 fallback font, unlike stock Chrome.
 
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
-index 1aaf1d6..b812ba9 100644
+index 1aaf1d63cb..b812ba9d02 100644
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 @@ -4,7 +4,6 @@
@@ -47,7 +47,7 @@ index 1aaf1d6..b812ba9 100644
  
    AtomicString family = FamilyNameFromSettings(font_description, passed_family);
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index e6452b4..eaeaed2 100644
+index e6452b4804..eaeaed2626 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -6,7 +6,6 @@
@@ -83,7 +83,7 @@ index e6452b4..eaeaed2 100644
  
  }  // namespace
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 9085577..255c9a4 100644
+index 375f5b5489..81bac35ff9 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -33,14 +33,19 @@
@@ -215,10 +215,10 @@ index 9085577..255c9a4 100644
  extern const char kNotoColorEmojiCompat[] = "Noto Color Emoji Compat";
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index 3d9d8cc..359ef85 100644
+index c5cf5601e2..85c44560cf 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -131,6 +131,21 @@ class PLATFORM_EXPORT FontCache final {
+@@ -136,6 +136,21 @@ class PLATFORM_EXPORT FontCache final {
        const FontDescription&,
        const AtomicString& unique_font_name);
  
@@ -241,7 +241,7 @@ index 3d9d8cc..359ef85 100644
  
    void AddClient(FontCacheClient*);
 diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
-index 16f91b9..1836368 100644
+index 16f91b917c..18363684c8 100644
 --- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 @@ -28,7 +28,6 @@

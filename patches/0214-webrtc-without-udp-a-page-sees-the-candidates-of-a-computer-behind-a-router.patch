@@ -45,13 +45,13 @@ looked up as before.
 Nothing else changes without the switch.
 
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index d3ec60c..365770f 100644
+index d1b09eb631..63f072a97b 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
-@@ -692,6 +692,16 @@ void P2PSocketManager::GetHostAddress(
-     std::optional<net::AddressFamily> address_family,
-     bool enable_mdns,
-     mojom::P2PSocketManager::GetHostAddressCallback callback) {
+@@ -744,6 +744,16 @@ void P2PSocketManager::GetHostAddress(
+       return;
+     }
+   }
 +  // AliasMode: behind a proxy that carries no datagram, a lookup would come
 +  // from this computer, past the proxy, and the name server can be the page's.
 +  // A TURN client over TCP or TLS that gets no address gives the name to the
@@ -66,7 +66,7 @@ index d3ec60c..365770f 100644
      LOG(WARNING) << "Too many concurrent DNS requests";
      std::move(callback).Run(net::IPAddressList());
 diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-index 5728200..2891e5a 100644
+index cbdd93905a..d17b61b634 100644
 --- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 +++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 @@ -114,6 +114,7 @@
@@ -77,7 +77,7 @@ index 5728200..2891e5a 100644
  #include "third_party/webrtc/api/create_modular_peer_connection_factory.h"
  #include "third_party/webrtc/api/enable_media.h"
  #include "third_party/webrtc/api/jsep.h"
-@@ -1161,7 +1162,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+@@ -1126,7 +1127,13 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
                     kDefaultPublicAndPrivateInterfaces);
            break;
          case mojom::blink::WebRtcIpHandlingPolicy::kDisableNonProxiedUdp:
@@ -93,7 +93,7 @@ index 5728200..2891e5a 100644
            break;
          case mojom::blink::WebRtcIpHandlingPolicy::kDefault:
 diff --git a/third_party/blink/renderer/platform/p2p/host_address_request.cc b/third_party/blink/renderer/platform/p2p/host_address_request.cc
-index 201e071..d5d1498 100644
+index 201e071e41..d5d149805b 100644
 --- a/third_party/blink/renderer/platform/p2p/host_address_request.cc
 +++ b/third_party/blink/renderer/platform/p2p/host_address_request.cc
 @@ -5,19 +5,37 @@
@@ -165,7 +165,7 @@ index 201e071..d5d1498 100644
        blink::features::kWebRtcHideLocalIpsWithMdns);
    auto callback = blink::BindOnce(&P2PAsyncAddressResolver::OnResponse,
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
-index 8eddcfc..2a0139f 100644
+index 8eddcfcfa8..2a0139f764 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_network_manager.cc
 @@ -4,6 +4,7 @@
@@ -217,7 +217,7 @@ index 8eddcfc..2a0139f 100644
    // network addresses.
    bool use_default_ipv4_address = false;
 diff --git a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
-index 17774f7..a6f3dc5 100644
+index 237c5ec511..893bae0d05 100644
 --- a/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
 +++ b/third_party/blink/renderer/platform/p2p/ipc_socket_factory.cc
 @@ -10,6 +10,7 @@
@@ -228,7 +228,7 @@ index 17774f7..a6f3dc5 100644
  
  #include "base/compiler_specific.h"
  #include "base/functional/bind.h"
-@@ -34,6 +35,7 @@
+@@ -32,6 +33,7 @@
  #include "third_party/blink/renderer/platform/wtf/functional.h"
  #include "third_party/blink/renderer/platform/wtf/vector.h"
  #include "third_party/webrtc/api/async_dns_resolver.h"
@@ -236,7 +236,7 @@ index 17774f7..a6f3dc5 100644
  #include "third_party/webrtc/rtc_base/async_packet_socket.h"
  #include "third_party/webrtc/rtc_base/network/received_packet.h"
  
-@@ -211,6 +213,13 @@ class IpcPacketSocket : public webrtc::AsyncPacketSocket,
+@@ -194,6 +196,13 @@ class IpcPacketSocket : public webrtc::AsyncPacketSocket,
    // event from the browser.
    webrtc::SocketAddress local_address_;
  
@@ -250,7 +250,7 @@ index 17774f7..a6f3dc5 100644
    // Remote address for client TCP connections.
    webrtc::SocketAddress remote_address_;
  
-@@ -339,6 +348,10 @@ bool IpcPacketSocket::Init(
+@@ -319,6 +328,10 @@ bool IpcPacketSocket::Init(
    local_address_ = local_address;
    remote_address_ = remote_address;
    state_ = kIsOpening;
@@ -261,7 +261,7 @@ index 17774f7..a6f3dc5 100644
  
    net::IPEndPoint local_endpoint;
    if (!webrtc::SocketAddressToIPEndPoint(local_address, &local_endpoint)) {
-@@ -610,6 +623,9 @@ void IpcPacketSocket::OnOpen(const net::IPEndPoint& local_address,
+@@ -570,6 +583,9 @@ void IpcPacketSocket::OnOpen(const net::IPEndPoint& local_address,
      // Always expect correct IPv4 address to be allocated.
      NOTREACHED();
    }
@@ -272,7 +272,7 @@ index 17774f7..a6f3dc5 100644
    state_ = kIsOpen;
    TraceSendThrottlingState();
 diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
-index 0a51de3..6e83221 100644
+index 0a51de3275..0d9bc0dac1 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.cc
 @@ -4,8 +4,15 @@
@@ -395,7 +395,7 @@ index 0a51de3..6e83221 100644
        webrtc::RtcIPAddressToNetIPAddress(addr),
        BindOnce(&OnNameRemovedForAddress, callback));
 diff --git a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
-index 8944510..5ad7126 100644
+index 89445102d6..5ad712611a 100644
 --- a/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
 +++ b/third_party/blink/renderer/platform/p2p/mdns_responder_adapter.h
 @@ -5,8 +5,14 @@
@@ -443,7 +443,7 @@ index 8944510..5ad7126 100644
        shared_remote_client_;
  };
 diff --git a/third_party/webrtc/api/candidate.cc b/third_party/webrtc/api/candidate.cc
-index 83f48c7..d266736 100644
+index 83f48c7543..d266736164 100644
 --- a/third_party/webrtc/api/candidate.cc
 +++ b/third_party/webrtc/api/candidate.cc
 @@ -10,7 +10,9 @@
@@ -515,7 +515,7 @@ index 83f48c7..d266736 100644
  #endif
    return address;
 diff --git a/third_party/webrtc/api/candidate.h b/third_party/webrtc/api/candidate.h
-index bc6187d..e526bb8 100644
+index bc6187d7ea..e526bb8b6e 100644
 --- a/third_party/webrtc/api/candidate.h
 +++ b/third_party/webrtc/api/candidate.h
 @@ -21,6 +21,7 @@
@@ -546,7 +546,7 @@ index bc6187d..e526bb8 100644
  
  // Candidate for ICE based connection discovery.
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index aa0d882..2f47a09 100644
+index aa0d882b27..2f47a09b14 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
 @@ -201,11 +201,11 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {

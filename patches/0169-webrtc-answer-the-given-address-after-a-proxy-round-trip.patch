@@ -20,10 +20,10 @@ Nothing new is sent: no UDP leaves the machine and no request is made to
 time the proxy.
 
 diff --git a/third_party/blink/renderer/core/timing/performance_resource_timing.cc b/third_party/blink/renderer/core/timing/performance_resource_timing.cc
-index 4809ecc..cb8c225 100644
+index 39d53185f5..fc4a41019b 100644
 --- a/third_party/blink/renderer/core/timing/performance_resource_timing.cc
 +++ b/third_party/blink/renderer/core/timing/performance_resource_timing.cc
-@@ -401,6 +401,18 @@ DOMHighResTimeStamp PerformanceResourceTiming::connectEnd() const {
+@@ -502,6 +502,18 @@ DOMHighResTimeStamp PerformanceResourceTiming::connectEnd() const {
        info_->allow_negative_values, CrossOriginIsolatedCapability());
  }
  
@@ -43,7 +43,7 @@ index 4809ecc..cb8c225 100644
    if (!info_->allow_timing_details || !info_->is_secure_transport) {
      return 0.0;
 diff --git a/third_party/blink/renderer/core/timing/performance_resource_timing.h b/third_party/blink/renderer/core/timing/performance_resource_timing.h
-index 28dab16..28ffd34 100644
+index 4c9659c7d1..1d9f90eb5f 100644
 --- a/third_party/blink/renderer/core/timing/performance_resource_timing.h
 +++ b/third_party/blink/renderer/core/timing/performance_resource_timing.h
 @@ -32,6 +32,8 @@
@@ -54,8 +54,8 @@ index 28dab16..28ffd34 100644
 +
  #include "base/time/time.h"
  #include "third_party/blink/public/mojom/timing/performance_mark_or_measure.mojom-blink-forward.h"
- #include "third_party/blink/public/mojom/timing/resource_timing.mojom-blink-forward.h"
-@@ -101,6 +103,11 @@ class CORE_EXPORT PerformanceResourceTiming : public PerformanceEntry {
+ #include "third_party/blink/public/mojom/timing/performance_resource_timing.mojom-blink-forward.h"
+@@ -104,6 +106,11 @@ class CORE_EXPORT PerformanceResourceTiming : public PerformanceEntry {
  
    void Trace(Visitor*) const override;
  
@@ -68,7 +68,7 @@ index 28dab16..28ffd34 100644
    void BuildJSONValue(V8ObjectBuilder&) const override;
  
 diff --git a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
-index 6459092360..f83376a99d 100644
+index c1d1ec37ff..cbdd93905a 100644
 --- a/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 +++ b/third_party/blink/renderer/modules/peerconnection/peer_connection_dependency_factory.cc
 @@ -70,8 +70,16 @@
@@ -96,7 +96,7 @@ index 6459092360..f83376a99d 100644
  #include "third_party/blink/renderer/platform/mediastream/webrtc_uma_histograms.h"
  #include "third_party/blink/renderer/platform/mojo/mojo_binding_context.h"
  #include "third_party/blink/renderer/platform/p2p/empty_network_manager.h"
-@@ -1043,6 +1052,57 @@ PeerConnectionDependencyFactory::CreatePeerConnection(
+@@ -1007,6 +1016,57 @@ PeerConnectionDependencyFactory::CreatePeerConnection(
    }
  }
  
@@ -154,7 +154,7 @@ index 6459092360..f83376a99d 100644
  std::unique_ptr<webrtc::PortAllocator>
  PeerConnectionDependencyFactory::CreatePortAllocator(
      blink::WebLocalFrame* web_frame) {
-@@ -1144,6 +1204,8 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
+@@ -1108,6 +1168,8 @@ PeerConnectionDependencyFactory::CreatePortAllocator(
      port_config.enable_nonproxied_udp = false;
    }
  
@@ -164,7 +164,7 @@ index 6459092360..f83376a99d 100644
    if (port_config.enable_multiple_routes) {
      network_manager = std::make_unique<FilteringNetworkManager>(
 diff --git a/third_party/blink/renderer/platform/p2p/port_allocator.cc b/third_party/blink/renderer/platform/p2p/port_allocator.cc
-index 1da016b..e2835ee 100644
+index 1da016bb58..e2835eec8b 100644
 --- a/third_party/blink/renderer/platform/p2p/port_allocator.cc
 +++ b/third_party/blink/renderer/platform/p2p/port_allocator.cc
 @@ -46,6 +46,10 @@ P2PPortAllocator::P2PPortAllocator(
@@ -179,7 +179,7 @@ index 1da016b..e2835ee 100644
  
  P2PPortAllocator::~P2PPortAllocator() {}
 diff --git a/third_party/blink/renderer/platform/p2p/port_allocator.h b/third_party/blink/renderer/platform/p2p/port_allocator.h
-index b071e64..57b0c86 100644
+index b071e643d1..57b0c86107 100644
 --- a/third_party/blink/renderer/platform/p2p/port_allocator.h
 +++ b/third_party/blink/renderer/platform/p2p/port_allocator.h
 @@ -6,7 +6,9 @@
@@ -205,10 +205,10 @@ index b071e64..57b0c86 100644
  
    P2PPortAllocator(
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index a282a1b..ef0145b 100644
+index 9b215dd078..ae98e18a12 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-@@ -198,16 +198,23 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {
+@@ -200,16 +200,23 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {
  // and drops every other datagram. A UDPPort over it gathers the host and
  // server-reflexive candidates such a host gathers, and no packet leaves this
  // machine.
@@ -234,7 +234,7 @@ index a282a1b..ef0145b 100644
  
    SocketAddress GetLocalAddress() const override { return local_address_; }
    SocketAddress GetRemoteAddress() const override { return SocketAddress(); }
-@@ -232,7 +239,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -234,7 +241,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
                     [this, address, transaction_id] {
                       Answer(address, transaction_id);
                     }),
@@ -243,7 +243,7 @@ index a282a1b..ef0145b 100644
      }
      return static_cast<int>(size);
    }
-@@ -266,10 +273,23 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -268,10 +275,23 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
      }
    }
  
@@ -267,7 +267,7 @@ index a282a1b..ef0145b 100644
    bool closed_ = false;
    ScopedTaskSafety safety_;
  };
-@@ -1594,7 +1614,8 @@ void AllocationSequence::CreateUDPPorts() {
+@@ -1598,7 +1618,8 @@ void AllocationSequence::CreateUDPPorts() {
          SocketAddress(network_->GetBestIP(),
                        SyntheticLocalPort(allocator.min_port(),
                                           allocator.max_port())),

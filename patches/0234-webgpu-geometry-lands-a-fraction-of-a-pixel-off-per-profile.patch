@@ -23,7 +23,7 @@ Graphite uses Dawn too and is not touched: only the WebGPU instance of the
 GPU process gives Dawn the amounts.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index fb0c4cf..6615f0c 100644
+index fb0c4cf565..6615f0c644 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -143,6 +143,25 @@ std::optional<TextCurve> ProfileTextCurve() {
@@ -53,7 +53,7 @@ index fb0c4cf..6615f0c 100644
    const std::string& identity = Identity();
    if (identity.empty()) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 2d49d78..f15fff9 100644
+index 2d49d78d15..f15fff905e 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -35,7 +35,7 @@ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
@@ -86,7 +86,7 @@ index 2d49d78..f15fff9 100644
  // one ProfileNoiseBits() value.
  BASE_EXPORT uint64_t MixProfileNoise(uint64_t bits, uint64_t value);
 diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
-index dfaf708..13a7107 100644
+index dfaf708498..13a7107070 100644
 --- a/gpu/command_buffer/service/dawn_instance.cc
 +++ b/gpu/command_buffer/service/dawn_instance.cc
 @@ -58,11 +58,13 @@ DawnInstance::~DawnInstance() {
@@ -109,7 +109,7 @@ index dfaf708..13a7107 100644
  }
  
 diff --git a/gpu/command_buffer/service/dawn_platform.cc b/gpu/command_buffer/service/dawn_platform.cc
-index d8d80ed..bcc7f65 100644
+index d8d80ed343..bcc7f65b61 100644
 --- a/gpu/command_buffer/service/dawn_platform.cc
 +++ b/gpu/command_buffer/service/dawn_platform.cc
 @@ -7,6 +7,7 @@
@@ -139,7 +139,7 @@ index d8d80ed..bcc7f65 100644
    if (progress_reporter_) {
      progress_reporter_->ReportProgress();
 diff --git a/gpu/command_buffer/service/dawn_platform.h b/gpu/command_buffer/service/dawn_platform.h
-index 88a0651..3c50188 100644
+index 88a06519a4..3c50188d0d 100644
 --- a/gpu/command_buffer/service/dawn_platform.h
 +++ b/gpu/command_buffer/service/dawn_platform.h
 @@ -28,6 +28,11 @@ class GPU_GLES2_EXPORT DawnPlatform : public dawn::platform::Platform {
@@ -163,7 +163,7 @@ index 88a0651..3c50188 100644
  
  }  // namespace gpu::webgpu
 diff --git a/third_party/dawn/include/dawn/platform/DawnPlatform.h b/third_party/dawn/include/dawn/platform/DawnPlatform.h
-index 94b27a1..cf12115 100644
+index 94b27a1e0a..cf12115dde 100644
 --- a/third_party/dawn/include/dawn/platform/DawnPlatform.h
 +++ b/third_party/dawn/include/dawn/platform/DawnPlatform.h
 @@ -144,6 +144,16 @@ enum class Features {
@@ -194,10 +194,10 @@ index 94b27a1..cf12115 100644
      Platform(const Platform&) = delete;
      Platform& operator=(const Platform&) = delete;
 diff --git a/third_party/dawn/src/dawn/native/BUILD.gn b/third_party/dawn/src/dawn/native/BUILD.gn
-index 2c0f1d7..a7ead0f 100644
+index 7c89f7aac0..e734711a11 100644
 --- a/third_party/dawn/src/dawn/native/BUILD.gn
 +++ b/third_party/dawn/src/dawn/native/BUILD.gn
-@@ -444,6 +444,7 @@ source_set("sources") {
+@@ -451,6 +451,7 @@ source_set("sources") {
      "UsageValidationMode.h",
      "ValidationUtils.cpp",
      "ValidationUtils.h",
@@ -206,7 +206,7 @@ index 2c0f1d7..a7ead0f 100644
      "WaitAnySystemEvent.cpp",
      "WaitAnySystemEvent.h",
 diff --git a/third_party/dawn/src/dawn/native/ImmediatesLayout.h b/third_party/dawn/src/dawn/native/ImmediatesLayout.h
-index 9291753..b508765 100644
+index 9291753557..b5087653c5 100644
 --- a/third_party/dawn/src/dawn/native/ImmediatesLayout.h
 +++ b/third_party/dawn/src/dawn/native/ImmediatesLayout.h
 @@ -61,6 +61,13 @@ struct NonConstantZero {
@@ -225,7 +225,7 @@ index 9291753..b508765 100644
  // Convert byte sizes and offsets into immediate indices and offsets
 diff --git a/third_party/dawn/src/dawn/native/VertexPlacement.h b/third_party/dawn/src/dawn/native/VertexPlacement.h
 new file mode 100644
-index 0000000..2650cf4
+index 0000000000..2650cf428f
 --- /dev/null
 +++ b/third_party/dawn/src/dawn/native/VertexPlacement.h
 @@ -0,0 +1,110 @@
@@ -340,7 +340,7 @@ index 0000000..2650cf4
 +
 +#endif  // SRC_DAWN_NATIVE_VERTEXPLACEMENT_H_
 diff --git a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
-index 63f2640..a6fb42e 100644
+index 323477b6d4..4ca3aee422 100644
 --- a/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
 +++ b/third_party/dawn/src/dawn/native/d3d12/CommandBufferD3D12.cpp
 @@ -42,6 +42,7 @@
@@ -351,7 +351,7 @@ index 63f2640..a6fb42e 100644
  #include "src/dawn/native/d3d12/BindGroupD3D12.h"
  #include "src/dawn/native/d3d12/BindGroupLayoutD3D12.h"
  #include "src/dawn/native/d3d12/ComputePipelineD3D12.h"
-@@ -379,7 +380,7 @@ MaybeError TransitionAndClearForSyncScope(CommandRecordingContext* commandContex
+@@ -398,7 +399,7 @@ MaybeError TransitionAndClearForSyncScope(CommandRecordingContext* commandContex
      return {};
  }
  
@@ -360,7 +360,7 @@ index 63f2640..a6fb42e 100644
  using ComputeImmediatesTracker = UserImmediatesTrackerBase<ComputeImmediates, ComputePipelineBase>;
  
  template <typename T>
-@@ -1887,6 +1888,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -1911,6 +1912,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
      RenderPipeline* lastPipeline = nullptr;
      VertexBufferTracker vertexBufferTracker = {};
      ImmediateTracker<RenderImmediatesTracker> immediates = {};
@@ -369,7 +369,7 @@ index 63f2640..a6fb42e 100644
      IndirectDrawBatcher indirectDrawBatcher(
          commandContext, mRecordIndirectDrawBatches ? &mIndirectDrawBatchCounts : nullptr);
  
-@@ -1895,6 +1898,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -1919,6 +1922,8 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
          if (type != Command::DrawIndirect && type != Command::DrawIndexedIndirect) {
              indirectDrawBatcher.Flush();
          }
@@ -378,7 +378,7 @@ index 63f2640..a6fb42e 100644
          switch (type) {
              case Command::Draw: {
                  DrawCmd* draw = iter->NextCommand<DrawCmd>();
-@@ -1902,6 +1907,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -1926,6 +1931,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
                  DAWN_TRY(bindingTracker->Apply(commandContext, &immediates));
                  vertexBufferTracker.Apply(commandList, lastPipeline);
                  immediates.SetFirstVertexAndInstanceIndex(draw->firstVertex, draw->firstInstance);
@@ -386,7 +386,7 @@ index 63f2640..a6fb42e 100644
                  immediates.Apply(commandContext);
                  commandList->DrawInstanced(draw->vertexCount, draw->instanceCount,
                                             draw->firstVertex, draw->firstInstance);
-@@ -1915,6 +1921,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -1939,6 +1945,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
                  vertexBufferTracker.Apply(commandList, lastPipeline);
                  immediates.SetFirstVertexAndInstanceIndex(static_cast<uint32_t>(draw->baseVertex),
                                                            draw->firstInstance);
@@ -394,7 +394,7 @@ index 63f2640..a6fb42e 100644
                  immediates.Apply(commandContext);
                  commandList->DrawIndexedInstanced(draw->indexCount, draw->instanceCount,
                                                    draw->firstIndex, draw->baseVertex,
-@@ -2098,6 +2105,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -2122,6 +2129,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
  
                  vertexBufferTracker.OnSetVertexBuffer(cmd->slot, ToBackend(cmd->buffer.Get()),
                                                        cmd->offset, cmd->size);
@@ -402,7 +402,7 @@ index 63f2640..a6fb42e 100644
                  break;
              }
  
-@@ -2170,6 +2178,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
+@@ -2194,6 +2202,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* commandConte
                  viewport.MaxDepth = cmd->maxDepth;
  
                  commandList->RSSetViewports(1, &viewport);
@@ -411,7 +411,7 @@ index 63f2640..a6fb42e 100644
              }
  
 diff --git a/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h b/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
-index d7f4533..4877c3d 100644
+index d7f4533ca6..4877c3db3d 100644
 --- a/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
 +++ b/third_party/dawn/src/dawn/native/d3d12/ImmediatesLayoutD3D12.h
 @@ -61,6 +61,9 @@ struct RenderImmediates {
@@ -425,7 +425,7 @@ index d7f4533..4877c3d 100644
  
  // Define compute pipeline immediates layout. Append members to expand the layout.
 diff --git a/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
-index 0baf6a9..4354761 100644
+index 0baf6a9c31..4354761e93 100644
 --- a/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
 +++ b/third_party/dawn/src/dawn/native/d3d12/RenderPipelineD3D12.cpp
 @@ -35,6 +35,7 @@
@@ -446,7 +446,7 @@ index 0baf6a9..4354761 100644
      DAWN_TRY_ASSIGN(mPipelineLayoutHandle,
                      ToBackend(GetLayout())->GetOrCreatePipelineLayoutHandle(GetImmediateMask()));
 diff --git a/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp b/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
-index a47c836..dbd6f0f 100644
+index a47c836a2a..dbd6f0f274 100644
 --- a/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
 +++ b/third_party/dawn/src/dawn/native/d3d12/ShaderModuleD3D12.cpp
 @@ -37,6 +37,7 @@
@@ -468,7 +468,7 @@ index a47c836..dbd6f0f 100644
  
      req.hlsl.tintOptions.workarounds.scalarize_max_min_clamp =
 diff --git a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
-index 0fd79b6..1104dff 100644
+index 79373a7f7c..fc968e32b2 100644
 --- a/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
 +++ b/third_party/dawn/src/dawn/native/metal/CommandBufferMTL.mm
 @@ -1007,12 +1007,17 @@ MaybeError CommandBuffer::RecordRenderPass(
@@ -486,18 +486,18 @@ index 0fd79b6..1104dff 100644
                  DrawCmd* draw = iter->NextCommand<DrawCmd>();
  
 +                immediates.SetDrawCounts(draw->vertexCount, draw->instanceCount);
-                 bindGroups.Apply(encoder);
-                 storageBufferLengths.Apply(lastPipeline);
+                 bindGroups.Apply(encoder, &immediates);
                  immediates.Apply(encoder, &storageBufferLengths);
-@@ -1041,6 +1046,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+ 
+@@ -1040,6 +1045,7 @@ MaybeError CommandBuffer::RecordRenderPass(
              case Command::DrawIndexed: {
                  DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
  
 +                immediates.SetDrawCounts(draw->indexCount, draw->instanceCount);
-                 bindGroups.Apply(encoder);
-                 storageBufferLengths.Apply(lastPipeline);
+                 bindGroups.Apply(encoder, &immediates);
                  immediates.Apply(encoder, &storageBufferLengths);
-@@ -1228,6 +1234,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+ 
+@@ -1222,6 +1228,7 @@ MaybeError CommandBuffer::RecordRenderPass(
  
              case Command::SetVertexBuffer: {
                  SetVertexBufferCmd* cmd = iter->NextCommand<SetVertexBufferCmd>();
@@ -505,7 +505,7 @@ index 0fd79b6..1104dff 100644
                  auto buffer = ToBackend(cmd->buffer.Get());
                  buffer->TrackUsage();
                  id<MTLBuffer> mtlBuffer = buffer->GetMTLBuffer();
-@@ -1311,6 +1318,7 @@ MaybeError CommandBuffer::RecordRenderPass(
+@@ -1305,6 +1312,7 @@ MaybeError CommandBuffer::RecordRenderPass(
                  // Try applying the immediate data that contain min/maxDepth immediately. This can
                  // be deferred if no pipeline is currently bound.
                  immediates.SetClampFragDepth(cmd->minDepth, cmd->maxDepth);
@@ -514,13 +514,13 @@ index 0fd79b6..1104dff 100644
                  [encoder setViewport:viewport];
                  break;
 diff --git a/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h b/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
-index 5729784..93183eb 100644
+index f2d6a0a674..0a5603a5c3 100644
 --- a/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
 +++ b/third_party/dawn/src/dawn/native/metal/ImmediatesLayoutMTL.h
-@@ -43,6 +43,9 @@ struct RenderImmediates {
- 
+@@ -59,6 +59,9 @@ struct RenderImmediates {
      ClampFragDepthArgs clampFragDepth;
      NonConstantZero nonConstantZero;
+     DynamicBufferOffsets dynamicOffsets{};
 +
 +    // AliasMode (0234)
 +    VertexPlacementArgs vertexPlacement;
@@ -528,15 +528,16 @@ index 5729784..93183eb 100644
  
  // Define compute pipeline immediates layout. Append members to expand the layout.
 diff --git a/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h b/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
-index 9e285fb..4a6dfaf 100644
+index 966b1f7e93..d33381951d 100644
 --- a/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
 +++ b/third_party/dawn/src/dawn/native/metal/ImmediatesTrackerMTL.h
-@@ -30,13 +30,13 @@
+@@ -30,14 +30,14 @@
  
  #include "src/dawn/native/ImmediatesTracker.h"
  #include "src/dawn/native/RenderPipeline.h"
 +#include "src/dawn/native/VertexPlacement.h"
  #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
+ #include "src/dawn/native/metal/PipelineLayoutMTL.h"
  #include "src/dawn/native/metal/StorageBufferLengthTrackerMTL.h"
  
  namespace dawn::native::metal {
@@ -545,10 +546,10 @@ index 9e285fb..4a6dfaf 100644
 -    : public UserImmediatesTrackerBase<RenderImmediates, RenderPipelineBase> {
 +class RenderImmediatesTracker : public VertexPlacementTracker<RenderImmediates> {
    public:
-     RenderImmediatesTracker() = default;
- 
+     void SetClampFragDepth(float minClampFragDepth, float maxClampFragDepth) {
+         ClampFragDepthArgs fragDepthArgs;
 diff --git a/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm b/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
-index 55bc197..393ca1c 100644
+index 8a500d68bd..4b15245151 100644
 --- a/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
 +++ b/third_party/dawn/src/dawn/native/metal/RenderPipelineMTL.mm
 @@ -31,6 +31,7 @@
@@ -559,9 +560,9 @@ index 55bc197..393ca1c 100644
  #include "src/dawn/native/metal/BackendMTL.h"
  #include "src/dawn/native/metal/DeviceMTL.h"
  #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
-@@ -390,6 +391,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
-     mImmediateMask |=
-         GetImmediateBlockBits(offsetof(RenderImmediates, nonConstantZero), sizeof(NonConstantZero));
+@@ -397,6 +398,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
+                                   size_t{dynamicBufferCount} * kImmediateElementByteSize);
+     }
  
 +    mImmediateMask |= GetVertexPlacementMask<RenderImmediates>(GetDevice());
 +
@@ -569,7 +570,7 @@ index 55bc197..393ca1c 100644
      const ProgrammableStage& vertexStage = allStages[wgpu::ShaderStage::Vertex];
      ShaderModule::MetalFunctionData vertexData;
 diff --git a/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm b/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
-index 8db325e..c234eb3 100644
+index d14bc0e236..b3d1f892d4 100644
 --- a/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
 +++ b/third_party/dawn/src/dawn/native/metal/ShaderModuleMTL.mm
 @@ -40,6 +40,7 @@
@@ -580,7 +581,7 @@ index 8db325e..c234eb3 100644
  #include "src/dawn/native/metal/BindGroupLayoutMTL.h"
  #include "src/dawn/native/metal/DeviceMTL.h"
  #include "src/dawn/native/metal/ImmediatesLayoutMTL.h"
-@@ -305,6 +306,10 @@ ResultOrUnknownError<CacheResult<MslCompilation>> TranslateToMSL(
+@@ -298,6 +299,10 @@ ResultOrUnknownError<CacheResult<MslCompilation>> TranslateToMSL(
          req.tintOptions.depth_range_offsets = {offsetStartBytes,
                                                 offsetStartBytes + kImmediateElementByteSize};
      }
@@ -592,7 +593,7 @@ index 8db325e..c234eb3 100644
          req.tintOptions.non_constant_zero_offset = GetImmediateByteOffsetInPipeline(
              &ComputeImmediates::nonConstantZero, pipelineImmediateMask);
 diff --git a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
-index 5856e44..9311923 100644
+index 3c4d04db63..4d7ce7f121 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
 +++ b/third_party/dawn/src/dawn/native/vulkan/CommandBufferVk.cpp
 @@ -48,6 +48,7 @@
@@ -613,7 +614,7 @@ index 5856e44..9311923 100644
    public:
      RenderImmediatesTracker() = default;
  
-@@ -1803,17 +1803,22 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+@@ -1804,17 +1804,22 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
  
          // Apply default frag depth
          state.immediates.SetClampFragDepth(0.0, 1.0);
@@ -636,7 +637,7 @@ index 5856e44..9311923 100644
                      DAWN_TRY(
                          state.SyncAndRun([&](const VulkanFunctions& vk, VkCommandBuffer commands) {
                              vk.CmdDraw(commands, draw->vertexCount, draw->instanceCount,
-@@ -1828,6 +1833,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+@@ -1829,6 +1834,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
                  DrawIndexedCmd* draw = iter->NextCommand<DrawIndexedCmd>();
  
                  if (draw->indexCount > 0 && draw->instanceCount > 0) {
@@ -644,7 +645,7 @@ index 5856e44..9311923 100644
                      DAWN_TRY(state.SyncAndRun([&](const VulkanFunctions& vk,
                                                    VkCommandBuffer commands) {
                          vk.CmdDrawIndexed(commands, draw->indexCount, draw->instanceCount,
-@@ -2006,6 +2012,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+@@ -2007,6 +2013,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
  
              case Command::SetVertexBuffer: {
                  SetVertexBufferCmd* cmd = iter->NextCommand<SetVertexBufferCmd>();
@@ -652,7 +653,7 @@ index 5856e44..9311923 100644
                  VkBuffer buffer = ToBackend(cmd->buffer)->GetHandle();
                  VkDeviceSize offset = static_cast<VkDeviceSize>(cmd->offset);
  
-@@ -2109,6 +2116,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
+@@ -2110,6 +2117,7 @@ MaybeError CommandBuffer::RecordRenderPass(CommandRecordingContext* recordingCon
                  // Try applying the immediate data that contain min/maxDepth immediately. This can
                  // be deferred if no pipeline is currently bound.
                  state.immediates.SetClampFragDepth(viewport.minDepth, viewport.maxDepth);
@@ -661,7 +662,7 @@ index 5856e44..9311923 100644
              }
  
 diff --git a/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h b/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
-index 6548e21..90d1c81 100644
+index 6548e211ea..90d1c81d54 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
 +++ b/third_party/dawn/src/dawn/native/vulkan/ImmediatesLayoutVk.h
 @@ -43,6 +43,9 @@ struct RenderImmediates {
@@ -675,7 +676,7 @@ index 6548e21..90d1c81 100644
  
  // Define compute pipeline immediates layout. Append members to expand the layout.
 diff --git a/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp b/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
-index 6da5711..1b4222f 100644
+index fafa0d3c3f..cb176c8df0 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
 +++ b/third_party/dawn/src/dawn/native/vulkan/RenderPipelineVk.cpp
 @@ -32,6 +32,7 @@
@@ -686,7 +687,7 @@ index 6da5711..1b4222f 100644
  #include "src/dawn/native/vulkan/DeviceVk.h"
  #include "src/dawn/native/vulkan/FencedDeleter.h"
  #include "src/dawn/native/vulkan/ImmediatesLayoutVk.h"
-@@ -406,6 +407,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
+@@ -410,6 +411,8 @@ MaybeUnknownError RenderPipeline::InitializeImpl() {
                                                  sizeof(NonConstantZero));
      }
  
@@ -696,7 +697,7 @@ index 6da5711..1b4222f 100644
          DAWN_ASSERT(!GetLayout()->HasAPIStaticSamplers());
          mRequiresSpecialization = true;
 diff --git a/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp b/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
-index 559a441..36e8069 100644
+index 12fd7a2d9d..3b377e923a 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
 +++ b/third_party/dawn/src/dawn/native/vulkan/ShaderModuleVk.cpp
 @@ -51,6 +51,7 @@
@@ -707,7 +708,7 @@ index 559a441..36e8069 100644
  #include "src/dawn/native/utils/NativeHelpers.h"
  #include "src/dawn/native/vulkan/BindGroupLayoutVk.h"
  #include "src/dawn/native/vulkan/DeviceVk.h"
-@@ -404,6 +405,10 @@ ResultOrUnknownError<ShaderModule::ModuleAndSpirv> ShaderModule::GetHandleAndSpi
+@@ -392,6 +393,10 @@ ResultOrUnknownError<ShaderModule::ModuleAndSpirv> ShaderModule::GetHandleAndSpi
          req.tintOptions.depth_range_offsets = {offsetStartBytes,
                                                 offsetStartBytes + kImmediateElementByteSize};
      }
@@ -715,11 +716,11 @@ index 559a441..36e8069 100644
 +        req.tintOptions.vertex_placement =
 +            GetVertexPlacementOptions<RenderImmediates>(GetDevice(), in.immediateMask);
 +    }
-     if (GetDevice()->IsToggleEnabled(Toggle::VulkanGuardControlFlowConditions)) {
-         req.tintOptions.workarounds.guard_control_flow_conditions = true;
-         if (req.stage == SingleShaderStage::Compute) {
+     const bool guardControlFlowConditions =
+         GetDevice()->IsToggleEnabled(Toggle::GuardControlFlowConditions);
+     const bool splitLargeBlocks = GetDevice()->IsToggleEnabled(Toggle::VulkanSplitLargeBlocks);
 diff --git a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
-index b07af63..a5b20ab 100644
+index b07af6300f..a5b20abfe2 100644
 --- a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
 +++ b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
 @@ -126,4 +126,8 @@ bool Platform::IsFeatureEnabled(Features feature) {
@@ -732,7 +733,7 @@ index b07af63..a5b20ab 100644
 +
  }  // namespace dawn::platform
 diff --git a/third_party/dawn/src/tint/api/common/BUILD.gn b/third_party/dawn/src/tint/api/common/BUILD.gn
-index 43ea82d..a94c013 100644
+index 43ea82d456..a94c0136ed 100644
 --- a/third_party/dawn/src/tint/api/common/BUILD.gn
 +++ b/third_party/dawn/src/tint/api/common/BUILD.gn
 @@ -52,6 +52,7 @@ libtint_source_set("common") {
@@ -745,7 +746,7 @@ index 43ea82d..a94c013 100644
      "workgroup_info.h",
 diff --git a/third_party/dawn/src/tint/api/common/vertex_placement_options.h b/third_party/dawn/src/tint/api/common/vertex_placement_options.h
 new file mode 100644
-index 0000000..a29070e
+index 0000000000..a29070e745
 --- /dev/null
 +++ b/third_party/dawn/src/tint/api/common/vertex_placement_options.h
 @@ -0,0 +1,34 @@
@@ -784,10 +785,10 @@ index 0000000..a29070e
 +
 +#endif  // SRC_TINT_API_COMMON_VERTEX_PLACEMENT_OPTIONS_H_
 diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn b/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
-index c2ae187..d819098 100644
+index 503b9131df..e459b4af4f 100644
 --- a/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
 +++ b/third_party/dawn/src/tint/lang/core/ir/transform/BUILD.gn
-@@ -78,6 +78,8 @@ libtint_source_set("transform") {
+@@ -82,6 +82,8 @@ libtint_source_set("transform") {
      "multiplanar_external_texture.cc",
      "multiplanar_external_texture.h",
      "multiplanar_options.h",
@@ -798,7 +799,7 @@ index c2ae187..d819098 100644
      "polyfill_bool_vector_dynamic_stores.cc",
 diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc
 new file mode 100644
-index 0000000..3f3521c
+index 0000000000..3f3521cb7b
 --- /dev/null
 +++ b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.cc
 @@ -0,0 +1,148 @@
@@ -952,7 +953,7 @@ index 0000000..3f3521c
 +}  // namespace tint::core::ir::transform
 diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h
 new file mode 100644
-index 0000000..5ac5b37
+index 0000000000..5ac5b379ab
 --- /dev/null
 +++ b/third_party/dawn/src/tint/lang/core/ir/transform/place_vertices.h
 @@ -0,0 +1,43 @@
@@ -1000,19 +1001,19 @@ index 0000000..5ac5b37
 +
 +#endif  // SRC_TINT_LANG_CORE_IR_TRANSFORM_PLACE_VERTICES_H_
 diff --git a/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h b/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
-index 309489f..4517130 100644
+index 4475f8532f..5feb9ed6d7 100644
 --- a/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
 +++ b/third_party/dawn/src/tint/lang/core/ir/transform/prepare_immediate_data.h
-@@ -57,6 +57,7 @@ enum InternalImmediate {
-     kFragDepthMin,
-     kFragDepthMax,
+@@ -60,6 +60,7 @@ enum InternalImmediate {
      kNonConstantZero,
+     /// Array of u32 dynamic buffer byte offsets (used by MSL argument buffers).
+     kMSLArgumentBuffersDynamicOffsets,
 +    kVertexPlacement,
  };
  
  namespace ir::transform {
 diff --git a/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h b/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
-index e0858af..eaa2f17 100644
+index e0858afc4c..eaa2f17432 100644
 --- a/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
 +++ b/third_party/dawn/src/tint/lang/hlsl/writer/common/options.h
 @@ -38,6 +38,7 @@
@@ -1038,7 +1039,7 @@ index e0858af..eaa2f17 100644
                   strip_all_names,
                   disable_robustness,
 diff --git a/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
-index f2c264a..b5cb000 100644
+index 95c8a29151..03151811b7 100644
 --- a/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
 +++ b/third_party/dawn/src/tint/lang/hlsl/writer/raise/raise.cc
 @@ -44,6 +44,7 @@
@@ -1049,7 +1050,7 @@ index f2c264a..b5cb000 100644
  #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
  #include "src/tint/lang/core/ir/transform/prevent_infinite_loops.h"
  #include "src/tint/lang/core/ir/transform/propagate_buffer_sizes.h"
-@@ -176,9 +177,21 @@ Result<RaiseResult> Raise(core::ir::Module& module, const Options& options) {
+@@ -178,9 +179,21 @@ Result<RaiseResult> Raise(core::ir::Module& module, const Options& options) {
              module.Types().array(module.Types().u32(), buffer_offsets_array_elements_num)));
      }
  
@@ -1072,7 +1073,7 @@ index f2c264a..b5cb000 100644
      TINT_CHECK_RESULT(core::ir::transform::MultiplanarExternalTexture(module, multiplanar_map));
  
 diff --git a/third_party/dawn/src/tint/lang/msl/writer/common/options.h b/third_party/dawn/src/tint/lang/msl/writer/common/options.h
-index a8e441b..a9ba66b 100644
+index 2e660899c0..85d19e501f 100644
 --- a/third_party/dawn/src/tint/lang/msl/writer/common/options.h
 +++ b/third_party/dawn/src/tint/lang/msl/writer/common/options.h
 @@ -38,6 +38,7 @@
@@ -1083,7 +1084,7 @@ index a8e441b..a9ba66b 100644
  #include "src/tint/api/common/vertex_pulling_config.h"
  #include "src/tint/utils/reflection/reflection.h"
  
-@@ -280,9 +281,13 @@ struct Options {
+@@ -278,9 +279,13 @@ struct Options {
      // Substitute Overrides
      SubstituteOverridesConfig substitute_overrides_config = {};
  
@@ -1098,7 +1099,7 @@ index a8e441b..a9ba66b 100644
                   strip_all_names,
                   disable_robustness,
 diff --git a/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
-index 29f84f2..868eb0c 100644
+index 779e754f81..9b957d16a9 100644
 --- a/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
 +++ b/third_party/dawn/src/tint/lang/msl/writer/raise/raise.cc
 @@ -41,6 +41,7 @@
@@ -1109,7 +1110,7 @@ index 29f84f2..868eb0c 100644
  #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
  #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_stores.h"
  #include "src/tint/lang/core/ir/transform/prepare_immediate_data.h"
-@@ -143,8 +144,20 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
+@@ -168,8 +169,20 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
          core::InternalImmediate::kNonConstantZero, options.non_constant_zero_offset,
          module.symbols.New("tint_non_constant_zero"), module.Types().u32()));
  
@@ -1131,7 +1132,7 @@ index 29f84f2..868eb0c 100644
  
      // Must come before robustness.
 diff --git a/third_party/dawn/src/tint/lang/spirv/writer/common/options.h b/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
-index 126eb5b..d59569f 100644
+index 9e7e8b2f9b..2d9c06e993 100644
 --- a/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
 +++ b/third_party/dawn/src/tint/lang/spirv/writer/common/options.h
 @@ -37,6 +37,7 @@
@@ -1142,7 +1143,7 @@ index 126eb5b..d59569f 100644
  #include "src/tint/utils/reflection/reflection.h"
  
  namespace tint::spirv::writer {
-@@ -375,9 +376,13 @@ struct Options {
+@@ -388,9 +389,13 @@ struct Options {
      /// user-defined. Used to size the decomposed immediate array.
      uint32_t minimum_immediate_size = 0;
  
@@ -1157,20 +1158,20 @@ index 126eb5b..d59569f 100644
                   bindings,
                   statically_paired_texture_binding_points,
 diff --git a/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc b/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
-index bfc4d0d..e592e66 100644
+index c971571845..3e236bd16e 100644
 --- a/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
 +++ b/third_party/dawn/src/tint/lang/spirv/writer/raise/raise.cc
-@@ -41,6 +41,7 @@
- #include "src/tint/lang/core/ir/transform/demote_to_helper.h"
- #include "src/tint/lang/core/ir/transform/direct_variable_access.h"
+@@ -43,6 +43,7 @@
+ #include "src/tint/lang/core/ir/transform/guard_control_flow_conditions.h"
+ #include "src/tint/lang/core/ir/transform/guard_operands_and_results.h"
  #include "src/tint/lang/core/ir/transform/multiplanar_external_texture.h"
 +#include "src/tint/lang/core/ir/transform/place_vertices.h"
  #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_loads.h"
  #include "src/tint/lang/core/ir/transform/polyfill_bool_vector_dynamic_stores.h"
  #include "src/tint/lang/core/ir/transform/prepare_immediate_data.h"
-@@ -130,9 +131,21 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
-             core::InternalImmediate::kNonConstantZero, options.non_constant_zero_offset.value(),
-             module.symbols.New("tint_non_constant_zero"), module.Types().u32()));
+@@ -145,9 +146,21 @@ Result<SuccessType> Raise(core::ir::Module& module, const Options& options) {
+             return Failure("guard_u32_div_mod requires non_constant_zero_offset");
+         }
      }
 +    if (options.vertex_placement) {
 +        TINT_CHECK_RESULT(immediate_data_config.AddInternalImmediateData(
@@ -1187,11 +1188,11 @@ index bfc4d0d..e592e66 100644
 +                                                             immediate_data_layout));
 +    }
 +
-     // GuardControlFlowConditions runs right after PrepareImmediateData so it guards user control
-     // flow without guarding synthetic fixed-count loops introduced by later transforms such as
-     // ZeroInitWorkgroupMemory, PreservePadding, and DecomposeAccess (which should remain
+     // CaseSwitchToIfElse runs before GuardControlFlowConditions so that the if-else chain it
+     // produces is also guarded against downstream compilers reconstructing a switch.
+     if (options.workarounds.polyfill_case_switch) {
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index 89ee593..0f66b4d 100644
+index ca960f4649..4830423427 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -33,43 +33,24 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,

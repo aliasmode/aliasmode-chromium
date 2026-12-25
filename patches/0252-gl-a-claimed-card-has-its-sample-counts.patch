@@ -12,7 +12,7 @@ sample is a picture without multisampling where the card has no such
 count, and RENDERBUFFER_SAMPLES gives the count the page asked for.
 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index f5f7432..5aaca29 100644
+index 5f5925fc3a..db2981419a 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
 @@ -27,6 +27,7 @@
@@ -53,7 +53,7 @@ index f5f7432..5aaca29 100644
  void ApplyProfileIntegerCaps(Caps *caps)
  {
      ApplyProfilePointSizeCaps(caps);
-@@ -4909,6 +4933,17 @@ void Context::updateCaps()
+@@ -4927,6 +4951,17 @@ void Context::updateCaps()
      int64_t profileMaxSamples       = 0;
      const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
  
@@ -71,7 +71,7 @@ index f5f7432..5aaca29 100644
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
-@@ -4947,7 +4982,11 @@ void Context::updateCaps()
+@@ -4970,7 +5005,11 @@ void Context::updateCaps()
              // AliasMode (0187): no format supports a count above the claimed
              // MAX_SAMPLES, so a renderbuffer above it is refused as on the
              // claimed device.
@@ -82,10 +82,10 @@ index f5f7432..5aaca29 100644
 +            }
 +            else if (profileLimitsSamples)
              {
-                 SupportedSampleSet kept;
-                 for (GLint count : formatCaps.sampleCounts.sampleCounts())
+                 formatCaps.sampleCounts.limitMaxSamples(static_cast<GLuint>(profileMaxSamples));
+             }
 diff --git a/third_party/angle/src/libANGLE/Renderbuffer.cpp b/third_party/angle/src/libANGLE/Renderbuffer.cpp
-index af16340..2d3a893 100644
+index af16340d7d..2d3a8932ac 100644
 --- a/third_party/angle/src/libANGLE/Renderbuffer.cpp
 +++ b/third_party/angle/src/libANGLE/Renderbuffer.cpp
 @@ -17,6 +17,7 @@
@@ -139,7 +139,7 @@ index af16340..2d3a893 100644
  
      return angle::Result::Continue;
 diff --git a/third_party/angle/src/libANGLE/Renderbuffer.h b/third_party/angle/src/libANGLE/Renderbuffer.h
-index 69f4fe4..4ad9c2a 100644
+index 69f4fe4d28..4ad9c2a2ef 100644
 --- a/third_party/angle/src/libANGLE/Renderbuffer.h
 +++ b/third_party/angle/src/libANGLE/Renderbuffer.h
 @@ -42,6 +42,8 @@ class RenderbufferState final : angle::NonCopyable
@@ -160,10 +160,10 @@ index 69f4fe4..4ad9c2a 100644
      bool mHasProtectedContent;
  
 diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
-index c7106a5..bdb71c8 100644
+index 88494d27da..5136d94f55 100644
 --- a/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
-@@ -4244,6 +4244,11 @@ GLint FramebufferVk::getSamplesImpl() const
+@@ -4240,6 +4240,11 @@ GLint FramebufferVk::getSamplesImpl() const
  
      // If none of the attachments are multisampled-render-to-texture, take the sample count from the
      // last attachment (any would have worked, as they would all have the same sample count).

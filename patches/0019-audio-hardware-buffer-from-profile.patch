@@ -63,10 +63,10 @@ index 38a189d1bd..546eda36a2 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/content/renderer/media/renderer_webaudiodevice_impl.cc b/content/renderer/media/renderer_webaudiodevice_impl.cc
-index aaf515a17d..7b9d096232 100644
+index 8244a47705..6c084cf946 100644
 --- a/content/renderer/media/renderer_webaudiodevice_impl.cc
 +++ b/content/renderer/media/renderer_webaudiodevice_impl.cc
-@@ -41,6 +41,7 @@
+@@ -42,6 +42,7 @@
  #include "third_party/blink/public/web/modules/media/audio/audio_device_factory.h"
  #include "third_party/blink/public/web/web_local_frame.h"
  #include "third_party/blink/public/web/web_local_frame_client.h"
@@ -74,7 +74,7 @@ index aaf515a17d..7b9d096232 100644
  
  using blink::AudioDeviceFactory;
  using blink::WebAudioLatencyHint;
-@@ -292,6 +293,27 @@ void RendererWebAudioDeviceImpl::HandleDeviceStatus(
+@@ -302,6 +303,27 @@ void RendererWebAudioDeviceImpl::HandleDeviceStatus(
          base::BindOnce(&RendererWebAudioDeviceImpl::NotifyRenderError,
                         weak_ptr_factory_.GetWeakPtr()));
    }

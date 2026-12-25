@@ -17,7 +17,7 @@ The profile fields theme.highlight_argb and theme.highlight_text_argb
 are parsed and ignored.
 
 diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
-index 02c64ee..d39e114 100644
+index 0e04cb2859..f368091713 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme.cc
 @@ -21,6 +21,9 @@
@@ -30,7 +30,7 @@ index 02c64ee..d39e114 100644
  #include "base/apostate/profile.h"
  #include "base/no_destructor.h"
  #include "build/build_config.h"
-@@ -176,6 +179,34 @@ bool SystemAccentColorAllowed() {
+@@ -175,6 +178,34 @@ bool SystemAccentColorAllowed() {
           RuntimeEnabledFeatures::CSSAccentColorKeywordEnabled();
  }
  
@@ -65,7 +65,7 @@ index 02c64ee..d39e114 100644
  }  // namespace
  
  LayoutTheme& LayoutTheme::GetTheme() {
-@@ -839,6 +870,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
+@@ -838,6 +869,10 @@ Color LayoutTheme::SystemColorFromColorProvider(
              color_provider->GetColor(ui::kColorCssSystemHighlight);
          break;
        }
@@ -76,7 +76,7 @@ index 02c64ee..d39e114 100644
        return SystemHighlightFromColorProvider(color_scheme, color_provider);
      case CSSValueID::kHighlighttext:
        system_theme_color =
-@@ -888,26 +923,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
+@@ -887,26 +922,6 @@ Color LayoutTheme::SystemColorFromColorProvider(
  Color LayoutTheme::SystemHighlightFromColorProvider(
      mojom::blink::ColorScheme color_scheme,
      const ui::ColorProvider* color_provider) const {
@@ -104,7 +104,7 @@ index 02c64ee..d39e114 100644
        color_provider->GetColor(ui::kColorCssSystemHighlight);
    return Color::FromSkColor(system_highlight_color).BlendWithWhite();
 diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
-index 3ddbe85..af78171 100644
+index 3ddbe856a8..af78171902 100644
 --- a/ui/color/css_system_color_mixer.cc
 +++ b/ui/color/css_system_color_mixer.cc
 @@ -4,6 +4,8 @@

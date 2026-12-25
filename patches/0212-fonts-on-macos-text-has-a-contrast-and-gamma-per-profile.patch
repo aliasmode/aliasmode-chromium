@@ -19,7 +19,7 @@ The amount "text" of the noise switch sets how far the curve goes, and 0 is
 the drawing of Google Chrome.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 1f1c1c6..fb0c4cf 100644
+index 1f1c1c61dc..fb0c4cf565 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -18,6 +18,7 @@
@@ -53,7 +53,7 @@ index 1f1c1c6..fb0c4cf 100644
  
  uint64_t ProfileNoiseBits(std::string_view domain) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 5e7077f..2d49d78 100644
+index 5e7077f9f2..2d49d78d15 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -38,7 +38,7 @@ enum class NoiseSurface {
@@ -80,7 +80,7 @@ index 5e7077f..2d49d78 100644
    float contrast;
    float gamma;
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 2094e70..4e994e5 100644
+index 3a8a2c4508..2a71f611ba 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -87,10 +87,14 @@
@@ -123,7 +123,7 @@ index 2094e70..4e994e5 100644
      return true;
    }();
 diff --git a/third_party/skia/include/ports/SkTypeface_mac.h b/third_party/skia/include/ports/SkTypeface_mac.h
-index ec68e05..7a3e2aa 100644
+index ec68e05492..7a3e2aa226 100644
 --- a/third_party/skia/include/ports/SkTypeface_mac.h
 +++ b/third_party/skia/include/ports/SkTypeface_mac.h
 @@ -40,5 +40,12 @@ SK_API extern sk_sp<SkTypeface> SkMakeTypefaceFromCTFont(CTFontRef);
@@ -140,7 +140,7 @@ index ec68e05..7a3e2aa 100644
  #endif  // defined(SK_BUILD_FOR_MAC) || defined(SK_BUILD_FOR_IOS)
  #endif  // SkTypeface_mac_DEFINED
 diff --git a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
-index c1b40e0..7deb260 100644
+index c1b40e0536..7deb2601c3 100644
 --- a/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_mac_ct.cpp
 @@ -63,10 +63,20 @@

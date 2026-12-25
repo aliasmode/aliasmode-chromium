@@ -8,10 +8,10 @@ the range is part of the shader cache key. The range never rises above
 what the host supports.
 
 diff --git a/third_party/angle/src/compiler/translator/Compiler.cpp b/third_party/angle/src/compiler/translator/Compiler.cpp
-index 4e5120076a..3e6a3de198 100644
+index 5ebceb1e55..5dd7e1ddc7 100644
 --- a/third_party/angle/src/compiler/translator/Compiler.cpp
 +++ b/third_party/angle/src/compiler/translator/Compiler.cpp
-@@ -1371,6 +1371,8 @@ void TCompiler::setResourceString()
+@@ -1477,6 +1477,8 @@ void TCompiler::setResourceString()
          << ":ANGLE_clip_cull_distance:" << mResources.ANGLE_clip_cull_distance
          << ":MinProgramTextureGatherOffset:" << mResources.MinProgramTextureGatherOffset
          << ":MaxProgramTextureGatherOffset:" << mResources.MaxProgramTextureGatherOffset
@@ -21,10 +21,10 @@ index 4e5120076a..3e6a3de198 100644
          << ":MaxSamples:" << mResources.MaxSamples
          << ":MaxVertexImageUniforms:" << mResources.MaxVertexImageUniforms
 diff --git a/third_party/angle/src/libANGLE/Caps.h b/third_party/angle/src/libANGLE/Caps.h
-index bff8ed8ac3..6181274f77 100644
+index 03d8f6c41a..77a7464857 100644
 --- a/third_party/angle/src/libANGLE/Caps.h
 +++ b/third_party/angle/src/libANGLE/Caps.h
-@@ -227,6 +227,7 @@ struct Caps
+@@ -230,6 +230,7 @@ struct Caps
      GLint maxRenderbufferSize     = 0;
      GLfloat minAliasedPointSize   = 1.0f;
      GLfloat maxAliasedPointSize   = 1.0f;
@@ -33,7 +33,7 @@ index bff8ed8ac3..6181274f77 100644
      GLfloat maxAliasedLineWidth   = 0.0f;
  
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 340a925..404da1e 100644
+index ee1a95346d..6a717e9232 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
 @@ -79,8 +79,37 @@ bool GetProfileIntegerCap(const char *name, int64_t *value)
@@ -74,7 +74,7 @@ index 340a925..404da1e 100644
      int64_t width = 0;
      int64_t height = 0;
      const bool hasWidth = GetProfileIntegerCap("MAX_VIEWPORT_DIMS_WIDTH", &width);
-@@ -459,6 +488,15 @@ bool GetProtectedContent(const egl::AttributeMap &attribs)
+@@ -463,6 +492,15 @@ bool GetProtectedContent(const egl::AttributeMap &attribs)
  
  bool GetPassthroughShaders(egl::Display *display, const egl::AttributeMap &attribs)
  {
@@ -91,7 +91,7 @@ index 340a925..404da1e 100644
      return frontendFeatures.forcePassthroughShaders.enabled ||
             static_cast<bool>(attribs.getAsInt(EGL_CONTEXT_PASSTHROUGH_SHADERS_ANGLE, EGL_FALSE));
 diff --git a/third_party/angle/src/libANGLE/MemoryProgramCache.cpp b/third_party/angle/src/libANGLE/MemoryProgramCache.cpp
-index 77afa1c207..03ece27272 100644
+index 115b55b008..d2ba444e6f 100644
 --- a/third_party/angle/src/libANGLE/MemoryProgramCache.cpp
 +++ b/third_party/angle/src/libANGLE/MemoryProgramCache.cpp
 @@ -100,6 +100,9 @@ void MemoryProgramCache::ComputeHash(const Context *context,
@@ -105,10 +105,10 @@ index 77afa1c207..03ece27272 100644
      angle::UpdateHashWithValue(hasher, caps.maxShaderUniformComponents[ShaderType::Vertex]);
  
 diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
-index ee32b33309..dafb796e2a 100644
+index bfc14c696d..031d0d048a 100644
 --- a/third_party/angle/src/libANGLE/Shader.cpp
 +++ b/third_party/angle/src/libANGLE/Shader.cpp
-@@ -681,6 +681,14 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+@@ -687,6 +687,14 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
          options.outputDebugInfo = true;
      }
  

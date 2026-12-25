@@ -8,7 +8,7 @@ from the same function as a real cancel, so the two always match. With
 no profile, or another claimed platform, the upstream text stays.
 
 diff --git a/third_party/blink/renderer/modules/webshare/navigator_share.cc b/third_party/blink/renderer/modules/webshare/navigator_share.cc
-index 85331539e5..a61bc83d21 100644
+index 770a977c99..1ec3568bf5 100644
 --- a/third_party/blink/renderer/modules/webshare/navigator_share.cc
 +++ b/third_party/blink/renderer/modules/webshare/navigator_share.cc
 @@ -6,8 +6,11 @@
@@ -23,7 +23,7 @@ index 85331539e5..a61bc83d21 100644
  #include "base/files/safe_base_name.h"
  #include "build/build_config.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
-@@ -173,9 +176,46 @@ void NavigatorShare::ShareClientImpl::Callback(mojom::blink::ShareError error) {
+@@ -175,9 +178,46 @@ void NavigatorShare::ShareClientImpl::Callback(mojom::blink::ShareError error) {
  }
  
  void NavigatorShare::ShareClientImpl::OnConnectionError() {

@@ -9,10 +9,10 @@ destination. Nothing uses the socket until patch 0080 wires it into
 QUIC.
 
 diff --git a/net/BUILD.gn b/net/BUILD.gn
-index c31b734..b1b3b6d 100644
+index 834430daa9..b2801cf401 100644
 --- a/net/BUILD.gn
 +++ b/net/BUILD.gn
-@@ -1090,6 +1090,7 @@ component("net") {
+@@ -1191,6 +1191,7 @@ component("net") {
      "socket/connect_job_params_factory.cc",
      "socket/connect_job_params_factory.h",
      "socket/connection_attempts.h",
@@ -20,7 +20,7 @@ index c31b734..b1b3b6d 100644
      "socket/datagram_client_socket.h",
      "socket/datagram_server_socket.h",
      "socket/datagram_socket.h",
-@@ -1127,6 +1128,8 @@ component("net") {
+@@ -1228,6 +1229,8 @@ component("net") {
      "socket/socket_tag.h",
      "socket/socks5_client_socket.cc",
      "socket/socks5_client_socket.h",
@@ -29,7 +29,7 @@ index c31b734..b1b3b6d 100644
      "socket/socks_client_socket.cc",
      "socket/socks_client_socket.h",
      "socket/socks_connect_job.cc",
-@@ -3299,6 +3302,7 @@ target(_test_target_type, "net_unittests") {
+@@ -3428,6 +3431,7 @@ target(_test_target_type, "net_unittests") {
      "socket/socket_pool_additional_capacity_unittest.cc",
      "socket/socket_tag_unittest.cc",
      "socket/socks5_client_socket_unittest.cc",
@@ -39,7 +39,7 @@ index c31b734..b1b3b6d 100644
      "socket/ssl_client_socket_unittest.cc",
 diff --git a/net/socket/datagram_client_socket.cc b/net/socket/datagram_client_socket.cc
 new file mode 100644
-index 0000000..0491981
+index 0000000000..0491981578
 --- /dev/null
 +++ b/net/socket/datagram_client_socket.cc
 @@ -0,0 +1,16 @@
@@ -60,7 +60,7 @@ index 0000000..0491981
 +
 +}  // namespace net
 diff --git a/net/socket/datagram_client_socket.h b/net/socket/datagram_client_socket.h
-index 7cd2a2d..aa9ceec 100644
+index 7cd2a2dfbc..aa9ceecca4 100644
 --- a/net/socket/datagram_client_socket.h
 +++ b/net/socket/datagram_client_socket.h
 @@ -30,6 +30,19 @@ struct NET_EXPORT_PRIVATE DatagramMetadata {
@@ -97,7 +97,7 @@ index 7cd2a2d..aa9ceec 100644
  }  // namespace net
 diff --git a/net/socket/socks5_datagram_client_socket.cc b/net/socket/socks5_datagram_client_socket.cc
 new file mode 100644
-index 0000000..6d3d3d0
+index 0000000000..6d3d3d0356
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket.cc
 @@ -0,0 +1,1135 @@
@@ -1238,7 +1238,7 @@ index 0000000..6d3d3d0
 +}  // namespace net
 diff --git a/net/socket/socks5_datagram_client_socket.h b/net/socket/socks5_datagram_client_socket.h
 new file mode 100644
-index 0000000..ee8021e
+index 0000000000..ee8021ef1a
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket.h
 @@ -0,0 +1,348 @@
@@ -1592,7 +1592,7 @@ index 0000000..ee8021e
 +#endif  // NET_SOCKET_SOCKS5_DATAGRAM_CLIENT_SOCKET_H_
 diff --git a/net/socket/socks5_datagram_client_socket_unittest.cc b/net/socket/socks5_datagram_client_socket_unittest.cc
 new file mode 100644
-index 0000000..9a7112b
+index 0000000000..9a7112b3f4
 --- /dev/null
 +++ b/net/socket/socks5_datagram_client_socket_unittest.cc
 @@ -0,0 +1,567 @@

@@ -28,10 +28,10 @@ frame; in a shared memory session
 delivers 42 to 45 frames in 1.5 s and stays listed.
 
 diff --git a/media/capture/video/video_capture_device_client.cc b/media/capture/video/video_capture_device_client.cc
-index 0640a61..3139238 100644
+index bc40aa5bfb..4b2bd6e671 100644
 --- a/media/capture/video/video_capture_device_client.cc
 +++ b/media/capture/video/video_capture_device_client.cc
-@@ -230,10 +230,12 @@ uint32_t GetFakeBackgroundBlurTogglePeriodMillis() {
+@@ -225,10 +225,12 @@ uint32_t GetFakeBackgroundBlurTogglePeriodMillis() {
  namespace media {
  
  #if BUILDFLAG(IS_MAC)
@@ -48,7 +48,7 @@ index 0640a61..3139238 100644
  
  namespace {
 diff --git a/services/video_capture/broadcasting_receiver.cc b/services/video_capture/broadcasting_receiver.cc
-index fa4ce6a..6ce36b0 100644
+index fa4ce6a91b..6ce36b0743 100644
 --- a/services/video_capture/broadcasting_receiver.cc
 +++ b/services/video_capture/broadcasting_receiver.cc
 @@ -144,9 +144,12 @@ BroadcastingReceiver::BufferContext::CloneBufferHandle(

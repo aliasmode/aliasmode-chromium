@@ -14,6 +14,7 @@ A profile that names its zone now ignores the change. Without one the
 browser follows the computer, as Chrome does.
 
 diff --git a/services/device/time_zone_monitor/time_zone_monitor.cc b/services/device/time_zone_monitor/time_zone_monitor.cc
+index 5851ef75ab..8db4d1af96 100644
 --- a/services/device/time_zone_monitor/time_zone_monitor.cc
 +++ b/services/device/time_zone_monitor/time_zone_monitor.cc
 @@ -4,6 +4,7 @@

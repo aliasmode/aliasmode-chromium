@@ -9,7 +9,7 @@ reports true. A profile that lists media.hw_decode_codecs still uses
 that list.
 
 diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
-index 436fe3cb1b..71c97e264a 100644
+index 03230e1b94..79ce5fc2f7 100644
 --- a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
 +++ b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
 @@ -129,6 +129,95 @@ bool UseGpuFactoriesForPowerEfficient(
@@ -108,7 +108,7 @@ index 436fe3cb1b..71c97e264a 100644
  // Utility function that will create a MediaCapabilitiesDecodingInfo object with
  // all the values set to either true or false.
  MediaCapabilitiesDecodingInfo* CreateDecodingInfoWith(bool value) {
-@@ -1602,32 +1691,8 @@ void MediaCapabilities::OnGpuFactoriesSupport(int callback_id,
+@@ -1648,32 +1737,8 @@ void MediaCapabilities::OnGpuFactoriesSupport(int callback_id,
    // really do: efficiency is a hint no page can check, while support is a
    // capability, and claiming a decoder we do not have is falsified by playing
    // one file.

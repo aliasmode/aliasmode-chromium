@@ -17,7 +17,7 @@ the profile's face.
 
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 5d18a93..571e5f6 100644
+index 5d18a93a94..571e5f6933 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -318,6 +318,28 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -50,7 +50,7 @@ index 5d18a93..571e5f6 100644
      if (const ListValue* voices = speech->FindList("voices")) {
        profile->has_speech_voice_filter_ = true;
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 0d2f224..082931e 100644
+index 0d2f2244a9..082931e1a3 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -311,6 +311,10 @@ class BASE_EXPORT Profile {
@@ -73,7 +73,7 @@ index 0d2f224..082931e 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index b8734f0..00fed9c 100644
+index 8ff32ae649..d9a90fa8e1 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
 @@ -15,6 +15,7 @@
@@ -84,7 +84,7 @@ index b8734f0..00fed9c 100644
  #include "base/base_switches.h"
  #include "base/byte_size.h"
  #include "base/check.h"
-@@ -4884,6 +4885,52 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+@@ -5014,6 +5015,52 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
                                         &web_prefs->math_font_family_map);
    }
  

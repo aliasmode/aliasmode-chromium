@@ -18,7 +18,7 @@ knows stays its own answer: Windows Hello and Bluetooth of a Windows computer,
 and Bluetooth of one with Linux.
 
 diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
-index 879d6ae..8c49d7c 100644
+index 92ee467e04..a0f60a20e8 100644
 --- a/chrome/browser/metrics/chrome_feature_list_creator.cc
 +++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
 @@ -10,6 +10,7 @@
@@ -29,7 +29,7 @@ index 879d6ae..8c49d7c 100644
  #include "base/check.h"
  #include "base/check_deref.h"
  #include "base/command_line.h"
-@@ -255,5 +256,14 @@ ChromeFeatureListCreator::GetExtraFeatureOverrides(
+@@ -225,5 +226,14 @@ ChromeFeatureListCreator::GetExtraFeatureOverrides(
    // (0179). The switches still win: they are registered before these.
    overrides.emplace_back(std::cref(features::kInitialWebUI),
                           base::FeatureList::OVERRIDE_DISABLE_FEATURE);
@@ -45,7 +45,7 @@ index 879d6ae..8c49d7c 100644
    return overrides;
  }
 diff --git a/components/payments/content/secure_payment_confirmation_service.cc b/components/payments/content/secure_payment_confirmation_service.cc
-index e3b7746..ccb063f 100644
+index e3b7746a8a..ccb063f792 100644
 --- a/components/payments/content/secure_payment_confirmation_service.cc
 +++ b/components/payments/content/secure_payment_confirmation_service.cc
 @@ -6,6 +6,7 @@
@@ -81,7 +81,7 @@ index e3b7746..ccb063f 100644
  #if !BUILDFLAG(IS_IOS)
    if (!bbk_store) {
 diff --git a/content/browser/bluetooth/web_bluetooth_service_impl.cc b/content/browser/bluetooth/web_bluetooth_service_impl.cc
-index 2a038d8..14c4542 100644
+index 2a038d8565..14c4542435 100644
 --- a/content/browser/bluetooth/web_bluetooth_service_impl.cc
 +++ b/content/browser/bluetooth/web_bluetooth_service_impl.cc
 @@ -15,6 +15,7 @@
@@ -107,7 +107,7 @@ index 2a038d8..14c4542 100644
      std::move(callback).Run(/*result=*/false);
      return;
 diff --git a/content/browser/webauth/authenticator_common_impl.cc b/content/browser/webauth/authenticator_common_impl.cc
-index 4fa648a..9a1180e 100644
+index a2f3e030c0..f007b3637a 100644
 --- a/content/browser/webauth/authenticator_common_impl.cc
 +++ b/content/browser/webauth/authenticator_common_impl.cc
 @@ -16,6 +16,7 @@
@@ -118,7 +118,7 @@ index 4fa648a..9a1180e 100644
  #include "base/barrier_callback.h"
  #include "base/base64url.h"
  #include "base/check.h"
-@@ -2288,6 +2289,13 @@ void AuthenticatorCommonImpl::GetClientCapabilities(
+@@ -2364,6 +2365,13 @@ void AuthenticatorCommonImpl::GetClientCapabilities(
  
  void AuthenticatorCommonImpl::IsHybridTransportSupported(
      base::OnceCallback<void(bool)> callback) {
@@ -133,7 +133,7 @@ index 4fa648a..9a1180e 100644
      std::move(callback).Run(false);
      return;
 diff --git a/content/browser/webauth/is_uvpaa.cc b/content/browser/webauth/is_uvpaa.cc
-index 0aae875..e0892ca 100644
+index 0aae87524f..e0892cac06 100644
 --- a/content/browser/webauth/is_uvpaa.cc
 +++ b/content/browser/webauth/is_uvpaa.cc
 @@ -4,8 +4,10 @@
@@ -164,7 +164,7 @@ index 0aae875..e0892ca 100644
    if (base::FeatureList::IsEnabled(
            device::kWebAuthnICloudKeychainUseDeviceConfiguredForPasskeys) &&
 diff --git a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc b/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
-index 1d1bb92..7c4b634 100644
+index 1d1bb92d88..7c4b634222 100644
 --- a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
 +++ b/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
 @@ -4,6 +4,7 @@

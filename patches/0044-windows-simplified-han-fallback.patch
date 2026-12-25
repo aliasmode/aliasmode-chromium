@@ -8,7 +8,7 @@ Each candidate must be installed and cover the glyph. Other scripts,
 other profiles and runs without a profile keep the Linux path.
 
 diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
-index 968af2f..255994f 100644
+index 968af2f308..255994f82c 100644
 --- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 +++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 @@ -24,6 +24,10 @@

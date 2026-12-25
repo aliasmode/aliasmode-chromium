@@ -11,7 +11,7 @@ page asks for, and later windows stand a step away from the last one, as in a
 Chrome that a user started.
 
 diff --git a/chrome/browser/ui/browser_window_state.cc b/chrome/browser/ui/browser_window_state.cc
-index f7eec9a..f83de36 100644
+index f7eec9ad25..f83de36363 100644
 --- a/chrome/browser/ui/browser_window_state.cc
 +++ b/chrome/browser/ui/browser_window_state.cc
 @@ -162,6 +162,16 @@ void GetSavedWindowBoundsAndShowState(BrowserWindowInterface* browser,

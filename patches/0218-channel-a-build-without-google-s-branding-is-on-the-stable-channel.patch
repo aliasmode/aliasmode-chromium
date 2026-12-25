@@ -18,7 +18,7 @@ product, its version and the system. Both now say what Google Chrome says on
 the persona's system. A profile that registered before keeps its text.
 
 diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
-index efedf76..154c12c 100644
+index efedf76ddf..154c12cea0 100644
 --- a/base/apostate/chrome_release.h
 +++ b/base/apostate/chrome_release.h
 @@ -44,6 +44,12 @@ inline const ChromeRelease* GetChromeRelease() {
@@ -35,7 +35,7 @@ index efedf76..154c12c 100644
  
  #endif  // BASE_APOSTATE_CHROME_RELEASE_H_
 diff --git a/chrome/browser/gcm/gcm_product_util.cc b/chrome/browser/gcm/gcm_product_util.cc
-index 86e1849..332a07c 100644
+index 86e18499ed..332a07c284 100644
 --- a/chrome/browser/gcm/gcm_product_util.cc
 +++ b/chrome/browser/gcm/gcm_product_util.cc
 @@ -6,8 +6,8 @@
@@ -66,7 +66,7 @@ index 86e1849..332a07c 100644
    prefs->SetString(prefs::kGCMProductCategoryForSubtypes,
                     product_category_for_subtypes);
 diff --git a/chrome/browser/search_engines/ui_thread_search_terms_data.cc b/chrome/browser/search_engines/ui_thread_search_terms_data.cc
-index 3d9ea98..03dd16c 100644
+index 3d9ea98531..03dd16ccf9 100644
 --- a/chrome/browser/search_engines/ui_thread_search_terms_data.cc
 +++ b/chrome/browser/search_engines/ui_thread_search_terms_data.cc
 @@ -4,6 +4,7 @@
@@ -99,7 +99,7 @@ index 3d9ea98..03dd16c 100644
  
  size_t UIThreadSearchTermsData::EstimateMemoryUsage() const {
 diff --git a/chrome/browser/ui/webui/current_channel_logo.cc b/chrome/browser/ui/webui/current_channel_logo.cc
-index 70f983e..7debd1e 100644
+index 70f983e5c6..7debd1e52c 100644
 --- a/chrome/browser/ui/webui/current_channel_logo.cc
 +++ b/chrome/browser/ui/webui/current_channel_logo.cc
 @@ -29,8 +29,7 @@ int CurrentChannelLogoResourceId() {
@@ -113,7 +113,7 @@ index 70f983e..7debd1e 100644
      case version_info::Channel::UNKNOWN:
        return IDR_PRODUCT_LOGO_32;
 diff --git a/chrome/common/channel_info_mac.mm b/chrome/common/channel_info_mac.mm
-index 8c65b85..ccd6ccc 100644
+index 8c65b851c4..ccd6cccfbc 100644
 --- a/chrome/common/channel_info_mac.mm
 +++ b/chrome/common/channel_info_mac.mm
 @@ -151,8 +151,10 @@ version_info::Channel GetChannelByName(const std::string& channel) {
@@ -129,7 +129,7 @@ index 8c65b85..ccd6ccc 100644
  
  bool IsSideBySideCapable() {
 diff --git a/chrome/common/channel_info_posix.cc b/chrome/common/channel_info_posix.cc
-index ab5771c..7dcb87b 100644
+index ab5771c48f..7dcb87bbcb 100644
 --- a/chrome/common/channel_info_posix.cc
 +++ b/chrome/common/channel_info_posix.cc
 @@ -38,7 +38,7 @@ std::string GetChannelEnv() {
@@ -151,7 +151,7 @@ index ab5771c..7dcb87b 100644
  }
  
 diff --git a/chrome/install_static/install_util.cc b/chrome/install_static/install_util.cc
-index c5bbc02..e2d3263 100644
+index c5bbc02ccc..e2d3263a76 100644
 --- a/chrome/install_static/install_util.cc
 +++ b/chrome/install_static/install_util.cc
 @@ -663,9 +663,11 @@ version_info::Channel GetChromeChannel() {
@@ -168,7 +168,7 @@ index c5bbc02..e2d3263 100644
  
  std::wstring GetChromeChannelName(bool with_extended_stable) {
 diff --git a/components/fcm/engine/chrome_build_info.cc b/components/fcm/engine/chrome_build_info.cc
-index 4fe8205..ed922d9 100644
+index 4fe82050c7..ed922d9d7f 100644
 --- a/components/fcm/engine/chrome_build_info.cc
 +++ b/components/fcm/engine/chrome_build_info.cc
 @@ -4,6 +4,7 @@

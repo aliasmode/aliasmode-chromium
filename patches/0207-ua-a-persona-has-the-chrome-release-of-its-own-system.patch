@@ -13,9 +13,10 @@ version that is built, so a new Chromium version cannot keep old numbers.
 Without a persona the version is the build's own, as before.
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
+index b3675c585b..88a8d15847 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1734,6 +1734,7 @@ component("base") {
+@@ -1731,6 +1731,7 @@ _base = {
      "process/process_metrics.h",
      "scoped_native_library.cc",
      "scoped_native_library.h",
@@ -25,6 +26,7 @@ diff --git a/base/BUILD.gn b/base/BUILD.gn
      "apostate/profile.cc",
 diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
 new file mode 100644
+index 0000000000..7c0ce453fc
 --- /dev/null
 +++ b/base/apostate/chrome_release.h
 @@ -0,0 +1,45 @@
@@ -74,6 +76,7 @@ new file mode 100644
 +
 +#endif  // BASE_APOSTATE_CHROME_RELEASE_H_
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+index 66675ea852..3500aa154d 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
 @@ -14,6 +14,7 @@
@@ -84,7 +87,7 @@ diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedd
  #include "base/apostate/profile.h"
  #include "base/feature_list.h"
  #include "base/logging.h"
-@@ -151,6 +152,17 @@ const std::string& GetWindowsPlatformVersion() {
+@@ -154,6 +155,17 @@ const std::string& GetWindowsPlatformVersion() {
  }
  #endif  // BUILDFLAG(IS_WIN)
  
@@ -102,7 +105,7 @@ diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedd
  const blink::UserAgentBrandList GetUserAgentBrandList(
      const std::string& major_version,
      const std::string& full_version,
-@@ -183,7 +195,7 @@ const blink::UserAgentBrandList GetUserAgentBrandList(
+@@ -186,7 +198,7 @@ const blink::UserAgentBrandList GetUserAgentBrandList(
  const blink::UserAgentBrandList GetUserAgentBrandMajorVersionListInternal(
      std::optional<blink::UserAgentBrandVersion> additional_brand_version) {
    return GetUserAgentBrandList(version_info::GetMajorVersionNumber(),
@@ -111,7 +114,7 @@ diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedd
                                 blink::UserAgentBrandVersionType::kMajorVersion,
                                 additional_brand_version);
  }
-@@ -205,7 +217,7 @@ bool ShouldSendUserAgentUnifiedPlatform() {
+@@ -208,7 +220,7 @@ bool ShouldSendUserAgentUnifiedPlatform() {
  const blink::UserAgentBrandList GetUserAgentBrandFullVersionListInternal(
      std::optional<blink::UserAgentBrandVersion> additional_brand_version) {
    return GetUserAgentBrandList(version_info::GetMajorVersionNumber(),
@@ -120,7 +123,7 @@ diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedd
                                 blink::UserAgentBrandVersionType::kFullVersion,
                                 additional_brand_version);
  }
-@@ -703,7 +715,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
+@@ -706,7 +718,7 @@ blink::UserAgentMetadata GetUserAgentMetadata(bool only_low_entropy_ch) {
    // High entropy client hints.
    metadata.brand_full_version_list =
        GetUserAgentBrandFullVersionListInternal(std::nullopt);

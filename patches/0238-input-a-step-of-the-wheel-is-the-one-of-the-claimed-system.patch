@@ -11,7 +11,7 @@ a script. A page scrolls by them: a notch in a macOS profile goes 100 pixels far
 on Windows and Linux.
 
 diff --git a/components/input/web_input_event_builders_mac.mm b/components/input/web_input_event_builders_mac.mm
-index 670e144..121d43e 100644
+index 6ccccd1fd1..22f10ce3af 100644
 --- a/components/input/web_input_event_builders_mac.mm
 +++ b/components/input/web_input_event_builders_mac.mm
 @@ -616,6 +616,7 @@ blink::WebMouseWheelEvent WebMouseWheelEventBuilder::Build(
@@ -23,7 +23,7 @@ index 670e144..121d43e 100644
    return result;
  }
 diff --git a/ui/events/blink/blink_event_util.cc b/ui/events/blink/blink_event_util.cc
-index 190e506..af535d8 100644
+index 190e50660a..af535d8be4 100644
 --- a/ui/events/blink/blink_event_util.cc
 +++ b/ui/events/blink/blink_event_util.cc
 @@ -8,10 +8,14 @@
@@ -108,7 +108,7 @@ index 190e506..af535d8 100644
 +
  }  // namespace ui
 diff --git a/ui/events/blink/blink_event_util.h b/ui/events/blink/blink_event_util.h
-index 2f13aa0..93c0edc 100644
+index 2f13aa0767..93c0edce7d 100644
 --- a/ui/events/blink/blink_event_util.h
 +++ b/ui/events/blink/blink_event_util.h
 @@ -10,6 +10,7 @@
@@ -131,7 +131,7 @@ index 2f13aa0..93c0edc 100644
      ui::DomCode code);
  
 diff --git a/ui/events/blink/web_input_event.cc b/ui/events/blink/web_input_event.cc
-index 47601b4..e715214 100644
+index 47601b444a..e7152142d9 100644
 --- a/ui/events/blink/web_input_event.cc
 +++ b/ui/events/blink/web_input_event.cc
 @@ -277,6 +277,7 @@ blink::WebMouseWheelEvent MakeWebMouseWheelEvent(const MouseWheelEvent& event) {

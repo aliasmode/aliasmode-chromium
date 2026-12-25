@@ -132,10 +132,10 @@ index 863ddde92e..fa36c44407 100644
    uint32_t webgpu_subgroup_min_ = 0;
    uint32_t webgpu_subgroup_max_ = 0;
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index b39d2a5c39..45c1e18e18 100644
+index b4d1562e42..2bfa172676 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-@@ -1601,6 +1601,16 @@ WGPUFuture WebGPUDecoderImpl::RequestAdapterImpl(
+@@ -1621,6 +1621,16 @@ WGPUFuture WebGPUDecoderImpl::RequestAdapterImpl(
      return {};
    }
  

@@ -11,7 +11,7 @@ installed font whose family the list has, alone or before a weight or
 stretch word that the platform strips.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 4e994e5..1e7c8d1 100644
+index 2a71f611ba..29f3df78cc 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -83,6 +83,9 @@
@@ -94,22 +94,22 @@ index 4e994e5..1e7c8d1 100644
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
 +  reaches_listed_family_.clear();
- #if BUILDFLAG(IS_MAC)
-   character_fallback_cache_.clear();
-   unavailable_font_families_.clear();
-@@ -591,6 +629,7 @@ void FontCache::ReleaseMemory() {
+ #if BUILDFLAG(IS_ANDROID)
+   android_character_fallback_cache_.clear();
+ #endif
+@@ -594,6 +632,7 @@ void FontCache::ReleaseMemory() {
    TRACE_EVENT0("fonts,ui", "FontCache::ReleaseMemory");
    font_data_cache_.ClearStrongReferences();
    unique_name_typeface_cache_.clear();
 +  reaches_listed_family_.clear();
- #if BUILDFLAG(IS_MAC)
-   unavailable_font_families_.clear();
+ #if BUILDFLAG(IS_ANDROID)
+   android_character_fallback_cache_.clear();
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index c639adc..2652c44 100644
+index 1f21a5298e..95f5ff697d 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -399,6 +399,11 @@ class PLATFORM_EXPORT FontCache final {
+@@ -455,6 +455,11 @@ class PLATFORM_EXPORT FontCache final {
            DeprecatedCaseFoldingHashTraits<AtomicString>>
        unique_name_typeface_cache_;
  
@@ -120,12 +120,12 @@ index c639adc..2652c44 100644
 +
    Member<FontFallbackMap> font_fallback_map_;
  
- #if BUILDFLAG(IS_MAC)
+ #if BUILDFLAG(IS_ANDROID)
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index c66c75a..7e96db5 100644
+index b6f42d6c14..304dbf9683 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-@@ -40,6 +40,7 @@
+@@ -41,6 +41,7 @@
  #include "base/metrics/histogram_functions.h"
  #include "base/no_destructor.h"
  #include "base/notreached.h"
@@ -133,7 +133,7 @@ index c66c75a..7e96db5 100644
  #include "base/strings/string_view_util.h"
  #include "base/timer/elapsed_timer.h"
  #include "build/build_config.h"
-@@ -391,7 +392,8 @@ sk_sp<SkTypeface> FontCache::CreateWindowsPersonaTypeface(
+@@ -401,7 +402,8 @@ sk_sp<SkTypeface> FontCache::CreateWindowsPersonaTypeface(
    const bool has_stretch_suffix =
        WindowsStretchSuffix(family, base_family, stretch);
  

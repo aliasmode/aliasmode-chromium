@@ -8,10 +8,10 @@ selection, array merging and option-set matching. A failure in the
 golden vectors means every existing seed produces a different device.
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index 7b7f024743..b5fa8ff870 100644
+index c91f7453d7..dd59395de0 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -3782,6 +3782,8 @@ test("base_unittests") {
+@@ -4013,6 +4013,8 @@ test("base_unittests") {
      "allocator/dispatcher/testing/observer_mock.h",
      "allocator/dispatcher/testing/tools.h",
      "allocator/dispatcher/tls_unittest.cc",

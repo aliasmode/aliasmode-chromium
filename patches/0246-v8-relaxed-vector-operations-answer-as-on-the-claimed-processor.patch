@@ -13,10 +13,10 @@ compilers multiply and add signed bytes as an Apple chip does, where x86 takes
 the second operand as unsigned.
 
 diff --git a/v8/src/codegen/x64/macro-assembler-x64.cc b/v8/src/codegen/x64/macro-assembler-x64.cc
-index 796194e..3161e96 100644
+index 6502dee709..64e9e283de 100644
 --- a/v8/src/codegen/x64/macro-assembler-x64.cc
 +++ b/v8/src/codegen/x64/macro-assembler-x64.cc
-@@ -3451,6 +3451,45 @@ void MacroAssembler::ClaimFloat64x2NaN(XMMRegister value) {
+@@ -3437,6 +3437,45 @@ void MacroAssembler::ClaimFloat64x2NaN(XMMRegister value) {
    Xorpd(value, kScratchDoubleReg);
  }
  
@@ -63,10 +63,10 @@ index 796194e..3161e96 100644
  
  void MacroAssembler::Cmp(Register dst, Handle<Object> source) {
 diff --git a/v8/src/codegen/x64/macro-assembler-x64.h b/v8/src/codegen/x64/macro-assembler-x64.h
-index 56da7bb..e31aec3 100644
+index 1d36e91dca..331d94095f 100644
 --- a/v8/src/codegen/x64/macro-assembler-x64.h
 +++ b/v8/src/codegen/x64/macro-assembler-x64.h
-@@ -567,6 +567,10 @@ class V8_EXPORT_PRIVATE MacroAssembler
+@@ -570,6 +570,10 @@ class V8_EXPORT_PRIVATE MacroAssembler
    // The same for each lane of a vector. Builtins have no such operation.
    void ClaimFloat32x4NaN(XMMRegister value);
    void ClaimFloat64x2NaN(XMMRegister value);
@@ -78,7 +78,7 @@ index 56da7bb..e31aec3 100644
    // Move if the registers are not identical.
    void Move(V8_REG_OUT Register target, V8_REG_IN Register source);
 diff --git a/v8/src/compiler/backend/x64/code-generator-x64.cc b/v8/src/compiler/backend/x64/code-generator-x64.cc
-index 9ace349..a8af426 100644
+index c2d0d3f17f..132eea03c7 100644
 --- a/v8/src/compiler/backend/x64/code-generator-x64.cc
 +++ b/v8/src/compiler/backend/x64/code-generator-x64.cc
 @@ -28,6 +28,7 @@
@@ -89,7 +89,7 @@ index 9ace349..a8af426 100644
  #include "src/objects/code-inl.h"
  #include "src/objects/js-function-inl.h"
  #include "src/objects/shared-function-info-inl.h"
-@@ -6489,6 +6490,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+@@ -6569,6 +6570,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
      }
      case kX64I32x4DotI8x16I7x16AddS: {
        DCHECK_EQ(i.OutputSimd128Register(), i.InputSimd128Register(2));
@@ -101,7 +101,7 @@ index 9ace349..a8af426 100644
        // If AVX_VNNI supported, pass kScratchDoubleReg twice as unused
        // arguments.
        XMMRegister tmp = kScratchDoubleReg;
-@@ -6902,6 +6908,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+@@ -6982,6 +6988,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
        break;
      }
      case kX64I16x8DotI8x16I7x16S: {
@@ -114,7 +114,7 @@ index 9ace349..a8af426 100644
                               i.InputSimd128Register(0),
                               i.InputSimd128Register(1));
 diff --git a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
-index 48cfca2..93f7d0f 100644
+index 55fc304393..98346e1cb7 100644
 --- a/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
 +++ b/v8/src/wasm/baseline/x64/liftoff-assembler-x64-inl.h
 @@ -20,6 +20,7 @@
@@ -125,7 +125,7 @@ index 48cfca2..93f7d0f 100644
  #include "src/wasm/baseline/liftoff-assembler.h"
  #include "src/wasm/baseline/parallel-move-inl.h"
  #include "src/wasm/baseline/parallel-move.h"
-@@ -3844,6 +3845,9 @@ void LiftoffAssembler::emit_i16x8_relaxed_q15mulr_s(LiftoffRegister dst,
+@@ -3846,6 +3847,9 @@ void LiftoffAssembler::emit_i16x8_relaxed_q15mulr_s(LiftoffRegister dst,
  void LiftoffAssembler::emit_i16x8_dot_i8x16_i7x16_s(LiftoffRegister dst,
                                                      LiftoffRegister lhs,
                                                      LiftoffRegister rhs) {
@@ -135,7 +135,7 @@ index 48cfca2..93f7d0f 100644
    DoubleRegister lhs_src = lhs.fp();
    if (!CpuFeatures::IsSupported(AVX) && dst == lhs && dst != rhs) {
      movdqa(kScratchDoubleReg, lhs.fp());
-@@ -3856,6 +3860,9 @@ void LiftoffAssembler::emit_i32x4_dot_i8x16_i7x16_add_s(LiftoffRegister dst,
+@@ -3858,6 +3862,9 @@ void LiftoffAssembler::emit_i32x4_dot_i8x16_i7x16_add_s(LiftoffRegister dst,
                                                          LiftoffRegister lhs,
                                                          LiftoffRegister rhs,
                                                          LiftoffRegister acc) {
@@ -146,7 +146,7 @@ index 48cfca2..93f7d0f 100644
        CpuFeatures::IsSupported(AVX_VNNI_INT8)) {
      I32x4DotI8x16I7x16AddS(dst.fp(), lhs.fp(), rhs.fp(), acc.fp(),
 diff --git a/v8/src/wasm/function-body-decoder-impl.h b/v8/src/wasm/function-body-decoder-impl.h
-index c7de4bf..e829244 100644
+index c4c1ef336c..03713a831d 100644
 --- a/v8/src/wasm/function-body-decoder-impl.h
 +++ b/v8/src/wasm/function-body-decoder-impl.h
 @@ -21,6 +21,7 @@
@@ -157,7 +157,7 @@ index c7de4bf..e829244 100644
  #include "src/strings/unicode.h"
  #include "src/utils/bit-vector.h"
  #include "src/wasm/decoder.h"
-@@ -5151,6 +5152,9 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
+@@ -5159,6 +5160,9 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
        this->detected_->add_fp16();
      } else if (WasmOpcodes::IsRelaxedSimdOpcode(full_opcode)) {
        this->detected_->add_relaxed_simd();
@@ -167,7 +167,7 @@ index c7de4bf..e829244 100644
      }
      return DecodeSimdOpcode(full_opcode, opcode_length);
    }
-@@ -5196,6 +5200,40 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
+@@ -5204,6 +5208,40 @@ class WasmFullDecoder : public WasmDecoder<ValidationTag, decoding_mode> {
  
  #undef DECODE
  

@@ -9,22 +9,24 @@ reports Arial Narrow as missing. No synthetic condensing is added, and
 other profiles keep the Linux path.
 
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index f9f6d8b..458847e 100644
+index 635f02c1a6..9fd4afb8f7 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-@@ -33,6 +33,7 @@
- #include <memory>
+@@ -34,6 +34,7 @@
+ #include <string>
  #include <utility>
  
 +#include "base/apostate/profile.h"
  #include "base/check_op.h"
  #include "base/metrics/histogram_functions.h"
  #include "base/no_destructor.h"
-@@ -73,6 +74,59 @@ AtomicString ToAtomicString(const SkString& str) {
+@@ -73,6 +74,63 @@ AtomicString ToAtomicString(const SkString& str) {
+   return AtomicString::FromUtf8(base::as_string_view(str));
  }
  
- namespace {
 +#if BUILDFLAG(IS_LINUX)
++namespace {
++
 +bool MatchesWindowsFamily(SkTypeface* face, const AtomicString& family) {
 +  auto* names = face->createFamilyNameIterator();
 +  SkTypeface::LocalizedString name;
@@ -75,12 +77,14 @@ index f9f6d8b..458847e 100644
 +  }
 +  return false;
 +}
++
++}  // namespace
 +#endif  // BUILDFLAG(IS_LINUX)
 +
- const FontPlatformData* CreateFontPlatformDataForTypeface(
+ // static
+ const FontPlatformData* FontCache::CreateFontPlatformDataForTypeface(
      sk_sp<SkTypeface> typeface,
-     const FontDescription& font_description) {
-@@ -334,6 +388,29 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -340,6 +398,29 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
    typeface = CreateTypeface(font_description, creation_params, name);
  #endif
  

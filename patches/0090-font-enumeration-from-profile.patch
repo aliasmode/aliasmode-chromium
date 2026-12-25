@@ -9,7 +9,7 @@ cannot be made to render. Generic families, character fallback and web
 fonts are left as is, because filtering them would break ordinary pages.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 2733708..db0663c 100644
+index 2733708491..db0663ce5a 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -8,6 +8,7 @@
@@ -72,7 +72,7 @@ index 2733708..db0663c 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index a4ef2af..0dccb32 100644
+index a4ef2af8bb..0dccb32222 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -10,6 +10,7 @@
@@ -120,18 +120,18 @@ index a4ef2af..0dccb32 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/content/browser/font_access/font_enumeration_cache.cc b/content/browser/font_access/font_enumeration_cache.cc
-index 4a8cc7c..32d1874 100644
+index 26c6560ea9..43d0bdee85 100644
 --- a/content/browser/font_access/font_enumeration_cache.cc
 +++ b/content/browser/font_access/font_enumeration_cache.cc
-@@ -10,6 +10,7 @@
- #include <string>
+@@ -9,6 +9,7 @@
+ #include <optional>
  #include <utility>
  
 +#include "base/apostate/profile.h"
  #include "base/i18n/icubridge/default_icu_locale.h"
  #include "base/i18n/language_tag.h"
  #include "base/i18n/rtl.h"
-@@ -87,6 +88,27 @@ void FontEnumerationCache::BuildEnumerationCache(
+@@ -85,6 +86,27 @@ void FontEnumerationCache::BuildEnumerationCache(
      return;
    }
  
@@ -160,7 +160,7 @@ index 4a8cc7c..32d1874 100644
    // of ASCII. See:
    // https://docs.microsoft.com/en-us/typography/opentype/spec/name This is why
 diff --git a/third_party/blink/renderer/core/css/css_font_selector_base.cc b/third_party/blink/renderer/core/css/css_font_selector_base.cc
-index a3a4a03..1aaf1d6 100644
+index a3a4a03a4d..1aaf1d63cb 100644
 --- a/third_party/blink/renderer/core/css/css_font_selector_base.cc
 +++ b/third_party/blink/renderer/core/css/css_font_selector_base.cc
 @@ -4,6 +4,7 @@
@@ -196,7 +196,7 @@ index a3a4a03..1aaf1d6 100644
    if (family.empty()) {
      family = passed_family.FamilyName();
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index 5cb31e2..e6452b4 100644
+index 5cb31e23f7..e6452b4804 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -4,6 +4,9 @@
@@ -286,7 +286,7 @@ index 5cb31e2..e6452b4 100644
  
    // From the SkTypeface, here we're reusing the FontCustomPlatformData code
 diff --git a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
-index d778a7b..16f91b9 100644
+index d778a7bc0d..16f91b917c 100644
 --- a/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_fallback_list.cc
 @@ -28,6 +28,7 @@

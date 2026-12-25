@@ -166,7 +166,7 @@ index 82ecce0f96..41a18d7069 100644
    std::optional<int> screen_height_;
    std::optional<int> screen_avail_left_;
 diff --git a/ui/display/display.cc b/ui/display/display.cc
-index 43c6b5a975..9d2c4f2e29 100644
+index 70a5d87a57..23712196d9 100644
 --- a/ui/display/display.cc
 +++ b/ui/display/display.cc
 @@ -334,6 +334,7 @@ bool Display::EqualExceptForHdrHeadroom(const Display& lhs,
@@ -178,10 +178,10 @@ index 43c6b5a975..9d2c4f2e29 100644
           lhs.display_frequency_ == rhs.display_frequency_ &&
           lhs.label_ == rhs.label_;
 diff --git a/ui/display/display.h b/ui/display/display.h
-index d603784e1f..7d071f9a04 100644
+index d74fa29bc6..65dd27aa8b 100644
 --- a/ui/display/display.h
 +++ b/ui/display/display.h
-@@ -286,6 +286,11 @@ class DISPLAY_EXPORT Display final {
+@@ -292,6 +292,11 @@ class DISPLAY_EXPORT Display final {
  
    // The number of bits per color component (all color components are assumed to
    // have the same number of bits). Used by media query APIs.
@@ -193,7 +193,7 @@ index d603784e1f..7d071f9a04 100644
    int depth_per_component() const { return depth_per_component_; }
    void set_depth_per_component(int depth_per_component) {
      depth_per_component_ = depth_per_component;
-@@ -343,6 +348,7 @@ class DISPLAY_EXPORT Display final {
+@@ -349,6 +354,7 @@ class DISPLAY_EXPORT Display final {
    scoped_refptr<const gfx::DisplayColorSpacesRef> color_spaces_;
    int color_depth_ = kDefaultBitsPerPixel;
    int depth_per_component_ = kDefaultBitsPerComponent;

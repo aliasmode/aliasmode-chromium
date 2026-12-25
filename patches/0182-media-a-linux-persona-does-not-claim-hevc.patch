@@ -25,7 +25,7 @@ configure() also fails without a wish where isConfigSupported() says no, as
 on a Linux persona. The built-in decoder played such a stream.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
-index bba3d92..3c28a43 100644
+index bba3d921ed..d1aa78921b 100644
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
 @@ -4,6 +4,9 @@
@@ -68,7 +68,7 @@ index bba3d92..3c28a43 100644
  #if BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
  #if BUILDFLAG(IS_CHROMEOS)
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
-index 12a8eaa..2e09f1b 100644
+index 8dc472da92..127a100362 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
 @@ -305,8 +305,12 @@ ScriptPromise<VideoDecoderSupport> VideoDecoder::isConfigSupported(
@@ -86,7 +86,7 @@ index 12a8eaa..2e09f1b 100644
      support->setSupported(false);
      return ToResolvedPromise<VideoDecoderSupport>(script_state, support);
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
-index cea453d..572b891 100644
+index cea453d577..572b8917cd 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 @@ -14,7 +14,9 @@

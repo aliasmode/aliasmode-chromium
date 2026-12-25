@@ -8,10 +8,10 @@ without a profile, and adds tests at several scale factors on two
 displays.
 
 diff --git a/ui/ozone/platform/headless/headless_window.cc b/ui/ozone/platform/headless/headless_window.cc
-index a0061fa169..ddef965c7d 100644
+index 535975ca81..4a9a5b1c10 100644
 --- a/ui/ozone/platform/headless/headless_window.cc
 +++ b/ui/ozone/platform/headless/headless_window.cc
-@@ -88,7 +88,7 @@ void HeadlessWindow::SetFullscreen(bool fullscreen, int64_t target_display_id) {
+@@ -89,7 +89,7 @@ void HeadlessWindow::SetFullscreen(bool fullscreen, int64_t target_display_id) {
          window_state_ != PlatformWindowState::kFullScreen) {
        restored_bounds_ = bounds_;
      }
@@ -20,7 +20,7 @@ index a0061fa169..ddef965c7d 100644
      if (!weak_ptr) {
        return;
      }
-@@ -117,7 +117,7 @@ void HeadlessWindow::Maximize() {
+@@ -118,7 +118,7 @@ void HeadlessWindow::Maximize() {
      auto weak_ptr = GetWeakPtr();
  
      restored_bounds_ = bounds_;
@@ -29,7 +29,7 @@ index a0061fa169..ddef965c7d 100644
      if (!weak_ptr) {
        return;
      }
-@@ -209,11 +209,13 @@ void HeadlessWindow::SetWindowIcons(const gfx::ImageSkia& window_icon,
+@@ -210,11 +210,13 @@ void HeadlessWindow::SetWindowIcons(const gfx::ImageSkia& window_icon,
  
  void HeadlessWindow::SizeConstraintsChanged() {}
  

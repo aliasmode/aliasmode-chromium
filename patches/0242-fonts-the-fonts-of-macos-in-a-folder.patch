@@ -31,10 +31,10 @@ What only a Mac did is now done for each profile that claims one:
 - On Windows, fonts of a page are drawn as on a Mac, not by DirectWrite.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 2f53e21..23d04b1 100644
+index 9a03d07237..911ab86a7c 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -3260,6 +3260,9 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+@@ -3300,6 +3300,9 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
        // AliasMode: on Linux and macOS, a folder with the fonts of Windows for
        // a profile that claims it (skia/ext/windows_font_collection.h).
        "aliasmode-windows-fonts",
@@ -44,7 +44,7 @@ index 2f53e21..23d04b1 100644
    };
    command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
  
-@@ -5730,6 +5733,16 @@ bool ChromeContentBrowserClient::PreSpawnChild(
+@@ -5859,6 +5862,16 @@ bool ChromeContentBrowserClient::PreSpawnChild(
      sandbox::mojom::Sandbox sandbox_type,
      ChildSpawnFlags flags) {
    CHECK(!config->IsConfigured(), base::NotFatalUntil::M163);
@@ -62,10 +62,10 @@ index 2f53e21..23d04b1 100644
  // to be manually added and maintained. Does not work under ASAN build because
  // ASAN has not yet fully initialized its instrumentation by the time the CIG
 diff --git a/content/app/content_main_runner_impl.cc b/content/app/content_main_runner_impl.cc
-index 335f6e8..a696728 100644
+index d0b52df42b..53dada82b1 100644
 --- a/content/app/content_main_runner_impl.cc
 +++ b/content/app/content_main_runner_impl.cc
-@@ -179,6 +179,7 @@
+@@ -178,6 +178,7 @@
  #include "base/rand_util.h"
  #include "content/public/common/zygote/sandbox_support_linux.h"
  #include "sandbox/policy/linux/sandbox_linux.h"
@@ -73,7 +73,7 @@ index 335f6e8..a696728 100644
  #include "skia/ext/windows_font_collection.h"
  #include "third_party/boringssl/src/include/openssl/crypto.h"
  #include "third_party/webrtc_overrides/init_webrtc.h"  // nogncheck
-@@ -446,8 +447,9 @@ void PreSandboxInit() {
+@@ -451,8 +452,9 @@ void PreSandboxInit() {
    base::GetMaxNumberOfInotifyWatches();
  
  #if BUILDFLAG(IS_LINUX)
@@ -83,9 +83,9 @@ index 335f6e8..a696728 100644
 +  skia::MacFontCollection::Get();
  #endif
  
- #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
+   InitializeWebRtcModuleBeforeSandbox();
 diff --git a/skia/BUILD.gn b/skia/BUILD.gn
-index 0e3f6ab..4413fe3 100644
+index 64d8ea57a3..0fa7e0a6de 100644
 --- a/skia/BUILD.gn
 +++ b/skia/BUILD.gn
 @@ -329,6 +329,10 @@ component("skia") {
@@ -101,7 +101,7 @@ index 0e3f6ab..4413fe3 100644
      public += [ "ext/platform_canvas.h" ]
 diff --git a/skia/ext/mac_font_collection.cc b/skia/ext/mac_font_collection.cc
 new file mode 100644
-index 0000000..de5151c
+index 0000000000..de5151c0eb
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.cc
 @@ -0,0 +1,424 @@
@@ -531,7 +531,7 @@ index 0000000..de5151c
 +}  // namespace skia
 diff --git a/skia/ext/mac_font_collection.h b/skia/ext/mac_font_collection.h
 new file mode 100644
-index 0000000..7d44855
+index 0000000000..7d448550fd
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.h
 @@ -0,0 +1,164 @@
@@ -700,7 +700,7 @@ index 0000000..7d44855
 +
 +#endif  // SKIA_EXT_MAC_FONT_COLLECTION_H_
 diff --git a/third_party/blink/renderer/core/css/local_font_face_source.cc b/third_party/blink/renderer/core/css/local_font_face_source.cc
-index 692e89e..f037f33 100644
+index 692e89ea9b..f037f33bdb 100644
 --- a/third_party/blink/renderer/core/css/local_font_face_source.cc
 +++ b/third_party/blink/renderer/core/css/local_font_face_source.cc
 @@ -52,9 +52,9 @@ bool ProfileHidesResolvedFace(const AtomicString& font_name,
@@ -717,7 +717,7 @@ index 692e89e..f037f33 100644
    }
    SkString family;
 diff --git a/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc b/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
-index 2dfcc9a..2041991 100644
+index 9e84e58881..f23715377c 100644
 --- a/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
 +++ b/third_party/blink/renderer/core/css/resolver/style_builder_converter.cc
 @@ -107,6 +107,8 @@
@@ -773,10 +773,10 @@ index 2dfcc9a..2041991 100644
    desc.family = FontFamily(family_name, family_type, std::move(next));
    return desc;
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index fbe1543..a5a7726 100644
+index d0118b3d58..7c3dba80d6 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
-@@ -3766,14 +3766,15 @@ void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
+@@ -3771,14 +3771,15 @@ void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
    SkPixelGeometry pixel_geometry =
        gfx::FontRenderParams::SubpixelRenderingToSkiaPixelGeometry(
            renderer_preferences_.subpixel_rendering);
@@ -799,10 +799,10 @@ index fbe1543..a5a7726 100644
  #endif
    skia::LegacyDisplayGlobals::SetCachedParams(
 diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
-index efca45d..2b4259a 100644
+index 3250b8e3e5..f1ab3bc2d1 100644
 --- a/third_party/blink/renderer/platform/BUILD.gn
 +++ b/third_party/blink/renderer/platform/BUILD.gn
-@@ -1816,6 +1816,10 @@ component("platform") {
+@@ -1828,6 +1828,10 @@ component("platform") {
        "fonts/windows_fonts.cc",
      ]
    }
@@ -814,7 +814,7 @@ index efca45d..2b4259a 100644
      sources += [
        "fonts/linux/font_cache_linux.cc",
 diff --git a/third_party/blink/renderer/platform/fonts/alternate_font_family.h b/third_party/blink/renderer/platform/fonts/alternate_font_family.h
-index 3b77755..ba5e1dd 100644
+index 3b77755639..ba5e1dd57a 100644
 --- a/third_party/blink/renderer/platform/fonts/alternate_font_family.h
 +++ b/third_party/blink/renderer/platform/fonts/alternate_font_family.h
 @@ -44,16 +44,17 @@ namespace blink {
@@ -841,7 +841,7 @@ index 3b77755..ba5e1dd 100644
    // On Windows, 'Courier New' (truetype font) is always present and
    // 'Courier' is a bitmap font. On Mac on the other hand 'Courier' is
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 4515240..fa8140c 100644
+index daf3750ff3..576000ac23 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -93,7 +93,7 @@
@@ -951,11 +951,11 @@ index 4515240..fa8140c 100644
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
 +  mac_ideograph_fonts_.clear();
 +#endif
- #if BUILDFLAG(IS_MAC)
-   character_fallback_cache_.clear();
-   unavailable_font_families_.clear();
+ #if BUILDFLAG(IS_ANDROID)
+   android_character_fallback_cache_.clear();
+ #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index 02e7504..671c2e7 100644
+index cd7376d348..c43781f5f5 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
 @@ -36,6 +36,7 @@
@@ -963,10 +963,10 @@ index 02e7504..671c2e7 100644
  
  #include "base/gtest_prod_util.h"
 +#include "base/memory/raw_ptr.h"
+ #include "base/memory/stack_allocated.h"
  #include "build/build_config.h"
  #include "third_party/blink/renderer/platform/fonts/font_cache_client.h"
- #include "third_party/blink/renderer/platform/fonts/font_data_cache.h"
-@@ -66,6 +67,10 @@
+@@ -71,6 +72,10 @@
  class SkString;
  class SkTypeface;
  
@@ -977,7 +977,7 @@ index 02e7504..671c2e7 100644
  namespace blink {
  
  class FontDescription;
-@@ -168,7 +173,17 @@ class PLATFORM_EXPORT FontCache final {
+@@ -173,7 +178,17 @@ class PLATFORM_EXPORT FontCache final {
    static constexpr bool UsesWindowsFonts() { return false; }
  #endif
  
@@ -996,7 +996,7 @@ index 02e7504..671c2e7 100644
    // AliasMode: the English name of the family that macOS finds under `name`,
    // which may be a name of the family in any language or of one of its fonts,
    // or null.
-@@ -360,6 +375,20 @@ class PLATFORM_EXPORT FontCache final {
+@@ -416,6 +431,20 @@ class PLATFORM_EXPORT FontCache final {
                                                          FontFallbackPriority);
  #endif
  
@@ -1017,7 +1017,7 @@ index 02e7504..671c2e7 100644
  #if BUILDFLAG(IS_LINUX)
    // Apostate: CreateTypeface for a family name under a Windows persona,
    // resolving the name the way Windows does. See font_cache_skia.cc.
-@@ -439,6 +468,12 @@ class PLATFORM_EXPORT FontCache final {
+@@ -495,6 +524,12 @@ class PLATFORM_EXPORT FontCache final {
  
    Member<FontFallbackMap> font_fallback_map_;
  
@@ -1027,14 +1027,14 @@ index 02e7504..671c2e7 100644
 +  HashMap<String, raw_ptr<const skia::MacFont>> mac_ideograph_fonts_;
 +#endif
 +
- #if BUILDFLAG(IS_MAC)
-   CharacterFallbackCache character_fallback_cache_;
-   HashSet<AtomicString> unavailable_font_families_;
+ #if BUILDFLAG(IS_ANDROID)
+   AndroidCharacterFallbackCache android_character_fallback_cache_;
+ #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 854999e..9598a0e 100644
+index fb728517b8..664e4ba57a 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -286,7 +286,6 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -303,7 +303,6 @@ void FontMetrics::AscentDescentWithHacks(
  #endif
    }
  
@@ -1042,7 +1042,7 @@ index 854999e..9598a0e 100644
    // We are preserving this ascent hack to match Safari's ascent adjustment
    // in their SimpleFontDataMac.mm, for details see crbug.com/445830.
    // We need to adjust Times, Helvetica, and Courier to closely match the
-@@ -294,13 +293,14 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -311,13 +310,14 @@ void FontMetrics::AscentDescentWithHacks(
    // web standard. The AppKit adjustment of 20% is too big and is
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
@@ -1065,7 +1065,7 @@ index 854999e..9598a0e 100644
  
  float FontMetrics::FloatAscentInternal(
 diff --git a/third_party/blink/renderer/platform/fonts/generic_font_family_settings.cc b/third_party/blink/renderer/platform/fonts/generic_font_family_settings.cc
-index 3c7bc8f..b7cfde1 100644
+index 3c7bc8fd2a..b7cfde11b4 100644
 --- a/third_party/blink/renderer/platform/fonts/generic_font_family_settings.cc
 +++ b/third_party/blink/renderer/platform/fonts/generic_font_family_settings.cc
 @@ -34,6 +34,7 @@
@@ -1096,7 +1096,7 @@ index 3c7bc8f..b7cfde1 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
-index 75f30c2..5f80215 100644
+index 75f30c28c1..5f80215603 100644
 --- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 +++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 @@ -428,8 +428,12 @@ bool FontCache::GetFontForCharacter(UChar32 c,
@@ -1115,7 +1115,7 @@ index 75f30c2..5f80215 100644
                                             fallback_priority);
 diff --git a/third_party/blink/renderer/platform/fonts/mac_fonts.cc b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
 new file mode 100644
-index 0000000..86dc3ba
+index 0000000000..86dc3ba368
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
 @@ -0,0 +1,396 @@
@@ -1516,7 +1516,7 @@ index 0000000..86dc3ba
 +
 +}  // namespace blink
 diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
-index 52be9bc..f2ef5a4 100644
+index 0dea006f66..d77b907a26 100644
 --- a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
 +++ b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
 @@ -41,6 +41,7 @@
@@ -1527,7 +1527,7 @@ index 52be9bc..f2ef5a4 100644
  #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
  #include "third_party/blink/renderer/platform/fonts/opentype/color_table_lookup.h"
  #include "third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face_from_typeface.h"
-@@ -90,6 +91,16 @@ void HarfBuzzFace::SetVariationSelectorMode(VariationSelectorMode value) {
+@@ -91,6 +92,16 @@ void HarfBuzzFace::SetVariationSelectorMode(VariationSelectorMode value) {
  
  namespace {
  
@@ -1544,7 +1544,7 @@ index 52be9bc..f2ef5a4 100644
  template <bool kUseHarfRust>
  struct BackendTraits;
  
-@@ -424,8 +435,8 @@ struct FontCallbacks {
+@@ -439,8 +450,8 @@ struct FontCallbacks {
  // synthesizing characters are hyphen (0x2010) and non-breaking hyphen (0x2011).
  // For performance reasons, we limit this fallback lookup to the specific
  // missing glyphs for hyphens and only to Mac OS, where we're facing this issue.
@@ -1555,7 +1555,7 @@ index 52be9bc..f2ef5a4 100644
        SkTypeface* typeface = hb_font_data->font_.getTypeface();
        if (!typeface) {
          return false;
-@@ -436,7 +447,6 @@ struct FontCallbacks {
+@@ -451,7 +462,6 @@ struct FontCallbacks {
          return sk_glyph_id;
        }
      }
@@ -1563,7 +1563,7 @@ index 52be9bc..f2ef5a4 100644
      return hb_has_base_glyph;
    }
  
-@@ -495,8 +505,7 @@ struct FontCallbacks {
+@@ -510,8 +520,7 @@ struct FontCallbacks {
          Traits::font_get_parent(hb_font), count, first_unicode, unicode_stride,
          first_glyph, glyph_stride);
  
@@ -1573,7 +1573,7 @@ index 52be9bc..f2ef5a4 100644
        UNSAFE_BUFFERS({
          const hb_codepoint_t u = *reinterpret_cast<const hb_codepoint_t*>(
              reinterpret_cast<const char*>(first_unicode) +
-@@ -507,7 +516,6 @@ struct FontCallbacks {
+@@ -522,7 +531,6 @@ struct FontCallbacks {
          }
        });
      }
@@ -1581,7 +1581,7 @@ index 52be9bc..f2ef5a4 100644
  
      return done;
    }
-@@ -736,13 +744,15 @@ class HarfBuzzSkiaFontFuncs final {
+@@ -751,13 +759,15 @@ class HarfBuzzSkiaFontFuncs final {
  
    HarfBuzzSkiaFontFuncs() = default;
  
@@ -1598,7 +1598,7 @@ index 52be9bc..f2ef5a4 100644
      bool has_trak = false;
      bool has_sbix = false;
  
-@@ -765,13 +775,6 @@ class HarfBuzzSkiaFontFuncs final {
+@@ -780,13 +790,6 @@ class HarfBuzzSkiaFontFuncs final {
      return has_trak && !has_sbix ? hb_font_funcs_harfbuzz_advances_
                                   : hb_font_funcs_skia_advances_;
    }
@@ -1612,7 +1612,7 @@ index 52be9bc..f2ef5a4 100644
  
    HarfBuzzSkiaFontFuncs(const HarfBuzzSkiaFontFuncs&) = delete;
    HarfBuzzSkiaFontFuncs(HarfBuzzSkiaFontFuncs&&) = delete;
-@@ -782,9 +785,7 @@ class HarfBuzzSkiaFontFuncs final {
+@@ -797,9 +800,7 @@ class HarfBuzzSkiaFontFuncs final {
   private:
    enum HorizontalAdvanceSource {
      kSkiaHorizontalAdvances,
@@ -1622,7 +1622,7 @@ index 52be9bc..f2ef5a4 100644
    };
  
    static FontFuncs* CreateFontFunctions(
-@@ -821,12 +822,10 @@ class HarfBuzzSkiaFontFuncs final {
+@@ -836,12 +837,10 @@ class HarfBuzzSkiaFontFuncs final {
                  UnprotectedInReleaseForPerformance | DanglingUntriaged>
        hb_font_funcs_skia_advances_ =
            CreateFontFunctions(kSkiaHorizontalAdvances);
@@ -1636,10 +1636,10 @@ index 52be9bc..f2ef5a4 100644
  
  template <bool kUseHarfRust>
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-index 8ef70dd..28c144b 100644
+index 76e60f8556..90e6ab626a 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
-@@ -219,6 +219,9 @@ const SimpleFontData* FontCache::FallbackOnStandardFontStyle(
+@@ -229,6 +229,9 @@ const SimpleFontData* FontCache::FallbackOnStandardFontStyle(
  
  const SimpleFontData* FontCache::GetLastResortFallbackFont(
      const FontDescription& description) {
@@ -1649,7 +1649,7 @@ index 8ef70dd..28c144b 100644
    const FontFaceCreationParams fallback_creation_params(
        GetFallbackFontFamily(description));
    const FontPlatformData* font_platform_data = GetFontPlatformData(
-@@ -457,6 +460,10 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
+@@ -467,6 +470,10 @@ const FontPlatformData* FontCache::CreateFontPlatformData(
      float font_size,
      AlternateFontName alternate_name) {
  #if BUILDFLAG(IS_LINUX)
@@ -1661,7 +1661,7 @@ index 8ef70dd..28c144b 100644
      return CreateWindowsFontPlatformData(
          font_description, creation_params.Family(), font_size, alternate_name);
 diff --git a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
-index c541f1d..fe3f65b 100644
+index c541f1d24a..fe3f65b5eb 100644
 --- a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
 +++ b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
 @@ -30,24 +30,21 @@ namespace blink {
@@ -1717,7 +1717,7 @@ index c541f1d..fe3f65b 100644
    }
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
-index 720a20a..4299919 100644
+index 720a20a1bd..4299919201 100644
 --- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 +++ b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 @@ -286,6 +286,10 @@ const SimpleFontData* FontCache::PlatformFallbackFontForCharacter(
@@ -1743,7 +1743,7 @@ index 720a20a..4299919 100644
  
    std::string name;
 diff --git a/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc b/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
-index dd8f660..ab4496e 100644
+index dd8f660c4f..ab4496e81a 100644
 --- a/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
 +++ b/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
 @@ -34,6 +34,7 @@
@@ -1772,7 +1772,7 @@ index dd8f660..ab4496e 100644
    bool use_anti_alias = style_.use_anti_alias;
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index b7289a1..73ac2fd 100644
+index 3b1d0b5cc1..40a39aae98 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -525,6 +525,31 @@ void SkTypeface_Fontations::onCharsToGlyphs(SkSpan<const SkUnichar> chars,
@@ -1877,7 +1877,7 @@ index b7289a1..73ac2fd 100644
          }
          // The bold of DirectWrite makes a glyph wider, but not one without an outline, as a space.
          const bool bold = fSimulatedBold > 0 && units > 0 &&
-@@ -1557,6 +1629,8 @@ private:
+@@ -1562,6 +1634,8 @@ private:
      DirectWriteMode fDirectWrite;
      // The font of the emoji of macOS, see EmojiSquare.
      bool fCoreTextEmoji = false;

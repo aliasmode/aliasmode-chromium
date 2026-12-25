@@ -14,7 +14,7 @@ one value. Without the switch the profile's ratio applies as before. The
 composed profile is unchanged, so a seed keeps its machine.
 
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 0459e08..cee1ff9 100644
+index 0459e08a1c..cee1ff9c80 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -88,7 +88,13 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,

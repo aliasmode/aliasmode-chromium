@@ -9,10 +9,10 @@ Windows profile on a Mac lists the Mac's own voices, or an empty list
 that no desktop Chrome reports.
 
 diff --git a/content/browser/speech/tts_controller_impl.cc b/content/browser/speech/tts_controller_impl.cc
-index 075608464e..4a06633622 100644
+index 8e55e0f5cb..fd80842c36 100644
 --- a/content/browser/speech/tts_controller_impl.cc
 +++ b/content/browser/speech/tts_controller_impl.cc
-@@ -41,6 +41,105 @@
+@@ -45,6 +45,105 @@
  
  namespace content {
  namespace {
@@ -118,7 +118,7 @@ index 075608464e..4a06633622 100644
  // A value to be used to indicate that there is no char index available.
  const int kInvalidCharIndex = -1;
  
-@@ -457,9 +556,10 @@ void TtsControllerImpl::OnTtsUtteranceBecameInvalid(int utterance_id) {
+@@ -449,9 +548,10 @@ void TtsControllerImpl::OnTtsUtteranceBecameInvalid(int utterance_id) {
  #endif
  }
  
@@ -132,7 +132,7 @@ index 075608464e..4a06633622 100644
    // Initialize GetTtsPlatform first, so that engine_delegate_ can be set
    // if necessary.
    TtsPlatform* tts_platform = GetTtsPlatform();
-@@ -485,22 +585,19 @@ void TtsControllerImpl::GetVoices(BrowserContext* browser_context,
+@@ -477,22 +577,19 @@ void TtsControllerImpl::GetVoices(BrowserContext* browser_context,
      out_voices->resize(it - out_voices->begin());
    }
  
@@ -167,7 +167,7 @@ index 075608464e..4a06633622 100644
  }
  
  bool TtsControllerImpl::IsSpeaking() {
-@@ -664,15 +761,27 @@ bool TtsControllerImpl::TtsPlatformLoading() {
+@@ -656,15 +753,27 @@ bool TtsControllerImpl::TtsPlatformLoading() {
  void TtsControllerImpl::SpeakNow(std::unique_ptr<TtsUtterance> utterance) {
    // Get all available voices and try to find a matching voice.
    std::vector<VoiceData> voices;
@@ -198,7 +198,7 @@ index 075608464e..4a06633622 100644
      // Upstream may retry an unmatched request with the native default voice.
      // That would speak a different identity after a profile filter removed
      // unavailable providers. Use the normal synthesis failure callback instead.
-@@ -685,7 +794,9 @@ void TtsControllerImpl::SpeakNow(std::unique_ptr<TtsUtterance> utterance) {
+@@ -677,7 +786,9 @@ void TtsControllerImpl::SpeakNow(std::unique_ptr<TtsUtterance> utterance) {
    }
    VoiceData voice;
    if (index >= 0) {
@@ -210,7 +210,7 @@ index 075608464e..4a06633622 100644
      voice.native = true;
      voice.engine_id = utterance->GetEngineId();
 diff --git a/content/browser/speech/tts_controller_impl.h b/content/browser/speech/tts_controller_impl.h
-index 130300f26e..b5de18f72e 100644
+index a8430c7d24..4b9f16b8f8 100644
 --- a/content/browser/speech/tts_controller_impl.h
 +++ b/content/browser/speech/tts_controller_impl.h
 @@ -128,6 +128,14 @@ class CONTENT_EXPORT TtsControllerImpl
@@ -229,12 +229,12 @@ index 130300f26e..b5de18f72e 100644
    // initialization.
    bool TtsPlatformReady();
 diff --git a/content/browser/speech/tts_controller_unittest.cc b/content/browser/speech/tts_controller_unittest.cc
-index 954f117aef..12c3b0658b 100644
+index 4da3d04d68..beab0f0d85 100644
 --- a/content/browser/speech/tts_controller_unittest.cc
 +++ b/content/browser/speech/tts_controller_unittest.cc
-@@ -1490,6 +1490,101 @@ TEST_F(TtsControllerTest, SpeakWhenLoadingBuiltInEngine) {
+@@ -1792,6 +1792,101 @@ TEST_F(TtsSsmlTest, TestStripSSML) {
+       "I would like to have a hamburger.");
  }
- #endif  // !BUILDFLAG(IS_ANDROID)
  
 +// A persona's voice is listed whether or not this host has a provider of that
 +// name. The alternatives are both readable: the host's own voices under a
@@ -334,7 +334,7 @@ index 954f117aef..12c3b0658b 100644
  TEST_F(TtsControllerTest, ProfileVoicesRequireActualProviderAndLocality) {
    ScopedSpeechProfile profile(R"({"speech":{"voices":[
        {"name":"Allowed","lang":"en-US","local_service":true}]}})");
-@@ -1557,10 +1652,15 @@ TEST_F(TtsControllerTest, ProfileMissingProviderErrorsWithoutNativeFallback) {
+@@ -1859,10 +1954,15 @@ TEST_F(TtsControllerTest, ProfileMissingProviderErrorsWithoutNativeFallback) {
    EXPECT_EQ(std::vector<TtsEventType>{TTS_EVENT_ERROR}, events);
  }
  
@@ -353,7 +353,7 @@ index 954f117aef..12c3b0658b 100644
    VoiceData available;
    available.name = "Allowed";
    available.lang = "en-US";
-@@ -1571,6 +1671,27 @@ TEST_F(TtsControllerTest, ProfileExplicitMissingVoiceDoesNotSpeakOtherAllowedVoi
+@@ -1873,6 +1973,27 @@ TEST_F(TtsControllerTest, ProfileExplicitMissingVoiceDoesNotSpeakOtherAllowedVoi
    utterance->SetVoiceName("Unavailable");
    utterance->SetEventDelegate(std::make_unique<RecordingSpeechEvents>(events));
    controller()->SpeakOrEnqueue(std::move(utterance));

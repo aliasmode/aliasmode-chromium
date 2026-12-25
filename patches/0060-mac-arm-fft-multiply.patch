@@ -9,10 +9,10 @@ with AVX and FMA run the same arithmetic with hardware fused
 multiply-add, and other profiles keep the existing vector code.
 
 diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
-index 05310ef7f7..d5786ae3f6 100644
+index e497310556..2af0533d49 100644
 --- a/third_party/blink/renderer/platform/BUILD.gn
 +++ b/third_party/blink/renderer/platform/BUILD.gn
-@@ -419,6 +419,7 @@ component("platform") {
+@@ -519,6 +519,7 @@ component("platform") {
      "audio/fft_convolver.h",
      "audio/fft_frame.cc",
      "audio/fft_frame.h",

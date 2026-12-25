@@ -8,10 +8,10 @@ another profile. Chrome 146 and the builds for Windows and macOS do not do that.
 Upstream has the same exception for its own agent's clicks.
 
 diff --git a/chrome/browser/ui/views/frame/contents_web_view.cc b/chrome/browser/ui/views/frame/contents_web_view.cc
-index 184614e..e9aa18d 100644
+index 2bc480bd9f..23d601200e 100644
 --- a/chrome/browser/ui/views/frame/contents_web_view.cc
 +++ b/chrome/browser/ui/views/frame/contents_web_view.cc
-@@ -199,6 +199,12 @@ void ContentsWebView::DidGetUserInteraction(const blink::WebInputEvent& event) {
+@@ -205,6 +205,12 @@ void ContentsWebView::DidGetUserInteraction(const blink::WebInputEvent& event) {
      return;
    }
  

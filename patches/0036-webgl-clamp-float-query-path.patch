@@ -7,10 +7,10 @@ profile reports 2 where SwiftShader reports 15. With the 32-bit and
 uses. Only whole-number claims are served.
 
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index 1e702dcc59..b5813f0dfc 100644
+index 1fb5516ae7..a7cade8912 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
-@@ -272,6 +272,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -273,6 +273,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // claims more than SwiftShader supports, so the clamp keeps ours and the
      // row stays red, which is the correct outcome rather than a missing entry.
      {GL_MAX_ELEMENT_INDEX, "MAX_ELEMENT_INDEX"},
@@ -19,7 +19,7 @@ index 1e702dcc59..b5813f0dfc 100644
      // WebGL2's uniform-block, varying and shader-interface limits. Added after
      // measurement rather than by reading the spec: with the list above served
      // and the shader precision block corrected, these were what the reference
-@@ -342,6 +344,40 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -350,6 +352,40 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    }
  }
  
@@ -61,7 +61,7 @@ index 1e702dcc59..b5813f0dfc 100644
    GLApiBase::glGetInteger64vFn(pname, params);
  
 diff --git a/ui/gl/gl_gl_api_implementation.h b/ui/gl/gl_gl_api_implementation.h
-index 4971a0ba7e..5484ef786d 100644
+index a9ddb0da60..b62af7e50e 100644
 --- a/ui/gl/gl_gl_api_implementation.h
 +++ b/ui/gl/gl_gl_api_implementation.h
 @@ -56,6 +56,7 @@ class GL_EXPORT RealGLApi : public GLApiBase {

@@ -26,7 +26,7 @@ The bold and the slant that DirectWrite simulates (0227) come after the
 hints now, as there. Profiles of the system they run on do not change.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 6615f0c..b050958 100644
+index 6615f0c644..b050958772 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -121,28 +121,43 @@ float ProfileFontSizeScale(std::string_view family) {
@@ -85,7 +85,7 @@ index 6615f0c..b050958 100644
    const uint64_t bits = ProfileNoiseBits("webgl-raster/v3");
    const float scale = ProfileNoiseScale(NoiseSurface::kWebGLRaster);
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index f15fff9..9c616a0 100644
+index f15fff905e..9c616a0ef0 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -66,6 +66,11 @@ struct TextCurve {
@@ -101,10 +101,10 @@ index f15fff9..9c616a0 100644
  // its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):
  // a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index 3a82d6b..fbe1543 100644
+index b1f969eef7..d0118b3d58 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
-@@ -178,6 +178,7 @@
+@@ -177,6 +177,7 @@
  #include "third_party/blink/renderer/core/timing/window_performance.h"
  #include "third_party/blink/renderer/core/view_transition/view_transition_supplement.h"
  #include "third_party/blink/renderer/platform/fonts/font_cache.h"
@@ -112,7 +112,7 @@ index 3a82d6b..fbe1543 100644
  #include "third_party/blink/renderer/platform/fonts/generic_font_family_settings.h"
  #include "third_party/blink/renderer/platform/graphics/image.h"
  #include "third_party/blink/renderer/platform/graphics/paint/cull_rect.h"
-@@ -3762,10 +3763,22 @@ void WebViewImpl::UpdateBaseBackgroundColor() {
+@@ -3767,10 +3768,22 @@ void WebViewImpl::UpdateBaseBackgroundColor() {
  
  void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
  #if !BUILDFLAG(IS_MAC)
@@ -139,7 +139,7 @@ index 3a82d6b..fbe1543 100644
    // Cache the system font metrics in blink.
    WebFontRendering::SetMenuFontMetrics(
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index ab039cc..60348e1 100644
+index f6f8abb7db..39eaff1913 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -68,6 +68,7 @@
@@ -179,7 +179,7 @@ index ab039cc..60348e1 100644
    }();
    (void)curve_set;
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
-index 35ce094..0bc0573 100644
+index 35ce0949cb..0bc0573277 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 @@ -36,6 +36,7 @@
@@ -216,7 +216,7 @@ index 35ce094..0bc0573 100644
    // If the font name is missing (i.e. probably a web font) or the sandbox is
    // disabled, use the system defaults.
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
-index e17bcf2..79743cb 100644
+index e17bcf2b3e..79743cba9d 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
 @@ -32,6 +32,7 @@
@@ -244,7 +244,7 @@ index e17bcf2..79743cb 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc b/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
-index 208f646..8de2dd7 100644
+index 208f646f90..8de2dd75fd 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
 @@ -6,6 +6,7 @@
@@ -355,7 +355,7 @@ index 208f646..8de2dd7 100644
  
  float SkFontGetWidthForGlyph(const SkFont& font, Glyph glyph) {
 diff --git a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
-index db0a6ee..c541f1d 100644
+index db0a6ee64b..c541f1d24a 100644
 --- a/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
 +++ b/third_party/blink/renderer/platform/fonts/web_font_typeface_factory.cc
 @@ -9,6 +9,7 @@
@@ -398,7 +398,7 @@ index db0a6ee..c541f1d 100644
  
  sk_sp<SkTypeface> MakeVariationsTypeface(
 diff --git a/third_party/skia/include/ports/SkTypeface_fontations.h b/third_party/skia/include/ports/SkTypeface_fontations.h
-index 7ee5ed8..a7f9f26 100644
+index 7ee5ed8a95..a7f9f26dc2 100644
 --- a/third_party/skia/include/ports/SkTypeface_fontations.h
 +++ b/third_party/skia/include/ports/SkTypeface_fontations.h
 @@ -13,6 +13,7 @@
@@ -433,7 +433,7 @@ index 7ee5ed8..a7f9f26 100644
   *  typeface of this process, in place of those of the surface. A surface that asks for no
   *  contrast and no gamma keeps none. Call it before the first text is drawn.
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index af51260..0054351 100644
+index 53cc92cbd3..6c05c8eb71 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -12,13 +12,16 @@
@@ -1069,7 +1069,7 @@ index af51260..0054351 100644
      void generateBitmapImage(const SkGlyph& glyph, void* imageBuffer) {
          rust::cxxbridge1::Box<fontations_ffi::BridgeBitmapGlyph> bitmap_glyph =
                  fontations_ffi::bitmap_glyph(*fBridgeFontRef, glyph.getGlyphID(), fScale.y());
-@@ -879,6 +1297,8 @@ protected:
+@@ -884,6 +1302,8 @@ protected:
          ScalerContextBits::value_type format = glyph.extraBits();
          if (format == ScalerContextBits::PATH) {
              this->generateImageFromPath(glyph, imageBuffer);
@@ -1078,7 +1078,7 @@ index af51260..0054351 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -904,13 +1324,34 @@ protected:
+@@ -909,13 +1329,34 @@ protected:
          }
      }
  
@@ -1118,7 +1118,7 @@ index af51260..0054351 100644
                  return {{
                      *newpath,
                      !matrix.isIdentity()
-@@ -923,7 +1364,8 @@ protected:
+@@ -928,7 +1369,8 @@ protected:
      // For hinted glyphs, generateMetrics provides a shortcut to set a generated path on
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
@@ -1128,7 +1128,7 @@ index af51260..0054351 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -1044,7 +1486,6 @@ protected:
+@@ -1049,7 +1491,6 @@ protected:
  private:
      SkVector fScale;
      SkMatrix fRemainingMatrix;
@@ -1136,7 +1136,7 @@ index af51260..0054351 100644
      sk_sp<SkData> fFontData = nullptr;
      const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
      const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
-@@ -1053,6 +1494,14 @@ private:
+@@ -1058,6 +1499,14 @@ private:
      const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
      const SkSpan<const SkColor> fPalette;
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
@@ -1151,7 +1151,7 @@ index af51260..0054351 100644
      bool fDoLinearMetrics = false;
      // Keeping the path extraction target buffers around significantly avoids
      // allocation churn.
-@@ -1102,7 +1551,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -1107,7 +1556,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
              make_normalized_coords(*fBridgeFontRef, fusedArgs.getVariationDesignPosition());
  
      if (!fontations_ffi::normalized_coords_equal(*normalized_args, *fBridgeNormalizedCoords)) {
@@ -1160,7 +1160,7 @@ index af51260..0054351 100644
      }
  
      // TODO(skbug.com/330149870): Palette differences are not fused, see DWrite backend impl.
-@@ -1114,7 +1563,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -1119,7 +1568,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
  
      if (fPalette.size() != newPalette.size() ||
          memcmp(fPalette.data(), newPalette.data(), fPalette.size() * sizeof(fPalette[0]))) {
@@ -1170,7 +1170,7 @@ index af51260..0054351 100644
  
      return sk_ref_sp(this);
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations_priv.h b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
-index a64b07f..9e8391b 100644
+index a64b07fe46..9e8391b2a0 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations_priv.h
 +++ b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
 @@ -218,12 +218,20 @@ public:

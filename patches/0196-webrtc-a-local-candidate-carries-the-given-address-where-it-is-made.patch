@@ -29,7 +29,7 @@ the given address as its candidate's own, so no peer-reflexive candidate
 appears.
 
 diff --git a/third_party/webrtc/api/candidate.cc b/third_party/webrtc/api/candidate.cc
-index e06c5a0..9df263f 100644
+index e06c5a0b60..83f48c7543 100644
 --- a/third_party/webrtc/api/candidate.cc
 +++ b/third_party/webrtc/api/candidate.cc
 @@ -87,42 +87,19 @@ std::string BuildCandidate(const Candidate& candidate, bool include_ufrag) {
@@ -101,7 +101,7 @@ index e06c5a0..9df263f 100644
                                       bool filter_related_address,
                                       bool filter_ufrag) const {
 diff --git a/third_party/webrtc/api/candidate.h b/third_party/webrtc/api/candidate.h
-index add18d0..bc6187d 100644
+index add18d08e3..bc6187d7ea 100644
 --- a/third_party/webrtc/api/candidate.h
 +++ b/third_party/webrtc/api/candidate.h
 @@ -43,6 +43,11 @@ static constexpr char TCPTYPE_SIMOPEN_STR[] = "so";
@@ -117,7 +117,7 @@ index add18d0..bc6187d 100644
  class RTC_EXPORT Candidate {
   public:
 diff --git a/third_party/webrtc/p2p/BUILD.gn b/third_party/webrtc/p2p/BUILD.gn
-index 1541f5f..e9280aa 100644
+index f4ad63ce41..ce7387e5b4 100644
 --- a/third_party/webrtc/p2p/BUILD.gn
 +++ b/third_party/webrtc/p2p/BUILD.gn
 @@ -167,7 +167,9 @@ rtc_library("basic_port_allocator") {
@@ -131,10 +131,10 @@ index 1541f5f..e9280aa 100644
      ]
    }
 diff --git a/third_party/webrtc/p2p/base/connection.cc b/third_party/webrtc/p2p/base/connection.cc
-index 7885655..5f1679f 100644
+index 062bbfba5c..4e91bf5ddf 100644
 --- a/third_party/webrtc/p2p/base/connection.cc
 +++ b/third_party/webrtc/p2p/base/connection.cc
-@@ -1783,7 +1783,10 @@ void Connection::MaybeUpdateLocalCandidate(StunRequest* request,
+@@ -1786,7 +1786,10 @@ void Connection::MaybeUpdateLocalCandidate(StunRequest* request,
    }
  
    for (const Candidate& candidate : port_->Candidates()) {
@@ -147,7 +147,7 @@ index 7885655..5f1679f 100644
          RTC_LOG(LS_INFO) << ToString()
                           << ": Updating local candidate type to srflx.";
 diff --git a/third_party/webrtc/p2p/base/port_allocator.cc b/third_party/webrtc/p2p/base/port_allocator.cc
-index d400c0e..4a8954f 100644
+index d400c0ecee..4a8954f413 100644
 --- a/third_party/webrtc/p2p/base/port_allocator.cc
 +++ b/third_party/webrtc/p2p/base/port_allocator.cc
 @@ -333,8 +333,18 @@ Candidate PortAllocator::SanitizeCandidate(const Candidate& c) const {
@@ -172,10 +172,10 @@ index d400c0e..4a8954f 100644
  
  void PortAllocatorSession::SubscribePortReady(
 diff --git a/third_party/webrtc/p2p/base/stun_port.cc b/third_party/webrtc/p2p/base/stun_port.cc
-index 1b661e3..50319e3 100644
+index 24c7398d35..209de60984 100644
 --- a/third_party/webrtc/p2p/base/stun_port.cc
 +++ b/third_party/webrtc/p2p/base/stun_port.cc
-@@ -640,8 +640,8 @@ void UDPPort::OnStunBindingOrResolveRequestFailed(
+@@ -682,8 +682,8 @@ void UDPPort::OnStunBindingOrResolveRequestFailed(
      StringBuilder url;
      url << "stun:" << stun_server_addr.ToString();
      SendCandidateError(IceCandidateErrorEvent(
@@ -187,10 +187,10 @@ index 1b661e3..50319e3 100644
    if (bind_request_failed_servers_.find(stun_server_addr) !=
        bind_request_failed_servers_.end()) {
 diff --git a/third_party/webrtc/p2p/base/turn_port.cc b/third_party/webrtc/p2p/base/turn_port.cc
-index fae0353..8f559c5 100644
+index a834cda2f1..c6fa51fe32 100644
 --- a/third_party/webrtc/p2p/base/turn_port.cc
 +++ b/third_party/webrtc/p2p/base/turn_port.cc
-@@ -1000,7 +1000,8 @@ void TurnPort::OnAllocateError(int error_code, absl::string_view reason) {
+@@ -1171,7 +1171,8 @@ void TurnPort::OnAllocateError(int error_code, absl::string_view reason) {
    // creation.
    thread()->PostTask(
        SafeTask(task_safety_.flag(), [this] { NotifyPortError(this); }));
@@ -201,7 +201,7 @@ index fae0353..8f559c5 100644
    if (server_address_.proto != PROTO_UDP &&
        server_address_.address.IsPrivateIP()) {
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index ab7e99e..aa0d882 100644
+index ab7e99ef85..aa0d882b27 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
 @@ -57,9 +57,14 @@

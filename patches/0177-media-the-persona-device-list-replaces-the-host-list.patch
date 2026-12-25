@@ -35,7 +35,7 @@ media_topology_v2. Without it the compositor skips that table, and
 every seed draws the same devices as before.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index cbee2f0..3c09a77 100644
+index cbee2f0765..3c09a77e64 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -649,6 +649,7 @@ constexpr std::string_view kShapingSwitches[] = {
@@ -74,7 +74,7 @@ index cbee2f0..3c09a77 100644
    request.overrides = std::move(overrides);
  
 diff --git a/base/apostate/compose.h b/base/apostate/compose.h
-index bd4bd49..5b233d5 100644
+index bd4bd490f7..5b233d5379 100644
 --- a/base/apostate/compose.h
 +++ b/base/apostate/compose.h
 @@ -95,6 +95,14 @@ inline constexpr char kFingerprintAnchor[] = "fingerprint-anchor";
@@ -103,7 +103,7 @@ index bd4bd49..5b233d5 100644
    // application locale resolves ahead of it; the composition only reports it
    // when it disagrees with that locale.
 diff --git a/base/apostate/media_devices.cc b/base/apostate/media_devices.cc
-index d9faa29..7fd80e3 100644
+index d9faa29f55..7fd80e36ae 100644
 --- a/base/apostate/media_devices.cc
 +++ b/base/apostate/media_devices.cc
 @@ -8,6 +8,7 @@
@@ -362,7 +362,7 @@ index d9faa29..7fd80e3 100644
  
  bool IsSyntheticAudioInputId(std::string_view id) {
 diff --git a/base/apostate/media_devices.h b/base/apostate/media_devices.h
-index 708d6da..338d820 100644
+index 708d6da342..338d820799 100644
 --- a/base/apostate/media_devices.h
 +++ b/base/apostate/media_devices.h
 @@ -8,6 +8,7 @@
@@ -511,7 +511,7 @@ index 708d6da..338d820 100644
  // identity and the device identifier.
  //
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index a2fc1c6..c396a95 100644
+index a2fc1c604e..c396a95eae 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -202,6 +202,12 @@ const std::optional<ProxyCredentials>& AdoptedProxyCredentials() {
@@ -615,7 +615,7 @@ index a2fc1c6..c396a95 100644
    }
  
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index fa36c44..94b17ab 100644
+index fa36c44407..94b17ab327 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -415,17 +415,33 @@ class BASE_EXPORT Profile {
@@ -658,7 +658,7 @@ index fa36c44..94b17ab 100644
      return media_devices_;
    }
 diff --git a/base/apostate/profile_unittest.cc b/base/apostate/profile_unittest.cc
-index 4addbc2..7d00db4 100644
+index 4addbc2fdd..7d00db4451 100644
 --- a/base/apostate/profile_unittest.cc
 +++ b/base/apostate/profile_unittest.cc
 @@ -5,10 +5,12 @@
@@ -809,7 +809,7 @@ index 4addbc2..7d00db4 100644
  }  // namespace
  }  // namespace base::apostate
 diff --git a/media/audio/audio_manager.cc b/media/audio/audio_manager.cc
-index 50131d8..cbda414 100644
+index 50131d8743..cbda41440b 100644
 --- a/media/audio/audio_manager.cc
 +++ b/media/audio/audio_manager.cc
 @@ -171,6 +171,11 @@ bool AudioManager::Shutdown() {
@@ -825,7 +825,7 @@ index 50131d8..cbda414 100644
    base::AutoLock scoped_lock(tracing_lock_);
  
 diff --git a/media/audio/audio_manager.h b/media/audio/audio_manager.h
-index 5b50fa0..f7dc799 100644
+index 5b50fa0071..f7dc79947b 100644
 --- a/media/audio/audio_manager.h
 +++ b/media/audio/audio_manager.h
 @@ -294,6 +294,12 @@ class MEDIA_EXPORT AudioManager {
@@ -842,10 +842,10 @@ index 5b50fa0..f7dc799 100644
    int current_trace_id_ GUARDED_BY(tracing_lock_) = 0;
    bool is_trace_started_ GUARDED_BY(tracing_lock_) = false;
 diff --git a/media/audio/audio_manager_base.cc b/media/audio/audio_manager_base.cc
-index 9ba4239..ae6c86e 100644
+index 6cd9b2f122..3d9b80e6b5 100644
 --- a/media/audio/audio_manager_base.cc
 +++ b/media/audio/audio_manager_base.cc
-@@ -311,68 +311,68 @@ void AudioManagerBase::LogAudioManagerStartup() {
+@@ -312,68 +312,68 @@ void AudioManagerBase::LogAudioManagerStartup() {
  
  namespace {
  
@@ -955,7 +955,7 @@ index 9ba4239..ae6c86e 100644
    }
  }
  
-@@ -386,8 +386,8 @@ void AudioManagerBase::GetAudioInputDeviceDescriptions(
+@@ -387,8 +387,8 @@ void AudioManagerBase::GetAudioInputDeviceDescriptions(
        &AudioManagerBase::GetDefaultInputDeviceID,
        &AudioManagerBase::GetCommunicationsInputDeviceID,
        &AudioManagerBase::GetGroupIDInput);
@@ -966,7 +966,7 @@ index 9ba4239..ae6c86e 100644
    base::UmaHistogramEnumeration(
        "Media.Audio.InputDeviceEnumerationOutcome",
        GetDeviceEnumerationOutcome(
-@@ -403,8 +403,8 @@ void AudioManagerBase::GetAudioOutputDeviceDescriptions(
+@@ -404,8 +404,8 @@ void AudioManagerBase::GetAudioOutputDeviceDescriptions(
        &AudioManagerBase::GetDefaultOutputDeviceID,
        &AudioManagerBase::GetCommunicationsOutputDeviceID,
        &AudioManagerBase::GetGroupIDOutput);
@@ -977,7 +977,7 @@ index 9ba4239..ae6c86e 100644
    base::UmaHistogramEnumeration(
        "Media.Audio.OutputDeviceEnumerationOutcome",
        GetDeviceEnumerationOutcome(
-@@ -553,6 +553,32 @@ AudioOutputStream* AudioManagerBase::MakeBitstreamOutputStream(
+@@ -554,6 +554,32 @@ AudioOutputStream* AudioManagerBase::MakeBitstreamOutputStream(
  }
  #endif
  
@@ -1010,7 +1010,7 @@ index 9ba4239..ae6c86e 100644
  AudioInputStream* AudioManagerBase::MakeAudioInputStream(
      const AudioParameters& input_params,
      const std::string& device_id,
-@@ -573,15 +599,30 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
+@@ -574,15 +600,30 @@ AudioInputStream* AudioManagerBase::MakeAudioInputStream(
      params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
@@ -1050,7 +1050,7 @@ index 9ba4239..ae6c86e 100644
    }
  
    SendLogMessage(
-@@ -698,11 +739,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
+@@ -699,11 +740,15 @@ AudioOutputStream* AudioManagerBase::MakeAudioOutputStreamProxy(
      output_params.set_format(AudioParameters::AUDIO_FAKE);
    }
  
@@ -1071,10 +1071,10 @@ index 9ba4239..ae6c86e 100644
    }
  
 diff --git a/media/audio/audio_manager_base.h b/media/audio/audio_manager_base.h
-index 5e842b5..0544baf 100644
+index 48b5c52c28..3d0718ec7f 100644
 --- a/media/audio/audio_manager_base.h
 +++ b/media/audio/audio_manager_base.h
-@@ -193,6 +193,7 @@ class MEDIA_EXPORT AudioManagerBase : public AudioManager {
+@@ -194,6 +194,7 @@ class MEDIA_EXPORT AudioManagerBase : public AudioManager {
  
    // AudioManager:
    void InitializeDebugRecording() final;
@@ -1083,7 +1083,7 @@ index 5e842b5..0544baf 100644
    void CloseAllIdleStreamsOnAudioThread();
  
 diff --git a/media/audio/audio_system_helper.cc b/media/audio/audio_system_helper.cc
-index e6769b6..5d65d7e 100644
+index e6769b6dbe..5d65d7eda4 100644
 --- a/media/audio/audio_system_helper.cc
 +++ b/media/audio/audio_system_helper.cc
 @@ -6,6 +6,8 @@
@@ -1241,7 +1241,7 @@ index e6769b6..5d65d7e 100644
 +
  }  // namespace media
 diff --git a/media/audio/audio_system_helper.h b/media/audio/audio_system_helper.h
-index a2b257b..96b14eb 100644
+index a2b257b98d..96b14ebb44 100644
 --- a/media/audio/audio_system_helper.h
 +++ b/media/audio/audio_system_helper.h
 @@ -55,6 +55,8 @@ class MEDIA_EXPORT AudioSystemHelper {
@@ -1254,7 +1254,7 @@ index a2b257b..96b14eb 100644
    // Pointed-to AudioManager is guaranteed to outlive AudioSystemHelper.
    const raw_ptr<AudioManager> audio_manager_;
 diff --git a/media/capture/video/apostate_video_capture_device.cc b/media/capture/video/apostate_video_capture_device.cc
-index 98a041f..a8e321e 100644
+index 98a041f262..a8e321eb45 100644
 --- a/media/capture/video/apostate_video_capture_device.cc
 +++ b/media/capture/video/apostate_video_capture_device.cc
 @@ -27,10 +27,12 @@ namespace media {
@@ -1581,7 +1581,7 @@ index 98a041f..a8e321e 100644
  
  #if BUILDFLAG(IS_WIN)
 diff --git a/media/capture/video/apostate_video_capture_device.h b/media/capture/video/apostate_video_capture_device.h
-index ddb5eca..4368ffa 100644
+index ddb5ecae2a..4368ffabd7 100644
 --- a/media/capture/video/apostate_video_capture_device.h
 +++ b/media/capture/video/apostate_video_capture_device.h
 @@ -7,7 +7,10 @@
@@ -1718,7 +1718,7 @@ index ddb5eca..4368ffa 100644
  };
  
 diff --git a/services/audio/audio_manager_power_user.h b/services/audio/audio_manager_power_user.h
-index 795cf87..2a43a25 100644
+index 795cf871b8..2a43a25a75 100644
 --- a/services/audio/audio_manager_power_user.h
 +++ b/services/audio/audio_manager_power_user.h
 @@ -6,6 +6,8 @@

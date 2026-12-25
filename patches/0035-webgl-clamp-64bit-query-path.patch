@@ -8,10 +8,10 @@ smaller of the profile and the driver, so the wider type cannot report
 more than the GPU supports.
 
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index 9b07c93979..1e702dcc59 100644
+index cff786639a..1fb5516ae7 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
-@@ -267,6 +267,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -268,6 +268,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      {GL_MAX_SAMPLES, "MAX_SAMPLES"},
      {GL_MAX_ELEMENTS_INDICES, "MAX_ELEMENTS_INDICES"},
      {GL_MAX_ELEMENTS_VERTICES, "MAX_ELEMENTS_VERTICES"},
@@ -23,7 +23,7 @@ index 9b07c93979..1e702dcc59 100644
      // WebGL2's uniform-block, varying and shader-interface limits. Added after
      // measurement rather than by reading the spec: with the list above served
      // and the shader precision block corrected, these were what the reference
-@@ -337,6 +342,46 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -345,6 +350,46 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    }
  }
  
@@ -71,7 +71,7 @@ index 9b07c93979..1e702dcc59 100644
                                               GLenum precisiontype,
                                               GLint* range,
 diff --git a/ui/gl/gl_gl_api_implementation.h b/ui/gl/gl_gl_api_implementation.h
-index 9aa8325abe..4971a0ba7e 100644
+index ac16bf6ae6..a9ddb0da60 100644
 --- a/ui/gl/gl_gl_api_implementation.h
 +++ b/ui/gl/gl_gl_api_implementation.h
 @@ -55,6 +55,7 @@ class GL_EXPORT RealGLApi : public GLApiBase {

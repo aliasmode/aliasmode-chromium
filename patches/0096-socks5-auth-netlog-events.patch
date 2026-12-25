@@ -9,10 +9,10 @@ carry status and version bytes, never credentials. Nothing on the wire
 or visible to a page changes.
 
 diff --git a/net/log/net_log_event_type_list.h b/net/log/net_log_event_type_list.h
-index 200e4607cb..114ec97e46 100644
+index d8235bfb0a..d8bac25258 100644
 --- a/net/log/net_log_event_type_list.h
 +++ b/net/log/net_log_event_type_list.h
-@@ -3531,6 +3531,34 @@ EVENT_TYPE(SOCKS5_GREET_WRITE)
+@@ -3564,6 +3564,34 @@ EVENT_TYPE(SOCKS5_GREET_WRITE)
  // The time spent waiting for the "greeting" response from the SOCKS server.
  EVENT_TYPE(SOCKS5_GREET_READ)
  

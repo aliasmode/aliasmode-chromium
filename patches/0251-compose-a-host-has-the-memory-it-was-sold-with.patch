@@ -12,7 +12,7 @@ navigator.deviceMemory counts it, to the nearest power of two. The first
 table keeps the reported figure, so an older profile keeps its memory.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 8985eab..bcfdb07 100644
+index 8985eab6be..bcfdb07336 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -5,6 +5,7 @@

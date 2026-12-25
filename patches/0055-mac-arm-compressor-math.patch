@@ -9,10 +9,10 @@ the same arithmetic with hardware fused multiply-add. Other profiles
 keep the default math.
 
 diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
-index 94334c1ce1..05310ef7f7 100644
+index f78de8b294..e497310556 100644
 --- a/third_party/blink/renderer/platform/BUILD.gn
 +++ b/third_party/blink/renderer/platform/BUILD.gn
-@@ -412,6 +412,7 @@ component("platform") {
+@@ -512,6 +512,7 @@ component("platform") {
      "audio/down_sampler.h",
      "audio/dynamics_compressor.cc",
      "audio/dynamics_compressor.h",
@@ -21,7 +21,7 @@ index 94334c1ce1..05310ef7f7 100644
      "audio/equal_power_panner.h",
      "audio/fft_convolver.cc",
 diff --git a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
-index 8aa8c68156..68e47119fd 100644
+index 8831f4f8b2..d75d1891c3 100644
 --- a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
 +++ b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
 @@ -31,13 +31,17 @@
@@ -114,7 +114,7 @@ index 8aa8c68156..68e47119fd 100644
        if (db_real_gain < metering_gain_) {
          metering_gain_ = db_real_gain;
        } else {
-@@ -485,20 +512,20 @@ float DynamicsCompressor::Saturate(float x, float k) const {
+@@ -475,20 +502,20 @@ float DynamicsCompressor::Saturate(float x, float k) const {
      return KneeCurve(x, k);
    }
    // Constant ratio after knee.
@@ -139,7 +139,7 @@ index 8aa8c68156..68e47119fd 100644
    }
  
    // Approximate k given initial values.
-@@ -515,8 +542,8 @@ float DynamicsCompressor::KAtSlope(float desired_slope) const {
+@@ -505,8 +532,8 @@ float DynamicsCompressor::KAtSlope(float desired_slope) const {
      // This slope is equal to the inverse of the compression "ratio".
      // In other words, a compression ratio of 20 would be a slope of 1/20.
      if (!(x < linear_threshold_)) {
@@ -150,7 +150,7 @@ index 8aa8c68156..68e47119fd 100644
        slope = (db_y2 - db_y) / (db_x2 - db_x);
      }
  
-@@ -541,7 +568,7 @@ float DynamicsCompressor::UpdateStaticCurveParameters(float db_threshold,
+@@ -531,7 +558,7 @@ float DynamicsCompressor::UpdateStaticCurveParameters(float db_threshold,
    if (db_threshold != db_threshold_ || db_knee != db_knee_ || ratio != ratio_) {
      // Threshold and knee.
      db_threshold_ = db_threshold;
@@ -159,7 +159,7 @@ index 8aa8c68156..68e47119fd 100644
      db_knee_ = db_knee;
  
      // Compute knee parameters.
-@@ -551,10 +578,10 @@ float DynamicsCompressor::UpdateStaticCurveParameters(float db_threshold,
+@@ -541,10 +568,10 @@ float DynamicsCompressor::UpdateStaticCurveParameters(float db_threshold,
      const float k = KAtSlope(1 / ratio_);
  
      db_knee_threshold_ = db_threshold + db_knee;

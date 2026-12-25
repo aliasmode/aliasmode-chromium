@@ -7,10 +7,10 @@ Dawn spells these two without the hyphen, so they never matched. Each served
 feature now carries its page name.
 
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 4f731728e7..3f3d11cc77 100644
+index 940f5bab25..6e661c1050 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-@@ -167,37 +167,49 @@ WGPUStringView MakeStringView() {
+@@ -190,37 +190,49 @@ WGPUStringView MakeStringView() {
    X(Core, true, maxColorAttachments)
  
  // The features a page can be told about, in Dawn's own order so a list built
@@ -87,7 +87,7 @@ index 4f731728e7..3f3d11cc77 100644
  }
  
  bool IsLimitUndefined(uint32_t value) {
-@@ -1668,9 +1680,9 @@ void WebGPUDecoderImpl::AdapterGetFeaturesImpl(
+@@ -1688,9 +1700,9 @@ void WebGPUDecoderImpl::AdapterGetFeaturesImpl(
      WGPUSupportedFeatures* features_out) {
    std::vector<wgpu::FeatureName> exposed_features;
    if (const std::set<std::string>* claimed = ClaimedFeatures()) {
@@ -100,7 +100,7 @@ index 4f731728e7..3f3d11cc77 100644
        }
      }
    } else {
-@@ -1747,14 +1759,16 @@ void WebGPUDecoderImpl::DeviceGetFeaturesImpl(
+@@ -1767,14 +1779,16 @@ void WebGPUDecoderImpl::DeviceGetFeaturesImpl(
    }
    procs.supportedFeaturesFreeMembers(*features_out);
    std::vector<wgpu::FeatureName> reported;

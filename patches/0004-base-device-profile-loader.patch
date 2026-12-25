@@ -10,10 +10,10 @@ A claim above the host's real core count is clamped to the host, since a
 page can measure it.
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index 76fb572811..919f531cf6 100644
+index e85780e14d..c04e7822e5 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1705,6 +1705,8 @@ component("base") {
+@@ -1702,6 +1702,8 @@ _base = {
      "process/process_metrics.h",
      "scoped_native_library.cc",
      "scoped_native_library.h",
@@ -234,7 +234,7 @@ index 0000000000..ff33d3da54
 +
 +#endif  // BASE_APOSTATE_PROFILE_H_
 diff --git a/base/base_switches.h b/base/base_switches.h
-index ceda2075cb..7c0c331a2e 100644
+index 35bd1448c9..44e0e7f8d7 100644
 --- a/base/base_switches.h
 +++ b/base/base_switches.h
 @@ -11,6 +11,14 @@
@@ -253,10 +253,10 @@ index ceda2075cb..7c0c331a2e 100644
  inline constexpr char kDisableBreakpad[] = "disable-breakpad";
  
 diff --git a/base/system/sys_info.h b/base/system/sys_info.h
-index 72eccc012c..c198a7eafa 100644
+index 5de5319838..4d6a1c3c5b 100644
 --- a/base/system/sys_info.h
 +++ b/base/system/sys_info.h
-@@ -66,6 +66,12 @@ class BASE_EXPORT SysInfo {
+@@ -71,6 +71,12 @@ class BASE_EXPORT SysInfo {
    // a cached value must be returned.
    static int NumberOfProcessors();
  

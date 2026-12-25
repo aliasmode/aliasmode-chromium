@@ -8,7 +8,7 @@ less at another one. On every other display it is 30 px since macOS 26 and was
 with Apple's chips.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index ed19f0f..12c7c0a 100644
+index a0d4cdb73d..cf79ae3737 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -6,6 +6,7 @@
@@ -19,7 +19,7 @@ index ed19f0f..12c7c0a 100644
  #include <limits>
  #include <map>
  #include <memory>
-@@ -1864,6 +1865,26 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1865,6 +1866,26 @@ std::optional<Composition> Compose(const ComposeRequest& request,
    return composition;
  }
  
@@ -46,7 +46,7 @@ index ed19f0f..12c7c0a 100644
  void DeriveWorkArea(DictValue& profile,
                      bool panel_resolved,
                      std::vector<std::string>* limitations) {
-@@ -1873,7 +1894,7 @@ void DeriveWorkArea(DictValue& profile,
+@@ -1874,7 +1895,7 @@ void DeriveWorkArea(DictValue& profile,
    }
  
    const std::optional<int> inset_left = screen->FindInt("avail_inset_left");
@@ -55,7 +55,7 @@ index ed19f0f..12c7c0a 100644
    const std::optional<int> inset_right = screen->FindInt("avail_inset_right");
    const std::optional<int> inset_bottom = screen->FindInt("avail_inset_bottom");
  
-@@ -1903,6 +1924,20 @@ void DeriveWorkArea(DictValue& profile,
+@@ -1904,6 +1925,20 @@ void DeriveWorkArea(DictValue& profile,
      return;
    }
  

@@ -7,7 +7,7 @@ report HEVC as supported. Other HEVC profiles are rejected. Builds whose
 FFmpeg lacks the decoder keep reporting HEVC as unsupported.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
-index efc7246c8c..dcfa5ec5a6 100644
+index c68f663fb6..bba3d921ed 100644
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
 @@ -18,6 +18,12 @@
@@ -23,7 +23,7 @@ index efc7246c8c..dcfa5ec5a6 100644
  #if BUILDFLAG(ENABLE_LIBVPX)
  // TODO(dalecurtis): This technically should not be allowed in media/base. See
  // TODO below about moving outside of base.
-@@ -234,6 +240,11 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
+@@ -235,6 +241,11 @@ bool IsDecoderHevcProfileSupported(const VideoType& type) {
    }
  
  #if BUILDFLAG(ENABLE_PLATFORM_HEVC)
@@ -35,7 +35,7 @@ index efc7246c8c..dcfa5ec5a6 100644
  #if BUILDFLAG(PLATFORM_HAS_OPTIONAL_HEVC_DECODE_SUPPORT)
  #if BUILDFLAG(IS_CHROMEOS)
    if (!base::FeatureList::IsEnabled(kPlatformHEVCDecoderSupport)) {
-@@ -583,6 +594,13 @@ bool IsDecoderBuiltInVideoCodec(VideoCodec codec) {
+@@ -614,6 +625,13 @@ bool IsDecoderBuiltInVideoCodec(VideoCodec codec) {
    if (codec == VideoCodec::kH264) {
      return true;
    }
@@ -50,10 +50,10 @@ index efc7246c8c..dcfa5ec5a6 100644
          // BUILDFLAG(USE_PROPRIETARY_CODECS)
  #if BUILDFLAG(ENABLE_LIBVPX)
 diff --git a/media/ffmpeg/ffmpeg_common.cc b/media/ffmpeg/ffmpeg_common.cc
-index 280dce6885..0d8087e145 100644
+index eb14c5cd56..d02838ed77 100644
 --- a/media/ffmpeg/ffmpeg_common.cc
 +++ b/media/ffmpeg/ffmpeg_common.cc
-@@ -69,6 +69,11 @@ VideoColorSpace GetGuessedColorSpace(const VideoColorSpace& color_space) {
+@@ -70,6 +70,11 @@ VideoColorSpace GetGuessedColorSpace(const VideoColorSpace& color_space) {
  const char* GetAllowedVideoDecoders() {
    // This should match the configured lists in //third_party/ffmpeg.
  #if BUILDFLAG(USE_PROPRIETARY_CODECS) && BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS)
@@ -66,10 +66,10 @@ index 280dce6885..0d8087e145 100644
  #else
    return "";
 diff --git a/media/ffmpeg/scripts/build_ffmpeg.py b/media/ffmpeg/scripts/build_ffmpeg.py
-index ae9bfc5078..83e87572bb 100755
+index d0c1e2a262..77eb6fa662 100644
 --- a/media/ffmpeg/scripts/build_ffmpeg.py
 +++ b/media/ffmpeg/scripts/build_ffmpeg.py
-@@ -1202,6 +1202,14 @@ def ConfigureAndBuild(
+@@ -1184,6 +1184,14 @@ def ConfigureAndBuild(
          ]
      )
  
@@ -85,10 +85,10 @@ index ae9bfc5078..83e87572bb 100755
          [
              '--enable-demuxer=aac',
 diff --git a/media/filters/ffmpeg_video_decoder.cc b/media/filters/ffmpeg_video_decoder.cc
-index 07a4be8b49..f31d74b34a 100644
+index 85d1c292a3..f68a7c74c3 100644
 --- a/media/filters/ffmpeg_video_decoder.cc
 +++ b/media/filters/ffmpeg_video_decoder.cc
-@@ -73,7 +73,6 @@ static int GetFFmpegVideoDecoderThreadCount(const VideoDecoderConfig& config) {
+@@ -85,7 +85,6 @@ static int GetFFmpegVideoDecoderThreadCount(const VideoDecoderConfig& config) {
      case VideoCodec::kUnknown:
      case VideoCodec::kVC1:
      case VideoCodec::kMPEG2:
@@ -96,7 +96,7 @@ index 07a4be8b49..f31d74b34a 100644
      case VideoCodec::kVP9:
      case VideoCodec::kAV1:
      case VideoCodec::kAV2:
-@@ -85,6 +84,7 @@ static int GetFFmpegVideoDecoderThreadCount(const VideoDecoderConfig& config) {
+@@ -97,6 +96,7 @@ static int GetFFmpegVideoDecoderThreadCount(const VideoDecoderConfig& config) {
        NOTREACHED();
  
      case VideoCodec::kH264:
@@ -104,7 +104,7 @@ index 07a4be8b49..f31d74b34a 100644
        // Normalize to three threads for 1080p content, then scale linearly
        // with number of pixels.
        // Examples:
-@@ -118,8 +118,8 @@ static void ReleaseVideoBufferImpl(void* opaque, uint8_t* data) {
+@@ -130,8 +130,8 @@ static void ReleaseVideoBufferImpl(void* opaque, uint8_t* data) {
  
  // static
  bool FFmpegVideoDecoder::IsCodecSupported(VideoCodec codec) {
@@ -115,7 +115,7 @@ index 07a4be8b49..f31d74b34a 100644
  }
  
  FFmpegVideoDecoder::FFmpegVideoDecoder(std::unique_ptr<MediaLog> media_log)
-@@ -261,7 +261,11 @@ void FFmpegVideoDecoder::Initialize(const VideoDecoderConfig& config,
+@@ -273,7 +273,11 @@ void FFmpegVideoDecoder::Initialize(const VideoDecoderConfig& config,
      return;
    }
  
@@ -129,7 +129,7 @@ index 07a4be8b49..f31d74b34a 100644
      std::move(bound_init_cb).Run(DecoderStatus::Codes::kUnsupportedConfig);
      return;
 diff --git a/media/filters/ffmpeg_video_decoder_unittest.cc b/media/filters/ffmpeg_video_decoder_unittest.cc
-index 8d63b4648e..a024219673 100644
+index 2b83883b70..65bd19ada0 100644
 --- a/media/filters/ffmpeg_video_decoder_unittest.cc
 +++ b/media/filters/ffmpeg_video_decoder_unittest.cc
 @@ -25,6 +25,7 @@
@@ -234,7 +234,7 @@ index 8d63b4648e..a024219673 100644
    Initialize();
  }
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
-index 0fec966fb0..17e1d324f2 100644
+index d992e613e0..ee570a0cf7 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
 @@ -737,8 +737,8 @@
@@ -249,15 +249,15 @@ index 0fec966fb0..17e1d324f2 100644
  %define CONFIG_HUFFMAN 0
  %define CONFIG_HUFFYUVDSP 0
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
-index 6e1c55318d..6716487e8e 100644
+index b47578c60b..c4826128d6 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
 @@ -1,7 +1,7 @@
  /* Automatically generated by configure - do not modify! */
  #ifndef FFMPEG_CONFIG_H
  #define FFMPEG_CONFIG_H
--/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264'" -- elide long configuration string from binary */
-+/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc" -- elide long configuration string from binary */
+-/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser=vp9 --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264'" -- elide long configuration string from binary */
++/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser=vp9 --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc" -- elide long configuration string from binary */
  #define FFMPEG_LICENSE "LGPL version 2.1 or later"
  #define CONFIG_THIS_YEAR 2026
  #define FFMPEG_DATADIR "/usr/local/share/ffmpeg"
@@ -273,10 +273,10 @@ index 6e1c55318d..6716487e8e 100644
  #define CONFIG_HUFFMAN 0
  #define CONFIG_HUFFYUVDSP 0
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
-index 695266e2f3..0c9d7a36ed 100644
+index 12a67aa25e..d837cfd522 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
-@@ -142,7 +142,7 @@
+@@ -143,7 +143,7 @@
  %define CONFIG_H264_QSV_DECODER 0
  %define CONFIG_H264_RKMPP_DECODER 0
  %define CONFIG_HAP_DECODER 0
@@ -285,7 +285,7 @@ index 695266e2f3..0c9d7a36ed 100644
  %define CONFIG_HEVC_QSV_DECODER 0
  %define CONFIG_HEVC_RKMPP_DECODER 0
  %define CONFIG_HEVC_V4L2M2M_DECODER 0
-@@ -1049,7 +1049,7 @@
+@@ -1054,7 +1054,7 @@
  %define CONFIG_H261_PARSER 0
  %define CONFIG_H263_PARSER 0
  %define CONFIG_H264_PARSER 1
@@ -295,10 +295,10 @@ index 695266e2f3..0c9d7a36ed 100644
  %define CONFIG_IPU_PARSER 0
  %define CONFIG_JPEG2000_PARSER 0
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
-index 7168328656..14da89dd3a 100644
+index 3aaa5c57ff..0545c1d947 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
-@@ -144,7 +144,7 @@
+@@ -145,7 +145,7 @@
  #define CONFIG_H264_QSV_DECODER 0
  #define CONFIG_H264_RKMPP_DECODER 0
  #define CONFIG_HAP_DECODER 0
@@ -307,7 +307,7 @@ index 7168328656..14da89dd3a 100644
  #define CONFIG_HEVC_QSV_DECODER 0
  #define CONFIG_HEVC_RKMPP_DECODER 0
  #define CONFIG_HEVC_V4L2M2M_DECODER 0
-@@ -1051,7 +1051,7 @@
+@@ -1056,7 +1056,7 @@
  #define CONFIG_H261_PARSER 0
  #define CONFIG_H263_PARSER 0
  #define CONFIG_H264_PARSER 1
@@ -317,18 +317,17 @@ index 7168328656..14da89dd3a 100644
  #define CONFIG_IPU_PARSER 0
  #define CONFIG_JPEG2000_PARSER 0
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
-index fe5adb0d92..8e616c63ca 100644
+index bb2ffcf1ae..7fe0a1a49c 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
-@@ -1,5 +1,6 @@
+@@ -1,4 +1,5 @@
  static const FFCodec * const codec_list[] = {
      &ff_h264_decoder,
 +    &ff_hevc_decoder,
      &ff_aac_decoder,
-     &ff_flac_decoder,
-     &ff_mp3_decoder,
+     NULL };
 diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/parser_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/parser_list.c
-index e3684b3b3d..93c86eafcf 100644
+index 93c7ce9c51..2392dc676f 100644
 --- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/parser_list.c
 +++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/parser_list.c
 @@ -2,6 +2,7 @@ static const FFCodecParser * const parser_list[] = {
@@ -337,13 +336,13 @@ index e3684b3b3d..93c86eafcf 100644
      &ff_h264_parser,
 +    &ff_hevc_parser,
      &ff_mpegaudio_parser,
-     &ff_opus_parser,
-     &ff_vorbis_parser,
+     &ff_vp9_parser,
+     NULL };
 diff --git a/third_party/ffmpeg/ffmpeg_generated.gni b/third_party/ffmpeg/ffmpeg_generated.gni
-index ba2c2b2584..4cf02207e3 100644
+index 0a542123d2..5206d501d1 100644
 --- a/third_party/ffmpeg/ffmpeg_generated.gni
 +++ b/third_party/ffmpeg/ffmpeg_generated.gni
-@@ -613,3 +613,50 @@ if ((is_android && (current_cpu == "arm64" || current_cpu == "arm64e")) ||
+@@ -559,3 +559,50 @@ if ((is_android && (current_cpu == "arm64" || current_cpu == "arm64e")) ||
      (is_android && current_cpu == "x86")) {
    ffmpeg_c_sources += [ "compat/strtod.c" ]
  }

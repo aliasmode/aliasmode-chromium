@@ -66,7 +66,7 @@ index 77bd5b3bad..a077b580f5 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index b452298c24..13b994417a 100644
+index 249f67cb2b..3d2946d19c 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -25,6 +25,10 @@
@@ -80,7 +80,7 @@ index b452298c24..13b994417a 100644
  #include <inttypes.h>
  
  #include <memory>
-@@ -3854,6 +3858,27 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+@@ -4034,6 +4038,27 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
      return false;
    if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
      return false;

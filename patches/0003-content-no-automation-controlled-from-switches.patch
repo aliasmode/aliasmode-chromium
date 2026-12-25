@@ -8,10 +8,10 @@ none of those switches turns it on. A client that asks for it through
 Emulation.setAutomationOverride still gets it.
 
 diff --git a/content/child/runtime_features.cc b/content/child/runtime_features.cc
-index c49e9cf2ba..2247f15f1a 100644
+index 49987879e5..8b53f40f77 100644
 --- a/content/child/runtime_features.cc
 +++ b/content/child/runtime_features.cc
-@@ -336,9 +336,16 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
+@@ -335,9 +335,16 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
        {wrf::EnableTimerThrottlingForBackgroundTabs,
         switches::kDisableBackgroundTimerThrottling, false},
        // End of Stable Features
@@ -31,7 +31,7 @@ index c49e9cf2ba..2247f15f1a 100644
        {wrf::EnableFileSystem, switches::kDisableFileSystem, false},
        {wrf::EnableNetInfoDownlinkMax,
         switches::kEnableNetworkInformationDownlinkMax, true},
-@@ -379,22 +386,10 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
+@@ -374,22 +381,10 @@ void SetRuntimeFeaturesFromCommandLine(const base::CommandLine& command_line) {
      }
    }
  

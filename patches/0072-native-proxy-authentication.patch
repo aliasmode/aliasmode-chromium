@@ -9,7 +9,7 @@ without a 407 round trip. The credentials stay out of the profile
 schema, diagnostics and anything written to disk.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index d8473af..09c6157 100644
+index d8473af809..09c6157e9c 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -129,7 +129,31 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -45,7 +45,7 @@ index d8473af..09c6157 100644
    if (const std::string* id = dict->FindString("id")) {
      profile->source_id_ = *id;
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index d2604a9..8c8c903 100644
+index d2604a9548..8c8c90329b 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -16,6 +16,18 @@
@@ -88,10 +88,10 @@ index d2604a9..8c8c903 100644
  
  }  // namespace base::apostate
 diff --git a/net/http/http_network_transaction.cc b/net/http/http_network_transaction.cc
-index fc09b8d..10f027a 100644
+index d8b4f8ddaf..c54c20ff8e 100644
 --- a/net/http/http_network_transaction.cc
 +++ b/net/http/http_network_transaction.cc
-@@ -12,6 +12,8 @@
+@@ -14,6 +14,8 @@
  #include <utility>
  #include <vector>
  
@@ -100,7 +100,7 @@ index fc09b8d..10f027a 100644
  #include "base/base64url.h"
  #include "base/byte_size.h"
  #include "base/compiler_specific.h"
-@@ -2656,6 +2658,30 @@ int HttpNetworkTransaction::HandleAuthChallenge() {
+@@ -2689,6 +2691,30 @@ int HttpNetworkTransaction::HandleAuthChallenge() {
    if (auth_controllers_[target]->HaveAuthHandler())
      pending_auth_target_ = target;
  
@@ -132,10 +132,10 @@ index fc09b8d..10f027a 100644
  
    return rv;
 diff --git a/net/http/http_network_transaction.h b/net/http/http_network_transaction.h
-index 8331304..e4682e5 100644
+index 8d3c16d37d..4894dfd03f 100644
 --- a/net/http/http_network_transaction.h
 +++ b/net/http/http_network_transaction.h
-@@ -434,6 +434,8 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
+@@ -457,6 +457,8 @@ class NET_EXPORT_PRIVATE HttpNetworkTransaction
    // cleared by RestartWithAuth().
    HttpAuth::Target pending_auth_target_ = HttpAuth::AUTH_NONE;
  
@@ -145,7 +145,7 @@ index 8331304..e4682e5 100644
    CompletionOnceCallback callback_;
  
 diff --git a/net/http/http_proxy_connect_job.cc b/net/http/http_proxy_connect_job.cc
-index d38d2c1..e06d3d1 100644
+index d38d2c1825..e06d3d10b8 100644
 --- a/net/http/http_proxy_connect_job.cc
 +++ b/net/http/http_proxy_connect_job.cc
 @@ -10,6 +10,8 @@
@@ -243,7 +243,7 @@ index d38d2c1..e06d3d1 100644
        *transport_socket_->GetConnectResponseInfo(),
        transport_socket_->GetAuthController().get(),
 diff --git a/net/http/http_proxy_connect_job.h b/net/http/http_proxy_connect_job.h
-index f058329..51007fb 100644
+index f058329e89..51007fbc77 100644
 --- a/net/http/http_proxy_connect_job.h
 +++ b/net/http/http_proxy_connect_job.h
 @@ -13,6 +13,7 @@
@@ -314,7 +314,7 @@ index f058329..51007fb 100644
    // Set to true once a connection has been successfully established. Remains
    // true even if a new socket is being connected to retry with auth.
 diff --git a/net/socket/connect_job_params_factory.cc b/net/socket/connect_job_params_factory.cc
-index 83ba68d..b5ecbbf 100644
+index 83ba68d5f9..b5ecbbfe2f 100644
 --- a/net/socket/connect_job_params_factory.cc
 +++ b/net/socket/connect_job_params_factory.cc
 @@ -8,6 +8,7 @@
@@ -394,7 +394,7 @@ index 83ba68d..b5ecbbf 100644
  
    if (UsingSsl(endpoint)) {
 diff --git a/net/socket/socks_client_socket.cc b/net/socket/socks_client_socket.cc
-index 1cf53c6..1c8e777 100644
+index 1cf53c6b58..1c8e777674 100644
 --- a/net/socket/socks_client_socket.cc
 +++ b/net/socket/socks_client_socket.cc
 @@ -65,8 +65,10 @@ SOCKSClientSocket::SOCKSClientSocket(
@@ -422,7 +422,7 @@ index 1cf53c6..1c8e777 100644
  
    return handshake_data;
 diff --git a/net/socket/socks_client_socket.h b/net/socket/socks_client_socket.h
-index 6804792..97a0d8b 100644
+index 6804792ac3..97a0d8bcc4 100644
 --- a/net/socket/socks_client_socket.h
 +++ b/net/socket/socks_client_socket.h
 @@ -9,6 +9,8 @@
@@ -454,7 +454,7 @@ index 6804792..97a0d8b 100644
  
    // Stores the callbacks to the layer above, called on completing Connect().
 diff --git a/net/socket/socks_connect_job.cc b/net/socket/socks_connect_job.cc
-index 53b088a..d770ebe 100644
+index 53b088a707..d770ebea3b 100644
 --- a/net/socket/socks_connect_job.cc
 +++ b/net/socket/socks_connect_job.cc
 @@ -30,12 +30,14 @@ SOCKSSocketParams::SOCKSSocketParams(
@@ -504,7 +504,7 @@ index 53b088a..d770ebe 100644
      socket_ = std::move(socks_socket);
    }
 diff --git a/net/socket/socks_connect_job.h b/net/socket/socks_connect_job.h
-index 3fc7dc0..f483e11 100644
+index 3fc7dc02d6..f483e113de 100644
 --- a/net/socket/socks_connect_job.h
 +++ b/net/socket/socks_connect_job.h
 @@ -6,6 +6,9 @@

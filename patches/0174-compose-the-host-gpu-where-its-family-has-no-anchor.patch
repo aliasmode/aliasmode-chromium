@@ -27,7 +27,7 @@ stored identity, as before. HostCapability gains the CPU family stock
 Chrome reports for UA-CH, including arm for an x86 build under Rosetta.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 86b66b3..cbee2f0 100644
+index 86b66b3ad9..cbee2f0765 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -648,6 +648,7 @@ constexpr int kMaxOverrideMemoryGib = 4096;
@@ -113,7 +113,7 @@ index 86b66b3..cbee2f0 100644
    request.overrides = std::move(overrides);
  
 diff --git a/base/apostate/compose.h b/base/apostate/compose.h
-index 77398f9..bd4bd49 100644
+index 77398f9d4a..bd4bd490f7 100644
 --- a/base/apostate/compose.h
 +++ b/base/apostate/compose.h
 @@ -84,6 +84,17 @@ inline constexpr char kFingerprintPlatform[] = "fingerprint-platform";
@@ -144,7 +144,7 @@ index 77398f9..bd4bd49 100644
    // application locale resolves ahead of it; the composition only reports it
    // when it disagrees with that locale.
 diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
-index 42160c2..ba10bd3 100644
+index 42160c240b..ba10bd3e8d 100644
 --- a/base/apostate/compose_unittest.cc
 +++ b/base/apostate/compose_unittest.cc
 @@ -12,6 +12,7 @@
@@ -279,7 +279,7 @@ index 42160c2..ba10bd3 100644
  // `capability_cluster.webgpu.uniform` is false for the Linux/Vulkan anchor: two
  // members report nvidia/lovelace and two returned no adapter at all. Handing
 diff --git a/base/apostate/host_capability.cc b/base/apostate/host_capability.cc
-index d43702b..ad69000 100644
+index d43702b073..ad6900076f 100644
 --- a/base/apostate/host_capability.cc
 +++ b/base/apostate/host_capability.cc
 @@ -19,6 +19,10 @@
@@ -310,7 +310,7 @@ index d43702b..ad69000 100644
    host.graphics_backend = PlatformDefaultBackend();
    host.graphics_backend_basis = "the platform default";
 diff --git a/base/apostate/host_capability.h b/base/apostate/host_capability.h
-index df42fa7..297170d 100644
+index df42fa775e..297170d555 100644
 --- a/base/apostate/host_capability.h
 +++ b/base/apostate/host_capability.h
 @@ -62,6 +62,11 @@ struct BASE_EXPORT HostCapability {

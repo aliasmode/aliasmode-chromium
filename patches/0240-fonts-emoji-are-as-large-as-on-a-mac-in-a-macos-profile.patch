@@ -11,10 +11,10 @@ The font of the emoji now follows these rules where Fontations works by
 those of CoreText, for the width, the box, the picture and the line.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 0b855cb..854999e 100644
+index 583548b098..fb728517b8 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -158,7 +158,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+@@ -157,7 +157,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
      ascent = os2.U16(74);
      descent = os2.U16(76);
    }
@@ -28,7 +28,7 @@ index 0b855cb..854999e 100644
      metrics.fDescent = scaled(descent);
      metrics.fLeading =
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 0054351..b7289a1 100644
+index 6c05c8eb71..3b1d0b5cc1 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -288,6 +288,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
@@ -111,15 +111,15 @@ index 0054351..b7289a1 100644
          canvas.concat(fRemainingMatrix);
  
          if (this->isSubpixel()) {
-@@ -1289,7 +1334,6 @@ protected:
- 
-         canvas.translate(0, -heightAdjustment);
+@@ -1294,7 +1339,6 @@ protected:
+             canvas.scale(-1, 1);
+         }
  
 -        SkSamplingOptions sampling(SkFilterMode::kLinear, SkMipmapMode::kNearest);
          canvas.drawImage(srcImage, 0, 0, sampling);
      }
  
-@@ -1481,6 +1525,15 @@ protected:
+@@ -1486,6 +1530,15 @@ protected:
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutPositionIsValid_Flag);
          setMetric(out_metrics->fStrikeoutThickness, metrics.strikeout_thickness,
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutThicknessIsValid_Flag);
@@ -135,7 +135,7 @@ index 0054351..b7289a1 100644
      }
  
  private:
-@@ -1502,6 +1555,8 @@ private:
+@@ -1507,6 +1560,8 @@ private:
      // Paths and widths come from the design units, as those of DirectWrite and CoreText.
      bool fExactOutlines = false;
      DirectWriteMode fDirectWrite;

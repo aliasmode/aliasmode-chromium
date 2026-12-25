@@ -60,7 +60,7 @@ derives the same profile bits as the renderer. Without the switch nothing
 moves.
 
 diff --git a/content/browser/gpu/gpu_process_host.cc b/content/browser/gpu/gpu_process_host.cc
-index 4da92c4..7084bff 100644
+index 2ae8a20bda..4280921b45 100644
 --- a/content/browser/gpu/gpu_process_host.cc
 +++ b/content/browser/gpu/gpu_process_host.cc
 @@ -284,6 +284,9 @@ static const char* const kSwitchNames[] = {
@@ -74,7 +74,7 @@ index 4da92c4..7084bff 100644
      switches::kDoubleBufferCompositing,
      switches::kHeadless,
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
-index aa65613..52790ff 100644
+index aa656131c0..52790ff214 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.cpp
 @@ -18,6 +18,7 @@
@@ -112,7 +112,7 @@ index aa65613..52790ff 100644
      std::string sourcePath;
  
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
-index 0c3487c..b2895bd 100644
+index 0c3487cd65..b2895bd04b 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/ShaderD3D.h
 @@ -40,6 +40,9 @@ struct CompilerWorkaroundsD3D
@@ -134,7 +134,7 @@ index 0c3487c..b2895bd 100644
      uint8_t clipDistanceSize;
      uint8_t cullDistanceSize;
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
-index f7f267a..f98e3b7 100644
+index 4e845bbd59..39943f42ac 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Renderer11.cpp
 @@ -18,6 +18,7 @@
@@ -145,7 +145,7 @@ index f7f267a..f98e3b7 100644
  #include "common/tls.h"
  #include "common/utilities.h"
  #include "libANGLE/Buffer.h"
-@@ -391,6 +392,62 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
+@@ -389,6 +390,62 @@ angle::Result GetTextureD3DResourceFromStorageOrImage(const gl::Context *context
      return angle::Result::Continue;
  }
  
@@ -208,7 +208,7 @@ index f7f267a..f98e3b7 100644
  }  // anonymous namespace
  
  Renderer11DeviceCaps::Renderer11DeviceCaps() = default;
-@@ -3171,10 +3228,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
+@@ -3174,10 +3231,21 @@ angle::Result Renderer11::compileToExecutable(d3d::Context *context,
  
      D3D_SHADER_MACRO loopMacros[] = {{"ANGLE_ENABLE_LOOP_FLATTEN", "1"}, {0, 0}};
  
@@ -233,7 +233,7 @@ index f7f267a..f98e3b7 100644
      // It's possible that binary is NULL if the compiler failed in all configurations.  Set the
      // executable to NULL and return GL_NO_ERROR to signify that there was a link error but the
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
-index c8edf65..b183060 100644
+index 5ddfc1234f..e9c3b5df7c 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.cpp
 @@ -32,6 +32,7 @@
@@ -300,7 +300,7 @@ index c8edf65..b183060 100644
      {
          ANGLE_TRY(applyIndexBuffer(context, vertexOrIndexCount, indexTypeOrInvalid, indices));
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
-index 01a23aa..6d2a11b 100644
+index 01a23aace4..6d2a11b37c 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
 +++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/StateManager11.h
 @@ -52,6 +52,7 @@ class ShaderConstants11 : angle::NonCopyable
@@ -350,10 +350,10 @@ index 01a23aa..6d2a11b 100644
                    "D3D11 constant buffers must be multiples of 16 bytes");
  
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
-index 73bb7ca..343adcc 100644
+index e5857adb27..f486cdcb7f 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.cpp
-@@ -304,11 +304,24 @@ angle::Result ContextGL::finish(const gl::Context *context)
+@@ -306,11 +306,24 @@ angle::Result ContextGL::finish(const gl::Context *context)
      return mRenderer->finish();
  }
  
@@ -378,7 +378,7 @@ index 73bb7ca..343adcc 100644
      const angle::FeaturesGL &features = getFeaturesGL();
      if (context->hasAnyActiveClientAttrib() ||
          (features.shiftInstancedArrayDataWithOffset.enabled && first > 0))
-@@ -344,12 +357,15 @@ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *cont
+@@ -346,12 +359,15 @@ ANGLE_INLINE angle::Result ContextGL::setDrawArraysState(const gl::Context *cont
  }
  
  ANGLE_INLINE angle::Result ContextGL::setDrawElementsState(const gl::Context *context,
@@ -394,7 +394,7 @@ index 73bb7ca..343adcc 100644
      const gl::State &glState                = context->getState();
      const gl::ProgramExecutable *executable = getState().getProgramExecutable();
      const gl::VertexArray *vao              = glState.getVertexArray();
-@@ -398,7 +414,7 @@ angle::Result ContextGL::drawArrays(const gl::Context *context,
+@@ -400,7 +416,7 @@ angle::Result ContextGL::drawArrays(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -403,7 +403,7 @@ index 73bb7ca..343adcc 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawArrays(ToGLenum(mode), first, count));
-@@ -423,7 +439,7 @@ angle::Result ContextGL::drawArraysInstanced(const gl::Context *context,
+@@ -425,7 +441,7 @@ angle::Result ContextGL::drawArraysInstanced(const gl::Context *context,
      const GLsizei adjustedInstanceCount =
          GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
  
@@ -412,7 +412,7 @@ index 73bb7ca..343adcc 100644
      ANGLE_GL_TRY(context, getFunctions()->drawArraysInstanced(ToGLenum(mode), first, count,
                                                                adjustedInstanceCount));
      mRenderer->markWorkSubmitted();
-@@ -520,7 +536,7 @@ angle::Result ContextGL::drawArraysInstancedBaseInstance(const gl::Context *cont
+@@ -522,7 +538,7 @@ angle::Result ContextGL::drawArraysInstancedBaseInstance(const gl::Context *cont
      const GLsizei adjustedInstanceCount =
          GetInstancedDrawAdjustedInstanceCount(executable, instanceCount);
  
@@ -421,7 +421,7 @@ index 73bb7ca..343adcc 100644
  
      const FunctionsGL *functions = getFunctions();
  
-@@ -565,7 +581,8 @@ angle::Result ContextGL::drawElements(const gl::Context *context,
+@@ -567,7 +583,8 @@ angle::Result ContextGL::drawElements(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -431,7 +431,7 @@ index 73bb7ca..343adcc 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawElements(ToGLenum(mode), count, ToGLenum(type),
-@@ -596,7 +613,8 @@ angle::Result ContextGL::drawElementsBaseVertex(const gl::Context *context,
+@@ -598,7 +615,8 @@ angle::Result ContextGL::drawElementsBaseVertex(const gl::Context *context,
  
      validateState(StateTypes{StateType::GlobalState});
  
@@ -441,7 +441,7 @@ index 73bb7ca..343adcc 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawElementsBaseVertex(
-@@ -625,7 +643,7 @@ angle::Result ContextGL::drawElementsInstanced(const gl::Context *context,
+@@ -627,7 +645,7 @@ angle::Result ContextGL::drawElementsInstanced(const gl::Context *context,
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -450,7 +450,7 @@ index 73bb7ca..343adcc 100644
                                     &drawIndexPointer));
      ANGLE_GL_TRY(context,
                   getFunctions()->drawElementsInstanced(ToGLenum(mode), count, ToGLenum(type),
-@@ -647,7 +665,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertex(const gl::Context *cont
+@@ -649,7 +667,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertex(const gl::Context *cont
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -459,7 +459,7 @@ index 73bb7ca..343adcc 100644
                                     &drawIndexPointer));
      ANGLE_GL_TRY(context, getFunctions()->drawElementsInstancedBaseVertex(
                                ToGLenum(mode), count, ToGLenum(type), drawIndexPointer,
-@@ -671,7 +689,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertexBaseInstance(const gl::C
+@@ -673,7 +691,7 @@ angle::Result ContextGL::drawElementsInstancedBaseVertexBaseInstance(const gl::C
          GetInstancedDrawAdjustedInstanceCount(executable, instances);
      const void *drawIndexPointer = nullptr;
  
@@ -468,7 +468,7 @@ index 73bb7ca..343adcc 100644
                                     &drawIndexPointer));
  
      const FunctionsGL *functions = getFunctions();
-@@ -714,8 +732,8 @@ angle::Result ContextGL::drawRangeElements(const gl::Context *context,
+@@ -716,8 +734,8 @@ angle::Result ContextGL::drawRangeElements(const gl::Context *context,
      const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
      const void *drawIndexPointer            = nullptr;
  
@@ -479,7 +479,7 @@ index 73bb7ca..343adcc 100644
      if (!executable->usesMultiview())
      {
          ANGLE_GL_TRY(context, getFunctions()->drawRangeElements(ToGLenum(mode), start, end, count,
-@@ -745,8 +763,8 @@ angle::Result ContextGL::drawRangeElementsBaseVertex(const gl::Context *context,
+@@ -747,8 +765,8 @@ angle::Result ContextGL::drawRangeElementsBaseVertex(const gl::Context *context,
      const GLsizei instanceCount             = GetDrawAdjustedInstanceCount(executable);
      const void *drawIndexPointer            = nullptr;
  
@@ -491,7 +491,7 @@ index 73bb7ca..343adcc 100644
      {
          ANGLE_GL_TRY(context, getFunctions()->drawRangeElementsBaseVertex(
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
-index c7fc06c..d290064 100644
+index c7fc06c491..d290064711 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ContextGL.h
 @@ -313,12 +313,20 @@ class ContextGL : public ContextImpl
@@ -516,29 +516,28 @@ index c7fc06c..d290064 100644
                                         gl::DrawElementsType type,
                                         const void *indices,
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
-index 4ebd45d..e5c2a5d 100644
+index dea9c8fe5a..c1935dbaea 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.cpp
-@@ -15,6 +15,9 @@
- #include "libANGLE/renderer/gl/FunctionsGL.h"
- #include "libANGLE/renderer/gl/RendererGL.h"
- #include "libANGLE/renderer/gl/StateManagerGL.h"
-+#include "libANGLE/renderer/renderer_utils.h"
-+
-+#include <algorithm>
+@@ -25,6 +25,8 @@
+ #include "libANGLE/renderer/renderer_utils.h"
+ #include "platform/autogen/FeaturesGL_autogen.h"
  
++#include <algorithm>
++
  namespace rx
  {
-@@ -22,6 +25,7 @@ ProgramExecutableGL::ProgramExecutableGL(const gl::ProgramExecutable *executable
-     : ProgramExecutableImpl(executable),
+ namespace
+@@ -84,6 +86,7 @@ ProgramExecutableGL::ProgramExecutableGL(const gl::ProgramExecutable *executable
+       mTransposeUniformMatricesOnCpu(false),
        mClipDistanceEnabledUniformLocation(-1),
        mClipOriginUniformLocation(-1),
 +      mWebGLPlacementUniformLocation(-1),
        mMultiviewBaseViewLayerIndexUniformLocation(-1),
        mProgramID(0),
        mFunctions(nullptr),
-@@ -39,6 +43,8 @@ void ProgramExecutableGL::reset()
- 
+@@ -102,6 +105,8 @@ void ProgramExecutableGL::reset()
+     mTransposeUniformMatricesOnCpu              = false;
      mClipDistanceEnabledUniformLocation         = -1;
      mClipOriginUniformLocation                  = -1;
 +    mWebGLPlacementUniformLocation              = -1;
@@ -546,7 +545,7 @@ index 4ebd45d..e5c2a5d 100644
      mMultiviewBaseViewLayerIndexUniformLocation = -1;
  }
  
-@@ -101,6 +107,17 @@ void ProgramExecutableGL::postLink(const FunctionsGL *functions,
+@@ -155,6 +160,17 @@ void ProgramExecutableGL::postLink(const FunctionsGL *functions,
          mClipOriginUniformLocation = functions->getUniformLocation(programID, "angle_ClipOrigin");
      }
  
@@ -564,7 +563,7 @@ index 4ebd45d..e5c2a5d 100644
      if (mExecutable->usesMultiview())
      {
          mMultiviewBaseViewLayerIndexUniformLocation =
-@@ -139,6 +156,35 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
+@@ -193,6 +209,35 @@ void ProgramExecutableGL::updateEmulatedClipOrigin(gl::ClipOrigin origin) const
      }
  }
  
@@ -601,7 +600,7 @@ index 4ebd45d..e5c2a5d 100644
  {
      ASSERT(mExecutable->usesMultiview());
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
-index 9b507dc..b051e0a 100644
+index f301f343c4..80908f241c 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ProgramExecutableGL.h
 @@ -87,6 +87,9 @@ class ProgramExecutableGL : public ProgramExecutableImpl
@@ -614,7 +613,7 @@ index 9b507dc..b051e0a 100644
      void enableLayeredRenderingPath(int baseViewIndex) const;
  
      void syncUniformBlockBindings();
-@@ -115,6 +118,11 @@ class ProgramExecutableGL : public ProgramExecutableImpl
+@@ -126,6 +129,11 @@ class ProgramExecutableGL : public ProgramExecutableImpl
  
      GLint mClipOriginUniformLocation;
  
@@ -627,7 +626,7 @@ index 9b507dc..b051e0a 100644
  
      // Indiciates which uniform blocks have had their bindings changed since last sync.  These
 diff --git a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
-index fea1a5a..38c5003 100644
+index 95dc0ba433..351a93a42a 100644
 --- a/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/gl/ShaderGL.cpp
 @@ -9,11 +9,13 @@
@@ -743,7 +742,7 @@ index fea1a5a..38c5003 100644
  }  // anonymous namespace
  
  ShaderGL::ShaderGL(const gl::ShaderState &data, GLuint shaderID)
-@@ -300,7 +366,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
+@@ -308,7 +374,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::compile(const gl::Context *contex
      }
  
      return std::shared_ptr<ShaderTranslateTask>(
@@ -753,7 +752,7 @@ index fea1a5a..38c5003 100644
  }
  
  std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
-@@ -310,7 +377,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
+@@ -318,7 +385,8 @@ std::shared_ptr<ShaderTranslateTask> ShaderGL::load(const gl::Context *context,
      const FunctionsGL *functions = GetFunctionsGL(context);
  
      return std::shared_ptr<ShaderTranslateTask>(
@@ -764,7 +763,7 @@ index fea1a5a..38c5003 100644
  
  std::string ShaderGL::getDebugInfo() const
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
-index e65e374..03375d5 100644
+index e87b9215ac..7c54f14232 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.h
 @@ -481,6 +481,12 @@ class ContextMtl : public ContextImpl, public mtl::Context
@@ -806,7 +805,7 @@ index e65e374..03375d5 100644
                    "DriverUniforms should be 16 bytes aligned");
  
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
-index 2392dd0..1714b26 100644
+index 5d46555b2c..555b149457 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ContextMtl.mm
 @@ -39,6 +39,7 @@
@@ -855,7 +854,7 @@ index 2392dd0..1714b26 100644
      // Real instances count. Zero means this is not instanced draw.
      GLsizei instanceCount = instances ? instances : 1;
  
-@@ -2779,6 +2797,15 @@ angle::Result ContextMtl::handleDirtyDriverUniforms(const gl::Context *context,
+@@ -2782,6 +2800,15 @@ angle::Result ContextMtl::handleDirtyDriverUniforms(const gl::Context *context,
          (transformDepth << sh::vk::kDriverUniformsMiscTransformDepthOffset) |
          (alphaToCoverage << sh::vk::kDriverUniformsMiscAlphaToCoverageOffset);
  
@@ -872,7 +871,7 @@ index 2392dd0..1714b26 100644
      if (mState.isSampleCoverageEnabled())
      {
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.h b/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.h
-index 9c28ded..9b49806 100644
+index 9c28ded158..9b498064fa 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.h
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.h
 @@ -68,6 +68,9 @@ class ProgramMtl : public ProgramImpl
@@ -886,7 +885,7 @@ index 9c28ded..9b49806 100644
  
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.mm b/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.mm
-index 8ad80b5..08ea962 100644
+index 8ad80b50b7..08ea962dd5 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.mm
 @@ -267,6 +267,7 @@ void ProgramMtl::prepareForLink(const gl::ShaderMap<ShaderImpl *> &shaders)
@@ -907,7 +906,7 @@ index 8ad80b5..08ea962 100644
      executableMtl->mMslXfbOnlyVertexShaderInfo =
          executableMtl->mMslShaderTranslateInfo[gl::ShaderType::Vertex];
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.h b/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.h
-index aedf999..8fceebe 100644
+index aedf999317..8fceebe1a5 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.h
 @@ -56,6 +56,7 @@ angle::Result MTLGetMSL(const angle::FeaturesMtl &features,
@@ -919,7 +918,7 @@ index aedf999..8fceebe 100644
  }  // namespace mtl
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm b/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm
-index 437d14a..91e6afb 100644
+index 437d14a1c7..91e6afb5db 100644
 --- a/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm
 +++ b/third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm
 @@ -27,6 +27,49 @@ constexpr char kXfbOutMarker[]          = "ANGLE_@@XFB-OUT@@";
@@ -1017,7 +1016,7 @@ index 437d14a..91e6afb 100644
              }
          }
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
-index 090354b..4e36c61 100644
+index e5457cccff..073f1cdbae 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.cpp
 @@ -27,6 +27,7 @@
@@ -1026,9 +1025,9 @@ index 090354b..4e36c61 100644
  #include "platform/Feature.h"
 +#include "platform/PlatformMethods.h"
  
+ #include <array>
  #include <cctype>
- #include <cstring>
-@@ -2394,4 +2395,67 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
+@@ -2395,4 +2396,67 @@ void TextureRedefineGenerateMipmapLevels(gl::OwnerLevel baseLevel,
          (*redefinedLevels)[face] &= ~levelsMask;
      }
  }
@@ -1097,7 +1096,7 @@ index 090354b..4e36c61 100644
 +}
  }  // namespace rx
 diff --git a/third_party/angle/src/libANGLE/renderer/renderer_utils.h b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
-index ecd61f2..0cbdfc9 100644
+index ecd61f2563..0cbdfc956e 100644
 --- a/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 +++ b/third_party/angle/src/libANGLE/renderer/renderer_utils.h
 @@ -635,6 +635,55 @@ inline GLuint GetMultiviewAdjustedDivisor(int numViews, GLuint divisor)
@@ -1157,7 +1156,7 @@ index ecd61f2..0cbdfc9 100644
  
  // MultiDraw macro patterns
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index a2f81b0..6558576 100644
+index a2f81b036d..6558576122 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -4,7 +4,10 @@

@@ -22,7 +22,7 @@ Chrome's decoders: H.264 up to 4096 x 4096, VP9 up to the same on a Mac.
   host's. powerEfficient was still that of a Windows computer with a card.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
-index d1aa789..1d1ddc2 100644
+index d1aa78921b..1d1ddc2f24 100644
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
 @@ -19,6 +19,7 @@
@@ -197,7 +197,7 @@ index d1aa789..1d1ddc2 100644
      const base::flat_set<media::VideoCodecProfile>& profiles) {
    GetSupplementalDecoderVideoProfileCache()->UpdateCache(profiles);
 diff --git a/media/base/supported_types.h b/media/base/supported_types.h
-index 1b81a15..42b3300 100644
+index 1b81a15244..42b33005d5 100644
 --- a/media/base/supported_types.h
 +++ b/media/base/supported_types.h
 @@ -5,10 +5,16 @@
@@ -236,7 +236,7 @@ index 1b81a15..42b3300 100644
  // those supported by default. Used primarily to add platform supported codec
  // profiles once support is known.
 diff --git a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
-index 79ce5fc..22ed8ed 100644
+index 79ce5fc2f7..22ed8eda8a 100644
 --- a/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
 +++ b/third_party/blink/renderer/modules/media_capabilities/media_capabilities.cc
 @@ -4,7 +4,6 @@
@@ -396,7 +396,7 @@ index 79ce5fc..22ed8ed 100644
    ResolveCallbackIfReady(callback_id);
  }
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
-index 127a100..4b9135e 100644
+index 127a100362..4b9135e101 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
 @@ -82,6 +82,15 @@ void DecoderSupport_OnKnown(
@@ -416,7 +416,7 @@ index 127a100..4b9135e 100644
      support->setSupported(false);
      resolver->Resolve(support);
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
-index 572b891..34dcf6b 100644
+index 572b8917cd..34dcf6b3f8 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 @@ -18,6 +18,9 @@
@@ -531,7 +531,7 @@ index 572b891..34dcf6b 100644
  #if BUILDFLAG(IS_FUCHSIA)
    mojo::PendingRemote<media::mojom::FuchsiaMediaCodecProvider>
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
-index 296ecba..e875be7 100644
+index 8b6ffe2945..f9d6c0690a 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
 @@ -189,6 +189,12 @@ media::EncoderStatus IsAcceleratedConfigurationSupported(
@@ -547,7 +547,7 @@ index 296ecba..e875be7 100644
    if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
      return media::EncoderStatus::Codes::kEncoderAccelerationSupportMissing;
    }
-@@ -850,7 +856,12 @@ VideoEncoder::CreateMediaVideoEncoder(
+@@ -858,7 +864,12 @@ VideoEncoder::CreateMediaVideoEncoder(
        media::MayHaveAndAllowSelectOSSoftwareEncoder(config.codec)) {
      auto result = CreateAcceleratedVideoEncoder(config.profile, config.options,
                                                  gpu_factories, config.hw_pref);
@@ -561,7 +561,7 @@ index 296ecba..e875be7 100644
        return result;
      } else if (result.has_value()) {
        // 'no-preference' or 'prefer-software' and we have OS software encoders.
-@@ -1887,6 +1898,15 @@ static void isConfigSupportedWithHardwareOnly(
+@@ -1895,6 +1906,15 @@ static void isConfigSupportedWithHardwareOnly(
        IsAcceleratedConfigurationSupported(config->profile, config->options,
                                            gpu_factories, required_encoder_type)
            .is_ok();

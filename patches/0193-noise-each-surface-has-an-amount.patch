@@ -26,7 +26,7 @@ Linux and macOS (base::apostate::ProfileFontSizeScale), in place of its
 own copy of that draw; the factors do not change.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 2e0b4e5..46bffad 100644
+index 2e0b4e5c0d..46bffadfea 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -4,6 +4,8 @@
@@ -139,7 +139,7 @@ index 2e0b4e5..46bffad 100644
  }
  
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 775607f..8418f18 100644
+index 775607f791..20cde1f13e 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -17,8 +17,8 @@ namespace base::apostate {
@@ -184,7 +184,7 @@ index 775607f..8418f18 100644
  
  // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
-index 57194e7..3d2f7b4 100644
+index 57194e719e..3d2f7b40b2 100644
 --- a/cc/paint/apostate_raster_variation.cc
 +++ b/cc/paint/apostate_raster_variation.cc
 @@ -39,12 +39,26 @@ uint64_t ProfileBits() {
@@ -253,7 +253,7 @@ index 57194e7..3d2f7b4 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
-index 21390a3..35ce094 100644
+index 21390a34e6..35ce0949cb 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 @@ -324,7 +324,10 @@ float ApostateColorEmojiSkew(const SkTypeface* typeface) {
@@ -269,7 +269,7 @@ index 21390a3..35ce094 100644
    }
    last_id = id;
 diff --git a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
-index 8218e2e..720a20a 100644
+index 8218e2e35e..720a20a1bd 100644
 --- a/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 +++ b/third_party/blink/renderer/platform/fonts/win/font_cache_skia_win.cc
 @@ -90,11 +90,9 @@ float ProfileFontSizeScale(const SkTypeface& typeface) {
@@ -288,7 +288,7 @@ index 8218e2e..720a20a 100644
  
  int32_t EnsureMinimumFontHeightIfNeeded(int32_t font_height) {
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index 6558576..f7454c1 100644
+index 6558576122..f7454c18c9 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -4,6 +4,7 @@

@@ -9,7 +9,7 @@ small-caption and status-bar, as a real Windows machine does. A keyword
 changes only when the profile gives both its family and its size.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 4b6d541..b5155fc 100644
+index 4b6d541f2f..b5155fcefd 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -270,6 +270,37 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -51,7 +51,7 @@ index 4b6d541..b5155fc 100644
      if (const DictValue* map = keyboard->FindDict("layout_map")) {
        for (const auto [code, value] : *map) {
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 35ee265..7760755 100644
+index 35ee2658d2..7760755352 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -243,6 +243,26 @@ class BASE_EXPORT Profile {
@@ -89,45 +89,42 @@ index 35ee265..7760755 100644
    std::optional<std::string> timezone_;
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
-diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-index 3b9ff52..26eaf04 100644
---- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-+++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
-@@ -25,22 +25,107 @@
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
+index c8dc0f63da..964ff305dc 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider.cc
+@@ -25,13 +25,16 @@
  
  #include "third_party/blink/renderer/core/layout/layout_theme_font_provider.h"
  
 +#include "base/apostate/profile.h"
-+#include "base/no_destructor.h"
+ #include "base/no_destructor.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/renderer/core/css/font_size_functions.h"
  #include "third_party/blink/renderer/core/css_value_keywords.h"
- #include "third_party/blink/renderer/platform/fonts/font_cache.h"
- #include "third_party/blink/renderer/platform/fonts/font_description.h"
+ #include "third_party/blink/renderer/core/dom/document.h"
+ #include "third_party/blink/renderer/core/frame/settings.h"
 +#include "third_party/blink/renderer/platform/wtf/hash_map.h"
- #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
+ #include "third_party/blink/renderer/platform/wtf/text/atomic_string.h"
++#include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  
- namespace blink {
+ #if BUILDFLAG(IS_WIN)
+ #include "third_party/blink/renderer/platform/fonts/font_cache.h"
+@@ -78,9 +81,70 @@ float DefaultFontSize(const Document* document) {
+   return FontSizeFunctions::FontSizeForKeyword(document, keyword, is_monospace);
+ }
  
-+namespace {
-+
 +// Apostate: CSS system fonts from the profile.
 +//
-+// This file is the default provider, compiled on every platform that has no
-+// native one — Linux included. It answers every system font keyword with
-+// Arial at the default size, because on Linux there is nothing to ask. Windows
-+// compiles layout_theme_font_provider_win.cc instead, which routes exactly
-+// three keywords to the shell's non-client metrics.
-+//
-+// That is a compile-time platform gate, so a Linux build claiming Windows
-+// cannot reach the right answer by any runtime path: the code that would have
-+// produced it is not in the binary. The profile carries the resolved values and
-+// this provider serves them, which keeps one file correct for any claimed
-+// platform instead of compiling in a second per-platform table.
++// Only a Windows build can ask the shell for the fonts of its menus, small
++// captions and status bars. Every other build answers all six keywords with
++// Arial at the default size, so a Linux build claiming Windows cannot reach the
++// right answer by itself. The profile carries the resolved values, and they
++// come first on every platform.
 +//
 +// Measured against the reference Windows machine: menu, small-caption and
 +// status-bar are "Segoe UI" at 12px while caption, icon and message-box are
-+// Arial at 16px — the same three that Chromium's Windows provider special-cases
-+// and the same three we were getting wrong.
-+
++// Arial at 16px.
 +const char* ApostateFontKey(CSSValueID id) {
 +  switch (id) {
 +    case CSSValueID::kCaption:
@@ -171,11 +168,9 @@ index 3b9ff52..26eaf04 100644
 +  return *table;
 +}
 +
-+}  // namespace
-+
- // static
- const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
-     CSSValueID system_font_id) {
+ }  // namespace
+ 
+ const AtomicString& SystemFontFamily(CSSValueID system_font_id) {
 +  if (const char* key = ApostateFontKey(system_font_id)) {
 +    const ApostateFontTable& table = GetApostateFontTable();
 +    auto it = table.family.find(String::FromUtf8(key));
@@ -183,12 +178,13 @@ index 3b9ff52..26eaf04 100644
 +      return it->value;
 +    }
 +  }
-   return DefaultGUIFont();
+ #if BUILDFLAG(IS_WIN)
+   switch (system_font_id) {
+     case CSSValueID::kSmallCaption:
+@@ -97,6 +161,15 @@ const AtomicString& SystemFontFamily(CSSValueID system_font_id) {
  }
  
- // static
- float LayoutThemeFontProvider::SystemFontSize(CSSValueID system_font_id,
-                                               const Document* document) {
+ float SystemFontSize(CSSValueID system_font_id, const Document* document) {
 +  if (const char* key = ApostateFontKey(system_font_id)) {
 +    if (const base::apostate::Profile* profile =
 +            base::apostate::Profile::Get()) {
@@ -199,5 +195,5 @@ index 3b9ff52..26eaf04 100644
 +    }
 +  }
    switch (system_font_id) {
-     case CSSValueID::kWebkitMiniControl:
-     case CSSValueID::kWebkitSmallControl:
+ #if BUILDFLAG(IS_WIN)
+     case CSSValueID::kSmallCaption:

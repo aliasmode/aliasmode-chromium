@@ -22,7 +22,7 @@ skips the placeholder when it preloads CDMs.
 A CDM next to the executable (0139) or in the profile is used as before.
 
 diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
-index 3429642..9fc83b6 100644
+index eca37e540f..d6bab76248 100644
 --- a/chrome/common/media/cdm_registration.cc
 +++ b/chrome/common/media/cdm_registration.cc
 @@ -16,6 +16,7 @@
@@ -33,7 +33,7 @@ index 3429642..9fc83b6 100644
  #include "base/version.h"
  #include "build/build_config.h"
  #include "components/cdm/common/buildflags.h"
-@@ -104,6 +105,37 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
+@@ -105,6 +106,37 @@ std::unique_ptr<content::CdmInfo> CreateCdmInfoFromWidevineDirectory(
          // BUILDFLAG(ENABLE_WIDEVINE_CDM_COMPONENT)) && (BUILDFLAG(IS_LINUX) ||
          // BUILDFLAG(IS_CHROMEOS))
  
@@ -71,7 +71,7 @@ index 3429642..9fc83b6 100644
  #if BUILDFLAG(BUNDLE_WIDEVINE_CDM) && \
      (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
  // On Linux/ChromeOS we have to preload the CDM since it uses the zygote
-@@ -238,7 +270,7 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
+@@ -239,7 +271,7 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
                << local_widevine->capability->version;
        cdms->push_back(*local_widevine);
      } else {
@@ -80,7 +80,7 @@ index 3429642..9fc83b6 100644
      }
  #else
      VLOG(1) << "Widevine enabled but no library found";
-@@ -267,6 +299,10 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
+@@ -268,6 +300,10 @@ void AddSoftwareSecureWidevine(std::vector<content::CdmInfo>* cdms) {
        cdms->push_back(*hinted_widevine);
      }
    }
@@ -92,10 +92,10 @@ index 3429642..9fc83b6 100644
  }
  
 diff --git a/content/app/content_main_runner_impl.cc b/content/app/content_main_runner_impl.cc
-index 65892b1..1f4d6fe 100644
+index 80957dc489..7ea21e1217 100644
 --- a/content/app/content_main_runner_impl.cc
 +++ b/content/app/content_main_runner_impl.cc
-@@ -384,6 +384,11 @@ void PreloadLibraryCdms() {
+@@ -389,6 +389,11 @@ void PreloadLibraryCdms() {
    std::vector<CdmInfo> cdms;
    GetContentClient()->AddContentDecryptionModules(&cdms, nullptr);
    for (const auto& cdm : cdms) {
@@ -108,7 +108,7 @@ index 65892b1..1f4d6fe 100644
      base::NativeLibrary library = base::LoadNativeLibrary(cdm.path, &error);
      LOG_IF(ERROR, !library) << "Unable to load CDM " << cdm.path.value()
 diff --git a/content/browser/media/cdm_registry_impl.cc b/content/browser/media/cdm_registry_impl.cc
-index 7219ed8..d7bf812 100644
+index 7219ed82d7..d7bf8124f4 100644
 --- a/content/browser/media/cdm_registry_impl.cc
 +++ b/content/browser/media/cdm_registry_impl.cc
 @@ -203,6 +203,25 @@ void CdmRegistryImpl::RegisterCdm(const CdmInfo& info) {
@@ -138,7 +138,7 @@ index 7219ed8..d7bf812 100644
    // consistent across the browser process's lifetime. For example, we'll always
    // use the same registered CDM for a given key system. This also means that
 diff --git a/content/browser/media/media_interface_proxy.cc b/content/browser/media/media_interface_proxy.cc
-index b409875..db14abd 100644
+index b409875ef3..db14abdc35 100644
 --- a/content/browser/media/media_interface_proxy.cc
 +++ b/content/browser/media/media_interface_proxy.cc
 @@ -830,8 +830,12 @@ media::mojom::CdmFactory* MediaInterfaceProxy::GetCdmFactory(

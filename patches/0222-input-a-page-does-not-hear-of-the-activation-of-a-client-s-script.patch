@@ -7,7 +7,7 @@ that got no event. The page now hears only of the activations it can explain. Th
 client's script keeps its own, so it still opens windows and starts media.
 
 diff --git a/third_party/blink/common/frame/user_activation_state.cc b/third_party/blink/common/frame/user_activation_state.cc
-index a962817..87937e8 100644
+index a962817baf..87937e871f 100644
 --- a/third_party/blink/common/frame/user_activation_state.cc
 +++ b/third_party/blink/common/frame/user_activation_state.cc
 @@ -37,6 +37,10 @@ void UserActivationState::Activate(
@@ -54,7 +54,7 @@ index a962817..87937e8 100644
  
  UserActivationNotificationType UserActivationState::EffectiveNotificationType()
 diff --git a/third_party/blink/public/common/frame/user_activation_state.h b/third_party/blink/public/common/frame/user_activation_state.h
-index 3c643b1..4528f57 100644
+index 3c643b11b0..4528f57088 100644
 --- a/third_party/blink/public/common/frame/user_activation_state.h
 +++ b/third_party/blink/public/common/frame/user_activation_state.h
 @@ -120,6 +120,11 @@ class BLINK_COMMON_EXPORT UserActivationState {
@@ -81,10 +81,10 @@ index 3c643b1..4528f57 100644
  
    // Tracks the expiry of |kInteraction| notification for UMA data.
 diff --git a/third_party/blink/renderer/core/frame/frame.h b/third_party/blink/renderer/core/frame/frame.h
-index 671a851..f813c39 100644
+index d7b481304a..ecc0db9114 100644
 --- a/third_party/blink/renderer/core/frame/frame.h
 +++ b/third_party/blink/renderer/core/frame/frame.h
-@@ -248,6 +248,14 @@ class CORE_EXPORT Frame : public GarbageCollected<Frame> {
+@@ -286,6 +286,14 @@ class CORE_EXPORT Frame : public GarbageCollected<Frame> {
      return user_activation_state_.HasBeenActive();
    }
  
@@ -100,7 +100,7 @@ index 671a851..f813c39 100644
    // nature.
    bool LastActivationWasRestricted() const {
 diff --git a/third_party/blink/renderer/core/frame/user_activation.cc b/third_party/blink/renderer/core/frame/user_activation.cc
-index abd5bbc..24f0bc9 100644
+index abd5bbc6a7..24f0bc929b 100644
 --- a/third_party/blink/renderer/core/frame/user_activation.cc
 +++ b/third_party/blink/renderer/core/frame/user_activation.cc
 @@ -12,8 +12,8 @@ namespace blink {

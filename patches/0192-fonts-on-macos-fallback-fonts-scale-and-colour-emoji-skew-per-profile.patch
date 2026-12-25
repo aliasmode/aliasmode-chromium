@@ -19,7 +19,7 @@ Without --fingerprint-noise=2 nothing changes. Windows and Linux hosts are
 not changed: the helper is built there, and no code calls it.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
-index 1a6176f..21390a3 100644
+index 1a6176fb49..21390a34e6 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 @@ -20,9 +20,15 @@
@@ -86,7 +86,7 @@ index 1a6176f..21390a3 100644
 +
  }  // namespace blink
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.h b/third_party/blink/renderer/platform/fonts/font_platform_data.h
-index c94f6a7..72bb4ce 100644
+index c94f6a740a..72bb4ce39d 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.h
 +++ b/third_party/blink/renderer/platform/fonts/font_platform_data.h
 @@ -177,6 +177,11 @@ class PLATFORM_EXPORT FontPlatformData
@@ -102,7 +102,7 @@ index c94f6a7..72bb4ce 100644
  
  #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_PLATFORM_DATA_H_
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-index 931cbc3..4a7bd13 100644
+index 931cbc306c..4a7bd13dcd 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 @@ -43,6 +43,7 @@
@@ -138,7 +138,7 @@ index 931cbc3..4a7bd13 100644
        font_description.TextRendering(), ResolvedFontFeatures(),
        platform_data.Orientation(), font_description.FontOpticalSizing(),
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
-index 26d99ae..e17bcf2 100644
+index 26d99ae88d..e17bcf2b3e 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm
 @@ -254,7 +254,10 @@ SkFont FontPlatformData::CreateSkFont(

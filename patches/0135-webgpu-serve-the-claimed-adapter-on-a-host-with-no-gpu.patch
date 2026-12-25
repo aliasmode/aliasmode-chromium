@@ -60,10 +60,10 @@ index 98d9fa9900..c580088802 100644
           (context.requested_adapter == WebGPUAdapterName::kDefault ||
            context.requested_adapter == WebGPUAdapterName::kSwiftShader);
 diff --git a/gpu/command_buffer/service/shared_image/gl_texture_image_backing_factory.cc b/gpu/command_buffer/service/shared_image/gl_texture_image_backing_factory.cc
-index 91b15d3396..2231f3cff6 100644
+index 5775870009..edcf33ccbd 100644
 --- a/gpu/command_buffer/service/shared_image/gl_texture_image_backing_factory.cc
 +++ b/gpu/command_buffer/service/shared_image/gl_texture_image_backing_factory.cc
-@@ -64,14 +64,10 @@ GLTextureImageBackingFactory::GLTextureImageBackingFactory(
+@@ -66,14 +66,10 @@ GLTextureImageBackingFactory::GLTextureImageBackingFactory(
          (void)gpu_preferences;
  #if BUILDFLAG(IS_LINUX) && BUILDFLAG(USE_DAWN)
          const auto* profile = base::apostate::Profile::Get();
@@ -79,7 +79,7 @@ index 91b15d3396..2231f3cff6 100644
              // IsSupported checks the actual requesting Skia context below.
              .shared_context_is_gl = true,
              .safe = !gpu_preferences.enable_unsafe_webgpu &&
-@@ -86,6 +82,8 @@ GLTextureImageBackingFactory::GLTextureImageBackingFactory(
+@@ -88,6 +84,8 @@ GLTextureImageBackingFactory::GLTextureImageBackingFactory(
              .requested_adapter = gpu_preferences.use_webgpu_adapter,
              .profile_declares_webgpu_adapter =
                  webgpu::ProfileDeclaresWebGPUAdapter(*profile),
@@ -89,10 +89,10 @@ index 91b15d3396..2231f3cff6 100644
  #else
          return false;
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 3866187621..858568c544 100644
+index 9cf8af75ea..6c300ebb8a 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-@@ -1187,10 +1187,8 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+@@ -1166,10 +1166,8 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
  
    dawn::native::DawnInstanceDescriptor provider_descriptor;
  #if BUILDFLAG(IS_LINUX)
@@ -104,7 +104,7 @@ index 3866187621..858568c544 100644
          .shared_context_is_gl = shared_context_state_ && shared_context_state_->GrContextIsGL(),
          .safe = safety_level() == SafetyLevel::kSafe,
          .has_dawn_overrides = !require_enabled_toggles_.empty() ||
-@@ -1198,6 +1196,7 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+@@ -1177,6 +1175,7 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
          .force_compat = force_webgpu_compat_,
          .requested_adapter = use_webgpu_adapter_,
          .profile_declares_webgpu_adapter = ProfileDeclaresWebGPUAdapter(*profile),

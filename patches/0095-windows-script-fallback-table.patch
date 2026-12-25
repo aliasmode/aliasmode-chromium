@@ -10,7 +10,7 @@ uncovered character then follows a Windows machine's fallback choice
 wherever the host has that font.
 
 diff --git a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
-index 255994f..45b9e06 100644
+index 255994f82c..45b9e06ec2 100644
 --- a/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 +++ b/third_party/blink/renderer/platform/fonts/linux/font_cache_linux.cc
 @@ -27,6 +27,7 @@

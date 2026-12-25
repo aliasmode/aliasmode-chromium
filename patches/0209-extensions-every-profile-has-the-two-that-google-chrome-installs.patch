@@ -23,17 +23,18 @@ now leaves the ones of these two, so a browser that starts with a list of
 extensions keeps them too. No other extension is let in by that.
 
 diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/extensions/extension_service.cc
+index 8c68045e95..392c6c34e0 100644
 --- a/chrome/browser/extensions/extension_service.cc
 +++ b/chrome/browser/extensions/extension_service.cc
-@@ -13,6 +13,7 @@
- #include <set>
+@@ -14,6 +14,7 @@
  #include <utility>
+ #include <vector>
  
 +#include "base/apostate/chrome_release.h"
  #include "base/auto_reset.h"
  #include "base/check_op.h"
  #include "base/command_line.h"
-@@ -275,7 +276,19 @@ ExtensionService::ExtensionService(
+@@ -282,7 +283,19 @@ ExtensionService::ExtensionService(
                              profile));
    }
  
@@ -55,6 +56,7 @@ diff --git a/chrome/browser/extensions/extension_service.cc b/chrome/browser/ext
    }
  
 diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/browser/extensions/external_component_loader.cc
+index a0155d543a..63a4b2933e 100644
 --- a/chrome/browser/extensions/external_component_loader.cc
 +++ b/chrome/browser/extensions/external_component_loader.cc
 @@ -4,6 +4,7 @@
@@ -79,6 +81,7 @@ diff --git a/chrome/browser/extensions/external_component_loader.cc b/chrome/bro
    {
      // Only load the Assessment Assistant if the current session is managed.
 diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browser/extensions/external_provider_impl.cc
+index 6063cf9b38..26534d2aa8 100644
 --- a/chrome/browser/extensions/external_provider_impl.cc
 +++ b/chrome/browser/extensions/external_provider_impl.cc
 @@ -50,6 +50,7 @@
@@ -89,7 +92,7 @@ diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browse
  #include "extensions/browser/extension_registry.h"
  #include "extensions/browser/external_install_info.h"
  #include "extensions/browser/external_provider_interface.h"
-@@ -127,6 +128,43 @@ bool ShouldUninstallExtensionReplacedByArcApp(const std::string& extension_id) {
+@@ -128,6 +129,43 @@ bool ShouldUninstallExtensionReplacedByArcApp(const std::string& extension_id) {
  
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -133,7 +136,7 @@ diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browse
  }  // namespace
  
  // Constants for keeping track of extension preferences in a dictionary.
-@@ -714,6 +752,17 @@ void ExternalProviderImpl::CreateExternalProviders(
+@@ -727,6 +765,17 @@ void ExternalProviderImpl::CreateExternalProviders(
      ProviderCollection* provider_list) {
    TRACE_EVENT0("browser,startup",
                 "ExternalProviderImpl::CreateExternalProviders");
@@ -151,7 +154,7 @@ diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browse
    scoped_refptr<ExternalLoader> external_loader;
    scoped_refptr<ExternalLoader> external_recommended_loader;
    [[maybe_unused]] ManifestLocation crx_location =
-@@ -923,35 +972,7 @@ void ExternalProviderImpl::CreateExternalProviders(
+@@ -936,35 +985,7 @@ void ExternalProviderImpl::CreateExternalProviders(
  #endif
    }
  
@@ -189,6 +192,7 @@ diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browse
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (base::FeatureList::IsEnabled(features::kInitialExternalExtensions)) {
 diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/browser/extensions/preinstalled_extensions.cc
+index f0c36044ef..b3e31a97a6 100644
 --- a/chrome/browser/extensions/preinstalled_extensions.cc
 +++ b/chrome/browser/extensions/preinstalled_extensions.cc
 @@ -11,6 +11,7 @@
@@ -263,6 +267,7 @@ diff --git a/chrome/browser/extensions/preinstalled_extensions.cc b/chrome/brows
  }
  
 diff --git a/chrome/browser/extensions/preinstalled_extensions.h b/chrome/browser/extensions/preinstalled_extensions.h
+index 399a7f4b8d..255fa4796d 100644
 --- a/chrome/browser/extensions/preinstalled_extensions.h
 +++ b/chrome/browser/extensions/preinstalled_extensions.h
 @@ -7,8 +7,11 @@
@@ -318,6 +323,7 @@ diff --git a/chrome/browser/extensions/preinstalled_extensions.h b/chrome/browse
  
  }  // namespace preinstalled_extensions
 diff --git a/components/update_client/update_query_params.cc b/components/update_client/update_query_params.cc
+index b865f09a02..c0cab3f1d2 100644
 --- a/components/update_client/update_query_params.cc
 +++ b/components/update_client/update_query_params.cc
 @@ -4,6 +4,7 @@
@@ -343,6 +349,7 @@ diff --git a/components/update_client/update_query_params.cc b/components/update
        return kWebView;
      case UpdateQueryParams::IOS_WEBVIEW:
 diff --git a/extensions/browser/crx_installer.cc b/extensions/browser/crx_installer.cc
+index 9b74f8f0b9..73facd1fe9 100644
 --- a/extensions/browser/crx_installer.cc
 +++ b/extensions/browser/crx_installer.cc
 @@ -1215,6 +1215,12 @@ bool CrxInstaller::AcquireKeepAlive() {
@@ -359,6 +366,7 @@ diff --git a/extensions/browser/crx_installer.cc b/extensions/browser/crx_instal
        ->GetInstallTracker(browser_context())
        ->OnBeginCrxInstall(expected_id_);
 diff --git a/extensions/browser/extension_registrar.h b/extensions/browser/extension_registrar.h
+index 3ae621b815..8746989585 100644
 --- a/extensions/browser/extension_registrar.h
 +++ b/extensions/browser/extension_registrar.h
 @@ -376,6 +376,9 @@ class ExtensionRegistrar : public KeyedService,

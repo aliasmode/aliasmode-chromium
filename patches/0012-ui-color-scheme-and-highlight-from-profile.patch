@@ -108,7 +108,7 @@ index 2e51a2527f..3ddbe856a8 100644
  #endif
  
 diff --git a/ui/native_theme/native_theme.cc b/ui/native_theme/native_theme.cc
-index 412c163a23..bc65fbd3a1 100644
+index 02e2c039e8..bf308892f4 100644
 --- a/ui/native_theme/native_theme.cc
 +++ b/ui/native_theme/native_theme.cc
 @@ -4,6 +4,8 @@
@@ -120,7 +120,7 @@ index 412c163a23..bc65fbd3a1 100644
  #include <stddef.h>
  
  #include <algorithm>
-@@ -622,8 +624,22 @@ ColorProviderKey::ForcedColors NativeTheme::CalculateForcedColors() const {
+@@ -628,8 +630,22 @@ ColorProviderKey::ForcedColors NativeTheme::CalculateForcedColors() const {
  
  NativeTheme::PreferredColorScheme NativeTheme::CalculatePreferredColorScheme()
      const {

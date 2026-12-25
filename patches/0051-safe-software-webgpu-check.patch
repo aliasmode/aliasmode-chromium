@@ -6,10 +6,10 @@ validation and small compute and texture transfers. It uses no unsafe
 WebGPU switches. It is test-only and changes nothing a page sees.
 
 diff --git a/gpu/BUILD.gn b/gpu/BUILD.gn
-index d7056881ab..18eed76d46 100644
+index 15a66a2a89..d418baf87f 100644
 --- a/gpu/BUILD.gn
 +++ b/gpu/BUILD.gn
-@@ -995,3 +995,24 @@ mojolpm_fuzzer_test("shared_image_stub_mojolpm_fuzzer") {
+@@ -1019,3 +1019,24 @@ mojolpm_fuzzer_test("shared_image_stub_mojolpm_fuzzer") {
      deps += [ "//ui/ozone" ]
    }
  }

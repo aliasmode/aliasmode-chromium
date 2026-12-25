@@ -19,7 +19,7 @@ Widths and bounding boxes do not change. The curve is a surface of
 0193, and absent without the switch.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 46bffad..1f1c1c6 100644
+index 46bffadfea..1f1c1c61dc 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
 @@ -6,6 +6,7 @@
@@ -70,7 +70,7 @@ index 46bffad..1f1c1c6 100644
    const std::string& identity = Identity();
    if (identity.empty()) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 20cde1f..5e7077f 100644
+index 20cde1f13e..5e7077f9f2 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -6,6 +6,7 @@
@@ -108,7 +108,7 @@ index 20cde1f..5e7077f 100644
  // one ProfileNoiseBits() value.
  BASE_EXPORT uint64_t MixProfileNoise(uint64_t bits, uint64_t value);
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 64f971a..2094e70 100644
+index 001bf80d1c..3a8a2c4508 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -38,6 +38,7 @@
@@ -154,7 +154,7 @@ index 64f971a..2094e70 100644
  FontCache::~FontCache() = default;
  
 diff --git a/third_party/skia/include/ports/SkTypeface_fontations.h b/third_party/skia/include/ports/SkTypeface_fontations.h
-index dc01f5e..dfb885d 100644
+index dc01f5e673..dfb885dd43 100644
 --- a/third_party/skia/include/ports/SkTypeface_fontations.h
 +++ b/third_party/skia/include/ports/SkTypeface_fontations.h
 @@ -21,4 +21,10 @@ SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(std::unique_ptr<SkStreamAsse
@@ -169,7 +169,7 @@ index dc01f5e..dfb885d 100644
 +
  #endif
 diff --git a/third_party/skia/src/core/SkScalerContext.h b/third_party/skia/src/core/SkScalerContext.h
-index 9b85281..97b654e 100644
+index 9b8528178d..97b654e81a 100644
 --- a/third_party/skia/src/core/SkScalerContext.h
 +++ b/third_party/skia/src/core/SkScalerContext.h
 @@ -115,6 +115,11 @@ public:
@@ -185,7 +185,7 @@ index 9b85281..97b654e 100644
      const SkMaskGamma& cachedMaskGamma() const {
          return CachedMaskGamma(fContrast, fDeviceGamma);
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index f2bf3bf..2c9f236 100644
+index 95cc446290..e6c683301d 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -24,6 +24,7 @@

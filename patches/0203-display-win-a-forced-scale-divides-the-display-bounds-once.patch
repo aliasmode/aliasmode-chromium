@@ -13,6 +13,7 @@ The bounds are now set again after the constructor, so they are the ones
 Chrome has without the switch.
 
 diff --git a/ui/display/win/screen_win.cc b/ui/display/win/screen_win.cc
+index 4c7514120b..dbf150379c 100644
 --- a/ui/display/win/screen_win.cc
 +++ b/ui/display/win/screen_win.cc
 @@ -293,6 +293,9 @@ Display CreateDisplayFromDisplayInfo(

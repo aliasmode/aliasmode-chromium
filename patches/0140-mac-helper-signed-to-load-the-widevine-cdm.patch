@@ -21,26 +21,27 @@ index 0000000000..8cc185af8d
 +</dict>
 +</plist>
 diff --git a/chrome/installer/mac/BUILD.gn b/chrome/installer/mac/BUILD.gn
-index f3534c84b4..07cf307dab 100644
+index f3afb23f29..07e147f62d 100644
 --- a/chrome/installer/mac/BUILD.gn
 +++ b/chrome/installer/mac/BUILD.gn
-@@ -141,6 +141,7 @@ copy("copies") {
-   sources = [
-     "$root_gen_dir/chrome/app-entitlements.plist",
+@@ -152,6 +152,7 @@ copy("copies") {
+     "$root_gen_dir/chrome/helper-gpu-entitlements.plist",
+     "$root_gen_dir/chrome/helper-renderer-entitlements.plist",
      "$root_out_dir/dmg_tool",
 +    "//chrome/app/helper-entitlements.plist",
      "$root_out_dir/hfs_tool",
      "$root_out_dir/tag",
-     "//chrome/app/helper-gpu-entitlements.plist",
+     "pkg-dmg",
 diff --git a/chrome/installer/mac/signing/parts.py b/chrome/installer/mac/signing/parts.py
-index caf9b6f544..5534f0ac61 100644
+index 79101bd7a4..887cbf98be 100644
 --- a/chrome/installer/mac/signing/parts.py
 +++ b/chrome/installer/mac/signing/parts.py
-@@ -60,7 +60,12 @@ def get_parts(config):
+@@ -63,8 +63,12 @@ def get_parts(config):
          'helper-app': CodeSignedProduct(
              '{0.framework_dir}/Helpers/{0.product} Helper.app'.format(config),
              '{}.helper'.format(uncustomized_bundle_id),
 -            options=CodeSignOptions.FULL_HARDENED_RUNTIME_OPTIONS,
+-            entitlements=helper_entitlements,
 +            # Without library validation, so the Widevine CDM (signed by
 +            # Google, not by us) can load in this helper.
 +            options=CodeSignOptions.RESTRICT

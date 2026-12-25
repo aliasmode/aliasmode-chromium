@@ -10,10 +10,10 @@ profile keeps the build's own system-ui, because macOS resolves it to a
 face no family name reaches.
 
 diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
-index 3c4fed6..fac98b6 100644
+index a957360e8a..aca7b9e1f5 100644
 --- a/chrome/browser/chrome_content_browser_client.cc
 +++ b/chrome/browser/chrome_content_browser_client.cc
-@@ -4947,6 +4947,18 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
+@@ -5077,6 +5077,18 @@ void ChromeContentBrowserClient::OverrideWebPreferences(
        }
        (*map)[blink::web_pref::kCommonScript] = base::UTF8ToUTF16(family);
      }
@@ -33,7 +33,7 @@ index 3c4fed6..fac98b6 100644
  
    web_prefs->default_font_size =
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 255c9a4..d5a85b3 100644
+index 81bac35ff9..8f251e571b 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -120,6 +120,31 @@ bool StripOneSuffix(std::string_view& name,

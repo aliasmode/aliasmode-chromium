@@ -28,7 +28,7 @@ number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b5829..7f44309 100644
+index 76b58297ea..583548b098 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,13 @@
@@ -260,7 +260,7 @@ index 76b5829..7f44309 100644
  #endif
  }
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.h b/third_party/blink/renderer/platform/fonts/font_metrics.h
-index 2a72b80..7c6cb23 100644
+index 2a72b805c7..7c6cb237bb 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.h
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.h
 @@ -31,6 +31,7 @@
@@ -288,7 +288,7 @@ index 2a72b80..7c6cb23 100644
    friend class SimpleFontData;
  
 diff --git a/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc b/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
-index f8a30e9..ad7f980 100644
+index f8a30e9fed..ad7f980a59 100644
 --- a/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
 +++ b/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
 @@ -7,6 +7,7 @@
@@ -319,7 +319,7 @@ index f8a30e9..ad7f980 100644
    // Check if the font has `chws` (or `vchw` in vertical.)
    const hb_tag_t chws_tag =
 diff --git a/third_party/blink/renderer/platform/fonts/simple_font_data.cc b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
-index e218d85..5a7f1f5 100644
+index e218d85a9f..5a7f1f5179 100644
 --- a/third_party/blink/renderer/platform/fonts/simple_font_data.cc
 +++ b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
 @@ -123,9 +123,9 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,

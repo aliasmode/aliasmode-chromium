@@ -7,10 +7,10 @@ a Linux host without a sound card. Other builds now return the English
 Windows name.
 
 diff --git a/media/audio/audio_device_description.cc b/media/audio/audio_device_description.cc
-index 27b6475b97..bd594d48e0 100644
+index c25354815a..6c3d52cda7 100644
 --- a/media/audio/audio_device_description.cc
 +++ b/media/audio/audio_device_description.cc
-@@ -156,7 +156,9 @@ std::string AudioDeviceDescription::GetCommunicationsDeviceName() {
+@@ -153,7 +153,9 @@ std::string AudioDeviceDescription::GetCommunicationsDeviceName() {
    // is deprecated.
    return "";
  #else

@@ -24,6 +24,7 @@ The profile is still in that study's group. --enable-features and
 --disable-features win over the seed and over this.
 
 diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/browser/metrics/chrome_feature_list_creator.cc
+index 55799eb860..92ee467e04 100644
 --- a/chrome/browser/metrics/chrome_feature_list_creator.cc
 +++ b/chrome/browser/metrics/chrome_feature_list_creator.cc
 @@ -4,6 +4,7 @@
@@ -34,7 +35,7 @@ diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/brow
  #include <memory>
  #include <string>
  #include <utility>
-@@ -31,6 +32,7 @@
+@@ -27,6 +28,7 @@
  #include "components/variations/variations_ids_provider.h"
  #include "components/webui/flags/flags_state.h"
  #include "components/webui/flags/flags_storage.h"
@@ -42,7 +43,7 @@ diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/brow
  #include "content/public/common/content_switch_dependent_feature_overrides.h"
  #include "ui/base/resource/resource_bundle.h"
  
-@@ -246,5 +248,12 @@ ChromeFeatureListCreator::GetPlatformFieldTrials() {
+@@ -216,5 +218,12 @@ ChromeFeatureListCreator::GetPlatformFieldTrials() {
  std::vector<base::FeatureList::FeatureOverrideInfo>
  ChromeFeatureListCreator::GetExtraFeatureOverrides(
      const base::CommandLine& command_line) {
@@ -57,6 +58,7 @@ diff --git a/chrome/browser/metrics/chrome_feature_list_creator.cc b/chrome/brow
 +  return overrides;
  }
 diff --git a/chrome/browser/metrics/variations/chrome_variations_service_client.cc b/chrome/browser/metrics/variations/chrome_variations_service_client.cc
+index 835f4bd756..0a14298f64 100644
 --- a/chrome/browser/metrics/variations/chrome_variations_service_client.cc
 +++ b/chrome/browser/metrics/variations/chrome_variations_service_client.cc
 @@ -6,6 +6,7 @@
@@ -78,6 +80,7 @@ diff --git a/chrome/browser/metrics/variations/chrome_variations_service_client.
    return chrome::GetChannel();
  }
 diff --git a/components/metrics/entropy_state.cc b/components/metrics/entropy_state.cc
+index 20da330b80..cd19653327 100644
 --- a/components/metrics/entropy_state.cc
 +++ b/components/metrics/entropy_state.cc
 @@ -4,16 +4,25 @@
@@ -161,6 +164,7 @@ diff --git a/components/metrics/entropy_state.cc b/components/metrics/entropy_st
    // Only try to load the value from prefs if the user did not request a reset.
    // Otherwise, skip to generating a new value. We would have already returned
 diff --git a/components/variations/client_filterable_state.cc b/components/variations/client_filterable_state.cc
+index 9fb1df2292..3cb7d2bf88 100644
 --- a/components/variations/client_filterable_state.cc
 +++ b/components/variations/client_filterable_state.cc
 @@ -4,6 +4,7 @@
@@ -187,6 +191,7 @@ diff --git a/components/variations/client_filterable_state.cc b/components/varia
    return Study::PLATFORM_WINDOWS;
  #elif BUILDFLAG(IS_IOS)
 diff --git a/components/variations/service/variations_field_trial_creator.cc b/components/variations/service/variations_field_trial_creator.cc
+index 6f237886f7..5540c6b1d9 100644
 --- a/components/variations/service/variations_field_trial_creator.cc
 +++ b/components/variations/service/variations_field_trial_creator.cc
 @@ -14,6 +14,7 @@
@@ -197,7 +202,7 @@ diff --git a/components/variations/service/variations_field_trial_creator.cc b/c
  #include "base/base64.h"
  #include "base/base_switches.h"
  #include "base/command_line.h"
-@@ -428,7 +429,11 @@ VariationsFieldTrialCreator::GetClientFilterableStateForVersion(
+@@ -429,7 +430,11 @@ VariationsFieldTrialCreator::GetClientFilterableStateForVersion(
    state->locale = application_locale_;
    state->reference_date = GetSeedStore()->GetTimeForStudyDateChecks(
        /*is_safe_seed=*/false);
@@ -211,6 +216,7 @@ diff --git a/components/variations/service/variations_field_trial_creator.cc b/c
    state->channel =
        ConvertProductChannelToStudyChannel(client_->GetChannelForVariations());
 diff --git a/components/variations/service/variations_service.cc b/components/variations/service/variations_service.cc
+index 76d6bdc9a9..37be509b9b 100644
 --- a/components/variations/service/variations_service.cc
 +++ b/components/variations/service/variations_service.cc
 @@ -16,6 +16,7 @@

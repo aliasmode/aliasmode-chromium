@@ -21,7 +21,7 @@ Every profile with --fingerprint-noise reads new canvas and WebGL
 hashes once, as after a driver update.
 
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index a0a76fe..775607f 100644
+index a0a76feae9..775607f791 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
 @@ -20,8 +20,9 @@ BASE_EXPORT bool ProfileNoiseEnabled();
@@ -37,7 +37,7 @@ index a0a76fe..775607f 100644
  
  // 64 bits derived from the profile identity and `domain`, the same in every
 diff --git a/base/base_switches.h b/base/base_switches.h
-index 4f4a5cd..fcdec66 100644
+index c2117676b6..81998c9589 100644
 --- a/base/base_switches.h
 +++ b/base/base_switches.h
 @@ -19,13 +19,14 @@ namespace switches {
@@ -63,10 +63,10 @@ index 4f4a5cd..fcdec66 100644
  
  // Disables the crash reporting.
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-index c8138f6..8e45bab 100644
+index e21d682afa..a426af8f8c 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.cc
-@@ -48,35 +48,17 @@ struct Policy {
+@@ -77,35 +77,17 @@ struct Policy {
    uint64_t seed = 0;
  };
  
@@ -113,7 +113,7 @@ index c8138f6..8e45bab 100644
  
  const Policy& GetPolicy() {
 diff --git a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
-index 51ab8ce..6926f07 100644
+index 51ab8ce9c4..6926f07480 100644
 --- a/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 +++ b/third_party/blink/renderer/core/canvas_interventions/apostate_readback_noise.h
 @@ -23,6 +23,10 @@ namespace blink {

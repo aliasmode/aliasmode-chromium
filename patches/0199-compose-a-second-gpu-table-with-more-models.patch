@@ -12,7 +12,7 @@ and everything keyed on it. The drawn id also resolves the gpu_identity
 parent, because machine_class, cpu and memory are keyed on it.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 71d8f78..c4e5160 100644
+index 4e8f63fe16..5affd22fc9 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -298,6 +298,14 @@ FilterOutcome FilterServable(const DispersionAxis& axis,
@@ -38,7 +38,7 @@ index 71d8f78..c4e5160 100644
      switches::kFingerprintMediaCatalogue,
      switches::kFingerprintGpuVendor,
      switches::kFingerprintGpuRenderer,
-@@ -1427,6 +1436,11 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1428,6 +1437,11 @@ std::optional<Composition> Compose(const ComposeRequest& request,
                                                     : "media_topology_v2")) {
        continue;
      }
@@ -50,7 +50,7 @@ index 71d8f78..c4e5160 100644
  
      // The voices table is keyed on the application locale the launch named, so
      // the locale surface has to be settled before it. It is settled as late as
-@@ -1554,7 +1568,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1555,7 +1569,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
      // being written over the result, so whatever is chosen is still a measured
      // member of this anchor and still the member WebGPU and the GL cluster
      // come from.
@@ -59,7 +59,7 @@ index 71d8f78..c4e5160 100644
          !NarrowToNamedIdentity(outcome.options, axis.axis, request.overrides,
                                 *anchor, rejection)) {
        return std::nullopt;
-@@ -1583,7 +1597,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1584,7 +1598,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
        if (axis.axis == "panel") {
          panel_resolved = true;
        }
@@ -71,7 +71,7 @@ index 71d8f78..c4e5160 100644
          // WebGPU belongs to the resolved member, not to the anchor: it is the
          // one part of a capability cluster that is not anchor-wide. Some
          // members measured no adapter at all (two of the Linux/Vulkan anchor's
-@@ -2009,6 +2026,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2010,6 +2027,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
    request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);
@@ -83,7 +83,7 @@ index 71d8f78..c4e5160 100644
                                  switches::kFingerprintMediaCatalogue) == "2"
                                  ? 2
 diff --git a/base/apostate/compose.h b/base/apostate/compose.h
-index 5b233d5..1f15a72 100644
+index 5b233d5379..1f15a724df 100644
 --- a/base/apostate/compose.h
 +++ b/base/apostate/compose.h
 @@ -95,6 +95,13 @@ inline constexpr char kFingerprintAnchor[] = "fingerprint-anchor";

@@ -12,7 +12,7 @@ platform's default placement on it. Explicit bounds, --window-size,
 --window-position, --start-maximized and saved placement stay upstream.
 
 diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
-index 4f51764..2068a9e 100644
+index 9d179f824d..64b9cd1593 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer.cc
 +++ b/chrome/browser/ui/window_sizer/window_sizer.cc
 @@ -5,8 +5,11 @@
@@ -27,7 +27,7 @@ index 4f51764..2068a9e 100644
  #include "base/command_line.h"
  #include "base/functional/function_ref.h"
  #include "base/memory/raw_ptr.h"
-@@ -206,6 +209,107 @@ class DefaultStateProvider : public WindowSizer::StateProvider {
+@@ -228,6 +231,107 @@ class DefaultStateProvider : public WindowSizer::StateProvider {
    const raw_ptr<BrowserWindowInterface> browser_;
  };
  
@@ -135,7 +135,7 @@ index 4f51764..2068a9e 100644
  }  // namespace
  
  WindowSizer::WindowSizer(std::unique_ptr<StateProvider> state_provider,
-@@ -253,8 +357,18 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
+@@ -275,8 +379,18 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
      gfx::Rect* bounds,
      ui::mojom::WindowShowState* show_state) {
    if (bounds->IsEmpty()) {
@@ -154,7 +154,7 @@ index 4f51764..2068a9e 100644
        return;
      }
      // See if there's saved placement information.
-@@ -264,7 +378,7 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
+@@ -286,7 +400,7 @@ void WindowSizer::DetermineWindowBoundsAndShowState(
  
      // No saved placement, figure out some sensible default size based on
      // the user's screen size.
@@ -163,7 +163,7 @@ index 4f51764..2068a9e 100644
      return;
    }
  
-@@ -294,7 +408,8 @@ bool WindowSizer::GetLastActiveWindowBounds(
+@@ -316,7 +430,8 @@ bool WindowSizer::GetLastActiveWindowBounds(
        !state_provider_->GetLastActiveWindowState(bounds, show_state)) {
      return false;
    }

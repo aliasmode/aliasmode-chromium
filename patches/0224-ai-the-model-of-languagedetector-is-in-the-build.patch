@@ -12,7 +12,7 @@ directory when Chrome's first fetch of models would have brought it; a later
 launch finds it there.
 
 diff --git a/chrome/browser/browser_resources.grd b/chrome/browser/browser_resources.grd
-index c1b55f0..faaac12 100644
+index c1b55f0b74..faaac1245c 100644
 --- a/chrome/browser/browser_resources.grd
 +++ b/chrome/browser/browser_resources.grd
 @@ -188,6 +188,9 @@
@@ -26,7 +26,7 @@ index c1b55f0..faaac12 100644
        <include name="IDR_NETWORK_SPEECH_SYNTHESIS_MANIFEST_MV3" file="resources\network_speech_synthesis\mv3\manifest.json" type="BINDATA" />
        <include name="IDR_READING_MODE_GDOCS_HELPER_MANIFEST" file="resources\reading_mode_gdocs_helper\manifest.json" type="BINDATA" />
 diff --git a/chrome/browser/language_detection/BUILD.gn b/chrome/browser/language_detection/BUILD.gn
-index 839c828..b8c310e 100644
+index 839c828e56..b8c310e643 100644
 --- a/chrome/browser/language_detection/BUILD.gn
 +++ b/chrome/browser/language_detection/BUILD.gn
 @@ -15,8 +15,11 @@ source_set("impl") {
@@ -42,7 +42,7 @@ index 839c828..b8c310e 100644
  }
  
 diff --git a/chrome/browser/language_detection/language_detection_model_service_factory.cc b/chrome/browser/language_detection/language_detection_model_service_factory.cc
-index 20523ac..b75364a 100644
+index 20523ac514..b75364abde 100644
 --- a/chrome/browser/language_detection/language_detection_model_service_factory.cc
 +++ b/chrome/browser/language_detection/language_detection_model_service_factory.cc
 @@ -4,18 +4,106 @@
@@ -169,7 +169,7 @@ index 20523ac..b75364a 100644
    return nullptr;
  }
 diff --git a/components/language_detection/core/browser/language_detection_model_provider.h b/components/language_detection/core/browser/language_detection_model_provider.h
-index 7de0605..4f5916f 100644
+index 7de0605bc9..4f5916f91c 100644
 --- a/components/language_detection/core/browser/language_detection_model_provider.h
 +++ b/components/language_detection/core/browser/language_detection_model_provider.h
 @@ -61,6 +61,11 @@ class LanguageDetectionModelProvider {

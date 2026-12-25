@@ -60,10 +60,10 @@ index 575a00e917..c84de33afe 100644
  };
  
 diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
-index 92df7464bc..0a45788828 100644
+index 0c97c883a1..66675ea852 100644
 --- a/components/embedder_support/user_agent_utils.cc
 +++ b/components/embedder_support/user_agent_utils.cc
-@@ -217,6 +217,21 @@ const blink::UserAgentBrandList GetUserAgentBrandFullVersionListInternal(
+@@ -451,6 +451,21 @@ std::string BuildUserAgentFromProduct(const std::string& product) {
  // Internal function to handle return the full or "reduced" user agent string,
  // depending on the Reduce User-Agent reduction phase features.
  std::string GetUserAgentInternal() {

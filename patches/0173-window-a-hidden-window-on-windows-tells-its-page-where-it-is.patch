@@ -13,10 +13,10 @@ shown for the first time is in its window before it is visible, and stock tells
 its page that it is visible before it tells where.
 
 diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
-index dffc929..15dced4 100644
+index 44f0092a87..6d1193fb4c 100644
 --- a/content/browser/renderer_host/render_widget_host_impl.cc
 +++ b/content/browser/renderer_host/render_widget_host_impl.cc
-@@ -727,7 +727,44 @@ void RenderWidgetHostImpl::SendScreenRects() {
+@@ -791,7 +791,44 @@ void RenderWidgetHostImpl::SendScreenRects() {
    if (is_hidden_) {
      // On GTK, this comes in for backgrounded tabs. Ignore, to match what
      // happens on Win & Mac, and when the view is shown it'll call this again.

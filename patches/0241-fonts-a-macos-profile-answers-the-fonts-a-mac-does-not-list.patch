@@ -11,7 +11,7 @@ older programs have for a style (Avenir Black) and by its name in any
 language, so there such a name shows when the family behind it does.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 1bf35bb..8e43cce 100644
+index 1bf35bb8ab..8e43cce8f8 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -1190,6 +1190,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
@@ -43,7 +43,7 @@ index 1bf35bb..8e43cce 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 3c67b0f..b5e0236 100644
+index 3c67b0ff4c..b5e0236602 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -645,6 +645,10 @@ class BASE_EXPORT Profile {
@@ -66,7 +66,7 @@ index 3c67b0f..b5e0236 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 60348e1..4515240 100644
+index 39eaff1913..daf3750ff3 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -145,6 +145,16 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
@@ -132,10 +132,10 @@ index 60348e1..4515240 100644
  
  // static
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index 264c1fa..02e7504 100644
+index edde2e2576..cd7376d348 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -168,6 +168,13 @@ class PLATFORM_EXPORT FontCache final {
+@@ -173,6 +173,13 @@ class PLATFORM_EXPORT FontCache final {
    static constexpr bool UsesWindowsFonts() { return false; }
  #endif
  
@@ -149,7 +149,7 @@ index 264c1fa..02e7504 100644
    // For a Windows persona, the listed family "<family> <weight word>" that
    // Windows answers `family` with when `family` itself is not listed: Windows
    // files Franklin Gothic Medium under Franklin Gothic as well, and fontconfig
-@@ -425,7 +432,8 @@ class PLATFORM_EXPORT FontCache final {
+@@ -481,7 +488,8 @@ class PLATFORM_EXPORT FontCache final {
        unique_name_typeface_cache_;
  
    // Whether an installed font that the profile lists answers to `family`, a
@@ -160,7 +160,7 @@ index 264c1fa..02e7504 100644
    HashMap<AtomicString, bool> reaches_listed_family_;
  
 diff --git a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
-index 98681bf..8390592 100644
+index 98681bfac3..8390592d79 100644
 --- a/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 +++ b/third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm
 @@ -389,6 +389,18 @@ void FontCache::InvalidateFromAnyThread() {

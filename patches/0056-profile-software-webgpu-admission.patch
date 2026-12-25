@@ -11,7 +11,7 @@ identity, limits and validation stay as SwiftShader reports them, and
 other profiles and contexts keep the upstream behavior.
 
 diff --git a/gpu/apostate_dawn_software_check.cc b/gpu/apostate_dawn_software_check.cc
-index 2369257..b546ca6 100644
+index 2369257389..b546ca64ea 100644
 --- a/gpu/apostate_dawn_software_check.cc
 +++ b/gpu/apostate_dawn_software_check.cc
 @@ -383,6 +383,7 @@ bool Run(State& state) {
@@ -23,10 +23,10 @@ index 2369257..b546ca6 100644
    native_desc.SetLoggingCallback([](wgpu::LoggingType, wgpu::StringView message, State* state) {
      std::lock_guard<std::mutex> lock(state->mutex);
 diff --git a/gpu/command_buffer/service/BUILD.gn b/gpu/command_buffer/service/BUILD.gn
-index 483085b..4326909 100644
+index b81a80be1f..a90f4e386a 100644
 --- a/gpu/command_buffer/service/BUILD.gn
 +++ b/gpu/command_buffer/service/BUILD.gn
-@@ -351,6 +351,7 @@ target(link_target_type, "gles2_sources") {
+@@ -353,6 +353,7 @@ target(link_target_type, "gles2_sources") {
        "webgpu_decoder.h",
        "webgpu_decoder_impl.cc",
        "webgpu_decoder_impl.h",
@@ -35,7 +35,7 @@ index 483085b..4326909 100644
    }
  
 diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
-index 6595d92..dfaf708 100644
+index 6595d926c2..dfaf708498 100644
 --- a/gpu/command_buffer/service/dawn_instance.cc
 +++ b/gpu/command_buffer/service/dawn_instance.cc
 @@ -56,13 +56,14 @@ DawnInstance::~DawnInstance() {
@@ -56,7 +56,7 @@ index 6595d92..dfaf708 100644
  
  // static
 diff --git a/gpu/command_buffer/service/dawn_instance.h b/gpu/command_buffer/service/dawn_instance.h
-index a93df58..376371a 100644
+index a93df5862e..376371ac20 100644
 --- a/gpu/command_buffer/service/dawn_instance.h
 +++ b/gpu/command_buffer/service/dawn_instance.h
 @@ -44,7 +44,8 @@ class GPU_GLES2_EXPORT DawnInstance
@@ -71,7 +71,7 @@ index a93df58..376371a 100644
    // instance doesn't leave the GPU process, unsafe APIs are always allowed.
 diff --git a/gpu/command_buffer/service/profile_software_webgpu_policy.h b/gpu/command_buffer/service/profile_software_webgpu_policy.h
 new file mode 100644
-index 0000000..9c31d8a
+index 0000000000..9c31d8adf9
 --- /dev/null
 +++ b/gpu/command_buffer/service/profile_software_webgpu_policy.h
 @@ -0,0 +1,43 @@
@@ -119,7 +119,7 @@ index 0000000..9c31d8a
 +}  // namespace gpu::webgpu
 +#endif  // GPU_COMMAND_BUFFER_SERVICE_PROFILE_SOFTWARE_WEBGPU_POLICY_H_
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 122b4ef..e33c440 100644
+index 996bd3a1a8..1778ad02e2 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
 @@ -11,6 +11,7 @@
@@ -146,7 +146,7 @@ index 122b4ef..e33c440 100644
  #include "ui/gl/gl_surface_egl.h"
  
  #if BUILDFLAG(IS_WIN)
-@@ -447,6 +450,7 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+@@ -404,6 +407,7 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
        WebGPUPowerPreference::kNone;
    bool force_fallback_adapter_ = false;
    bool webgpu_on_vk_gl_interop_ = false;
@@ -154,7 +154,7 @@ index 122b4ef..e33c440 100644
    bool force_webgpu_compat_ = false;
    std::vector<std::string> require_enabled_toggles_;
    std::vector<std::string> require_disabled_toggles_;
-@@ -1179,6 +1183,32 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+@@ -1158,6 +1162,32 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
    tiered_adapter_limits_ = !std::ranges::contains(require_disabled_toggles_,
                                                    "tiered_adapter_limits");
  
@@ -187,7 +187,7 @@ index 122b4ef..e33c440 100644
    DawnProcTable wire_procs = dawn::native::GetProcs();
    wire_procs.createInstance =
        [](const WGPUInstanceDescriptor*) -> WGPUInstance { NOTREACHED(); };
-@@ -1820,7 +1850,9 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
+@@ -1805,7 +1835,9 @@ wgpu::Adapter WebGPUDecoderImpl::CreatePreferredAdapter(
      wgpu::AdapterInfo adapter_info = {};
      adapter.GetInfo(&adapter_info);
  
@@ -199,7 +199,7 @@ index 122b4ef..e33c440 100644
      }
  
 diff --git a/gpu/config/webgpu_blocklist_unittest.cc b/gpu/config/webgpu_blocklist_unittest.cc
-index 37802c6..5edb56f 100644
+index 37802c6129..5edb56f853 100644
 --- a/gpu/config/webgpu_blocklist_unittest.cc
 +++ b/gpu/config/webgpu_blocklist_unittest.cc
 @@ -4,6 +4,8 @@
@@ -336,7 +336,7 @@ index 37802c6..5edb56f 100644
 +
  }  // namespace gpu
 diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
-index 099f0bf..e0699c9 100644
+index c236583d86..78ebe088f9 100644
 --- a/third_party/dawn/include/dawn/native/DawnNative.h
 +++ b/third_party/dawn/include/dawn/native/DawnNative.h
 @@ -132,6 +132,10 @@ struct DAWN_NATIVE_EXPORT DawnInstanceDescriptor : wgpu::ChainedStruct {
@@ -351,7 +351,7 @@ index 099f0bf..e0699c9 100644
      WGPULoggingCallbackInfo loggingCallbackInfo = WGPU_LOGGING_CALLBACK_INFO_INIT;
  
 diff --git a/third_party/dawn/src/dawn/native/DawnNative.cpp b/third_party/dawn/src/dawn/native/DawnNative.cpp
-index f577895..47f5ab5 100644
+index eb9fee457d..3ee60a1bb4 100644
 --- a/third_party/dawn/src/dawn/native/DawnNative.cpp
 +++ b/third_party/dawn/src/dawn/native/DawnNative.cpp
 @@ -150,7 +150,8 @@ bool DawnInstanceDescriptor::operator==(const DawnInstanceDescriptor& rhs) const
@@ -365,7 +365,7 @@ index f577895..47f5ab5 100644
  
  // Instance
 diff --git a/third_party/dawn/src/dawn/native/Instance.cpp b/third_party/dawn/src/dawn/native/Instance.cpp
-index f3138d1..b806c5c 100644
+index f3138d1291..b806c5c712 100644
 --- a/third_party/dawn/src/dawn/native/Instance.cpp
 +++ b/third_party/dawn/src/dawn/native/Instance.cpp
 @@ -397,6 +397,7 @@ MaybeError InstanceBase::Initialize(const UnpackedPtr<InstanceDescriptor>& descr
@@ -428,7 +428,7 @@ index f3138d1..b806c5c 100644
          // be passed through to the inner WebGPU implementation.
          backendsToFind.set(wgpu::BackendType::WebGPU);
 diff --git a/third_party/dawn/src/dawn/native/Instance.h b/third_party/dawn/src/dawn/native/Instance.h
-index a45a4e6..b51e6e8 100644
+index a45a4e6da7..b51e6e8b5d 100644
 --- a/third_party/dawn/src/dawn/native/Instance.h
 +++ b/third_party/dawn/src/dawn/native/Instance.h
 @@ -167,6 +167,7 @@ class InstanceBase final : public ErrorSink, public RefCounted {
@@ -448,7 +448,7 @@ index a45a4e6..b51e6e8 100644
      bool mBeginCaptureOnStartup = false;
      BackendValidationLevel mBackendValidationLevel = BackendValidationLevel::Disabled;
 diff --git a/third_party/dawn/src/dawn/native/vulkan/BackendVk.cpp b/third_party/dawn/src/dawn/native/vulkan/BackendVk.cpp
-index f55dc87..69e5015 100644
+index f55dc878f5..69e5015277 100644
 --- a/third_party/dawn/src/dawn/native/vulkan/BackendVk.cpp
 +++ b/third_party/dawn/src/dawn/native/vulkan/BackendVk.cpp
 @@ -541,6 +541,11 @@ std::vector<Ref<PhysicalDeviceBase>> Backend::DiscoverPhysicalDevices(

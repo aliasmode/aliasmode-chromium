@@ -13,7 +13,7 @@ as "name|language|network". The first voice of a list is the default one, as it
 is in every Chrome.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 12c7c0a..3c16705 100644
+index cf79ae3737..8985eab6be 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -4,6 +4,7 @@
@@ -105,7 +105,7 @@ index 12c7c0a..3c16705 100644
        }
      }
    }
-@@ -1483,7 +1521,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1484,7 +1522,7 @@ std::optional<Composition> Compose(const ComposeRequest& request,
            locale_tag = ComposedLocaleTag(*list);
          }
        }

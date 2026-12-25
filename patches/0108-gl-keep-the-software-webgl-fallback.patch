@@ -10,7 +10,7 @@ page console gets no deprecation warning about the fallback, and
 stays off: Chrome falls back to Direct3D's own software device there.
 
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
-index cf844a4..c1b9e1e 100644
+index 55eeebc219..eba065e504 100644
 --- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 +++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 @@ -49,6 +49,7 @@
@@ -21,7 +21,7 @@ index cf844a4..c1b9e1e 100644
  #include "ui/gl/gl_implementation.h"
  #include "ui/gl/gl_utils.h"
  #include "ui/gl/gl_version_info.h"
-@@ -1489,11 +1490,22 @@ gpu::ContextResult GLES2DecoderPassthroughImpl::Initialize(
+@@ -1516,11 +1517,22 @@ gpu::ContextResult GLES2DecoderPassthroughImpl::Initialize(
      api()->glDisableFn(GL_TEXTURE_RECTANGLE_ANGLE);
  #endif
  
@@ -48,10 +48,10 @@ index cf844a4..c1b9e1e 100644
          "Automatic fallback to software WebGL has been deprecated. Please use "
          "the --enable-unsafe-swiftshader "
 diff --git a/ui/gl/gl_features.cc b/ui/gl/gl_features.cc
-index b1067d2..cad0c3c 100644
+index d3d5ed6f4a..f4937dd660 100644
 --- a/ui/gl/gl_features.cc
 +++ b/ui/gl/gl_features.cc
-@@ -287,6 +287,51 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -296,6 +296,51 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    return true;
  }
  #else
@@ -103,7 +103,7 @@ index b1067d2..cad0c3c 100644
  bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
    // If the switch to opt-into unsafe SwiftShader is present, always allow
    // SwiftShader.
-@@ -303,7 +348,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
+@@ -312,7 +357,7 @@ bool IsSwiftShaderAllowed(const base::CommandLine* command_line) {
      return true;
    }
  

@@ -27,10 +27,10 @@ index 670a07ce03..863ddde92e 100644
      return webgpu_features_;
    }
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 3f3d11cc77..b39d2a5c39 100644
+index 6e661c1050..b4d1562e42 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-@@ -1721,12 +1721,6 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetInfoImpl(WGPUAdapter adapter,
+@@ -1741,12 +1741,6 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetInfoImpl(WGPUAdapter adapter,
    info->adapterType = vendor == "nvidia" || vendor == "amd"
                            ? WGPUAdapterType_DiscreteGPU
                            : WGPUAdapterType_IntegratedGPU;
@@ -44,10 +44,10 @@ index 3f3d11cc77..b39d2a5c39 100644
  }
  
 diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
-index 4eca7d431f..e1d324bc6a 100644
+index 2e71aef423..b6b0edd71f 100644
 --- a/third_party/dawn/include/dawn/native/DawnNative.h
 +++ b/third_party/dawn/include/dawn/native/DawnNative.h
-@@ -96,10 +96,10 @@ class DAWN_NATIVE_EXPORT Adapter {
+@@ -105,10 +105,10 @@ class DAWN_NATIVE_EXPORT Adapter {
      // Claimed-device adapter identity, measured from the reference device.
      // Features intersect: backend capabilities the claimed device lacks are
      // dropped, and nothing the backend cannot execute is ever added. Limits
@@ -63,10 +63,10 @@ index 4eca7d431f..e1d324bc6a 100644
          std::set<std::string> features;
          std::string vendor;
 diff --git a/third_party/dawn/src/dawn/native/Adapter.cpp b/third_party/dawn/src/dawn/native/Adapter.cpp
-index 061fc9b727..c26785edc4 100644
+index b21054eb22..d8d74bf2cb 100644
 --- a/third_party/dawn/src/dawn/native/Adapter.cpp
 +++ b/third_party/dawn/src/dawn/native/Adapter.cpp
-@@ -296,24 +296,25 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
+@@ -273,24 +273,25 @@ wgpu::Status AdapterBase::APIGetInfo(AdapterInfo* info) const {
      info->deviceID = mPhysicalDevice->GetDeviceId();
      info->subgroupMinSize = mPhysicalDevice->GetSubgroupMinSize();
      info->subgroupMaxSize = mPhysicalDevice->GetSubgroupMaxSize();
