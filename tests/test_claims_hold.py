@@ -2,9 +2,9 @@
 
 A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit,
 uniform block or pixel is refused (0187). WebCodecs offers no software HEVC decoder, because Chrome has
-none, and decodes no HEVC that it calls unsupported (0182). A compressor that is set to change nothing
-gives the same number in every profile, as in every Chrome (0167). The request for a page names the pixel
-ratio that the page reads (0219).
+none, and decodes no HEVC that it calls unsupported (0182). A sound that a page computes gives the same
+number in every profile, as in every Chrome. The request for a page names the pixel ratio that the page
+reads (0219).
 """
 
 from __future__ import annotations
@@ -110,6 +110,11 @@ PROBE = """async () => {
     source.connect(new DynamicsCompressorNode(context, {threshold: 0, knee: 0, ratio: 1})).connect(context.destination);
     source.start();
     out.neutral = (await context.startRendering()).getChannelData(0)[4000];
+    const sound = new OfflineAudioContext(1, 5000, 44100), tone = sound.createOscillator(), press = sound.createDynamicsCompressor();
+    tone.type = 'triangle'; tone.frequency.value = 10000;
+    for (const [name, value] of [['threshold', -50], ['knee', 40], ['ratio', 12], ['attack', 0], ['release', 0.25]]) press[name].value = value;
+    tone.connect(press); press.connect(sound.destination); tone.start(0);
+    out.sound = (await sound.startRendering()).getChannelData(0).subarray(4500).reduce((sum, sample) => sum + Math.abs(sample), 0);
     out.audio = ['audio/wav', 'audio/ogg'].map((type) => new Audio().canPlayType(type));
     return out;
 }"""
@@ -200,3 +205,10 @@ def test_a_neutral_compressor_is_the_same_everywhere(answers, record):
     record.update({name: seen["neutral"] for name, seen in answers.items()})
     assert len({seen["neutral"] for seen in answers.values()}) == 1
     assert answers["without"]["audio"] == ["maybe", "maybe"]
+
+
+def test_a_computed_sound_is_the_same_everywhere(answers, record):
+    """The sum that pages take of an oscillator behind a compressor. Computers with one kind of processor give one sum,
+    so a sum of its own marks a profile: Fingerprint Pro called it tampering (tampering_ml_score 0.42 -> 0.996)."""
+    record.update({name: seen["sound"] for name, seen in answers.items()})
+    assert len({seen["sound"] for seen in answers.values()}) == 1
