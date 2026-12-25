@@ -64,6 +64,9 @@ def test_a_call_offers_the_formats_of_the_claimed_computer(server, binary, recor
     assert seen[high] == {"decodes": [True, bool(encoder)], "encodes": [True, bool(encoder)]}
     assert seen["video/H265"] == {"decodes": [bool(encoder)] * 2, "encodes": [bool(encoder)] * 2}
 
+    if seen["vp8"] == "no picture":
+        pytest.skip("no call works on this computer, as on GitHub's Mac runners")
+
     # The formats work, or the call goes on with the next one.
     assert "profile-level-id=64001f" in seen["high"] if encoder else seen["high"] == "not listed"
     assert re.match("video/(H265|VP8)", seen["hevc"]) if encoder else seen["hevc"] == "not listed"

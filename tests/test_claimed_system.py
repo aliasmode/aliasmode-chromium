@@ -439,7 +439,7 @@ def test_the_size_switches_hold_for_the_first_window(binary, server, tmp_path, r
         context = playwright.chromium.launch_persistent_context(
             str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
             args=[*harness.switches(harness.Launch(system, "42")), "--window-size=800,500", "--window-position=60,60",
-                  "--force-device-scale-factor=1"])
+                  "--force-device-scale-factor=1", "--screen-info={1600x900}"])  # a Mac moves windows that leave the screen
         page = context.pages[0]
         page.goto(f"{server.origin}/frame.html")
         with page.expect_popup() as opening:

@@ -55,6 +55,7 @@ addEventListener('load', async () => {
     for (const type of ['video/VP8', 'video/VP9', 'video/H264', high, 'video/H265', 'video/AV1']) {
       result[type] = {decodes: await describe('decodingInfo', type), encodes: await describe('encodingInfo', type)};
     }
+    result.vp8 = await call(/VP8/);
     result.high = await call(/packetization-mode=1;profile-level-id=64/);
     result.hevc = await call(/H265/, /VP8/);
   } catch (error) {
