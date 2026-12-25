@@ -79,6 +79,24 @@ PROBE = """async () => {
                 gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.readPixels(4, 4, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
                 return [count, kept, inFramebuffer, whole, gl.getError(), [...pixel]];
             })};
+        // The shades along the edges of a white triangle: one sample can give black and white only.
+        const triangle = gl.createProgram();
+        for (const [type, source] of [
+            [gl.VERTEX_SHADER, 'void main() { vec2 at = vec2[3](vec2(-.93, -.97), vec2(.95, -.41), vec2(-.37, .98))[gl_VertexID]; gl_Position = vec4(at, 0, 1); }'],
+            [gl.FRAGMENT_SHADER, 'precision highp float; out vec4 color; void main() { color = vec4(1); }'],
+        ]) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, '#version 300 es\\n' + source); gl.compileShader(shader); gl.attachShader(triangle, shader);
+        }
+        gl.linkProgram(triangle); gl.useProgram(triangle); gl.viewport(0, 0, 8, 8); gl.clearColor(0, 0, 0, 1);
+        out.samples.shades = samples('RGBA8').map((count) => {
+            const from = framebuffer(count), pixels = new Uint8Array(256);
+            gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            const to = framebuffer(0);
+            gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from); gl.blitFramebuffer(0, 0, 8, 8, 0, 0, 8, 8, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+            gl.bindFramebuffer(gl.FRAMEBUFFER, to); gl.readPixels(0, 0, 8, 8, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+            return [count, gl.getError(), new Set(pixels.filter((_, i) => i % 4 === 0)).size];
+        });
     }
     out.hevc = {};
     for (const hardwareAcceleration of ['prefer-software', 'no-preference', 'prefer-hardware']) {
@@ -179,7 +197,9 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
 
 
 def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, request):
-    """Direct3D 11 lists every power of two from 1, Metal starts at 2 (0252). With each count the page gets its picture."""
+    """Direct3D 11 lists every power of two from 1, Metal starts at 2 (0252). With each count the page gets its picture.
+
+    One sample draws no smooth edge, also where this computer's card has no such count."""
     record.update({name: seen.get("samples") for name, seen in answers.items()})
     platform = request.node.callspec.params["answers"]
     of_another_system = not sys.platform.startswith({"windows": "win32", "macos": "darwin", "linux": "linux"}[platform])
@@ -190,6 +210,8 @@ def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, requ
                 assert counts == ([4, 2] if platform == "macos" else [16, 8, 4, 2, 1] if "Intel" in samples["card"] else [8, 4, 2, 1]), format
         for count, *seen in samples["drawn"]:
             assert seen == [count, count, True, 0, [255, 0, 51, 255]], count
+        for count, error, shades in samples["shades"]:
+            assert not error and (shades == 2 if count == 1 else shades > 2), (count, error, shades)
 
 
 def test_hevc_is_decoded_where_it_is_claimed(answers, record):

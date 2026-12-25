@@ -20,6 +20,7 @@ import ctypes
 import json
 import os
 import platform
+import re
 import secrets
 import shutil
 import subprocess
@@ -281,8 +282,9 @@ def composed_profile(browser_pid: int) -> dict[str, Any] | None:
 
 
 def _browser_pid(marker: str) -> int | None:
-    """The newest browser process (no --type) whose command line holds *marker*."""
-    candidates = [pid for pid, _, command in _processes() if marker in command and "--type=" not in command]
+    """The newest browser process (no --type) with the argument *marker*, not one that only starts with it."""
+    argument = re.compile(re.escape(marker) + r"(?![^\s\"])")
+    candidates = [pid for pid, _, command in _processes() if argument.search(command) and "--type=" not in command]
     return max(candidates) if candidates else None
 
 

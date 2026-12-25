@@ -7,8 +7,9 @@ A Windows profile on a Mac showed MAX_SAMPLES 4 and [4, 2], and a macOS
 profile on Windows [4, 2, 1].
 
 A WebGL context of a card of another system now has that card's counts.
-A renderbuffer above what this computer has gets the most it has, and
-RENDERBUFFER_SAMPLES gives the count the page asked for.
+A renderbuffer above what this computer has gets the most it has, one
+sample is a picture without multisampling where the card has no such
+count, and RENDERBUFFER_SAMPLES gives the count the page asked for.
 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
 index f5f7432..5aaca29 100644
@@ -84,7 +85,7 @@ index f5f7432..5aaca29 100644
                  SupportedSampleSet kept;
                  for (GLint count : formatCaps.sampleCounts.sampleCounts())
 diff --git a/third_party/angle/src/libANGLE/Renderbuffer.cpp b/third_party/angle/src/libANGLE/Renderbuffer.cpp
-index af16340..9f9db2c 100644
+index af16340..2d3a893 100644
 --- a/third_party/angle/src/libANGLE/Renderbuffer.cpp
 +++ b/third_party/angle/src/libANGLE/Renderbuffer.cpp
 @@ -17,6 +17,7 @@
@@ -95,19 +96,82 @@ index af16340..9f9db2c 100644
  #include "libANGLE/renderer/GLImplFactory.h"
  
  namespace gl
-@@ -173,7 +174,14 @@ angle::Result Renderbuffer::setStorageMultisample(const Context *context,
+@@ -38,6 +39,7 @@ RenderbufferState::RenderbufferState()
+       mHeight(0),
+       mFormat(GL_NONE),
+       mSamples(0),
++      mHostSamples(0),
+       mMultisamplingMode(MultisamplingMode::Regular),
+       mHasProtectedContent(false),
+       mInitState(InitState::Initialized)
+@@ -86,6 +88,7 @@ void RenderbufferState::update(GLsizei width,
+     mHeight              = height;
+     mFormat              = format;
+     mSamples             = samples;
++    mHostSamples         = samples;
+     mMultisamplingMode   = multisamplingMode;
+     mInitState           = initState;
+     mHasProtectedContent = false;
+@@ -173,11 +176,24 @@ angle::Result Renderbuffer::setStorageMultisample(const Context *context,
      const TextureCaps &formatCaps = context->getTextureCaps().get(internalformat);
      GLsizei samples               = formatCaps.sampleCounts.getNearestSamples(samplesIn);
  
 -    ANGLE_TRY(mImplementation->setStorageMultisample(context, samples, internalformat, width,
 +    // AliasMode (0252): a claimed card can have more samples than this computer's, which then takes
-+    // the most it has. The page reads back the count of the claimed card.
++    // the most it has, and a count of 1, which is a picture without multisampling. The page reads
++    // back the count of the claimed card.
 +    const SupportedSampleSet &hostCounts =
 +        context->getImplementation()->getNativeTextureCaps().get(internalformat).sampleCounts;
-+    const GLuint hostSamples = hostCounts.getNearestSamples(
++    GLuint hostSamples = hostCounts.getNearestSamples(
 +        std::min(static_cast<GLuint>(samples), hostCounts.getMaxSamples()));
++    if (samples == 1 && hostSamples > 1)
++    {
++        hostSamples = 0;
++    }
 +
 +    ANGLE_TRY(mImplementation->setStorageMultisample(context, hostSamples, internalformat, width,
                                                       height, mode));
  
      mState.update(width, height, Format(internalformat), samples, mode,
+                   DetermineInitState(context));
++    mState.mHostSamples = hostSamples;
+     onStateChange(angle::SubjectMessage::SubjectChanged);
+ 
+     return angle::Result::Continue;
+diff --git a/third_party/angle/src/libANGLE/Renderbuffer.h b/third_party/angle/src/libANGLE/Renderbuffer.h
+index 69f4fe4..4ad9c2a 100644
+--- a/third_party/angle/src/libANGLE/Renderbuffer.h
++++ b/third_party/angle/src/libANGLE/Renderbuffer.h
+@@ -42,6 +42,8 @@ class RenderbufferState final : angle::NonCopyable
+     GLsizei getHeight() const;
+     const Format &getFormat() const;
+     GLsizei getSamples() const;
++    // AliasMode (0252): the count that the storage has on this computer's card.
++    GLsizei getHostSamples() const { return mHostSamples; }
+     MultisamplingMode getMultisamplingMode() const;
+     InitState getInitState() const;
+     void setProtectedContent(bool hasProtectedContent);
+@@ -78,6 +80,7 @@ class RenderbufferState final : angle::NonCopyable
+     GLsizei mHeight;
+     Format mFormat;
+     GLsizei mSamples;
++    GLsizei mHostSamples;
+     MultisamplingMode mMultisamplingMode;
+     bool mHasProtectedContent;
+ 
+diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
+index c7106a5..bdb71c8 100644
+--- a/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
++++ b/third_party/angle/src/libANGLE/renderer/vulkan/FramebufferVk.cpp
+@@ -4244,6 +4244,11 @@ GLint FramebufferVk::getSamplesImpl() const
+ 
+     // If none of the attachments are multisampled-render-to-texture, take the sample count from the
+     // last attachment (any would have worked, as they would all have the same sample count).
++    // AliasMode (0252): a renderbuffer's own, which can be another than a claimed card's.
++    if (lastAttachment && lastAttachment->type() == GL_RENDERBUFFER)
++    {
++        return lastAttachment->getRenderbuffer()->getState().getHostSamples();
++    }
+     return lastAttachment ? lastAttachment->getSamples() : 1;
+ }
+ 
