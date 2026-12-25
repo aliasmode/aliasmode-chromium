@@ -12,7 +12,9 @@ MetricsForClaimedSystem() gives the numbers that its font library takes:
   them, or the typo numbers of a font with USE_TYPO_METRICS; the heights
   of letters from the OS/2 table, from the outlines of "x" and "H", or a
   half and seven tenths of the em.
-- macOS: always the hhea line, whose gap may be below zero.
+- macOS: always the hhea line, whose gap may be below zero; the top of the
+  "x" as it is drawn, simulated bold included; for capitals the number of
+  the OS/2 table, or the middle between the tops of "H" and "O".
 - Linux: hhea, or the typo numbers with USE_TYPO_METRICS, and the average
   width of the OS/2 table.
 
@@ -26,7 +28,7 @@ number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b5829..0b855cb 100644
+index 76b5829..9a01c3f 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,13 @@
@@ -51,7 +53,7 @@ index 76b5829..0b855cb 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  namespace blink {
-@@ -47,6 +55,145 @@ namespace blink {
+@@ -47,6 +55,158 @@ namespace blink {
  static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
  #endif
  
@@ -79,16 +81,15 @@ index 76b5829..0b855cb 100644
 +  std::array<uint8_t, 96> data_ = {};
 +};
 +
-+// How far the outline of a letter is above the baseline, in design units.
-+float LetterTop(const SkFont& font, SkUnichar letter, int units_per_em) {
++// How far the outline of a letter is above the baseline, 0 without the letter.
++float LetterTop(SkFont font, SkUnichar letter) {
 +  const SkGlyphID glyph = font.unicharToGlyph(letter);
 +  if (!glyph) {
 +    return 0;
 +  }
-+  SkFont design(font.refTypeface(), units_per_em);
-+  design.setHinting(SkFontHinting::kNone);
-+  design.setLinearMetrics(true);
-+  const std::optional<SkPath> outline = design.getPath(glyph);
++  font.setHinting(SkFontHinting::kNone);
++  font.setLinearMetrics(true);
++  const std::optional<SkPath> outline = font.getPath(glyph);
 +  return outline ? -outline->getBounds().top() : 0;
 +}
 +
@@ -175,21 +176,35 @@ index 76b5829..0b855cb 100644
 +  // The heights of small and capital letters. A font without the numbers in
 +  // its OS/2 table has those of its own "x" and "H" on Windows, and one without
 +  // these letters a half and seven tenths of the em.
++  const SkFont design(font.refTypeface(), units_per_em);
 +  if (system == System::kWindows) {
 +    const auto height = [&](size_t at, SkUnichar letter, int otherwise) {
 +      const int units = os2.U16(0) >= 2 ? os2.S16(at) : 0;
-+      const float top =
-+          units > 0 ? units : LetterTop(font, letter, units_per_em);
++      const float top = units > 0 ? units : LetterTop(design, letter);
 +      return (top > 0 ? top : otherwise) * scale;
 +    };
 +    metrics.fXHeight = height(86, 'x', units_per_em / 2);
 +    metrics.fCapHeight = height(88, 'H', units_per_em * 7 / 10);
 +  }
-+  // On macOS, 1ex is the top of the letter "x" as it is drawn there.
++  // On macOS, 1ex is the top of the letter "x" as it is drawn there, with the
++  // stroke of simulated bold; the outline is a fraction of the em first. A font
++  // without the height of capitals has the middle between the tops of "H" and
++  // "O", and one without these letters eight ninths of the ascent.
 +  if (system == System::kMac) {
-+    if (const float top = LetterTop(font, 'x', units_per_em); top > 0) {
-+      metrics.fXHeight = top * scale;
++    const float top = font.isEmbolden() ? LetterTop(font, 'x')
++                                        : LetterTop(design, 'x') /
++                                              units_per_em * font.getSize();
++    if (top > 0) {
++      metrics.fXHeight = top;
 +    }
++    int capitals = os2.U16(0) >= 2 ? os2.S16(88) : 0;
++    if (capitals <= 0) {
++      capitals = (static_cast<int>(LetterTop(design, 'H')) +
++                  static_cast<int>(LetterTop(design, 'O'))) >>
++                 1;
++    }
++    metrics.fCapHeight =
++        (capitals > 0 ? capitals : hhea.S16(4) * 8 / 9) * scale;
 +  }
 +  return metrics;
 +}
@@ -197,7 +212,7 @@ index 76b5829..0b855cb 100644
  void FontMetrics::AscentDescentWithHacks(
      float& ascent,
      float& descent,
-@@ -58,8 +205,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -58,8 +218,7 @@ void FontMetrics::AscentDescentWithHacks(
    SkTypeface* face = font.getTypeface();
    DCHECK(face);
  
@@ -207,7 +222,7 @@ index 76b5829..0b855cb 100644
  
    if (ascent_override)
      metrics.fAscent = -platform_data.size() * ascent_override.value();
-@@ -77,7 +223,8 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -77,7 +236,8 @@ void FontMetrics::AscentDescentWithHacks(
    static const uint32_t kVdmxTag = SkSetFourByteTag('V', 'D', 'M', 'X');
    int pixel_size = ClampTo<int>(platform_data.size() + 0.5);
    // TODO(xiaochengh): How do we support ascent/descent override with VDMX?
@@ -217,7 +232,7 @@ index 76b5829..0b855cb 100644
        (font.getHinting() == SkFontHinting::kFull ||
         font.getHinting() == SkFontHinting::kNormal)) {
      size_t vdmx_size = face->getTableSize(kVdmxTag);
-@@ -126,7 +273,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -126,7 +286,7 @@ void FontMetrics::AscentDescentWithHacks(
      // the descent part of the glyph may be truncated when displayed in a
      // 'overflow: hidden' container.  To avoid that, borrow 1 unit from the
      // ascent when possible.
@@ -226,7 +241,7 @@ index 76b5829..0b855cb 100644
          platform_data.GetFontRenderStyle().use_subpixel_positioning &&
          ascent >= 1) {
        ++descent;
-@@ -144,9 +291,10 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -144,9 +304,10 @@ void FontMetrics::AscentDescentWithHacks(
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
    String family_name = platform_data.FontFamilyName();

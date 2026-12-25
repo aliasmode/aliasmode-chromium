@@ -29,13 +29,14 @@ aliasmode_profile_badge.h holds the look the three platforms share.
   taskbar button: the window's AppUserModelID ends with the name of its
   --user-data-dir. The taskbar overlay is too small for the text.
 - macOS: the Dock tile, from launch on. The download count moves to the
-  top right corner.
+  top right corner. The app's icon is loaded on another thread: a busy Mac
+  gives it after minutes, and the browser did not start before that.
 - Linux: the default window icon, which the window manager gets as
   _NET_WM_ICON, and a Wayland compositor with the xdg toplevel icon
   protocol as the window's icon.
 
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 448c4bb..9e77552 100644
+index 4772cd2..5e144a2 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
 @@ -88,6 +88,7 @@
@@ -55,7 +56,7 @@ index 448c4bb..9e77552 100644
 +  // download starts.
 +  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
 +          "aliasmode-window-badge")) {
-+    [DockIcon.sharedDockIcon updateIcon];
++    [DockIcon showProfileBadge];
 +  }
 +
    // If enabled, keep Chrome alive when apps are open instead of quitting all
@@ -194,11 +195,26 @@ index 0000000..cfc27af
 +}  // namespace aliasmode::profile_badge
 +
 +#endif  // CHROME_BROWSER_UI_ALIASMODE_PROFILE_BADGE_H_
+diff --git a/chrome/browser/ui/cocoa/dock_icon.h b/chrome/browser/ui/cocoa/dock_icon.h
+index 3d5103d..25d3f91 100644
+--- a/chrome/browser/ui/cocoa/dock_icon.h
++++ b/chrome/browser/ui/cocoa/dock_icon.h
+@@ -21,6 +21,10 @@
+ // Updates the icon. Use the setters below to set the details first.
+ - (void)updateIcon;
+ 
++// AliasMode: puts the number of --aliasmode-window-badge on the icon, as soon
++// as macOS has given the app's icon to draw it on.
+++ (void)showProfileBadge;
++
+ // Download progress ///////////////////////////////////////////////////////////
+ 
+ // Indicates how many downloads are in progress.
 diff --git a/chrome/browser/ui/cocoa/dock_icon.mm b/chrome/browser/ui/cocoa/dock_icon.mm
-index 4813226..0748dfd 100644
+index 4813226..0e830af 100644
 --- a/chrome/browser/ui/cocoa/dock_icon.mm
 +++ b/chrome/browser/ui/cocoa/dock_icon.mm
-@@ -7,10 +7,16 @@
+@@ -7,10 +7,19 @@
  #include <AppKit/AppKit.h>
  #include <stdint.h>
  
@@ -209,13 +225,16 @@ index 4813226..0748dfd 100644
  #include "base/apple/foundation_util.h"
  #include "base/check_op.h"
 +#include "base/command_line.h"
++#include "base/functional/bind.h"
++#include "base/location.h"
 +#include "base/strings/sys_string_conversions.h"
++#include "base/task/thread_pool.h"
  #include "base/time/time.h"
 +#include "chrome/browser/ui/aliasmode_profile_badge.h"
  #include "content/public/browser/browser_thread.h"
  #include "ui/gfx/scoped_ns_graphics_context_save_gstate_mac.h"
  
-@@ -34,6 +40,74 @@ constexpr struct {
+@@ -34,6 +43,91 @@ constexpr struct {
      {1, 3, 0.2},
  };
  
@@ -239,6 +258,23 @@ index 4813226..0748dfd 100644
 +
 +NSFont* ProfileBadgeFont(CGFloat size) {
 +  return [NSFont systemFontOfSize:size weight:NSFontWeightBold];
++}
++
++// AliasMode: the app's icon under the profile number.
++NSImage* __strong g_app_icon = nil;
++
++// macOS gets the icon and its pixels from a service, which can take minutes to
++// answer while the computer is busy. The number is there from launch on, and
++// the UI thread must not wait for it.
++NSImage* LoadAppIcon() {
++  // NSWorkspace is thread-safe.
++  NSImage* icon = [NSWorkspace.sharedWorkspace
++      iconForFile:base::apple::MainBundle().bundlePath];
++  // The Dock tile has 128 points.
++  NSRect rect = NSMakeRect(0, 0, 256, 256);
++  CGImageRef pixels = [icon CGImageForProposedRect:&rect context:nil hints:nil];
++  return pixels ? [[NSImage alloc] initWithCGImage:pixels size:NSZeroSize]
++                : icon;
 +}
 +
 +// AliasMode: draws the profile number on a dark plate in the bottom right corner
@@ -290,7 +326,16 @@ index 4813226..0748dfd 100644
  }  // namespace
  
  // A view that draws our dock tile.
-@@ -79,13 +153,20 @@ constexpr struct {
+@@ -73,19 +167,28 @@ constexpr struct {
+   //
+   // Therefore, use [NSImage imageNamed:NSImageNameApplicationIcon].
+ 
+-  NSImage* appIcon = [NSImage imageNamed:NSImageNameApplicationIcon];
++  NSImage* appIcon = g_app_icon
++                         ? g_app_icon
++                         : [NSImage imageNamed:NSImageNameApplicationIcon];
+   [appIcon drawInRect:self.bounds
+              fromRect:NSZeroRect
              operation:NSCompositingOperationSourceOver
               fraction:1.0];
  
@@ -312,6 +357,31 @@ index 4813226..0748dfd 100644
                   badgeSize, badgeSize);
    const CGFloat badgeRadius = badgeSize / 2;
    const NSPoint badgeCenter = NSMakePoint(NSMidX(badgeRect), NSMidY(badgeRect));
+@@ -225,9 +328,24 @@ constexpr struct {
+ 
+ - (void)iconAppearanceConfigurationDidChange:(NSNotification*)note {
+   _forceUpdate = YES;
++  if (ProfileBadgeText()) {
++    [DockIcon showProfileBadge];
++    return;
++  }
+   [self updateIcon];
+ }
+ 
+++ (void)showProfileBadge {
++  base::ThreadPool::PostTaskAndReplyWithResult(
++      FROM_HERE,
++      {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
++      base::BindOnce(&LoadAppIcon), base::BindOnce([](NSImage* icon) {
++        g_app_icon = icon;
++        [DockIcon.sharedDockIcon updateIcon];
++      }));
++}
++
+ - (void)updateIcon {
+   CHECK_CURRENTLY_ON(BrowserThread::UI, base::NotFatalUntil::M162);
+ 
 diff --git a/chrome/browser/ui/views/aliasmode_badged_icon.h b/chrome/browser/ui/views/aliasmode_badged_icon.h
 new file mode 100644
 index 0000000..f80b9d6
