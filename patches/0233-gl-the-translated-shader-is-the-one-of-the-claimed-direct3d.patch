@@ -30,6 +30,32 @@ index f747ef7..6785fe5 100644
    angle_enable_essl = angle_enable_gl || use_ozone
    angle_enable_glsl = angle_enable_gl || use_ozone
    angle_enable_msl = angle_enable_metal
+diff --git a/third_party/angle/src/compiler/translator/Compiler.h b/third_party/angle/src/compiler/translator/Compiler.h
+index 981b562..059d671 100644
+--- a/third_party/angle/src/compiler/translator/Compiler.h
++++ b/third_party/angle/src/compiler/translator/Compiler.h
+@@ -33,9 +33,7 @@ namespace sh
+ 
+ class TCompiler;
+ class TParseContext;
+-#ifdef ANGLE_ENABLE_HLSL
+ class TranslatorHLSL;
+-#endif  // ANGLE_ENABLE_HLSL
+ #ifdef ANGLE_ENABLE_METAL
+ class TranslatorMSL;
+ #endif  // ANGLE_ENABLE_METAL
+@@ -60,9 +58,9 @@ class TShHandleBase
+     TShHandleBase();
+     virtual ~TShHandleBase();
+     virtual TCompiler *getAsCompiler() { return nullptr; }
+-#ifdef ANGLE_ENABLE_HLSL
++    // AliasMode: not behind ANGLE_ENABLE_HLSL. The Metal back end is built without that switch and
++    // calls getAsTranslatorMSL(), whose place in the table of virtual functions depends on it.
+     virtual TranslatorHLSL *getAsTranslatorHLSL() { return nullptr; }
+-#endif  // ANGLE_ENABLE_HLSL
+ #ifdef ANGLE_ENABLE_METAL
+     virtual TranslatorMSL *getAsTranslatorMSL() { return nullptr; }
+ #endif  // ANGLE_ENABLE_METAL
 diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
 index a235ff3..ab074d8 100644
 --- a/third_party/angle/src/libANGLE/Shader.cpp
