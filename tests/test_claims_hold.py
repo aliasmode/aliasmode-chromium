@@ -9,6 +9,8 @@ ratio that the page reads (0219).
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 import harness
@@ -92,13 +94,15 @@ PROBE = """async () => {
         row.encoded = typeof made === 'string' ? made : 'a picture';
         const software = await encoded(config);
         if (typeof software === 'string') continue;
-        row.decoded = await new Promise((resolve) => {
+        const decoded = (hardwareAcceleration) => new Promise((resolve) => {
             const decoder = new VideoDecoder({output: (frame) => { resolve(`${frame.displayWidth}x${frame.displayHeight}`); frame.close(); }, error: (e) => resolve(e.name)});
-            decoder.configure({codec, codedWidth: 640, codedHeight: 480, hardwareAcceleration: 'prefer-hardware'});
+            decoder.configure({codec, codedWidth: 640, codedHeight: 480, hardwareAcceleration});
             if (decoder.state !== 'configured') return;
             decoder.decode(software[0]);
             decoder.flush().catch((e) => resolve(e.name));
         });
+        row.decoded = await decoded('prefer-hardware');
+        row.plain = await decoded('no-preference');
     }
     const context = new OfflineAudioContext(1, 4096, 44100), buffer = context.createBuffer(1, 4096, 44100);
     buffer.getChannelData(0).fill(.5);
@@ -177,7 +181,9 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                 assert row["sizes"]["7680x4320"][0] == (codec.startswith("hvc1") or codec.startswith("vp09") and platform == "windows"), codec
                 assert row["sizes"]["32x32"][0] == (codec.startswith("hvc1") and platform == "macos"), codec
             if "decoded" in row:
-                assert row["decoded"] == ("640x480" if in_hardware else "OperationError"), codec
+                assert row["decoded"] == (row["plain"] if in_hardware else "OperationError"), codec
+                # A virtual Mac names a decoder of AV1 that decodes nothing, in stock Chrome too.
+                assert row["plain"] == "640x480" or codec.startswith("av01") and sys.platform == "darwin", codec
             assert (row["encoded"] == "a picture") == row["encodes"], codec
         assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
 

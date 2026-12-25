@@ -333,6 +333,8 @@ def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_
         page.goto(f"{server.origin}/frame.html")
         record["read"] = page.evaluate(SHADERS)
         context.close()
+    if not record["read"] and HOST == "windows":
+        pytest.skip("this computer has no WebGL")  # A server without a display.
     renderer, *read = record["read"]
     (vertex, fragment), hlsl = TRANSLATED[maker], system == "windows"
     assert maker in renderer.lower() and read == [hlsl, vertex, False, hlsl, fragment, hlsl]
@@ -349,12 +351,13 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
         pytest.skip("a headless window on Windows does not have the frame of a real one")
     (width, height), popup_height = FRAMES[system]
     page_height = 349  # Chrome makes the page of a popup one pixel lower than asked
-    if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
-        # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
-        # the popup has 71 and not the 72 of Windows at this scale.
-        (width, height), popup_height, page_height = [14, 94], 71, 350
     if system == "macos":
         popup_height += new_title_bar(page)
+    resized_height = popup_height
+    if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
+        # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
+        # a new popup has 71 and not the 72 of Windows at this scale.
+        (width, height), popup_height, page_height, resized_height = [14, 94], 71, 350, 72
     cdp = page.context.new_cdp_session(page)
     window = cdp.send("Browser.getWindowForTarget")["windowId"]
     cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
@@ -376,7 +379,7 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     popup.evaluate("moveTo(150, 80)")
     read(popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("resizeTo(600, 480)")
-    read(popup, 150, 80, 600, 480, 600 - width, 480 - popup_height)
+    read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
 
 
 @pytest.mark.skipif(HOST == "windows", reason="a headless window on Windows does not have the frame of a real one")
