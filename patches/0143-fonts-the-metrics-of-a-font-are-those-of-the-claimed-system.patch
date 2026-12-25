@@ -18,8 +18,10 @@ MetricsForClaimedSystem() gives the numbers that its font library takes:
 
 The rules of Blink for ex, for the average and the widest character of a
 text field, for a pixel taken from the ascent and for Times, Helvetica and
-Courier on a Mac follow the same system. All were measured in stock Chrome
-on the three systems, with fonts in which every number is another one.
+Courier on a Mac follow the same system, and so does the one font whose
+punctuation Chrome does not trim on Windows, Yu Gothic UI. All but the last
+were measured in stock Chrome on the three systems, with fonts in which every
+number is another one.
 
 Nothing changes when the claimed system is the computer's own.
 
@@ -266,6 +268,37 @@ index 2a72b80..7c6cb23 100644
   private:
    friend class SimpleFontData;
  
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc b/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
+index f8a30e9..ad7f980 100644
+--- a/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
++++ b/third_party/blink/renderer/platform/fonts/shaping/han_kerning.cc
+@@ -7,6 +7,7 @@
+ #include <unicode/uchar.h>
+ 
+ #include "base/no_destructor.h"
++#include "third_party/blink/renderer/platform/fonts/font_metrics.h"
+ #include "third_party/blink/renderer/platform/fonts/opentype/open_type_features.h"
+ #include "third_party/blink/renderer/platform/fonts/shaping/font_features.h"
+ #include "third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.h"
+@@ -407,14 +408,14 @@ HanKerning::FontData::FontData(const SimpleFontData& font,
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_WIN)
+   // Exclude "Yu Gothic UI" until the fonts are fixed. crbug.com/331123676
+-  const String postscript_name = font.PlatformData().GetPostScriptName();
+-  if (postscript_name.starts_with("YuGothicUI")) [[unlikely]] {
++  // AliasMode (0143): on Windows, so by the claimed system.
++  if (FontMetrics::ClaimedSystem() == FontMetrics::System::kWindows &&
++      font.PlatformData().GetPostScriptName().starts_with("YuGothicUI"))
++      [[unlikely]] {
+     has_alternate_spacing = false;
+     return;
+   }
+-#endif  // BUILDFLAG(IS_WIN)
+ 
+   // Check if the font has `chws` (or `vchw` in vertical.)
+   const hb_tag_t chws_tag =
 diff --git a/third_party/blink/renderer/platform/fonts/simple_font_data.cc b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
 index e218d85..5a7f1f5 100644
 --- a/third_party/blink/renderer/platform/fonts/simple_font_data.cc

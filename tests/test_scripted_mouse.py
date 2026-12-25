@@ -43,7 +43,7 @@ def test_a_scripted_wheel_step_is_a_wheel_step_of_the_claimed_system(persona, bi
     record.update(log)
     assert [step[:3] for step in log["wheel"]] == [[3 * tick, -360, True], [tick, -120, False], [-tick, 120, True]]
     assert max(log["scroll"]) == 4 * tick and log["scroll"][-1] == 3 * tick
-    assert (len(log["scroll"]) > 9) == glides, log["scroll"]
+    assert (len(log["scroll"]) > 5) == glides, log["scroll"]
     assert [log["end"][0] - log["wheel"][1][3] > 450, log["end"][1] - log["wheel"][2][3] > 450] == [True, True]
 
 

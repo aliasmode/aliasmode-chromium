@@ -3,9 +3,10 @@ Subject: [PATCH] window: a window has the frame of the claimed system
 On Windows the border by which a window is resized is part of the window,
 though nothing shows it: outerWidth is innerWidth + 16 and outerHeight is
 innerHeight + 95, or + 74 in a popup with its title bar of 31 px. On macOS
-and Linux nothing is beside the page: + 0 and + 87, and in a popup + 63 on
-macOS (stock Chrome 159). A page of a Windows profile on a Mac read + 0 and
-+ 87 in a window that was not maximized, which no Windows computer has.
+and Linux nothing is beside the page: + 0 and + 87, and in a popup + 67 on
+macOS 26 and + 63 on older ones (stock Chrome 160). A page of a Windows
+profile on a Mac read + 0 and + 87 in a window that was not maximized, which
+no Windows computer has.
 
 Chrome 160 keeps apart what the system calls the window and what the widget
 draws, for the shadows of X11. The frame of the claimed system goes through
@@ -258,7 +259,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..99f8fed 100644
+index ba9beb3..e725682 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,10 @@
@@ -272,7 +273,7 @@ index ba9beb3..99f8fed 100644
  
  #include "base/apostate/profile.h"
  
-@@ -60,6 +63,85 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +63,95 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -308,7 +309,17 @@ index ba9beb3..99f8fed 100644
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
 +  const std::string claimed =
 +      profile ? profile->ua_platform().value_or(std::string()) : std::string();
-+  if (claimed.empty() || claimed == kSystem) {
++  // The title bar of macOS is higher since macOS 26.
++  const std::string release =
++      profile ? profile->ua_platform_version().value_or(std::string())
++              : std::string();
++  const int mac_title_bar = std::atoi(release.c_str()) < 26 ? 28 : 32;
++  bool same_system = claimed == kSystem;
++#if BUILDFLAG(IS_MAC)
++  // This Mac may run another release than the profile claims.
++  same_system &= title_bar.value_or(mac_title_bar) == mac_title_bar;
++#endif
++  if (claimed.empty() || same_system) {
 +    return gfx::Insets();
 +  }
 +  ScreenInfo screen_info;
@@ -348,7 +359,7 @@ index ba9beb3..99f8fed 100644
 +  }
 +  if (title_bar) {
 +    frame.set_top((to_windows           ? windows_title_bar
-+                   : claimed == "macOS" ? 28
++                   : claimed == "macOS" ? mac_title_bar
 +                                        : 0) -
 +                  (kOnWindows ? windows_title_bar : *title_bar));
 +  }

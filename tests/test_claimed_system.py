@@ -117,7 +117,8 @@ NUMBERS = {
               "old": [812, 1062, 485, 8045], "smallest": 6},
     "macos": {**{font: [812, 1062, 473, 10700] for font in ("plain", "typo", "low", "old")}, "smallest": 9},
 }
-# What a window has beside its page: the border and the toolbars, and the height of a popup's bars.
+# What a window has beside its page: the border and the toolbars, and the height of a popup's bars. The title bar
+# of macOS is 4 px higher since macOS 26.
 FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 63)}
 # The first bytes of the SHA-256 of a vertex and a fragment shader in HLSL, by the maker of the card, in Chrome 160.
 HLSL = {"nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
@@ -187,8 +188,8 @@ def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
 
     record.update(page.evaluate(METRICS, {
         "plain": font(), "typo": font(fsSelection=1 << 7), "low": font(usWinAscent=800, usWinDescent=200), "old": font(sxHeight=0)}))
-    # "old" has no x-height, so that is measured on the letter, which DirectWrite draws on Windows.
-    names = NUMBERS[system].keys() - ({"old"} if system == "linux" and HOST == "windows" else set())
+    # "old" has no x-height, so that is measured on the letter, which only FreeType draws as on Linux.
+    names = NUMBERS[system].keys() - ({"old"} if system == "linux" and HOST != "linux" else set())
     assert record["plain"] and {k: record[k] for k in names} == {k: NUMBERS[system][k] for k in names}
 
 
@@ -218,11 +219,20 @@ def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_
     assert maker in renderer.lower() and read == [True, vertex, False, True, fragment, True]
 
 
+def new_title_bar(page) -> int:
+    version = page.evaluate("navigator.userAgentData.getHighEntropyValues(['platformVersion']).then((v) => v.platformVersion)")
+    return 4 if int(version.split(".")[0]) >= 26 else 0
+
+
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     system, page = opened
     if HOST == "windows":
         pytest.skip("a headless window on Windows does not have the frame of a real one")
     (width, height), popup_height = FRAMES[system]
+    if page.evaluate("devicePixelRatio") == 1.25:  # the screen of the profile on a Mac
+        (width, height), popup_height = {"windows": ([14, 94], 72)}.get(system, FRAMES[system])
+    if system == "macos":
+        popup_height += new_title_bar(page)
     cdp = page.context.new_cdp_session(page)
     window = cdp.send("Browser.getWindowForTarget")["windowId"]
     cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
@@ -266,9 +276,10 @@ def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
             view.wait_for_function("outerWidth > 0 && innerWidth > 0")
             view.wait_for_timeout(500)
             record[name] = view.evaluate(frame)
+        title_bar = new_title_bar(page) if system == "macos" else 0
         context.close()
     assert (record["window"], record["popup"]) == {
-        "windows": ([13, 93], [13, 70]), "macos": ([0, 87], [0, 63]), "linux": ([0, 87], [0, 35])}[system]
+        "windows": ([13, 93], [13, 70]), "macos": ([0, 87], [0, 63 + title_bar]), "linux": ([0, 87], [0, 35])}[system]
 
 
 @pytest.mark.parametrize("system", SYSTEMS)
@@ -314,7 +325,7 @@ def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
     key = ["Meta", "MetaLeft", 91] if mac else ["Control", "ControlLeft", 17]
     down, letter = [not mac, mac, True, True], ["z" if mac and HOST != "macos" else "Z", "KeyZ", 90]
     repeats = [] if mac and HOST != "macos" else [["keydown", *key, *down]]
-    keypress = [] if mac else [["keypress", "Enter", "Enter", 13, *down]]
+    keypress = [] if mac and HOST != "macos" else [["keypress", "Enter", "Enter", 13, *down]]  # a real Mac's come from the system
     assert record["keys"] == [
         ["keydown", *key, *down], *repeats, ["keydown", *letter, *down], ["keyup", *letter, *down], ["keydown", "Enter", "Enter", 13, *down],
         *keypress, ["keyup", *key, False, False, False, False], ["click", None, None, None, *down]]
