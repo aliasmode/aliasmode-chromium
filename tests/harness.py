@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
 import json
 import os
 import platform
@@ -43,6 +44,10 @@ sys.path.insert(0, str(ROOT / "python"))
 #: where the test runs.
 LOCALE = "en-US"
 TIMEZONE = "America/New_York"
+
+#: A session of Windows without a desktop, like that of a service, gives windows
+#: a border of 4 pixels, not 8 (SM_CXPADDEDBORDER is 0 there).
+NO_DESKTOP = sys.platform == "win32" and not ctypes.windll.user32.GetSystemMetrics(92)
 
 #: High-entropy client hints the probe page asks the browser to send.
 ACCEPT_CH = ", ".join((

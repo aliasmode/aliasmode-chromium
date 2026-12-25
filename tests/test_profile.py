@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 import gaps
-from harness import ROOT, TABLES, WINDOWS_ALIASES, host_facts
+from harness import NO_DESKTOP, ROOT, TABLES, WINDOWS_ALIASES, host_facts
 
 PLATFORMS = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
 UA_TOKENS = {"windows": "Windows NT 10.0; Win64; x64", "macos": "Macintosh; Intel Mac OS X", "linux": "X11; Linux x86_64"}
@@ -137,7 +137,9 @@ def test_screen_has_a_taskbar_or_menu_bar(case, record):
     record.update(screen)
     assert screen["availHeight"] < screen["height"] or screen["availWidth"] < screen["width"]
     assert screen["outerWidth"] <= screen["availWidth"] and screen["outerHeight"] <= screen["availHeight"]
-    assert screen["innerWidth"] <= screen["outerWidth"] and screen["innerHeight"] < screen["outerHeight"]
+    # What another system claims takes off the border of 8 pixels a side (0230).
+    border = 8 if NO_DESKTOP else 0
+    assert screen["innerWidth"] <= screen["outerWidth"] + border and screen["innerHeight"] < screen["outerHeight"]
 
 
 def test_webgl(case, record):

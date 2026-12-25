@@ -7,7 +7,6 @@ tests as the system it is on when CHROME_BIN names one, or google-chrome is on t
 from __future__ import annotations
 
 import base64
-import ctypes
 import json
 import os
 import shutil
@@ -205,8 +204,6 @@ FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 
 TRANSLATED = {"nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
               "qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"]}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
-# A session of Windows without a desktop, like that of a service, gives windows a border of 4 pixels, not 8.
-NO_DESKTOP = HOST == "windows" and not ctypes.windll.user32.GetSystemMetrics(92)  # SM_CXPADDEDBORDER
 
 
 @pytest.fixture(params=[*SYSTEMS, "google-chrome"])
@@ -350,7 +347,7 @@ def new_title_bar(page) -> int:
 
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     system, page = opened
-    if NO_DESKTOP:
+    if harness.NO_DESKTOP:
         pytest.skip("the windows of this session do not have the frame of real ones")
     (width, height), popup_height = FRAMES[system]
     page_height = 349  # Chrome makes the page of a popup one pixel lower than asked
@@ -388,7 +385,7 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
 def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
     """Its page gets the size that it asks for, the next one the size of the last, and no window more than a quarter of the screen (0253)."""
     system, page = opened
-    if NO_DESKTOP:
+    if harness.NO_DESKTOP:
         pytest.skip("the windows of this session do not have the frame of real ones")
     record["screen"] = page.evaluate("[screen.width, screen.height, devicePixelRatio]")
     for name, step in (("asked", "await ask({width: 320, height: 240})"), ("next", "await ask()"), ("largest", "pip.resizeTo(9999, 9999)")):
@@ -408,7 +405,7 @@ def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
     assert record["largest"][0] * record["largest"][1] <= width * height / 4 * 1.01
 
 
-@pytest.mark.skipif(NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
+@pytest.mark.skipif(harness.NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
     """The border of Windows is 13 pixels there, 6.5 of a page's: stock has 6 of them below the page."""
