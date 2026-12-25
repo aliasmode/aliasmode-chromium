@@ -74,10 +74,12 @@ locales"
     optional='libEGL.dll
 libGLESv2.dll
 vk_swiftshader.dll
+vk_swiftshader_icd.json
 vulkan-1.dll
 d3dcompiler_47.dll
 dxcompiler.dll
-mojo_core.dll'
+mojo_core.dll
+MEIPreload'
     ;;
   *) die "unsupported target: $TARGET" ;;
 esac
