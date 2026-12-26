@@ -212,7 +212,7 @@ index 6620bc4..c5298d3 100644
  DAWN_NATIVE_EXPORT size_t GetLazyClearCountForTesting(WGPUDevice device);
  
 diff --git a/third_party/dawn/src/dawn/native/QueryHelper.cpp b/third_party/dawn/src/dawn/native/QueryHelper.cpp
-index 84519c2..6e3fdbf 100644
+index 84519c2..53c92d5 100644
 --- a/third_party/dawn/src/dawn/native/QueryHelper.cpp
 +++ b/third_party/dawn/src/dawn/native/QueryHelper.cpp
 @@ -28,8 +28,10 @@
@@ -262,8 +262,8 @@ index 84519c2..6e3fdbf 100644
 +        var low = (chunks[0] | (chunks[1] << 16u)) & params.quantization_mask;
 +        var high = chunks[2] | (chunks[3] << 16u);
 +
-+        // AliasMode (0264): 0 is a query that was not written and stays.
-+        if (low != 0u || high != 0u) {
++        // AliasMode (0264): 0 is a query that was not written, and only ones is Metal's error. Both stay.
++        if ((low != 0u || high != 0u) && high != 0xFFFFFFFFu) {
 +            var move_low = params.move_low;
 +            var move_high = params.move_high;
 +            if (high >= 0x10000000u) {
