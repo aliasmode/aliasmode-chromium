@@ -88,7 +88,8 @@ def test_a_pass_keeps_its_length_and_an_unwritten_query_its_zero(starts, record)
             assert seen["unwritten"] == 0 and 0 <= seen["pass"] < 10_000, name
 
 
-# The timestamp query of WebGL: whether it answers within a second, and what.
+# The timestamp query of WebGL: whether it answers within a second, and what. On Linux a browser without a window has no
+# such query, so run this file with --headed there too.
 TIMER = """async () => {
     const answers = {};
     for (const [kind, name] of [["webgl", "EXT_disjoint_timer_query"], ["webgl2", "EXT_disjoint_timer_query_webgl2"]]) {
@@ -109,14 +110,14 @@ TIMER = """async () => {
 
 
 @pytest.fixture(scope="module")
-def timers(server, binary, tmp_path_factory):
+def timers(server, binary, tmp_path_factory, pytestconfig):
     from playwright.sync_api import sync_playwright
 
     seen = {}
     with sync_playwright() as playwright:
         for name, persona, seed in (("windows", "windows", "42"), ("macos", "macos", "7"), ("linux", "linux", "42"), ("linux again", "linux", "42")):
             args = [*harness.switches(harness.Launch(persona, seed)), "--ignore-gpu-blocklist"]
-            context = playwright.chromium.launch_persistent_context(str(tmp_path_factory.mktemp("timer")), executable_path=binary, headless=True, args=args)
+            context = playwright.chromium.launch_persistent_context(str(tmp_path_factory.mktemp("timer")), executable_path=binary, headless=not pytestconfig.getoption("--headed"), args=args)
             page = context.pages[0]
             page.goto(f"{server.origin}/frame.html")
             seen[name] = page.evaluate(TIMER)
