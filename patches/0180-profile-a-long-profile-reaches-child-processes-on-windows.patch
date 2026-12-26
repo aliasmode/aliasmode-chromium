@@ -212,10 +212,10 @@ index 94b17ab327..3c67b0ff4c 100644
    ~Profile();
  
 diff --git a/base/apostate/profile_unittest.cc b/base/apostate/profile_unittest.cc
-index 7d00db4451..b45db483a2 100644
+index bcd10015e6..b87c64bded 100644
 --- a/base/apostate/profile_unittest.cc
 +++ b/base/apostate/profile_unittest.cc
-@@ -14,6 +14,7 @@
+@@ -15,6 +15,7 @@
  #include "base/base64.h"
  #include "base/base_switches.h"
  #include "base/command_line.h"
@@ -223,7 +223,7 @@ index 7d00db4451..b45db483a2 100644
  #include "base/strings/string_util.h"
  #include "base/strings/utf_string_conversions.h"
  #include "base/test/scoped_command_line.h"
-@@ -365,6 +366,71 @@ TEST(ApostateProxyCredentialsTest, CarriesCredentialsToAChildPayload) {
+@@ -366,6 +367,71 @@ TEST(ApostateProxyCredentialsTest, CarriesCredentialsToAChildPayload) {
        Profile::PayloadWithCredentials("not base64", credentials).has_value());
  }
  

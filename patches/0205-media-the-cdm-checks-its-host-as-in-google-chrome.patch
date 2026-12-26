@@ -15,6 +15,12 @@ verified browser still refuse a licence, as before. Measured with Google
 Chrome 159 on Windows: with its signature files removed or replaced the
 first message is 2 bytes, as with them.
 
+A licence server then reads PLATFORM_TAMPERED where it read
+PLATFORM_UNVERIFIED without the check, also when the CDM gets no file or
+only its own signed one (measured with Chromium 160). Google's setting for
+such browsers, allow_unverified_platform, takes both. Only signature files
+of our own change it.
+
 Only Google Chrome's own build can sign, so the signing steps of the build
 stay off.
 
