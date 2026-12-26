@@ -199,10 +199,13 @@ NUMBERS = {
 # What a window has beside its page: the border and the toolbars, and the height of a popup's bars. The title bar
 # of macOS is 4 px higher since macOS 26.
 FRAMES = {"windows": ([16, 95], 74), "linux": ([0, 87], 35), "macos": ([0, 87], 63)}
-# The first bytes of the SHA-256 of a vertex and a fragment shader as Chrome 160 translates them, by the maker of the card:
-# to HLSL, and for Apple to Metal's language.
-TRANSLATED = {"nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
-              "qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"]}
+# The first bytes of the SHA-256 of a vertex and a fragment shader as Chrome 160 translates them, by the family of the card:
+# to HLSL, for Apple to Metal's language, and for the OpenGL cards of Linux to GLSL.
+TRANSLATED = {
+    "windows-d3d11-nvidia": ["1d2035701f11f115", "7cba63d7f4882dde"], "windows-d3d11-intel": ["99940d2e18cc2604", "6fc710be5c2868fa"],
+    "windows-d3d11-qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "macos-metal-apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"],
+    "linux-opengl-intel": ["cbf06214fcc9017d", "e79f79794515840b"], "linux-opengl-amd": ["cbf06214fcc9017d", "e79f79794515840b"],
+}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -316,15 +319,15 @@ def test_vector_operations_answer_as_on_the_claimed_processor(opened, record):
     assert {name: first[name] for name in known} == {name: later[name] for name in known} == known
 
 
-@pytest.mark.parametrize("maker", TRANSLATED)
-def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_path, record, maker):
+@pytest.mark.parametrize("card", TRANSLATED)
+def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_path, record, card):
     from playwright.sync_api import sync_playwright
 
-    system = "macos" if maker == "apple" else "windows"
+    system, _, maker = card.split("-")
     if system == HOST == "windows":
         pytest.skip("Direct3D shows its own text, for the card of the computer")
     families = [family["key"]["anchor"] for family in json.loads((harness.TABLES / "gpu_identity_v2.json").read_text())["option_sets"]]
-    family = next(name for name in families if name.startswith(system) and f"-{maker}-" in name)
+    family = next(name for name in families if name.startswith(card))
     launch = harness.Launch(system, "42", args=[f"--fingerprint-anchor={family}"])
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
@@ -336,7 +339,7 @@ def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_
     if not record["read"] and HOST == "windows":
         pytest.skip("this computer has no WebGL")  # A server without a display.
     renderer, *read = record["read"]
-    (vertex, fragment), hlsl = TRANSLATED[maker], system == "windows"
+    (vertex, fragment), hlsl = TRANSLATED[card], system == "windows"
     assert maker in renderer.lower() and read == [hlsl, vertex, False, hlsl, fragment, hlsl]
 
 
