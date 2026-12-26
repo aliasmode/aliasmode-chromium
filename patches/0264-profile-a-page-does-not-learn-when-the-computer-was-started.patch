@@ -211,8 +211,21 @@ index 6620bc4..c5298d3 100644
  // Backdoor to get the number of lazy clears for testing
  DAWN_NATIVE_EXPORT size_t GetLazyClearCountForTesting(WGPUDevice device);
  
+diff --git a/third_party/dawn/src/dawn/native/CommandEncoder.cpp b/third_party/dawn/src/dawn/native/CommandEncoder.cpp
+index e9b777f..e02166b 100644
+--- a/third_party/dawn/src/dawn/native/CommandEncoder.cpp
++++ b/third_party/dawn/src/dawn/native/CommandEncoder.cpp
+@@ -2374,7 +2374,7 @@ void CommandEncoder::APIResolveQuerySet(QuerySetBase* querySet,
+             }
+ 
+             const bool needsConversion =
+-                GetDevice()->GetTimestampPeriodInNS() != 1.0f &&
++                (GetDevice()->GetTimestampPeriodInNS() != 1.0f || HasTimestampShift()) &&
+                 !GetDevice()->IsToggleEnabled(Toggle::DisableTimestampQueryConversion);
+             const bool needsQuantization =
+                 GetDevice()->IsToggleEnabled(Toggle::TimestampQuantization) &&
 diff --git a/third_party/dawn/src/dawn/native/QueryHelper.cpp b/third_party/dawn/src/dawn/native/QueryHelper.cpp
-index 84519c2..53c92d5 100644
+index 84519c2..ca517c8 100644
 --- a/third_party/dawn/src/dawn/native/QueryHelper.cpp
 +++ b/third_party/dawn/src/dawn/native/QueryHelper.cpp
 @@ -28,8 +28,10 @@
@@ -282,7 +295,7 @@ index 84519c2..53c92d5 100644
      }
  );
  
-@@ -188,6 +213,15 @@ TimestampParams::TimestampParams(uint32_t count,
+@@ -188,6 +213,19 @@ TimestampParams::TimestampParams(uint32_t count,
      // informational so that's ok.
      rightShift = 16u - std::min(upperLog2, 16u);
      multiplier = static_cast<uint32_t>(period * static_cast<float>(1u << rightShift));
@@ -295,14 +308,18 @@ index 84519c2..53c92d5 100644
 +
 +void SetTimestampShift(int64_t nanoseconds) {
 +    gTimestampShift = nanoseconds;
++}
++
++bool HasTimestampShift() {
++    return gTimestampShift != 0;
  }
  
  MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
 diff --git a/third_party/dawn/src/dawn/native/QueryHelper.h b/third_party/dawn/src/dawn/native/QueryHelper.h
-index 6fa7137..0bb2085 100644
+index 6fa7137..e3ca05e 100644
 --- a/third_party/dawn/src/dawn/native/QueryHelper.h
 +++ b/third_party/dawn/src/dawn/native/QueryHelper.h
-@@ -44,6 +44,9 @@ struct TimestampParams {
+@@ -44,8 +44,15 @@ struct TimestampParams {
      uint32_t quantizationMask = 0;
      uint32_t multiplier = 0;
      uint32_t rightShift = 0;
@@ -311,4 +328,10 @@ index 6fa7137..0bb2085 100644
 +    uint32_t moveHigh = 0;
  };
  
++// AliasMode (0264): with a shift every resolve needs the conversion, also of a card that counts
++// nanoseconds when the quantization is off.
++bool HasTimestampShift();
++
  MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
+                                                 uint32_t queryCount,
+                                                 BufferBase* timestamps,
