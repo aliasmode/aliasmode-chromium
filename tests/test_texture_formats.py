@@ -101,6 +101,7 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
         texture(); seen.edge = [upload(3, 2, one), drawn(3, 2)];
         if (kind === 'webgl') continue;
         texture(); seen.empty = [after(() => gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4)), drawn(8, 4)];
+        texture(gl.TEXTURE_2D_ARRAY); seen['empty layer'] = [after(() => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, format, 8, 4, 2)), drawn(8, 4, programs[1])];
         texture(); gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4); seen.stored = [part(0, 4), drawn(8, 4)];
         texture(); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, gl.createBuffer()); gl.bufferData(gl.PIXEL_UNPACK_BUFFER, row1(none, one, none), gl.STATIC_DRAW);
         seen.buffer = [after(() => gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format, 8, 4, 0, one.length * 2, one.length)), drawn(8, 4)];
@@ -172,13 +173,13 @@ def test_a_listed_texture_is_drawn_as_on_a_card_that_reads_it(seen, record):
     for kind, row in answers.items():
         for name, format in row["formats"].items():
             near, etc1 = 0 if decoded and name == "astc 4x4" else 2, name == "etc1"
-            for way in ("upload", "buffer", "empty", "stored", "edge"):
+            for way in ("upload", "buffer", "empty", "empty layer", "stored", "edge"):
                 # ETC1 has no storage and no parts.
-                if way not in format or etc1 and way in ("empty", "stored"):
+                if way not in format or etc1 and way in ("empty", "empty layer", "stored"):
                     continue
                 error, drawn = format[way]
                 record[f"{kind} {name} {way}"] = [error, drawn[:16], drawn[16:32]]
-                wanted = picture(name, *((3, 2) if way == "edge" else ()), empty=way == "empty")
+                wanted = picture(name, *((3, 2) if way == "edge" else ()), empty=way.startswith("empty"))
                 assert not error and drawn == pytest.approx(wanted, abs=near), (kind, name, way)
             for error, drawn in format.get("volumes", ()):
                 assert error or drawn == pytest.approx(picture(name), abs=near), (kind, name)

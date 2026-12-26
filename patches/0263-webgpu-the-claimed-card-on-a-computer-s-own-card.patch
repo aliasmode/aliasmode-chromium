@@ -26,10 +26,10 @@ index 4326909..8c92b4b 100644
  
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.cc b/gpu/command_buffer/service/decoded_webgpu_textures.cc
 new file mode 100644
-index 0000000..b16d625
+index 0000000..7f7ab8c
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.cc
-@@ -0,0 +1,332 @@
+@@ -0,0 +1,352 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -205,9 +205,12 @@ index 0000000..b16d625
 +  decoded.format = stored.format;
 +  decoded.viewFormats = view_formats.data();
 +  const WGPUTexture texture = procs.deviceCreateTexture(device, &decoded);
-+  textures_.insert_or_assign(texture,
-+                             Texture{descriptor.format, descriptor.size.width,
-+                                     descriptor.size.height});
++  // One that the card refused can have any size, so nothing is decoded for it.
++  if (!dawn::native::CheckIsErrorForTesting(texture)) {
++    textures_.insert_or_assign(
++        texture,
++        Texture{descriptor.format, descriptor.dimension, descriptor.size});
++  }
 +  return texture;
 +}
 +
@@ -234,11 +237,12 @@ index 0000000..b16d625
 +    const WGPUTexelCopyTextureInfo& place,
 +    WGPUExtent3D size) const {
 +  const auto it = textures_.find(place.texture);
-+  if (it == textures_.end() || place.mipLevel > 31) {
++  if (it == textures_.end()) {
 +    return size;
 +  }
-+  const uint32_t width = std::max(it->second.width >> place.mipLevel, 1u);
-+  const uint32_t height = std::max(it->second.height >> place.mipLevel, 1u);
++  const uint32_t level = std::min(place.mipLevel, 31u);
++  const uint32_t width = std::max(it->second.size.width >> level, 1u);
++  const uint32_t height = std::max(it->second.size.height >> level, 1u);
 +  size.width = std::min(size.width, width - std::min(width, place.origin.x));
 +  size.height =
 +      std::min(size.height, height - std::min(height, place.origin.y));
@@ -253,40 +257,56 @@ index 0000000..b16d625
 +                                  const WGPUExtent3D* size) const {
 +  const DawnProcTable& procs = dawn::native::GetProcs();
 +  const auto it = textures_.find(destination->texture);
-+  if (it == textures_.end()) {
++  const uint32_t images = size->depthOrArrayLayers;
++  if (it == textures_.end() || !size->width || !size->height || !images) {
 +    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
 +    return;
 +  }
-+  const StoredFormat stored = *FindStoredFormat(it->second.format);
++  const Texture& texture = it->second;
++  const StoredFormat stored = *FindStoredFormat(texture.format);
++  const uint32_t all_images =
++      texture.dimension == WGPUTextureDimension_3D
++          ? std::max(texture.size.depthOrArrayLayers >>
++                         std::min(destination->mipLevel, 31u),
++                     1u)
++          : texture.size.depthOrArrayLayers;
 +  const WGPUExtent3D clipped = ClipToLevel(*destination, *size);
-+  const uint32_t images = size->depthOrArrayLayers;
 +  const uint32_t rows = size->height / stored.block_height;
 +  const uint32_t columns = size->width / stored.block_width;
++  const bool has_row_pitch = layout->bytesPerRow != WGPU_COPY_STRIDE_UNDEFINED;
++  const bool has_image_rows =
++      layout->rowsPerImage != WGPU_COPY_STRIDE_UNDEFINED;
 +  const size_t row_bytes = size_t{columns} * stored.block_bytes;
-+  const size_t row_pitch = layout->bytesPerRow == WGPU_COPY_STRIDE_UNDEFINED
-+                               ? row_bytes
-+                               : layout->bytesPerRow;
-+  const base::CheckedNumeric<size_t> image_pitch = base::CheckMul(
-+      row_pitch, layout->rowsPerImage == WGPU_COPY_STRIDE_UNDEFINED
-+                     ? rows
-+                     : layout->rowsPerImage);
++  const size_t row_pitch = has_row_pitch ? layout->bytesPerRow : row_bytes;
++  const uint32_t image_rows = has_image_rows ? layout->rowsPerImage : rows;
++  const base::CheckedNumeric<size_t> image_pitch =
++      base::CheckMul(row_pitch, image_rows);
 +  size_t offset = 0;
 +  size_t last_image = 0;
 +  size_t end = 0;
-+  // What a compressed texture refuses is no write of the decoded one either:
-+  // the page's numbers name too few bytes for that many pixels.
-+  if (!clipped.width || !clipped.height || !images || row_pitch < row_bytes ||
-+      size->width % stored.block_width || size->height % stored.block_height ||
++  // Dawn's rules for a compressed texture. The decoded one would take numbers
++  // that break them, and without bytes of its own for every block a short write
++  // could ask for endless work.
++  if (size->width % stored.block_width || size->height % stored.block_height ||
 +      destination->origin.x % stored.block_width ||
 +      destination->origin.y % stored.block_height ||
-+      (clipped.width - 1) / stored.block_width + 1 != columns ||
-+      (clipped.height - 1) / stored.block_height + 1 != rows ||
++      (clipped.width + stored.block_width - 1) / stored.block_width !=
++          columns ||
++      (clipped.height + stored.block_height - 1) / stored.block_height !=
++          rows ||
++      uint64_t{destination->origin.z} + images > all_images ||
++      (!has_row_pitch && (rows > 1 || images > 1)) ||
++      (!has_image_rows && images > 1) || row_pitch < row_bytes ||
++      image_rows < rows ||
 +      !base::CheckedNumeric<size_t>(layout->offset).AssignIfValid(&offset) ||
 +      !(image_pitch * (images - 1) + offset).AssignIfValid(&last_image) ||
 +      !(base::CheckMul(row_pitch, rows - 1) + last_image + row_bytes)
 +           .AssignIfValid(&end) ||
 +      end > data_size) {
-+    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
++    // No texture has this level, so the page gets its error in any case.
++    WGPUTexelCopyTextureInfo nowhere = *destination;
++    nowhere.mipLevel = WGPU_MIP_LEVEL_COUNT_UNDEFINED;
++    procs.queueWriteTexture(queue, &nowhere, data, data_size, layout, size);
 +    return;
 +  }
 +
@@ -364,7 +384,7 @@ index 0000000..b16d625
 +}  // namespace gpu::webgpu
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.h b/gpu/command_buffer/service/decoded_webgpu_textures.h
 new file mode 100644
-index 0000000..c3985d2
+index 0000000..f8fca3f
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.h
 @@ -0,0 +1,81 @@
@@ -434,8 +454,8 @@ index 0000000..c3985d2
 +  // The page's texture.
 +  struct Texture {
 +    WGPUTextureFormat format;
-+    uint32_t width;
-+    uint32_t height;
++    WGPUTextureDimension dimension;
++    WGPUExtent3D size;
 +  };
 +
 +  // The part of `size` that has pixels. A page copies whole blocks, and the

@@ -1010,7 +1010,7 @@ index 46a1f08..c905c47 100644
  
          // Update the format caps based on the client version and extensions.
 diff --git a/third_party/angle/src/libANGLE/Texture.cpp b/third_party/angle/src/libANGLE/Texture.cpp
-index 738522b..8bd7eeb 100644
+index 738522b..de31106 100644
 --- a/third_party/angle/src/libANGLE/Texture.cpp
 +++ b/third_party/angle/src/libANGLE/Texture.cpp
 @@ -9,8 +9,11 @@
@@ -1025,7 +1025,7 @@ index 738522b..8bd7eeb 100644
  #include "libANGLE/Config.h"
  #include "libANGLE/Context.h"
  #include "libANGLE/Display.h"
-@@ -55,8 +58,134 @@ InitState DetermineInitState(const Context *context, Buffer *unpackBuffer, const
+@@ -55,8 +58,138 @@ InitState DetermineInitState(const Context *context, Buffer *unpackBuffer, const
  
      return (!pixels && !unpackBuffer) ? InitState::MayNeedInit : InitState::Initialized;
  }
@@ -1050,7 +1050,11 @@ index 738522b..8bd7eeb 100644
 +    const size_t decodedRowPitch =
 +        static_cast<size_t>(size.width) * GetSizedInternalFormatInfo(decodedFormat).pixelBytes;
 +    const size_t decodedDepthPitch = decodedRowPitch * size.height;
-+    ANGLE_CHECK_GL_ALLOC(contextImpl, decoded->resize(decodedDepthPitch * size.depth));
++    // A process of Chrome ends when it asks for more than 2 GB at once.
++    constexpr size_t kMaxDecodedSize = size_t(1) << 30;
++    const size_t decodedSize         = decodedDepthPitch * size.depth;
++    ANGLE_CHECK_GL_ALLOC(contextImpl,
++                         decodedSize <= kMaxDecodedSize && decoded->resize(decodedSize));
 +
 +    // With a buffer for unpacking, `pixels` is an offset in it.
 +    if (unpackBuffer)
@@ -1160,7 +1164,7 @@ index 738522b..8bd7eeb 100644
  GLenum ConvertToNearestFilterMode(GLenum filterMode)
  {
      switch (filterMode)
-@@ -1369,7 +1498,8 @@ size_t Texture::getDepth(TextureTarget target, size_t level) const
+@@ -1369,7 +1502,8 @@ size_t Texture::getDepth(TextureTarget target, size_t level) const
  const Format &Texture::getFormat(TextureTarget target, size_t level) const
  {
      ASSERT(TextureTargetToType(target) == mState.mType);
@@ -1170,7 +1174,7 @@ index 738522b..8bd7eeb 100644
  }
  
  GLsizei Texture::getSamples(TextureTarget target, size_t level) const
-@@ -1598,13 +1728,37 @@ angle::Result Texture::setCompressedImage(Context *context,
+@@ -1598,13 +1732,37 @@ angle::Result Texture::setCompressedImage(Context *context,
  
      ImageIndex index = ImageIndex::MakeFromTarget(target, level, size.depth);
  
@@ -1212,7 +1216,7 @@ index 738522b..8bd7eeb 100644
      signalDirtyStorage(initState);
  
      return angle::Result::Continue;
-@@ -1624,8 +1778,24 @@ angle::Result Texture::setCompressedSubImage(const Context *context,
+@@ -1624,8 +1782,24 @@ angle::Result Texture::setCompressedSubImage(const Context *context,
      ImageIndex index = ImageIndex::MakeFromTarget(target, level, area.depth);
      ANGLE_TRY(ensureSubImageInitialized(context, index, area));
  
@@ -1239,7 +1243,7 @@ index 738522b..8bd7eeb 100644
  
      onStateChange(angle::SubjectMessage::ContentsChanged);
  
-@@ -1928,10 +2098,23 @@ angle::Result Texture::setStorage(Context *context,
+@@ -1928,10 +2102,23 @@ angle::Result Texture::setStorage(Context *context,
      mState.mImmutableLevels = static_cast<GLuint>(levels);
      mState.clearImageDescs();
      InitState initState = DetermineInitState(context, nullptr, nullptr);
@@ -1265,7 +1269,7 @@ index 738522b..8bd7eeb 100644
  
      // Changing the texture to immutable can trigger a change in the base and max levels:
      // GLES 3.0.4 section 3.8.10 pg 158:
-@@ -2398,7 +2581,8 @@ Format Texture::getAttachmentFormat(GLenum /*binding*/, const ImageIndex &imageI
+@@ -2398,7 +2585,8 @@ Format Texture::getAttachmentFormat(GLenum /*binding*/, const ImageIndex &imageI
              return Format::Invalid();
          }
      }
@@ -1275,7 +1279,7 @@ index 738522b..8bd7eeb 100644
  }
  
  GLsizei Texture::getAttachmentSamples(const ImageIndex &imageIndex) const
-@@ -2807,6 +2991,36 @@ bool Texture::isEGLImageSource(const OwnerImageIndex &index) const
+@@ -2807,6 +2995,40 @@ bool Texture::isEGLImageSource(const OwnerImageIndex &index) const
      return false;
  }
  
@@ -1289,24 +1293,28 @@ index 738522b..8bd7eeb 100644
 +        return FramebufferAttachmentObject::initializeContents(context, binding, imageIndex);
 +    }
 +
-+    // AliasMode (0262): blocks of zeros are not black in every format.
++    // AliasMode (0262): blocks of zeros are not black in every format. All layers are alike.
 +    rx::ContextImpl *contextImpl = context->getImplementation();
 +    const InternalFormat &info   = *desc.claimedFormat.info;
-+    GLuint imageSize             = 0;
-+    ANGLE_CHECK_GL_MATH(contextImpl, info.computeCompressedImageSize(desc.size, &imageSize));
++    const Extents layer(desc.size.width, desc.size.height, 1);
++    GLuint imageSize = 0;
++    ANGLE_CHECK_GL_MATH(contextImpl, info.computeCompressedImageSize(layer, &imageSize));
 +    angle::MemoryBuffer blocks;
 +    ANGLE_CHECK_GL_ALLOC(contextImpl, blocks.resize(imageSize));
 +    blocks.fill(0);
 +    const InternalFormat &decodedInfo = *desc.format.info;
 +    angle::MemoryBuffer decoded;
-+    ANGLE_TRY(DecodeImage(context, info.sizedInternalFormat, decodedInfo.sizedInternalFormat,
-+                          desc.size, imageSize, nullptr, blocks.data(), &decoded));
-+    return mTexture->setSubImage(
-+        context,
-+        ImageIndex::MakeFromTarget(imageIndex.getTarget(), imageIndex.getLevelIndex(),
-+                                   desc.size.depth),
-+        Box(0, 0, 0, desc.size.width, desc.size.height, desc.size.depth), decodedInfo.format,
-+        decodedInfo.type, GetTightUnpackState(), nullptr, decoded.data());
++    ANGLE_TRY(DecodeImage(context, info.sizedInternalFormat, decodedInfo.sizedInternalFormat, layer,
++                          imageSize, nullptr, blocks.data(), &decoded));
++    const ImageIndex layerIndex =
++        ImageIndex::MakeFromTarget(imageIndex.getTarget(), imageIndex.getLevelIndex(), 1);
++    for (int z = 0; z < desc.size.depth; ++z)
++    {
++        ANGLE_TRY(mTexture->setSubImage(
++            context, layerIndex, Box(0, 0, z, layer.width, layer.height, 1), decodedInfo.format,
++            decodedInfo.type, GetTightUnpackState(), nullptr, decoded.data()));
++    }
++    return angle::Result::Continue;
 +}
 +
  bool Texture::doesSubImageNeedInit(const Context *context,

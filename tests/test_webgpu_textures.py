@@ -104,7 +104,13 @@ PROBE = """async (formats) => {
         for (const [name, more] of Object.entries({target: {usage: usage | RENDER_ATTACHMENT}, storage: {usage: usage | STORAGE_BINDING}, samples: {sampleCount: 4},
                                                    ...(unaligned ? {} : {size: {size: [6, 4]}})}))
             row.refused[name] = (await checked(() => { make(more); }))[0];
-        row.refused.write = (await checked(() => { fill(make(), blocks(2), {bytesPerRow: 2 * size}, [6, 4]); }))[0];
+        // Writes that break one rule of the format. The decoded pixels would allow some, and some ask for endless work.
+        const wide = {bytesPerRow: 256, rowsPerImage: 4};
+        for (const [name, [layout, extent, place, more]] of Object.entries({
+            width: [wide, [6, 4]], origin: [wide, [4, 4], {origin: [2, 0]}], level: [wide, [4, 4], {mipLevel: 40}], layers: [wide, [4, 4, 2]],
+            strides: [{}, [8, 8], {}, {size: [8, 8]}], image: [{...wide, rowsPerImage: 0}, [4, 4]], endless: [{...wide, rowsPerImage: 0}, [4, 4, 0xffffffff]],
+            short: [wide, [8, 4, 8], {}, {size: [8, 4, 8]}], enormous: [wide, [4, 4], {}, {size: [1 << 20, 4]}]}))
+            row.refused[name] = (await checked(() => { fill(make(more), blocks(256), layout, extent, place); }))[0];
     }
     return out;
 }"""
