@@ -14,8 +14,8 @@ import pytest
 
 import harness
 
-# WebGPU on a Linux host with no GPU: SwiftShader, in headless mode too.
-SOFTWARE = ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader")
+# WebGPU on a host with no GPU: SwiftShader on Linux, in headless mode too, and Direct3D 12 in software on Windows.
+SOFTWARE = {"linux": ("--enable-unsafe-webgpu", "--use-webgpu-adapter=swiftshader"), "win32": ("--enable-unsafe-webgpu", "--ignore-gpu-blocklist")}
 
 DRAW = """async () => {
     const adapter = await navigator.gpu?.requestAdapter();
@@ -161,7 +161,7 @@ DRAW = """async () => {
 def drawn(pytestconfig, server, binary):
     import apostate
 
-    args = [*(SOFTWARE if sys.platform.startswith("linux") else ())]
+    args = [*SOFTWARE.get(sys.platform, ())]
     seen = {}
     for name, seed, extra in (("first", "42", ["--fingerprint-noise"]), ("again", "42", ["--fingerprint-noise"]),
                               ("second", "1337", ["--fingerprint-noise"]), ("without", "42", [])):

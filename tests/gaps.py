@@ -7,18 +7,11 @@ the documented one, so any other difference still fails.
 
 from __future__ import annotations
 
-import sys
-
 import pytest
 
 DOCS = "https://docs.apostate.dev/known-gaps"
 
 GAPS = {
-    "apple-gpu-limits": (
-        "On an Apple silicon host, a Windows or Linux persona reports the Apple GPU's value for "
-        "some WebGPU adapter limits and features.",
-        f"{DOCS}#webgl-and-webgpu-limits-on-apple-silicon",
-    ),
     "host-gl-limits": (
         "The host's GPU backend accepts less than the persona's GPU claims for some WebGL limits, "
         "so the page reads the host's lower value, which the backend honours, next to the "
@@ -74,8 +67,3 @@ def expect(record: dict, gap: str) -> None:
     reason, link = GAPS[gap]
     record["known_gap"] = {"id": gap, "reason": reason, "link": link}
     pytest.xfail(f"known gap {gap}: {reason} {link}")
-
-
-def apple_host() -> bool:
-    import platform
-    return sys.platform == "darwin" and platform.machine() == "arm64"
