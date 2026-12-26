@@ -250,3 +250,4 @@
 0263-webgpu-the-claimed-card-on-a-computer-s-own-card.patch
 0264-profile-a-page-does-not-learn-when-the-computer-was-started.patch
 0265-fonts-the-languages-of-a-mac-do-not-choose-the-fonts-of-a-profile.patch
+0266-webgl-a-timestamp-query-answers-as-in-the-claimed-system.patch

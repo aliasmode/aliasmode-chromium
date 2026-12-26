@@ -1,0 +1,116 @@
+Subject: [PATCH] webgl: a timestamp query answers as in the claimed system
+
+queryCounterEXT() of EXT_disjoint_timer_query asks for the clock of the graphics
+card. Chrome says that this clock has 0 bits, so pages do not use it, but on
+Linux the query gives its real time. That counts from the start of the computer,
+or is the time of day with an error of its own, so it was one exact moment for
+all profiles of a computer. In stock Chrome Direct3D answers 0, and Metal never
+answers, so a Windows or macOS profile on Linux gave a time that no such
+computer gives.
+
+The query now answers like the claimed system. A Linux profile gets the clock of
+the card moved by the same amount as that of WebGPU, in whole steps of the
+clocks of Intel, AMD and NVIDIA cards. Where the driver has no such clock, it is
+the time the claimed computer has been running. Without a profile nothing
+changes.
+
+diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
+index e4a1ecf..5a2c5e5 100644
+--- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
++++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
+@@ -11,6 +11,7 @@
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/flat_map.h"
+@@ -73,6 +74,30 @@ BASE_FEATURE(kRejectUnclearedSharedImageOnClearFailure,
+ 
+ namespace {
+ 
++// AliasMode (0266): the clock of a graphics card, moved like that of WebGPU, so
++// that it does not tell when this computer was started.
++GLuint64 ClaimedCardClock(GLuint64 nanoseconds) {
++  constexpr int64_t kSecond = 1'000'000'000;
++  constexpr int64_t kDays = 3 * 86'400 * kSecond;
++  // Whole steps of the clocks of Intel (625/12 ns), AMD (10 ns) and NVIDIA
++  // (32 ns) cards.
++  constexpr int64_t kSteps = 20'000;
++  int64_t move = base::apostate::TimeSinceComputerStart(base::TimeTicks())
++                     .InNanoseconds() /
++                 kSteps * kSteps;
++  if (nanoseconds == 0 || move == 0) {
++    return nanoseconds;
++  }
++  if (nanoseconds >> 60) {
++    // More than 36 years: this card counts the time of day.
++    move %= kSecond;
++  } else if (static_cast<int64_t>(nanoseconds) + move < 0) {
++    // The clock is younger than the computer. It moves forward.
++    move = move % kDays + kDays;
++  }
++  return nanoseconds + move;
++}
++
+ // TODO(https://crbug.com/574216445): Remove post safe roll out of M160.
+ BASE_FEATURE(kDisallowSharedImageRedifinition,
+              base::FEATURE_ENABLED_BY_DEFAULT);
+@@ -2763,6 +2788,23 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+         break;
+       }
+ 
++      case GL_TIMESTAMP_EXT:
++        // AliasMode (0266): Direct3D answers 0, Metal never answers.
++        if (const auto* profile = base::apostate::Profile::Get();
++            profile && profile->ua_platform()) {
++          if (*profile->ua_platform() != "Linux") {
++            result_available =
++                did_finish || *profile->ua_platform() == "Windows";
++            break;
++          }
++#if !BUILDFLAG(IS_LINUX)
++          result_available = GL_TRUE;
++          result = query.commands_issued_time.InNanoseconds();
++          break;
++#endif
++        }
++        [[fallthrough]];
++
+       default:
+         DCHECK(!IsEmulatedQueryTarget(query.target));
+         if (did_finish) {
+@@ -2775,6 +2817,9 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+           if (feature_info_->feature_flags().ext_disjoint_timer_query) {
+             api()->glGetQueryObjectui64vFn(query.service_id, GL_QUERY_RESULT,
+                                            &result);
++            if (query.target == GL_TIMESTAMP_EXT) {
++              result = ClaimedCardClock(result);
++            }
+           } else {
+             GLuint temp_result = 0;
+             api()->glGetQueryObjectuivFn(query.service_id, GL_QUERY_RESULT,
+diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
+index 809a1fb..342ebf1 100644
+--- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
++++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
+@@ -6,6 +6,7 @@
+ #include <array>
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/bits.h"
+ #include "base/compiler_specific.h"
+@@ -3894,6 +3895,10 @@ error::Error GLES2DecoderPassthroughImpl::DoQueryCounterEXT(
+   pending_query.shm = std::move(buffer);
+   pending_query.sync = sync;
+   pending_query.submit_count = submit_count;
++  // AliasMode (0266): the answer of a Linux profile where the driver of this
++  // computer has no such clock.
++  pending_query.commands_issued_time =
++      base::apostate::TimeSinceComputerStart(base::TimeTicks::Now());
+   pending_queries_.push_back(std::move(pending_query));
+ 
+   return error::kNoError;
