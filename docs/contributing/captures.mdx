@@ -225,7 +225,7 @@ The options a seed draws from are in `resources/profiles/dispersion/*.json`, one
 
 ### GPU families
 
-A GPU family is a file in `corpus/anchors/` with the schema `apostate/corpus/anchor/1`. It lists its member captures by path and SHA-256, the WebGL1, WebGL2 and WebGPU capabilities they share, their render digests and their evidence class. The six families are:
+A GPU family is a file in `corpus/anchors/` with the schema `apostate/corpus/anchor/1`. It lists its member captures by path and SHA-256, the WebGL1, WebGL2 and WebGPU capabilities they share, their render digests and their evidence class. The eight families are:
 
 | File | Measured on |
 | --- | --- |
@@ -234,7 +234,11 @@ A GPU family is a file in `corpus/anchors/` with the schema `apostate/corpus/anc
 | `windows-d3d11-qualcomm-6388f9914f3f.json` | Qualcomm Adreno X2-90 in a Snapdragon X2 Elite laptop, Adreno X1-85 in a Snapdragon X Elite reference design, Adreno X1-45 in a Snapdragon X Plus reference design, all on Windows 11 ARM64 |
 | `macos-metal-apple-850a91233555.json` | Apple M4 Max |
 | `linux-vulkan-nvidia-adf287b8f0ee.json` | NVIDIA GeForce RTX 4070 Ti SUPER, RTX 4080 SUPER, RTX 3090, RTX PRO 4000 Blackwell |
+| `linux-opengl-intel-a682033a6d72.json` | 34 Linux computers with Intel graphics, as a `public-corpus` |
+| `linux-opengl-amd-3476b4066098.json` | 12 Linux computers with AMD graphics, as a `public-corpus` |
 | `linux-swiftshader-google-6922d61bab83.json` | SwiftShader, as a `compatibility-capture` |
+
+A `public-corpus` family has no captures. `source` names the corpus, and the limits are those that most of its computers agree on. `gpu_catalogue` names the GPU table that draws a family; a family without it is drawn with both.
 
 The Windows families carry `host_architecture`, the CPU family of the machines they were measured on. Intel and NVIDIA carry `x86`, and Qualcomm carries `arm`. A Windows persona reports the host's CPU family, so the browser draws a Windows family only on a host of that CPU family. A family without `host_architecture` is drawn on both.
 

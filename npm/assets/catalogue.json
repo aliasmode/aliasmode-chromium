@@ -8,6 +8,68 @@
  },
  "anchors": [
   {
+   "backend": "ANGLE/OpenGL",
+   "build_bindings": [
+    "other-major"
+   ],
+   "digests": {
+    "webgl1_caps_sha256": "6d6c447089e400ed79e38b88d86a25fd774d3e645eece1de10b5267de05f0153",
+    "webgl2_caps_sha256": "9428afa3d6952d10d04c4ca5a0460ee73934836864da184ff70ee4282f0e4e54"
+   },
+   "dispersion_weight": 2,
+   "evidence_class": "public-corpus",
+   "evidence_tier": "T2",
+   "file": "corpus/anchors/linux-opengl-amd-3476b4066098.json",
+   "gpu_catalogue": 2,
+   "host_requirements": {
+    "backend": "ANGLE/OpenGL",
+    "platform": "linux"
+   },
+   "id": "linux-opengl-amd-3476b4066098",
+   "member_count": 1,
+   "members": [
+    "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+   ],
+   "platform": "linux",
+   "rotation_status": "measured-safe",
+   "vendor": "AMD"
+  },
+  {
+   "backend": "ANGLE/OpenGL",
+   "build_bindings": [
+    "other-major"
+   ],
+   "digests": {
+    "webgl1_caps_sha256": "c259946e288e67ba14ad396025368dad4beba82973c1d8ef9e15a69ee59c8d29",
+    "webgl2_caps_sha256": "5f87a8ac1910c89016b872df4bde3f319e896078afd7efff7afc8d6ea4666940"
+   },
+   "dispersion_weight": 3,
+   "evidence_class": "public-corpus",
+   "evidence_tier": "T2",
+   "file": "corpus/anchors/linux-opengl-intel-a682033a6d72.json",
+   "gpu_catalogue": 2,
+   "host_requirements": {
+    "backend": "ANGLE/OpenGL",
+    "platform": "linux",
+    "architecture": "x86"
+   },
+   "id": "linux-opengl-intel-a682033a6d72",
+   "member_count": 8,
+   "members": [
+    "Mesa Intel(R) UHD Graphics 620 (KBL GT2)",
+    "Mesa Intel(R) HD Graphics 620 (KBL GT2)",
+    "Mesa Intel(R) UHD Graphics (CML GT2)",
+    "Mesa Intel(R) UHD Graphics 630 (CFL GT2)",
+    "Mesa Intel(R) HD Graphics 520 (SKL GT2)",
+    "Mesa Intel(R) HD Graphics 630 (KBL GT2)",
+    "Mesa Intel(R) UHD Graphics (ICL GT1)",
+    "Mesa Intel(R) UHD Graphics 630 (CML GT2)"
+   ],
+   "platform": "linux",
+   "rotation_status": "measured-safe",
+   "vendor": "Intel"
+  },
+  {
    "backend": "ANGLE/SwiftShader",
    "build_bindings": [
     "same-major"
@@ -65,7 +127,8 @@
    ],
    "platform": "linux",
    "rotation_status": "measured-safe",
-   "vendor": "NVIDIA"
+   "vendor": "NVIDIA",
+   "gpu_catalogue": 1
   },
   {
    "backend": "ANGLE/Metal",
@@ -204,8 +267,8 @@
    ],
    "file": "dispersion/gpu_identity.json",
    "label": "gpu_identity",
-   "option_sets": 6,
-   "options": 84,
+   "option_sets": 8,
+   "options": 103,
    "selection": "single",
    "servability": "anchor-member"
   },
@@ -216,8 +279,8 @@
    ],
    "file": "dispersion/gpu_identity_v2.json",
    "label": "gpu_identity_v2",
-   "option_sets": 6,
-   "options": 129,
+   "option_sets": 8,
+   "options": 134,
    "selection": "single",
    "servability": "anchor-member"
   },
@@ -228,8 +291,8 @@
    ],
    "file": "dispersion/machine_class.json",
    "label": "machine_class",
-   "option_sets": 132,
-   "options": 239,
+   "option_sets": 137,
+   "options": 244,
    "selection": "single",
    "servability": "none"
   },
@@ -240,8 +303,8 @@
    ],
    "file": "dispersion/cpu.json",
    "label": "cpu",
-   "option_sets": 132,
-   "options": 508,
+   "option_sets": 137,
+   "options": 493,
    "selection": "single",
    "servability": "clamp-down"
   },
@@ -252,8 +315,8 @@
    ],
    "file": "dispersion/memory.json",
    "label": "memory",
-   "option_sets": 132,
-   "options": 402,
+   "option_sets": 137,
+   "options": 393,
    "selection": "single",
    "servability": "clamp-down"
   },

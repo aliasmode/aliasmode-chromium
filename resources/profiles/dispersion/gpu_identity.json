@@ -8,6 +8,364 @@
  "option_sets": [
   {
    "key": {
+    "anchor": "linux-opengl-amd-3476b4066098"
+   },
+   "options": [
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-amd-radeon-rx-580-series",
+     "member": {
+      "label": "AMD Radeon RX 580 Series (radeonsi polaris10 ACO)",
+      "webgpu_measured_on": "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name of the card and of its chip differ from the measured strings. The card was sold with 8 GB, which the combined uniform components follow.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "name as in data/amdgpu.ids of libdrm, device 67DF revision C1",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX 580 Series (radeonsi polaris10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 30
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-amd-radeon-rx-580-2048sp",
+     "note": "The card of 2 of the corpus's computers.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-amd-3476b4066098.json#AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 14
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-amd-radeon-rx-480-graphics",
+     "member": {
+      "label": "AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO)",
+      "webgpu_measured_on": "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name of the card and of its chip differ from the measured strings. The card was sold with 8 GB, which the combined uniform components follow.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "name as in data/amdgpu.ids of libdrm, device 67DF revision C4",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 14
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-amd-radeon-rx-vega",
+     "member": {
+      "label": "AMD Radeon RX Vega (radeonsi vega10 ACO)",
+      "webgpu_measured_on": "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name of the card and of its chip differ from the measured strings. The card was sold with 8 GB, which the combined uniform components follow.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "name as in data/amdgpu.ids of libdrm, device 687F revision C1",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX Vega (radeonsi vega10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 10
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-amd-radeon-rx-590-series",
+     "member": {
+      "label": "AMD Radeon RX 590 Series (radeonsi polaris10 ACO)",
+      "webgpu_measured_on": "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name of the card and of its chip differ from the measured strings. The card was sold with 8 GB, which the combined uniform components follow.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "name as in data/amdgpu.ids of libdrm, device 67DF revision E1",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX 590 Series (radeonsi polaris10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 8
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-amd-radeon-rx-570-series",
+     "member": {
+      "label": "AMD Radeon RX 570 Series (radeonsi polaris10 ACO)",
+      "webgpu_measured_on": "AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name of the card and of its chip differ from the measured strings. The card was sold with 8 GB, which the combined uniform components follow.",
+     "requires": {
+      "anchor": "linux-opengl-amd-3476b4066098"
+     },
+     "source": "name as in data/amdgpu.ids of libdrm, device 67DF revision EF",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (AMD, AMD Radeon RX 570 Series (radeonsi polaris10 ACO), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (AMD)"
+      }
+     },
+     "weight": 8
+    }
+   ]
+  },
+  {
+   "key": {
+    "anchor": "linux-opengl-intel-a682033a6d72"
+   },
+   "options": [
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-uhd-graphics-630-cfl-gt2",
+     "note": "The name that 2 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) UHD Graphics 630 (CFL GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 30
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-hd-graphics-630-kbl-gt2",
+     "note": "The name that 1 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) HD Graphics 630 (KBL GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) HD Graphics 630 (KBL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 22
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-intel-hd-graphics-530-skl-gt2",
+     "member": {
+      "label": "Mesa Intel(R) HD Graphics 530 (SKL GT2)",
+      "webgpu_measured_on": "Mesa Intel(R) HD Graphics 630 (KBL GT2)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name differs from the measured strings: the limits come from Mesa's driver for all of these generations, and Chrome on Linux has no WebGPU adapter for them.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "name as in include/pci_ids/iris_pci_ids.h of Mesa",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 18
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-uhd-graphics-620-kbl-gt2",
+     "note": "The name that 3 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) UHD Graphics 620 (KBL GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 16
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-uhd-graphics-630-cml-gt2",
+     "note": "The name that 1 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) UHD Graphics 630 (CML GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CML GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 15
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-hd-graphics-620-kbl-gt2",
+     "note": "The name that 2 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) HD Graphics 620 (KBL GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) HD Graphics 620 (KBL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 12
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-uhd-graphics-cml-gt2",
+     "note": "The name that 2 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) UHD Graphics (CML GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 12
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-hd-graphics-520-skl-gt2",
+     "note": "The name that 2 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) HD Graphics 520 (SKL GT2)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) HD Graphics 520 (SKL GT2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 8
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-intel-uhd-graphics-600-glk-2",
+     "member": {
+      "label": "Mesa Intel(R) UHD Graphics 600 (GLK 2)",
+      "webgpu_measured_on": "Mesa Intel(R) HD Graphics 630 (KBL GT2)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name differs from the measured strings: the limits come from Mesa's driver for all of these generations, and Chrome on Linux has no WebGPU adapter for them.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "name as in include/pci_ids/iris_pci_ids.h of Mesa",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 600 (GLK 2), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 6
+    },
+    {
+     "evidence": "public-corpus",
+     "id": "opengl-intel-uhd-graphics-icl-gt1",
+     "note": "The name that 1 of the corpus's computers showed.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "public corpus of real browser sessions behind the fpgen package 1.3.0 (Chrome 143 on 153 Linux computers, not in the repository): corpus/anchors/linux-opengl-intel-a682033a6d72.json#Mesa Intel(R) UHD Graphics (ICL GT1)",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics (ICL GT1), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 5
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-intel-uhd-graphics-610-cml-gt1",
+     "member": {
+      "label": "Mesa Intel(R) UHD Graphics 610 (CML GT1)",
+      "webgpu_measured_on": "Mesa Intel(R) HD Graphics 630 (KBL GT2)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name differs from the measured strings: the limits come from Mesa's driver for all of these generations, and Chrome on Linux has no WebGPU adapter for them.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "name as in include/pci_ids/iris_pci_ids.h of Mesa",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CML GT1), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 5
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-intel-uhd-graphics-610-cfl-gt1",
+     "member": {
+      "label": "Mesa Intel(R) UHD Graphics 610 (CFL GT1)",
+      "webgpu_measured_on": "Mesa Intel(R) HD Graphics 630 (KBL GT2)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name differs from the measured strings: the limits come from Mesa's driver for all of these generations, and Chrome on Linux has no WebGPU adapter for them.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "name as in include/pci_ids/iris_pci_ids.h of Mesa",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CFL GT1), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 4
+    },
+    {
+     "evidence": "catalogue-value",
+     "id": "opengl-intel-hd-graphics-610-kbl-gt1",
+     "member": {
+      "label": "Mesa Intel(R) HD Graphics 610 (KBL GT1)",
+      "webgpu_measured_on": "Mesa Intel(R) HD Graphics 630 (KBL GT2)"
+     },
+     "note": "AUTHORED, NOT MEASURED. Only the name differs from the measured strings: the limits come from Mesa's driver for all of these generations, and Chrome on Linux has no WebGPU adapter for them.",
+     "requires": {
+      "anchor": "linux-opengl-intel-a682033a6d72"
+     },
+     "source": "name as in include/pci_ids/iris_pci_ids.h of Mesa",
+     "value": {
+      "gpu": {
+       "unmasked_renderer": "ANGLE (Intel, Mesa Intel(R) HD Graphics 610 (KBL GT1), OpenGL 4.6)",
+       "unmasked_vendor": "Google Inc. (Intel)"
+      }
+     },
+     "weight": 4
+    }
+   ]
+  },
+  {
+   "key": {
     "anchor": "linux-swiftshader-google-6922d61bab83"
    },
    "options": [

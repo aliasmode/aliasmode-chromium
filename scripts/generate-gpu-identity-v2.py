@@ -5,14 +5,15 @@
 --fingerprint-gpu-catalogue=2 (resolver config `gpu_catalogue` 2). It offers more
 real models on the same measured anchors. An identity `gpu_identity` already
 offers is copied from it with its own weight here; the others are listed below.
+A family that is not listed here has the same models in both tables. That holds
+for Linux: this table draws other families there (patch 0256), which both have.
 
 `machine_class`, `cpu` and `memory` are keyed on the drawn GPU, so every new id
 gets an option set in each. New sets go after the ones gpu_identity uses, which
 this script never changes, so a seed composed without the switch draws exactly
 what it drew before.
 
-Every (name, device id) pair comes from a public list: pci.ids for Intel, and
-appendix A of the NVIDIA Linux 580.95.05 README for NVIDIA. The WebGPU
+Every (name, device id) pair comes from a public list, pci.ids. The WebGPU
 architecture is Dawn's own lookup of the device id (src/dawn/gpu_info.json).
 Thread counts are those of the processors the graphics part shipped in.
 
@@ -32,8 +33,6 @@ DISPERSION = ROOT / "resources/profiles/dispersion"
 CATALOGUE = ROOT / "resources/profiles/catalogue.json"
 
 INTEL = "windows-d3d11-intel-79dfeb5b4f99"
-NVIDIA_WINDOWS = "windows-d3d11-nvidia-0947761dfbe9"
-NVIDIA_LINUX = "linux-vulkan-nvidia-adf287b8f0ee"
 APPLE = "macos-metal-apple-850a91233555"
 
 GIB = 1024 ** 3
@@ -139,37 +138,6 @@ INTEL_GEN9 = {0x1900, 0x3100, 0x3E00, 0x5900, 0x9B00}
 INTEL_GEN12LP = {0x4600, 0x4C00, 0x9A00, 0xA700}
 
 # --------------------------------------------------------------------------
-# Linux / ANGLE Vulkan / NVIDIA
-# --------------------------------------------------------------------------
-LINUX_KEPT = {
-    "vulkan-nvidia-geforce-rtx-4060": 9,
-    "vulkan-nvidia-geforce-rtx-4060-ti": 7,
-    "vulkan-nvidia-geforce-rtx-4070": 7,
-    "vulkan-nvidia-geforce-rtx-4070-super": 6,
-    "vulkan-nvidia-geforce-rtx-4070-ti": 3,
-    "vulkan-nvidia-geforce-rtx-4070-ti-super": 5,
-    "vulkan-nvidia-geforce-rtx-4080": 3,
-    "vulkan-nvidia-geforce-rtx-4080-super": 4,
-    "vulkan-nvidia-geforce-rtx-4090": 5,
-    "vulkan-nvidia-geforce-rtx-3090": 4,
-    "vulkan-nvidia-rtx-pro-4000-blackwell": 1,
-}
-LINUX_NEW = [
-    (4, 0x2507, "GeForce RTX 3050"), (10, 0x2504, "GeForce RTX 3060"),
-    (6, 0x2486, "GeForce RTX 3060 Ti"), (7, 0x2484, "GeForce RTX 3070"),
-    (3, 0x2482, "GeForce RTX 3070 Ti"), (6, 0x2206, "GeForce RTX 3080"),
-    (2, 0x2208, "GeForce RTX 3080 Ti"), (1, 0x2203, "GeForce RTX 3090 Ti"),
-    (4, 0x2D05, "GeForce RTX 5060"), (4, 0x2D04, "GeForce RTX 5060 Ti"),
-    (6, 0x2F04, "GeForce RTX 5070"), (5, 0x2C05, "GeForce RTX 5070 Ti"),
-    (4, 0x2C02, "GeForce RTX 5080"), (2, 0x2B85, "GeForce RTX 5090"),
-]
-# Dawn src/dawn/gpu_info.json, Nvidia device set, mask 0xFFFFFF00.
-NVIDIA_ARCHITECTURE = {
-    0x2200: "ampere", 0x2400: "ampere", 0x2500: "ampere",
-    0x2B00: "blackwell", 0x2C00: "blackwell", 0x2D00: "blackwell", 0x2F00: "blackwell",
-}
-
-# --------------------------------------------------------------------------
 # macOS / ANGLE Metal / Apple
 # --------------------------------------------------------------------------
 # The same twelve chips, with the base chips Apple sells most ahead of the Max.
@@ -224,31 +192,6 @@ def intel_option(entry: tuple) -> dict:
     }
 
 
-def linux_option(entry: tuple) -> dict:
-    weight, device, name = entry
-    label = f"NVIDIA {name}"
-    architecture = NVIDIA_ARCHITECTURE[device & 0xFF00]
-    return {
-        "evidence": "catalogue-value",
-        "id": f"vulkan-nvidia-{_slug(name)}",
-        "member": {"label": label, "webgpu_architecture": architecture,
-                   "webgpu_measured_on": "NVIDIA GeForce RTX 4070 Ti SUPER"},
-        "note": "AUTHORED, NOT MEASURED. Only the Vulkan deviceName and the PCI device id differ from "
-                "the measured strings. The anchor's Ampere, Ada and Blackwell members agree on every "
-                "WebGL value, so only those three generations are offered. The WebGPU adapter is the "
-                "Ada members' with the architecture Dawn gives this device id. RESIDUAL: the two "
-                "measured members that are not Ada returned no adapter in their captures.",
-        "requires": {"anchor": NVIDIA_LINUX},
-        "source": "NVIDIA Linux x86_64 580.95.05 driver README, Appendix A Supported NVIDIA GPU Products "
-                  "(https://download.nvidia.com/XFree86/Linux-x86_64/580.95.05/README/supportedchips.html): "
-                  f"device PCI ID 0x{device:04X}; architecture from third_party/dawn/src/dawn/gpu_info.json",
-        "value": {"gpu": {
-            "unmasked_renderer": f"ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA {label} (0x{device:08X})), NVIDIA)",
-            "unmasked_vendor": "Google Inc. (NVIDIA)"}},
-        "weight": weight,
-    }
-
-
 def machine_options(classes: dict[str, int], label: str) -> list[dict]:
     return [{"evidence": "catalogue-value", "id": name, "note": _MACHINE_NOTE,
              "source": f"machines sold with {label}", "value": {}, "weight": weight}
@@ -286,13 +229,6 @@ def build() -> dict[Path, str]:
     def add_child(axis: str, identity: str, options: list[dict]) -> None:
         children[axis]["option_sets"].append({"key": {"gpu_identity": identity}, "options": options})
 
-    def linux_children(axis: str, label: str) -> list[dict]:
-        # A discrete card does not fix the machine around it, so the new cards
-        # take the RTX 4060's sets.
-        model = next(s for s in children[axis]["option_sets"]
-                     if s["key"]["gpu_identity"] == "vulkan-nvidia-geforce-rtx-4060")
-        return json.loads(json.dumps(model["options"]).replace("NVIDIA GeForce RTX 4060", label))
-
     sets = []
     for option_set in first["option_sets"]:
         anchor = option_set["key"]["anchor"]
@@ -307,13 +243,6 @@ def build() -> dict[Path, str]:
                 add_child("machine_class", option["id"], machine_options(classes, label))
                 add_child("cpu", option["id"], cpu_options(threads, f"{processors} ({_WIKI}{article})"))
                 add_child("memory", option["id"], memory_options(sizes, label))
-        elif anchor == NVIDIA_LINUX:
-            options = kept(options, LINUX_KEPT)
-            for entry in LINUX_NEW:
-                option = linux_option(entry)
-                options.append(option)
-                for axis in children:
-                    add_child(axis, option["id"], linux_children(axis, option["member"]["label"]))
         elif anchor == APPLE:
             options = kept(options, APPLE_KEPT)
         sets.append({"key": option_set["key"], "options": options})

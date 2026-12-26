@@ -40,7 +40,8 @@ class BuildAnchorTests(unittest.TestCase):
         self.assertEqual(result.stdout, INTEL.read_text(encoding="utf-8"))
 
     def test_every_committed_anchor_is_reproduced(self) -> None:
-        """Only the fields no capture holds are passed in: the software anchor's prose.
+        """Only the fields no capture holds are passed in: the software anchor's prose and
+        the GPU table that draws an anchor. An anchor from public data has no captures.
 
         Each anchor is rebuilt against the release pin it records, which is the
         pin it was measured against, not necessarily today's.
@@ -48,9 +49,12 @@ class BuildAnchorTests(unittest.TestCase):
         peers = [BUILD._strip(peer) for peer in BUILD.load_anchors(ANCHORS)]
         for path in sorted(ANCHORS.glob("*.json")):
             committed = json.loads(path.read_text(encoding="utf-8"))
+            if committed["evidence_class"] == "public-corpus":
+                continue
             pin = committed["release_pin"]
             with self.subTest(anchor=committed["anchor_id"]):
-                extra = {key: committed[key] for key in ("software_anchor_policy",) if key in committed}
+                extra = {key: committed[key] for key in ("software_anchor_policy", "gpu_catalogue")
+                         if key in committed}
                 built = BUILD.build_anchor(
                     [ROOT / member["capture"] for member in committed["members"]], peers, pin,
                     host_architecture=committed.get("host_architecture"), extra=extra or None,

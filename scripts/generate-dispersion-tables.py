@@ -735,6 +735,11 @@ def parse_anchor(path: Path, limit_entries, newer_extensions) -> dict | None:
     if host_architecture not in HOST_ARCHITECTURES:
         die(path, f"`host_architecture` must be one of {sorted(a for a in HOST_ARCHITECTURES if a)} when present")
 
+    # The GPU table that draws the anchor (patch 0256). Absent means both.
+    gpu_catalogue = raw.get("gpu_catalogue", 0)
+    if gpu_catalogue not in (0, 1, 2) or isinstance(gpu_catalogue, bool):
+        die(path, "`gpu_catalogue` must be 1 or 2 when present")
+
     return {
         "id": anchor_id,
         "platform": platform,
@@ -750,6 +755,7 @@ def parse_anchor(path: Path, limit_entries, newer_extensions) -> dict | None:
             path, anchor_id, cluster, limit_entries, newer_extensions
         ),
         "host_architecture": host_architecture,
+        "gpu_catalogue": gpu_catalogue,
     }
 
 # The two GPU tables. The compositor draws one of them and resolves the
@@ -929,12 +935,13 @@ def register_identities(axes: list[dict], anchors: list[dict]) -> int:
                             f"`member.webgpu_measured_on` names {source!r}, which is not a "
                             f"measured member of {anchor_id!r}"
                         )
-                    if not donor["webgpu"]:
+                    if not donor["webgpu"] and any(member["webgpu"] for member in anchor["members"]):
                         raise GeneratorError(
                             f"gpu_identity option {option['id']!r}: "
                             f"`member.webgpu_measured_on` names {source!r}, which measured no "
-                            "WebGPU adapter. Name a member that measured one: this identity "
-                            "would otherwise claim to have none, which nothing measured"
+                            "WebGPU adapter where another member did. Name a member that "
+                            "measured one: this identity would otherwise claim to have none, "
+                            "which nothing measured"
                         )
                     webgpu = donor["webgpu"]
 
@@ -1014,20 +1021,22 @@ def register_identities(axes: list[dict], anchors: list[dict]) -> int:
 
 
 def check_host_architectures(anchors_dir: Path, anchors: list[dict]) -> None:
-    """Every platform keeps a drawable hardware anchor on both CPU families.
+    """Every platform keeps a drawable hardware anchor on both CPU families, with either GPU table.
 
-    The draw skips an anchor measured on the other CPU family. A platform whose
-    hardware anchors all name one family would leave the other family's hosts
-    with no GPU cluster for that persona.
+    The draw skips an anchor measured on the other CPU family and one of the
+    other GPU table. A platform whose hardware anchors all name one family would
+    leave the other family's hosts with no GPU cluster for that persona.
     """
     for platform in sorted({a["platform"] for a in anchors}):
         hardware = [a for a in anchors if a["platform"] == platform and a["backend"] != "swiftshader"]
-        for family in sorted(HOST_ARCHITECTURES - {""}):
-            if not any(a["host_architecture"] in ("", family) for a in hardware):
-                raise GeneratorError(
-                    f"{anchors_dir}: no {platform} hardware anchor can be drawn on an "
-                    f"{family} host; give one anchor host_architecture {family!r} or none"
-                )
+        for table in (1, 2):
+            for family in sorted(HOST_ARCHITECTURES - {""}):
+                if not any(a["host_architecture"] in ("", family) and a["gpu_catalogue"] in (0, table)
+                           for a in hardware):
+                    raise GeneratorError(
+                        f"{anchors_dir}: no {platform} hardware anchor of GPU table {table} can be "
+                        f"drawn on an {family} host; give one anchor host_architecture {family!r} or none"
+                    )
 
 
 def check_conditioning(axes: list[dict]) -> None:
@@ -1307,6 +1316,7 @@ def emit_anchor(out: list[str], anchor: dict) -> str:
         f"        /*members=*/span<const AnchorMember>({members_name}),",
         f"        /*value_json=*/{value_name},",
         f"        /*host_architecture=*/{cpp_string(anchor['host_architecture'])},",
+        f"        /*gpu_catalogue=*/{anchor['gpu_catalogue']},",
     ]
     return "\n".join(["    {", *entry, "    },"])
 

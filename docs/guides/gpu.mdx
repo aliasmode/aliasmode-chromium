@@ -14,6 +14,8 @@ A persona presents a GPU from a GPU family. A GPU family is a set of WebGL and W
 | `windows-d3d11-qualcomm-6388f9914f3f` | Windows, Qualcomm, Direct3D 11 | Adreno X2-90, X1-85, X1-45 | 3: Adreno X2-90, X1-85 and X1-45 |
 | `macos-metal-apple-850a91233555` | macOS, Apple silicon, Metal | M4 Max | 12: M1 to M4, each base, Pro and Max |
 | `linux-vulkan-nvidia-adf287b8f0ee` | Linux, NVIDIA, Vulkan | RTX 4070 Ti SUPER, RTX 4080 SUPER, RTX 3090, RTX PRO 4000 | 11: RTX 3090, RTX 40 series, RTX PRO 4000 |
+| `linux-opengl-intel-a682033a6d72` | Linux, Intel, OpenGL | 34 computers of a public corpus | 13: HD Graphics 520 to UHD Graphics 630 |
+| `linux-opengl-amd-3476b4066098` | Linux, AMD, OpenGL | 12 computers of a public corpus | 6: RX 480 to RX 590, RX Vega |
 | `linux-swiftshader-google-6922d61bab83` | SwiftShader software renderer | A host with no GPU | 1 |
 
 [GPU models](/reference/gpu-models) lists every model with its renderer string.
@@ -25,7 +27,7 @@ The seed picks a family of the persona's platform, whatever GPU the host has:
 - A Windows persona on an x86 host picks the NVIDIA or the Intel Direct3D 11 family, with equal odds.
 - A Windows persona on an ARM host gets the Qualcomm family. The persona reports the host's CPU family, and a Windows machine with an ARM CPU has a Qualcomm GPU.
 - A macOS persona gets the Metal family.
-- A Linux persona gets the Vulkan family.
+- A Linux persona gets the Vulkan family. With [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) it gets the Intel or the AMD OpenGL family instead, and on an ARM host always the AMD one. Chrome on a Linux desktop draws with OpenGL, so these are the names that real computers show. Their WebGPU adapter is `null`, as in Chrome on Linux with such a card.
 
 The seed then picks a model from the family, with the weights in the catalogue. The model decides the machine class, core count and memory, and the machine class decides the screen. A persona never picks SwiftShader. Only `--fingerprint-anchor` selects it.
 

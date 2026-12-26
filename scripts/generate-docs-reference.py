@@ -50,6 +50,7 @@ ARCHITECTURE_NAMES = {"arm": "ARM", "x86": "x86"}
 BACKEND_NAMES = {
     "ANGLE/D3D11": "Direct3D 11",
     "ANGLE/Metal": "Metal",
+    "ANGLE/OpenGL": "OpenGL",
     "ANGLE/Vulkan": "Vulkan",
     "ANGLE/SwiftShader": "SwiftShader",
 }
@@ -159,7 +160,8 @@ def gpu_families(table: dict[str, Any], anchors: dict[str, Any], heading: str) -
             # that family, because the persona claims the host's CPU.
             architecture = (anchor.get("host_requirements") or {}).get("architecture")
             host = f" on an {ARCHITECTURE_NAMES[architecture]} host" if architecture else ""
-            drawn = f"{PLATFORM_NAMES[anchor['platform']]} personas{host} draw from this family."
+            table = {1: " with the first GPU table", 2: " with the second GPU table"}.get(anchor.get("gpu_catalogue"), "")
+            drawn = f"{PLATFORM_NAMES[anchor['platform']]} personas{host} draw from this family{table}."
         measured = join_list([text(member) for member in anchor["members"]])
         count = f"{len(options)} {'model' if len(options) == 1 else 'models'}"
         lines += [
@@ -220,7 +222,8 @@ def gpu_page() -> str:
         "## Second GPU table",
         "",
         "Under [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) a "
-        "seed draws from these models instead. The families and their measured values are the same.",
+        "seed draws from these models instead. The measured values of a family are the same. A Linux "
+        "persona draws other families with this table.",
         "",
     ]
     lines += gpu_families(load(GPU_IDENTITY_V2), anchors, "###")

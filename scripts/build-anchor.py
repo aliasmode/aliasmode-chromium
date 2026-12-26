@@ -537,7 +537,9 @@ def load_anchors(directory: Path) -> list[dict[str, Any]]:
     anchors = []
     for path in sorted(directory.glob("*.json")):
         record = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(record, dict) and record.get("schema") == SCHEMA:
+        # An anchor from public data has no captures and no render digests to compare.
+        if isinstance(record, dict) and record.get("schema") == SCHEMA \
+                and record.get("evidence_class") != "public-corpus":
             record["__path"] = path
             anchors.append(record)
     return anchors

@@ -1,0 +1,98 @@
+Subject: [PATCH] compose: a GPU table draws its own Linux cards
+
+Every Linux persona had an NVIDIA card with a Vulkan name, such as "ANGLE
+(NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 (0x00002882)), NVIDIA)".
+The captures behind it are from servers. Chrome on a Linux desktop draws with
+OpenGL, and none of 153 Linux computers in a public corpus has a consumer card
+with a Vulkan name: 41% have Intel graphics and 25% an AMD card.
+
+An anchor can now name the GPU table that draws it. Under
+--fingerprint-gpu-catalogue=2 a Linux persona gets an Intel or AMD card with its
+OpenGL name, the limits of the corpus and no WebGPU adapter, which Chrome on
+Linux gives only to newer Intel graphics and to NVIDIA. A seed without the
+switch keeps its card. A pinned anchor is served with both tables.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index b37cf31..bb573ca 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -1094,10 +1094,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+     // case, not a corner: the deployment target is a headless Linux server.
+     //
+     // Nothing is lost by dropping it, and that is structural rather than a
+-    // judgement: within a platform every non-software anchor in the catalogue
+-    // shares one backend -- macOS is Metal, Windows is D3D11, Linux is Vulkan
+-    // -- so once the platform is chosen the backend is determined and the
+-    // comparison had nothing left to decide.
++    // judgement: within a platform every non-software anchor of one GPU table
++    // shares one backend -- macOS is Metal, Windows is D3D11, Linux is Vulkan,
++    // and OpenGL with the second table -- so once the platform is chosen the
++    // backend is determined and the comparison had nothing left to decide.
+     //
+     // The software anchor is never drawn on any host. Besides announcing
+     // itself, it is the one anchor with a single member, so drawing it offered
+@@ -1123,6 +1123,12 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+           candidate.host_architecture != kHostArchitecture) {
+         continue;
+       }
++      // Chrome on Linux shows OpenGL cards. Only the second GPU table draws
++      // them, so that a seed of the first one keeps the Vulkan card it had.
++      if (candidate.gpu_catalogue != 0 &&
++          candidate.gpu_catalogue != request.gpu_catalogue) {
++        continue;
++      }
+       if (candidate.platform == composition.platform) {
+         servable.push_back(&candidate);
+       }
+diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+index 60125b4..5901b5d 100644
+--- a/base/apostate/compose_unittest.cc
++++ b/base/apostate/compose_unittest.cc
+@@ -1016,6 +1016,33 @@ TEST(ApostateComposeTest, AMacOsPersonaOnAnIntelMacWithGpuHostIsAnIntelMac) {
+   EXPECT_EQ("arm", Architecture(*pc));
+ }
+ 
++// An anchor can belong to one GPU table: Linux personas of the first table keep
++// their Vulkan card, and those of the second one get an OpenGL card.
++TEST(ApostateComposeTest, AnAnchorOfOneGpuTableIsDrawnOnlyWithIt) {
++  const Anchor anchors[] = {
++      {"test-first", "windows", "d3d11", "Test", "physical-ground-truth", "dd",
++       "ee", "ff", 1, span<const AnchorMember>(kD3d11Members),
++       R"({"gl_limits":{"MAX_TEXTURE_SIZE":8192}})", "", 1},
++      {"test-second", "windows", "d3d11", "Test", "physical-ground-truth", "jj",
++       "kk", "ll", 1, span<const AnchorMember>(kD3d11Members),
++       R"({"gl_limits":{"MAX_TEXTURE_SIZE":8192}})", "", 2},
++  };
++  constexpr DispersionAxis kAxes[] = {kOsReleaseAxis};
++
++  for (int table : {1, 2}) {
++    for (int seed = 0; seed < 8; ++seed) {
++      ComposeRequest request =
++          RequestFor("gpu-table-" + NumberToString(seed), kAxes, CapableHost());
++      request.anchors = span<const Anchor>(anchors);
++      request.gpu_catalogue = table;
++      const std::optional<Composition> composition = Compose(request);
++      ASSERT_TRUE(composition.has_value()) << "seed " << seed;
++      EXPECT_EQ(table == 2 ? "test-second" : "test-first",
++                ChosenId(*composition, "anchor"));
++    }
++  }
++}
++
+ // WebGPU is the one part of a capability cluster that is not anchor-wide.
+ // `capability_cluster.webgpu.uniform` is false for the Linux/Vulkan anchor: two
+ // members report nvidia/lovelace and two returned no adapter at all. Handing
+diff --git a/base/apostate/dispersion_table.h b/base/apostate/dispersion_table.h
+index 2a94af6..b00772a 100644
+--- a/base/apostate/dispersion_table.h
++++ b/base/apostate/dispersion_table.h
+@@ -161,6 +161,9 @@ struct Anchor {
+   // family and no real Windows machine pairs an ARM CPU with a desktop Intel
+   // or NVIDIA GPU, or an x86 CPU with a Qualcomm Adreno.
+   std::string_view host_architecture;
++  // The GPU table (--fingerprint-gpu-catalogue) that draws this anchor, or 0
++  // for both.
++  int gpu_catalogue = 0;
+ 
+   // The member that measured this identity pair, or null.
+   //

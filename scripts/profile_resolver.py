@@ -686,6 +686,9 @@ def load_anchors(catalogue: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
             raise ResolverError(f"anchor {entry['id']} member list disagrees with the catalogue")
         if (entry.get("host_requirements") or {}).get("architecture", "") != anchor.get("host_architecture", ""):
             raise ResolverError(f"anchor {entry['id']} host architecture disagrees with the catalogue")
+        for field in ("dispersion_weight", "gpu_catalogue"):
+            if entry.get(field) != anchor.get(field):
+                raise ResolverError(f"anchor {entry['id']} {field} disagrees with the catalogue")
         anchors[entry["id"]] = {"index": dict(entry), "record": anchor}
     return anchors
 
@@ -981,14 +984,15 @@ def _named_locale_tag(section: Any) -> str | None:
 
 
 def _choose_anchor(catalogue: Mapping[str, Any], platform: str,
-                   root: bytes, requested: Any,
-                   host_architecture: str | None = None) -> tuple[Mapping[str, Any] | None, list[str]]:
+                   root: bytes, requested: Any, host_architecture: str | None = None,
+                   gpu_catalogue: int = 1) -> tuple[Mapping[str, Any] | None, list[str]]:
     """Mirror of the compositor's anchor draw in base/apostate/compose.cc.
 
-    The persona selects the cluster. Within a platform every hardware anchor
-    shares one backend -- macOS is Metal, Windows is D3D11, Linux is Vulkan --
-    so once the claimed platform is known the backend is determined and the
-    host's own graphics stack has nothing left to decide. Filtering on the
+    The persona selects the cluster. Within a platform every hardware anchor of
+    one GPU table shares one backend -- macOS is Metal, Windows is D3D11, Linux
+    is Vulkan, and OpenGL with the second table -- so once the claimed platform
+    is known the backend is determined and the host's own graphics stack has
+    nothing left to decide. Filtering on the
     host's backend, which this function did until patch 0102 retired it in
     the compositor, handed a Windows persona on a Mac the Metal cluster and a
     GPU-less server the one anchor whose renderer string announces a software
@@ -998,6 +1002,10 @@ def _choose_anchor(catalogue: Mapping[str, Any], platform: str,
     (patch 0138), so an anchor whose `host_requirements.architecture` names
     the other family is skipped: an ARM Windows machine has a Qualcomm Adreno,
     and an x86 one has an Intel or NVIDIA GPU.
+
+    An anchor that names one GPU table is drawn with that table only (patch
+    0256): Chrome on Linux shows OpenGL cards, and a seed of the first table
+    keeps the Vulkan one it always had.
 
     The software anchor is never drawn: it announces itself, and with a single
     member it offered no per-seed entropy, so every persona on every GPU-less
@@ -1017,6 +1025,7 @@ def _choose_anchor(catalogue: Mapping[str, Any], platform: str,
         (a for a in anchors
          if "swiftshader" not in str(a.get("backend", "")).lower()
          and (a.get("host_requirements") or {}).get("architecture") in (None, host_architecture)
+         and a.get("gpu_catalogue", gpu_catalogue) == gpu_catalogue
          and a["platform"] == platform),
         key=lambda a: a["id"])
     if not servable:
@@ -1790,8 +1799,9 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
     if platform_value is None:
         warnings.append(f"fingerprint_platform defaulted to the host persona {platform}")
 
+    gpu_catalogue = cfg.get("gpu_catalogue") or 1
     anchor, anchor_warnings = _choose_anchor(catalogue, platform, root, cfg.get("anchor"),
-                                             host["architecture"])
+                                             host["architecture"], gpu_catalogue)
     warnings.extend(anchor_warnings)
     if anchor is None:
         # The compositor inherits the GPU surfaces and composes everything else
@@ -1827,7 +1837,6 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
     locale_sources: dict[str, dict[str, Any]] | None = None
 
     media_catalogue = cfg.get("media_catalogue") or 1
-    gpu_catalogue = cfg.get("gpu_catalogue") or 1
     if gpu_catalogue == 2:
         host_for_axes["total_bytes"] = rounded_memory(host.get("total_bytes"))
     for axis in AXES:
