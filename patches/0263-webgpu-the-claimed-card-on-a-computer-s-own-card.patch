@@ -26,10 +26,10 @@ index a90f4e386a..badb335c19 100644
  
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.cc b/gpu/command_buffer/service/decoded_webgpu_textures.cc
 new file mode 100644
-index 0000000000..a0299e2e45
+index 0000000000..b16d6257a2
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.cc
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,332 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -128,18 +128,19 @@ index 0000000000..a0299e2e45
 +    case WGPUTextureFormat_ETC2RGBA8UnormSrgb:
 +      return StoredFormat{WGPUTextureFormat_RGBA8UnormSrgb, 4, 4, 4, 16,
 +                          angle::LoadETC2SRGBA8ToSRGBA8};
++    // These have 11 bits, of which 8 are too few.
 +    case WGPUTextureFormat_EACR11Unorm:
-+      return StoredFormat{WGPUTextureFormat_R8Unorm, 1, 4, 4, 8,
-+                          angle::LoadEACR11ToR8};
++      return StoredFormat{WGPUTextureFormat_R16Float, 2, 4, 4, 8,
++                          angle::LoadEACR11ToR16F};
 +    case WGPUTextureFormat_EACR11Snorm:
-+      return StoredFormat{WGPUTextureFormat_R8Snorm, 1, 4, 4, 8,
-+                          angle::LoadEACR11SToR8};
++      return StoredFormat{WGPUTextureFormat_R16Float, 2, 4, 4, 8,
++                          angle::LoadEACR11SToR16F};
 +    case WGPUTextureFormat_EACRG11Unorm:
-+      return StoredFormat{WGPUTextureFormat_RG8Unorm, 2, 4, 4, 16,
-+                          angle::LoadEACRG11ToRG8};
++      return StoredFormat{WGPUTextureFormat_RG16Float, 4, 4, 4, 16,
++                          angle::LoadEACRG11ToRG16F};
 +    case WGPUTextureFormat_EACRG11Snorm:
-+      return StoredFormat{WGPUTextureFormat_RG8Snorm, 2, 4, 4, 16,
-+                          angle::LoadEACRG11SToRG8};
++      return StoredFormat{WGPUTextureFormat_RG16Float, 4, 4, 4, 16,
++                          angle::LoadEACRG11SToRG16F};
 +    default:
 +      return std::nullopt;
 +  }
@@ -449,7 +450,7 @@ index 0000000000..c3985d2465
 +
 +#endif  // GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index a79a4e93ed..39b9a51a9c 100644
+index a79a4e93ed..e1d5941f34 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
 @@ -46,6 +46,7 @@
@@ -633,7 +634,7 @@ index a79a4e93ed..39b9a51a9c 100644
          return false;
        }
        claimed.features.push_back(feature);
-@@ -2100,13 +2156,41 @@ bool WebGPUDecoderImpl::use_blocklist() const {
+@@ -2100,13 +2156,40 @@ bool WebGPUDecoderImpl::use_blocklist() const {
  
  const std::set<std::string>* WebGPUDecoderImpl::ClaimedFeatures() const {
    const auto* profile = base::apostate::Profile::Get();
@@ -664,8 +665,7 @@ index a79a4e93ed..39b9a51a9c 100644
 +  const std::optional<wgpu::FeatureName> feature =
 +      DecodedWebGPUTextures::RequiredFeature(*descriptor);
 +  if (feature && AddsClaimedFeature(*feature) &&
-+      !procs.deviceHasFeature(device,
-+                              static_cast<WGPUFeatureName>(*feature))) {
++      !procs.deviceHasFeature(device, static_cast<WGPUFeatureName>(*feature))) {
 +    return decoded_textures_.Create(
 +        device, *descriptor,
 +        procs.deviceHasFeature(device,

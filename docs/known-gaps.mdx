@@ -65,21 +65,21 @@ Canvas, WebGL and WebGPU pixels, and rendering speed, come from the host's GPU, 
 
 **What to do.** Run a persona on a host whose GPU matches its family where you can. When canvas, WebGL and WebGPU hashes must differ between personas on one host, add `--fingerprint-noise`. [GPU](/guides/gpu) covers both.
 
-### WebGL and WebGPU limits on Apple silicon
-
-On an Apple silicon host, a Windows or Linux persona reports the Apple GPU's own value for a few limits: the WebGPU adapter's `maxStorageBuffersPerShaderStage` and its fragment and vertex variants read 10 where the persona claims 16. A Linux persona's adapter also reads the Apple GPU's `maxComputeWorkgroupStorageSize` (32768 for 49152) and lists `shader-f16`, which its family lacks (2026-09-27, Apostate 0.4.3, [test suite](/testing/results)).
-
-Where a Windows or Linux persona claims more than Metal allows, such as 8x multisampling or 32768-pixel textures (4 and 16384 on Apple silicon), the page reads Metal's value. [WebGL limits above the host's](#webgl-limits-above-the-hosts) explains why.
-
-**What to do.** Run Windows and Linux personas on an x86 Linux server or a Windows machine.
-
 ### WebGL limits above the host's
 
-A WebGL limit a page reads is never above what the host's GPU backend accepts, so an operation taken to a reported limit succeeds, as on a real device. Where the persona's GPU claims more than the host's backend accepts, such as `MAX_TEXTURE_SIZE` 32768 on a host that stops at 16384, or `MAX_SAMPLES` 8 on a host with 4, the page reads the host's value next to the persona's renderer string. A page that looks the pair up in a table of real devices can see it.
+A WebGL limit a page reads is never above what the host's GPU backend accepts, so an operation taken to a reported limit succeeds, as on a real device. Where the persona's GPU claims more than the host's backend accepts, such as `MAX_TEXTURE_SIZE` 32768 on a host that stops at 16384, or `MAX_SAMPLES` 8 on a host with 4, the page reads the host's value next to the persona's renderer string. Apple silicon is such a host for Windows and Linux personas. A page that looks the pair up in a table of real devices can see it.
 
 Some limits read as the persona's on every host. A GPU clamps a viewport, a point or a line that is too large instead of refusing it, so `MAX_VIEWPORT_DIMS`, `ALIASED_POINT_SIZE_RANGE` and `ALIASED_LINE_WIDTH_RANGE` are the persona's. A viewport set above the host's maximum reads back clamped, for example 16384 where a Windows persona claims 32767. The other limits of this kind are the ones a page looks up and hardly ever reaches: `MAX_VERTEX_UNIFORM_VECTORS`, `MAX_VERTEX_UNIFORM_COMPONENTS`, `MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS`, `MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS`, `MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS`, `MAX_ELEMENTS_VERTICES`, `MAX_ELEMENTS_INDICES` and `MAX_ELEMENT_INDEX`. A program with 4096 vertex uniform vectors, the number of a Direct3D 11 card, links on a Mac and on a Linux host whose driver has as many.
 
 **What to do.** Run a persona whose GPU family matches the host's GPU. [GPU](/guides/gpu) covers the families.
+
+### WebGPU limits above the host's
+
+The WebGPU adapter has the limits of the persona's GPU on every host. Of its features the adapter has those that the host's GPU has too, and ASTC and ETC2 textures. A device tells what the host's GPU can do, so that a page which builds its shaders by `device.limits` works. A Windows persona on Apple silicon asks its adapter for 16 storage buffers per shader stage and gets a device with 10. A real device has the number that the page asked for.
+
+On a PC, a macOS persona reads the ASTC and ETC2 textures that a page writes with `queue.writeTexture()`. A copy between such a texture and a buffer does nothing, and a texture that the page never writes is transparent.
+
+**What to do.** Run a persona whose GPU family matches the host's GPU for pages that run WebGPU work.
 
 ### WebGPU without a GPU
 

@@ -31,6 +31,9 @@ def profile_of(case):
 #: WebGL limits that are floors: serving one above the claim is the safe direction.
 FLOOR_LIMITS = {"UNIFORM_BUFFER_OFFSET_ALIGNMENT"}
 
+#: WebGPU features that are newer than the measured cards. The page has those of the host's GPU.
+UNMEASURED_WEBGPU_FEATURES = {"atomic-vec2u-min-max", "texture-compression-unaligned"}
+
 #: WebGL limits that a page can only look up, or that a driver clamps: the claim on every host (0187).
 LOOKED_UP_LIMITS = {
     "ALIASED_LINE_WIDTH_RANGE_MAX", "ALIASED_POINT_SIZE_RANGE_MAX", "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS",
@@ -193,13 +196,11 @@ def test_webgpu(case, record):
         "architecture": (webgpu["architecture"], want["info"]["architecture"]),
         "subgroupMinSize": (webgpu["subgroupMinSize"], want["info"].get("subgroup_min_size")),
         "subgroupMaxSize": (webgpu["subgroupMaxSize"], want["info"].get("subgroup_max_size")),
-        "features": (webgpu["features"], sorted(want.get("features", []))),
+        "features": (sorted(set(webgpu["features"]) - UNMEASURED_WEBGPU_FEATURES), sorted(want.get("features", []))),
     }
     for name, value in want.get("limits", {}).items():
         pairs[f"limit {name}"] = (webgpu["limits"].get(name), value)
-    apple = gaps.apple_host() and case.launch.persona != "macos"
-    adapter = tuple(name for name in pairs if name.startswith("limit ") or name == "features")
-    compare(record, pairs, "apple-gpu-limits" if apple else None, adapter)
+    compare(record, pairs)
 
 
 def test_fonts_are_the_personas(case, record):
