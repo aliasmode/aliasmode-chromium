@@ -49,9 +49,9 @@
    "file": "corpus/anchors/linux-opengl-intel-a682033a6d72.json",
    "gpu_catalogue": 2,
    "host_requirements": {
+    "architecture": "x86",
     "backend": "ANGLE/OpenGL",
-    "platform": "linux",
-    "architecture": "x86"
+    "platform": "linux"
    },
    "id": "linux-opengl-intel-a682033a6d72",
    "member_count": 8,
@@ -113,6 +113,7 @@
    "evidence_class": "physical-ground-truth",
    "evidence_tier": "T0",
    "file": "corpus/anchors/linux-vulkan-nvidia-adf287b8f0ee.json",
+   "gpu_catalogue": 1,
    "host_requirements": {
     "backend": "ANGLE/Vulkan",
     "platform": "linux"
@@ -127,8 +128,7 @@
    ],
    "platform": "linux",
    "rotation_status": "measured-safe",
-   "vendor": "NVIDIA",
-   "gpu_catalogue": 1
+   "vendor": "NVIDIA"
   },
   {
    "backend": "ANGLE/Metal",
@@ -396,11 +396,13 @@
   },
   {
    "axis": "network",
-   "conditioned_on": [],
+   "conditioned_on": [
+    "machine_class"
+   ],
    "file": "dispersion/network.json",
    "label": "network",
-   "option_sets": 1,
-   "options": 3,
+   "option_sets": 14,
+   "options": 70,
    "selection": "single",
    "servability": "none"
   },
@@ -412,7 +414,7 @@
    "file": "dispersion/battery.json",
    "label": "battery",
    "option_sets": 14,
-   "options": 42,
+   "options": 14,
    "selection": "single",
    "servability": "none"
   },

@@ -734,6 +734,19 @@ class CompositionTests(unittest.TestCase):
                     self.assertEqual(battery, {"present": True, "charging": True, "level": 1.0},
                                      (persona, seed))
 
+    def test_the_line_is_one_of_chromes_own_first_estimates(self) -> None:
+        """navigator.connection says what Chrome says before it has measured much.
+
+        Real Chrome showed rtt 100 with downlink 1.3 to 1.6 in every run on a
+        cable. A written pair such as 100 with 4.15 was in none of them.
+        """
+        for persona in sorted(resolver.PLATFORMS):
+            for seed in range(60):
+                network = resolver.resolve_profile(dict(
+                    BASE_CONFIG, fingerprint=seed, fingerprint_platform=persona))["network"]
+                self.assertIn(network["downlink_mbps"], (1.456, 1.961, 2.658), (persona, seed))
+                self.assertIn(network["http_rtt_ms"], (50, 90, 115, 116), (persona, seed))
+
     def test_work_area_is_derived_from_the_panel_and_the_furniture_insets(self) -> None:
         for seed in range(25):
             screen = resolver.resolve_profile(dict(BASE_CONFIG, fingerprint=seed))["screen"]

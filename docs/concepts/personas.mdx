@@ -77,7 +77,7 @@ The browser's C++ serves every row, so every API and header that reads the value
 | `navigator.mediaDevices.enumerateDevices()` | `media` | The device table, one list per machine, with cameras, microphones and speakers and their labels. The host's devices are not listed; each persona device opens one of them ([Known gaps](/known-gaps#cameras-and-microphones)). |
 | `MediaCapabilities` `powerEfficient`, `prefer-hardware` of `VideoDecoder` and `VideoEncoder`, the H.264 High and H.265 formats of a WebRTC call | none | The persona's GPU and platform. |
 | `navigator.keyboard.getLayoutMap()` | none | The US layout of the persona's platform. A profile you write can carry another in `keyboard.layout_map`. |
-| `navigator.connection` (`effectiveType`, `rtt`, `downlink`, `saveData`), the `ECT`, `RTT`, `Downlink` and `Save-Data` headers | `network` | One of three 4G connections. |
+| `navigator.connection` (`effectiveType`, `rtt`, `downlink`, `saveData`), the `ECT`, `RTT`, `Downlink` and `Save-Data` headers | `network` | Chrome's own first estimate for a cable or for Wi-Fi, or the same line to a nearby server. A laptop is on Wi-Fi. |
 | `navigator.getBattery()` | `battery` | The battery table. A laptop is always full and on its charger, which reads as the desktop without a battery does. |
 | `chrome.runtime` on web pages | `extensions` | Not drawn. Every profile says no extension talks to web pages, so only extensions installed in the profile show it, as in Chrome. |
 | `navigator.share()`, `navigator.canShare()` | none | Present for Windows and macOS personas. |
@@ -111,7 +111,7 @@ apostate run -- --fingerprint=42 --fingerprint-platform=windows --fingerprint-ex
     font_packs/platform-core  dispersion        catalogue-value        core
     media_topology            dispersion        catalogue-value        realtek-builtin
     audio                     dispersion        physical-ground-truth  wasapi-shared-480
-    network                   dispersion        catalogue-value        4g-fast
+    network                   dispersion        native-derived         wifi
     battery                   dispersion        physical-ground-truth  charged-plugged-in
     locale.application        composed-default  native-derived         en-US
     locale.accept_languages   composed-default  native-derived         (the en-US bundle's default)
@@ -136,7 +136,7 @@ apostate run -- --fingerprint=42 --fingerprint-platform=windows --fingerprint-ex
     font_packs/platform-core  dispersion        physical-ground-truth  core
     media_topology            dispersion        catalogue-value        mbp-studio-display
     audio                     dispersion        physical-ground-truth  coreaudio-256
-    network                   dispersion        catalogue-value        4g-typical
+    network                   dispersion        native-derived         wifi-near
     battery                   dispersion        physical-ground-truth  charged-plugged-in
     locale.application        composed-default  native-derived         en-US
     locale.accept_languages   composed-default  native-derived         (the en-US bundle's default)
@@ -162,7 +162,7 @@ apostate run -- --fingerprint=42 --fingerprint-platform=windows --fingerprint-ex
     font_packs/ubuntu-desktop  dispersion        catalogue-value        included
     media_topology             dispersion        catalogue-value        pulse-hdmi-desktop
     audio                      dispersion        catalogue-value        pulse-512
-    network                    dispersion        catalogue-value        4g-typical
+    network                    dispersion        native-derived         wifi
     battery                    dispersion        catalogue-value        absent
     locale.application         composed-default  native-derived         en-US
     locale.accept_languages    composed-default  native-derived         (the en-US bundle's default)

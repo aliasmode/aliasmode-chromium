@@ -284,7 +284,7 @@ def test_network_battery_theme_and_keyboard(case, record):
         downlink = connection.get("downlink")
         want = network.get("downlink_mbps")
         pairs["connection.downlink within 10%"] = (downlink is not None and abs(downlink - want) <= want * 0.1 + 0.05, True)
-    if battery.get("present") is False:
+    if battery:  # A laptop is full and on its charger, which reads as a desktop does.
         pairs["battery"] = ((page["battery"]["charging"], page["battery"]["level"], page["battery"]["chargingTime"]), (True, 1, 0))
     compare(record, pairs)
 

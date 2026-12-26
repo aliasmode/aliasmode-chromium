@@ -396,11 +396,13 @@
   },
   {
    "axis": "network",
-   "conditioned_on": [],
+   "conditioned_on": [
+    "machine_class"
+   ],
    "file": "dispersion/network.json",
    "label": "network",
-   "option_sets": 1,
-   "options": 3,
+   "option_sets": 14,
+   "options": 70,
    "selection": "single",
    "servability": "none"
   },
