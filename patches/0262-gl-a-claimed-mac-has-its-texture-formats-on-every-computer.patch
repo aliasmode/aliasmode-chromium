@@ -17,10 +17,10 @@ slots of ANGLE's front end, so a page can have as many as the claim says.
 
 diff --git a/third_party/angle/src/image_util/AstcDecoder.cpp b/third_party/angle/src/image_util/AstcDecoder.cpp
 new file mode 100644
-index 0000000..aa99d3d
+index 0000000..b003e7d
 --- /dev/null
 +++ b/third_party/angle/src/image_util/AstcDecoder.cpp
-@@ -0,0 +1,866 @@
+@@ -0,0 +1,867 @@
 +//
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
@@ -42,6 +42,7 @@ index 0000000..aa99d3d
 +#include <algorithm>
 +#include <array>
 +#include <cstring>
++#include <utility>
 +
 +namespace angle {
 +namespace {
