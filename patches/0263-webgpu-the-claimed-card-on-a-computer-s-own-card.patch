@@ -450,7 +450,7 @@ index 0000000..c3985d2
 +
 +#endif  // GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index 744acb0..3fa3057 100644
+index 744acb0..9eca2c5 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
 @@ -46,6 +46,7 @@
@@ -461,7 +461,7 @@ index 744acb0..3fa3057 100644
  #include "gpu/command_buffer/service/decoder_client.h"
  #include "gpu/command_buffer/service/gl_utils.h"
  #include "gpu/command_buffer/service/graphite_utils.h"
-@@ -640,10 +641,21 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+@@ -640,10 +641,20 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
      return dawn_instance_->safety_level();
    }
  
@@ -474,10 +474,9 @@ index 744acb0..3fa3057 100644
 +  // the stand-in that is every one, and on the computer's own card the texture
 +  // formats that `decoded_textures_` brings.
 +  bool AddsClaimedFeature(wgpu::FeatureName feature) const;
-+  // Whether the page has a feature of the adapter that is newer than the
-+  // measured cards, so that no claim names it. The stand-in shows the one that
-+  // every Vulkan and every Metal card has.
-+  bool ShowsOwnFeature(wgpu::FeatureName feature) const;
++  // Whether the page finds a feature on the adapter.
++  bool ShowsFeature(const wgpu::Adapter& adapter,
++                    wgpu::FeatureName feature) const;
 +
 +  WGPUTexture DeviceCreateTextureImpl(WGPUDevice device,
 +                                      const WGPUTextureDescriptor* descriptor);
@@ -485,7 +484,7 @@ index 744acb0..3fa3057 100644
    bool ClearSharedImageWithSkia(const Mailbox& mailbox);
  
    scoped_refptr<SharedContextState> shared_context_state_;
-@@ -661,7 +673,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+@@ -661,7 +672,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
    bool force_fallback_adapter_ = false;
    bool webgpu_on_vk_gl_interop_ = false;
    bool profile_software_webgpu_ = false;
@@ -495,7 +494,7 @@ index 744acb0..3fa3057 100644
    // synchronous request in which the wire server reads the new device's
    // features and limits. `limits` chains to `compat_limits` when the page sent
    // them, so it is built in place and never copied.
-@@ -1483,6 +1496,44 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+@@ -1483,6 +1495,44 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
          std::forward<decltype(args)>(args)...);
    };
  
@@ -540,18 +539,17 @@ index 744acb0..3fa3057 100644
    wire_server_ = DawnWireServer::Create(
        wire_serializer_.get(), memory_transfer_service_.get(), wire_procs);
  
-@@ -1719,32 +1770,34 @@ WGPUBool WebGPUDecoderImpl::AdapterHasFeatureImpl(WGPUAdapter adapter,
+@@ -1719,32 +1769,31 @@ WGPUBool WebGPUDecoderImpl::AdapterHasFeatureImpl(WGPUAdapter adapter,
    if (!IsFeatureExposed(static_cast<wgpu::FeatureName>(feature))) {
      return false;
    }
 -  if (const std::set<std::string>* claimed = ClaimedFeatures()) {
 -    return IsClaimedFeature(*claimed, static_cast<wgpu::FeatureName>(feature));
 -  }
-   wgpu::Adapter adapter_obj(adapter);
+-  wgpu::Adapter adapter_obj(adapter);
 -  return adapter_obj.HasFeature(static_cast<wgpu::FeatureName>(feature));
-+  const wgpu::FeatureName name = static_cast<wgpu::FeatureName>(feature);
-+  return (ShowsOwnFeature(name) && adapter_obj.HasFeature(name)) ||
-+         AddsClaimedFeature(name);
++  return ShowsFeature(wgpu::Adapter(adapter),
++                      static_cast<wgpu::FeatureName>(feature));
  }
  
  void WebGPUDecoderImpl::AdapterGetFeaturesImpl(
@@ -565,8 +563,7 @@ index 744acb0..3fa3057 100644
      for (const ClaimableFeature& entry : kClaimableFeatures) {
 -      if (IsFeatureExposed(entry.feature) && claimed->contains(entry.name)) {
 +      if (IsFeatureExposed(entry.feature) &&
-+          (adapter_obj.HasFeature(entry.feature) ||
-+           AddsClaimedFeature(entry.feature))) {
++          ShowsFeature(adapter_obj, entry.feature)) {
          exposed_features.push_back(entry.feature);
        }
      }
@@ -584,13 +581,13 @@ index 744acb0..3fa3057 100644
 +  adapter_obj.GetFeatures(&supported_features);
 +  for (uint32_t i = 0; i < supported_features.featureCount; ++i) {
 +    wgpu::FeatureName feature = UNSAFE_TODO(supported_features.features[i]);
-+    if (IsFeatureExposed(feature) && ShowsOwnFeature(feature) &&
++    if (IsFeatureExposed(feature) && ShowsFeature(adapter_obj, feature) &&
 +        !std::ranges::contains(exposed_features, feature)) {
 +      exposed_features.push_back(feature);
      }
    }
    const size_t count = exposed_features.size();
-@@ -1780,7 +1833,7 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetLimitsImpl(WGPUAdapter adapter,
+@@ -1780,7 +1829,7 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetLimitsImpl(WGPUAdapter adapter,
    const WGPUStatus status =
        dawn::native::GetProcs().adapterGetLimits(adapter, limits);
    const auto* profile = base::apostate::Profile::Get();
@@ -599,7 +596,7 @@ index 744acb0..3fa3057 100644
      ServeClaimedLimits(profile->webgpu_limits(),
                         *reinterpret_cast<wgpu::Limits*>(limits));
    }
-@@ -1830,7 +1883,10 @@ WGPUStatus WebGPUDecoderImpl::DeviceGetLimitsImpl(WGPUDevice device,
+@@ -1830,7 +1879,10 @@ WGPUStatus WebGPUDecoderImpl::DeviceGetLimitsImpl(WGPUDevice device,
                                                    WGPULimits* limits) {
    const WGPUStatus status =
        dawn::native::GetProcs().deviceGetLimits(device, limits);
@@ -611,7 +608,7 @@ index 744acb0..3fa3057 100644
      ReportRequestedLimits(claimed_device_request_->limits,
                            *reinterpret_cast<wgpu::Limits*>(limits));
    }
-@@ -1887,18 +1943,18 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
+@@ -1887,18 +1939,18 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
      }
    }
  
@@ -634,7 +631,7 @@ index 744acb0..3fa3057 100644
          return false;
        }
        claimed.features.push_back(feature);
-@@ -2121,13 +2177,40 @@ bool WebGPUDecoderImpl::use_blocklist() const {
+@@ -2121,13 +2173,50 @@ bool WebGPUDecoderImpl::use_blocklist() const {
  
  const std::set<std::string>* WebGPUDecoderImpl::ClaimedFeatures() const {
    const auto* profile = base::apostate::Profile::Get();
@@ -653,9 +650,19 @@ index 744acb0..3fa3057 100644
 +          DecodedWebGPUTextures::CanDecode(feature));
 +}
 +
-+bool WebGPUDecoderImpl::ShowsOwnFeature(wgpu::FeatureName feature) const {
-+  return !profile_software_webgpu_ ||
-+         feature == wgpu::FeatureName::TextureCompressionUnaligned;
++bool WebGPUDecoderImpl::ShowsFeature(const wgpu::Adapter& adapter,
++                                     wgpu::FeatureName feature) const {
++  const std::set<std::string>* claimed = ClaimedFeatures();
++  if (claimed && std::ranges::contains(kClaimableFeatures, feature,
++                                       &ClaimableFeature::feature)) {
++    return AddsClaimedFeature(feature) ||
++           (IsClaimedFeature(*claimed, feature) && adapter.HasFeature(feature));
++  }
++  // This one is newer than the measured cards, so it is the computer's own. The
++  // stand-in shows the one that every Vulkan and every Metal card has.
++  return adapter.HasFeature(feature) &&
++         (!profile_software_webgpu_ ||
++          feature == wgpu::FeatureName::TextureCompressionUnaligned);
 +}
 +
 +WGPUTexture WebGPUDecoderImpl::DeviceCreateTextureImpl(
