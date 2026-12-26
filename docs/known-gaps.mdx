@@ -113,7 +113,8 @@ What is left:
 
 - Under `--fingerprint-media-catalogue=2`, the labels, camera sizes and facing modes come from the device model AliasMode Firefox uses, written in Chrome's label forms. They are not measured on Chrome.
 - A page that opens a camera sees the host camera's picture and, through `ImageCapture.takePhoto()`, its photo size.
-- A machine with no device of a kind lists none, even when the host has one. A page cannot use the host's microphone or camera under a persona whose machine has none, and `getUserMedia()` for that kind fails with `NotFoundError`.
+- A host with more cameras than the persona adds up to two webcams to the list, such as `HD Pro Webcam C920 (046d:082d)`, each on a host camera of its own. So a webcam or a virtual camera (OBS) works under every persona, and the length of the camera list then shows that the host has one. Which webcam it is comes from the seed.
+- A machine with no microphone or speaker lists none, even when the host has one, and `getUserMedia()` fails there with `NotFoundError`.
 - Profiles created without [`--fingerprint-media-catalogue=2`](/reference/switches#fingerprint-media-catalogue) keep the older, smaller device table, so their labels are not in Chrome's form for USB cameras.
 - A microphone reports the persona's format, 48 kHz mono unless the profile names another, and the host's microphone is converted to it. This is not yet checked on a macOS host.
 

@@ -6,15 +6,21 @@ host's devices stayed listed under their own names and groups, and only
 the shortfall was made up, so a Windows persona on a Mac listed the
 Mac's microphone by name after a permission grant.
 
-The list is a function of the composed profile alone. What opens is
+The persona's list is a function of the composed profile alone. What opens is
 worked out from the host each time: device i opens host device i, a
 microphone beyond the host's count opens the host's first one, a camera
 beyond it is the synthetic camera, since one host camera cannot be
 opened twice, and every speaker plays on the host's default output.
-With no host device of a kind, the existing synthetic devices serve. A
-kind the persona's machine lacks is not listed even when the host has
-it. The default and, for a Windows persona, communications entries
-carry the persona's first device and open the host's default.
+With no host device of a kind, the existing synthetic devices serve.
+Microphones or speakers the persona's machine lacks are not listed even
+when the host has them. The default and, for a Windows persona,
+communications entries carry the persona's first device and open the
+host's default.
+
+A host with more cameras than the persona adds up to two USB webcams to
+the end of the list, chosen by the seed. Most desktop personas have no
+camera, so a webcam or a virtual camera such as OBS could not be used
+under them at all.
 
 An open track agrees with the list: its label is the persona's, a
 microphone reports the persona's sample rate, channels and buffer, and
@@ -103,10 +109,14 @@ index bd4bd49..5b233d5 100644
    // application locale resolves ahead of it; the composition only reports it
    // when it disagrees with that locale.
 diff --git a/base/apostate/media_devices.cc b/base/apostate/media_devices.cc
-index d9faa29..7fd80e3 100644
+index d9faa29..68ecf42 100644
 --- a/base/apostate/media_devices.cc
 +++ b/base/apostate/media_devices.cc
-@@ -8,6 +8,7 @@
+@@ -5,9 +5,11 @@
+ #include "base/apostate/media_devices.h"
+ 
+ #include <algorithm>
++#include <array>
  
  #include "base/apostate/profile.h"
  #include "base/hash/hash.h"
@@ -114,7 +124,7 @@ index d9faa29..7fd80e3 100644
  #include "base/strings/strcat.h"
  #include "base/strings/string_number_conversions.h"
  
-@@ -19,100 +20,176 @@ constexpr char kAudioInputPrefix[] = "apostate-audioinput-";
+@@ -19,100 +21,231 @@ constexpr char kAudioInputPrefix[] = "apostate-audioinput-";
  constexpr char kAudioOutputPrefix[] = "apostate-audiooutput-";
  constexpr char kVideoInputPrefix[] = "apostate-videoinput-";
  
@@ -127,15 +137,6 @@ index d9faa29..7fd80e3 100644
 -                          size_t index) {
 -  size_t seen = 0;
 -  std::string last;
--  for (const auto& device : devices) {
--    if (device.kind != kind) {
--      continue;
--    }
--    if (seen == index) {
--      return device.label;
--    }
--    last = device.label;
--    ++seen;
 +std::string_view KindName(MediaDeviceKind kind) {
 +  switch (kind) {
 +    case MediaDeviceKind::kAudioInput:
@@ -144,9 +145,7 @@ index d9faa29..7fd80e3 100644
 +      return "audiooutput";
 +    case MediaDeviceKind::kVideoInput:
 +      return "videoinput";
-   }
--  if (last.empty()) {
--    return std::string();
++  }
 +  NOTREACHED();
 +}
 +
@@ -170,19 +169,10 @@ index d9faa29..7fd80e3 100644
 +      return profile.media_audiooutput_count();
 +    case MediaDeviceKind::kVideoInput:
 +      return profile.media_videoinput_count();
-   }
--  return StrCat({last, " (", NumberToString(index - seen + 2), ")"});
++  }
 +  NOTREACHED();
- }
- 
--// The pairing key, not the label. Devices the profile puts in one group get one
--// group id, so a page pairing a microphone with a camera sees what the profile
--// claims. Namespaced so it cannot equal a platform group id.
--std::string GroupForIndex(const std::vector<Profile::MediaDevice>& devices,
--                          std::string_view kind,
--                          size_t index,
--                          std::string_view fallback_prefix) {
--  size_t seen = 0;
++}
++
 +// The entries of one kind, in catalogue order.
 +std::vector<const Profile::MediaDevice*> OfKind(
 +    const std::vector<Profile::MediaDevice>& devices,
@@ -193,14 +183,87 @@ index d9faa29..7fd80e3 100644
 -      continue;
 -    }
 -    if (seen == index) {
--      return StrCat({"apostate-group-", device.group});
+-      return device.label;
 +    if (device.kind == kind) {
 +      result.push_back(&device);
+     }
+-    last = device.label;
+-    ++seen;
+   }
+-  if (last.empty()) {
++  return result;
++}
++
++// A device the profile counts but does not name gets no label, and a device
++// beyond the named ones gets the last catalogue label with an index. Two
++// identical built-in cameras on one machine is not a case the catalogue
++// describes, and inventing a second vendor string would be inventing evidence.
++std::string LabelForIndex(const std::vector<const Profile::MediaDevice*>& named,
++                          size_t index) {
++  if (index < named.size()) {
++    return named[index]->label;
++  }
++  if (named.empty()) {
+     return std::string();
+   }
+-  return StrCat({last, " (", NumberToString(index - seen + 2), ")"});
++  return StrCat({named.back()->label, " (",
++                 NumberToString(index - named.size() + 2), ")"});
+ }
+ 
+-// The pairing key, not the label. Devices the profile puts in one group get one
+-// group id, so a page pairing a microphone with a camera sees what the profile
+-// claims. Namespaced so it cannot equal a platform group id.
+-std::string GroupForIndex(const std::vector<Profile::MediaDevice>& devices,
+-                          std::string_view kind,
+-                          size_t index,
+-                          std::string_view fallback_prefix) {
+-  size_t seen = 0;
+-  for (const auto& device : devices) {
+-    if (device.kind != kind) {
+-      continue;
+-    }
+-    if (seen == index) {
+-      return StrCat({"apostate-group-", device.group});
++// A webcam that the persona's machine does not have, listed for a camera that
++// the host has more. Spelled as Chrome spells it on each system, with its size
++// class, both from media_topology_v2.
++struct SpareCamera {
++  std::string_view label;
++  std::string_view formats;
++};
++
++constexpr std::array<SpareCamera, 3> kWindowsSpareCameras = {{
++    {"HD Pro Webcam C920 (046d:082d)", "fhd"},
++    {"c922 Pro Stream Webcam (046d:085c)", "fhd"},
++    {"Logitech HD Webcam C270 (046d:0825)", "hd"},
++}};
++constexpr std::array<SpareCamera, 3> kOtherSpareCameras = {{
++    {"HD Pro Webcam C920 (046d:082d)", "fhd"},
++    {"C922 Pro Stream Webcam (046d:085c)", "fhd"},
++    {"Logitech BRIO (046d:085e)", "uhd"},
++}};
++constexpr size_t kMaxSpareCameras = 2;
++
++// The webcam behind the spare device `id`: the same one at every launch, and
++// none that `listed` has. nullptr when `listed` has them all.
++const SpareCamera* PickSpareCamera(
++    const Profile& profile,
++    std::string_view id,
++    const std::vector<PersonaMediaDevice>& listed) {
++  std::vector<const SpareCamera*> free;
++  for (const SpareCamera& camera : profile.ua_platform() == "Windows"
++                                       ? kWindowsSpareCameras
++                                       : kOtherSpareCameras) {
++    if (std::ranges::none_of(listed, [&camera](const auto& device) {
++          return device.label == camera.label;
++        })) {
++      free.push_back(&camera);
      }
 -    ++seen;
    }
 -  return StrCat({fallback_prefix, NumberToString(index), "-group"});
-+  return result;
++  return free.empty() ? nullptr : free[SyntheticDeviceSeed(id) % free.size()];
  }
  
 -std::vector<SyntheticMediaDevice> Build(const Profile& profile,
@@ -211,28 +274,6 @@ index d9faa29..7fd80e3 100644
 -  std::vector<SyntheticMediaDevice> result;
 -  if (!wanted.has_value() || *wanted <= 0) {
 -    return result;
-+// A device the profile counts but does not name gets no label, and a device
-+// beyond the named ones gets the last catalogue label with an index. Two
-+// identical built-in cameras on one machine is not a case the catalogue
-+// describes, and inventing a second vendor string would be inventing evidence.
-+std::string LabelForIndex(const std::vector<const Profile::MediaDevice*>& named,
-+                          size_t index) {
-+  if (index < named.size()) {
-+    return named[index]->label;
-   }
--  const size_t claimed = static_cast<size_t>(*wanted);
--  for (size_t i = host_device_count; i < claimed; ++i) {
--    result.push_back(SyntheticMediaDevice{
--        StrCat({prefix, NumberToString(i)}),
--        LabelForIndex(profile.media_devices(), kind, i),
--        GroupForIndex(profile.media_devices(), kind, i, prefix)});
-+  if (named.empty()) {
-+    return std::string();
-+  }
-+  return StrCat({named.back()->label, " (",
-+                 NumberToString(index - named.size() + 2), ")"});
-+}
-+
 +void ApplySizeClass(std::string_view formats, PersonaMediaDevice* device) {
 +  if (formats == "hd") {
 +    device->max_width = 1280;
@@ -244,6 +285,13 @@ index d9faa29..7fd80e3 100644
 +    device->max_width = 1920;
 +    device->max_height = 1080;
    }
+-  const size_t claimed = static_cast<size_t>(*wanted);
+-  for (size_t i = host_device_count; i < claimed; ++i) {
+-    result.push_back(SyntheticMediaDevice{
+-        StrCat({prefix, NumberToString(i)}),
+-        LabelForIndex(profile.media_devices(), kind, i),
+-        GroupForIndex(profile.media_devices(), kind, i, prefix)});
+-  }
 -  return result;
  }
  
@@ -280,27 +328,38 @@ index d9faa29..7fd80e3 100644
 +  const std::optional<int> count = Count(*profile, kind);
 +  if (!count.has_value() || *count < 0) {
 +    return result;
-   }
--  return Build(*profile, profile->media_audiooutput_count(), "audiooutput",
--               kAudioOutputPrefix, host_device_count);
++  }
 +
 +  const std::string_view kind_name = KindName(kind);
 +  const std::vector<const Profile::MediaDevice*> named =
 +      OfKind(profile->media_devices(), kind_name);
-+  const size_t wanted = static_cast<size_t>(*count);
++  const size_t persona_count = static_cast<size_t>(*count);
++  size_t wanted = persona_count;
++  if (kind == MediaDeviceKind::kVideoInput) {
++    wanted = std::max(wanted,
++                      std::min(host_device_count, wanted + kMaxSpareCameras));
++  }
 +
 +  const std::string_view prefix = Prefix(kind);
 +  for (size_t i = 0; i < wanted; ++i) {
 +    PersonaMediaDevice device;
 +    device.id = StrCat({prefix, NumberToString(i)});
-+    device.label = LabelForIndex(named, i);
++    const SpareCamera* spare = nullptr;
++    if (i >= persona_count) {
++      spare = PickSpareCamera(*profile, device.id, result);
++      if (!spare) {
++        break;
++      }
++    }
++    const Profile::MediaDevice* entry =
++        !spare && i < named.size() ? named[i] : nullptr;
++    device.label = spare ? std::string(spare->label) : LabelForIndex(named, i);
 +    // The pairing key, not the label. Namespaced so it cannot equal a
 +    // platform group id.
-+    device.group_id = i < named.size()
-+                          ? StrCat({"apostate-group-", named[i]->group})
++    device.group_id = entry
++                          ? StrCat({"apostate-group-", entry->group})
 +                          : StrCat({prefix, NumberToString(i), "-group"});
 +
-+    const Profile::MediaDevice* entry = i < named.size() ? named[i] : nullptr;
 +    if (entry) {
 +      device.facing = entry->facing;
 +      if (entry->sample_rate > 0) {
@@ -309,7 +368,10 @@ index d9faa29..7fd80e3 100644
 +        device.buffer_frames = entry->buffer_frames;
 +      }
 +    }
-+    ApplySizeClass(entry ? std::string_view(entry->formats) : "", &device);
++    ApplySizeClass(spare   ? spare->formats
++                   : entry ? std::string_view(entry->formats)
++                           : "",
++                   &device);
 +
 +    if (host_device_count > 0) {
 +      switch (kind) {
@@ -329,7 +391,9 @@ index d9faa29..7fd80e3 100644
 +      }
 +    }
 +    result.push_back(std::move(device));
-+  }
+   }
+-  return Build(*profile, profile->media_audiooutput_count(), "audiooutput",
+-               kAudioOutputPrefix, host_device_count);
 +  return result;
  }
  
@@ -362,7 +426,7 @@ index d9faa29..7fd80e3 100644
  
  bool IsSyntheticAudioInputId(std::string_view id) {
 diff --git a/base/apostate/media_devices.h b/base/apostate/media_devices.h
-index 708d6da..338d820 100644
+index 708d6da..c0aa718 100644
 --- a/base/apostate/media_devices.h
 +++ b/base/apostate/media_devices.h
 @@ -8,6 +8,7 @@
@@ -373,7 +437,7 @@ index 708d6da..338d820 100644
  #include <string>
  #include <string_view>
  #include <vector>
-@@ -16,55 +17,108 @@
+@@ -16,55 +17,110 @@
  
  namespace base::apostate {
  
@@ -458,23 +522,25 @@ index 708d6da..338d820 100644
 -// gives: removing a device a machine really has, to make a number match, breaks
 -// capture on a machine that can actually capture.
 -BASE_EXPORT std::vector<SyntheticMediaDevice> SyntheticAudioInputDevices(
-+// The list is the same whatever the host has, so plugging a device in or out
-+// never changes what a page enumerates. Only the routing follows the host,
-+// and it is recomputed from the count on every call:
+-    size_t host_device_count);
+-BASE_EXPORT std::vector<SyntheticMediaDevice> SyntheticAudioOutputDevices(
++// The persona's own devices are the same whatever the host has. Only the
++// routing follows the host, and it is recomputed from the count on every call:
 +//   * device i opens host device i while the host has one;
 +//   * a microphone beyond the host's count opens host microphone 0;
 +//   * a camera beyond the host's count is the synthetic camera, because one
 +//     host camera cannot be opened twice;
 +//   * every speaker plays on the host's default output;
 +//   * with no host device of the kind, every device is synthetic.
-+// A persona whose machine has no device of a kind lists none, whatever the
-+// host has, so getUserMedia() for that kind fails as it does on such a
-+// machine.
++// A persona whose machine has no microphone or speaker lists none, whatever the
++// host has, so getUserMedia() fails as it does on such a machine.
++//
++// A host with more cameras than the persona adds up to two USB webcams after
++// the persona's cameras, each on a host camera of its own. Without them, a
++// persona without a camera could not use a webcam or a virtual camera at all.
 +BASE_EXPORT std::vector<PersonaMediaDevice> PersonaDevices(
 +    MediaDeviceKind kind,
      size_t host_device_count);
--BASE_EXPORT std::vector<SyntheticMediaDevice> SyntheticAudioOutputDevices(
--    size_t host_device_count);
 -BASE_EXPORT std::vector<SyntheticMediaDevice> SyntheticVideoInputDevices(
 +
 +// The device PersonaDevices() lists under the raw identifier `raw_id`, routed
@@ -658,12 +724,14 @@ index fa36c44..94b17ab 100644
      return media_devices_;
    }
 diff --git a/base/apostate/profile_unittest.cc b/base/apostate/profile_unittest.cc
-index 4addbc2..7d00db4 100644
+index 4addbc2..bcd1001 100644
 --- a/base/apostate/profile_unittest.cc
 +++ b/base/apostate/profile_unittest.cc
-@@ -5,10 +5,12 @@
+@@ -4,11 +4,14 @@
+ 
  #include "base/apostate/profile.h"
  
++#include <algorithm>
  #include <array>
 +#include <memory>
  #include <optional>
@@ -674,7 +742,7 @@ index 4addbc2..7d00db4 100644
  #include "base/base64.h"
  #include "base/base_switches.h"
  #include "base/command_line.h"
-@@ -555,5 +557,133 @@ TEST(ApostateProxyCredentialsTest, AdoptionEmptiesASuppliedEnvelope) {
+@@ -555,5 +558,170 @@ TEST(ApostateProxyCredentialsTest, AdoptionEmptiesASuppliedEnvelope) {
    Profile::AdoptLaunchProxyCredentials();
  }
  
@@ -796,8 +864,45 @@ index 4addbc2..7d00db4 100644
 +      R"({"kind":"audiooutput","label":"Mac mini Speakers","group":"b"}]}})");
 +  EXPECT_TRUE(PersonaOwnsDevices(MediaDeviceKind::kAudioInput));
 +  EXPECT_TRUE(PersonaDevices(MediaDeviceKind::kAudioInput, 2).empty());
-+  EXPECT_TRUE(PersonaDevices(MediaDeviceKind::kVideoInput, 1).empty());
-+  EXPECT_FALSE(ResolveRoute("apostate-videoinput-0", 1));
++  EXPECT_TRUE(PersonaDevices(MediaDeviceKind::kVideoInput, 0).empty());
++  EXPECT_FALSE(ResolveRoute("apostate-videoinput-0", 0));
++}
++
++TEST_F(ApostatePersonaDevicesTest, AHostWithMoreCamerasAddsUpToTwoWebcams) {
++  Use(R"({"platform":{"name":"Windows"},"media":{"videoinput_count":0}})");
++  for (size_t host = 1; host < 5; ++host) {
++    const std::vector<PersonaMediaDevice> cameras =
++        PersonaDevices(MediaDeviceKind::kVideoInput, host);
++    ASSERT_EQ(std::min<size_t>(host, 2), cameras.size());
++    for (size_t i = 0; i < cameras.size(); ++i) {
++      EXPECT_EQ(MediaDeviceRoute::kHostDevice, cameras[i].route);
++      EXPECT_EQ(i, cameras[i].host_index);
++      EXPECT_FALSE(cameras[i].label.empty());
++      EXPECT_TRUE(cameras[i].facing.empty());
++    }
++    EXPECT_EQ("apostate-videoinput-0", cameras[0].id);
++    EXPECT_EQ("apostate-videoinput-0-group", cameras[0].group_id);
++    EXPECT_EQ(cameras[0].label,
++              PersonaDevices(MediaDeviceKind::kVideoInput, 1)[0].label);
++  }
++  const std::vector<PersonaMediaDevice> two =
++      PersonaDevices(MediaDeviceKind::kVideoInput, 2);
++  EXPECT_NE(two[0].label, two[1].label);
++  EXPECT_TRUE(ResolveRoute("apostate-videoinput-1", 2));
++  EXPECT_FALSE(ResolveRoute("apostate-videoinput-2", 5));
++}
++
++TEST_F(ApostatePersonaDevicesTest, ASpareWebcamIsNotOneThePersonaHas) {
++  Use(kTwoMicrophonesOneCamera);
++  ASSERT_EQ(1u, PersonaDevices(MediaDeviceKind::kVideoInput, 1).size());
++  const std::vector<PersonaMediaDevice> cameras =
++      PersonaDevices(MediaDeviceKind::kVideoInput, 9);
++  ASSERT_EQ(3u, cameras.size());
++  EXPECT_EQ("HD Pro Webcam C920 (046d:082d)", cameras[0].label);
++  EXPECT_EQ("apostate-group-c920", cameras[0].group_id);
++  EXPECT_NE(cameras[0].label, cameras[1].label);
++  EXPECT_NE(cameras[0].label, cameras[2].label);
++  EXPECT_NE(cameras[1].label, cameras[2].label);
 +}
 +
 +TEST_F(ApostatePersonaDevicesTest, WithoutACountTheHostListStands) {
@@ -1254,7 +1359,7 @@ index a2b257b..96b14eb 100644
    // Pointed-to AudioManager is guaranteed to outlive AudioSystemHelper.
    const raw_ptr<AudioManager> audio_manager_;
 diff --git a/media/capture/video/apostate_video_capture_device.cc b/media/capture/video/apostate_video_capture_device.cc
-index 98a041f..a8e321e 100644
+index 98a041f..02505f8 100644
 --- a/media/capture/video/apostate_video_capture_device.cc
 +++ b/media/capture/video/apostate_video_capture_device.cc
 @@ -27,10 +27,12 @@ namespace media {
@@ -1515,7 +1620,7 @@ index 98a041f..a8e321e 100644
 +  }
 +
 +  // Worked out again on every enumeration, so a camera plugged in or out is
-+  // followed without the list a page sees changing.
++  // followed.
 +  persona_cameras_.clear();
 +  std::vector<VideoCaptureDeviceInfo> persona_info;
 +  for (const auto& device : base::apostate::PersonaDevices(

@@ -24,6 +24,10 @@ KINDS = ("audioinput", "audiooutput", "videoinput")
 _RUNS: dict[tuple[str | None, str, str], tuple[dict, dict | None]] = {}
 #: The device tables: the first, and the second that --fingerprint-media-catalogue=2 selects.
 CATALOGUES = ("1", "2")
+#: The webcams a host with more cameras than the persona adds.
+SPARE_WEBCAMS = {"HD Pro Webcam C920 (046d:082d)", "c922 Pro Stream Webcam (046d:085c)",
+                 "C922 Pro Stream Webcam (046d:085c)", "Logitech HD Webcam C270 (046d:0825)",
+                 "Logitech BRIO (046d:085e)"}
 
 
 class BrowserExited(Exception):
@@ -109,20 +113,26 @@ def _expected(profile):
     return want
 
 
-def _host_labels(server, binary):
+def _host_labels(server, binary, kinds=KINDS):
     values, _ = _run(server, binary, None, "host")
-    return {device["label"] for device in values["after"] if device["label"]}
+    return [device["label"] for device in values["after"] if device["label"] and device["kind"] in kinds]
 
 
 @pytest.mark.parametrize("catalogue", CATALOGUES)
 def test_the_page_sees_only_the_persona_devices(persona_seed, catalogue, server, binary, record):
     persona, seed = persona_seed
-    host_labels = _host_labels(server, binary)
+    host_labels = set(_host_labels(server, binary))
     values, profile = _persona_run(record, server, binary, persona, seed, catalogue)
     assert profile is not None, "no composed profile was found on a child process"
     want = _expected(profile)
     got = {kind: [device["label"] for device in values["after"] if device["kind"] == kind] for kind in KINDS}
-    record.update(want=want, got=got)
+    # A host with more cameras than the persona adds up to two webcams of the media table.
+    spares = [label for label in got["videoinput"] if label not in want["videoinput"]]
+    record.update(want=want, got=got, spares=spares)
+    host_cameras = len(_host_labels(server, binary, ("videoinput",)))
+    assert len(spares) == min(max(host_cameras - len(want["videoinput"]), 0), 2), (host_cameras, spares)
+    assert set(spares) <= SPARE_WEBCAMS, spares
+    want["videoinput"] += spares
 
     # No host label, unless the persona names the same device.
     page = {_device_name(label) for labels in got.values() for label in labels}
