@@ -153,7 +153,7 @@ index 7bbdde009c..063cd18dd4 100644
                               std::vector<v8::Global<v8::String>>* names);
  
 diff --git a/v8/src/execution/messages.cc b/v8/src/execution/messages.cc
-index 57881a9ecc..1112e215e7 100644
+index 57881a9ecc..d23d71c4b1 100644
 --- a/v8/src/execution/messages.cc
 +++ b/v8/src/execution/messages.cc
 @@ -1224,6 +1224,57 @@ void ErrorUtils::SetFormattedStack(Isolate* isolate,
@@ -193,7 +193,7 @@ index 57881a9ecc..1112e215e7 100644
 +  IncrementalStringBuilder builder(isolate);
 +  builder.AppendString(header);
 +  const uint32_t frame_count =
-+      raw_data->ulength().value() / CallSiteInfo::Fields::kCount;
++      raw_data->length().value() / CallSiteInfo::Fields::kCount;
 +  for (uint32_t i = 0; i < frame_count; ++i) {
 +    builder.AppendCStringLiteral("\n    at ");
 +    DirectHandle<CallSiteInfo> frame =

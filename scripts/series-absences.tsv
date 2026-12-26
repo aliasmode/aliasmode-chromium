@@ -58,8 +58,7 @@ chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browse
 services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc	linux-*	platform	patches/0175-geolocation-a-switch-serves-the-profile-location.patch adds it under `if (os_level_geolocation_permission_supported)` in services/device/public/cpp/geolocation/BUILD.gn, which buildflags.gni sets to `is_chromeos || is_apple || is_win`
 
 # ----------------------------------------------------------------------- blink
-third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc	windows-*	platform	third_party/blink/renderer/core/layout/build.gni:715 adds it in the `else` of `if (is_win)`, which takes layout_theme_font_provider_win.cc instead
-third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/core/layout/build.gni:707 adds it under `if (is_win)` (line 705)
+third_party/blink/renderer/core/layout/layout_theme_linux.cc	windows-*,macos-*	platform	third_party/blink/renderer/core/layout/build.gni:733 adds it under `if (is_linux || is_chromeos)` (line 731)
 third_party/blink/renderer/core/layout/layout_theme_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/core/layout/build.gni:711 adds it under `if (is_mac)` (line 708)
 third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc	macos-*	platform	third_party/blink/renderer/core/scroll/build.gni:61 adds it under `if (use_aura)` (line 59)
 third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc	windows-*,linux-*	platform	third_party/blink/renderer/core/scroll/build.gni:49 adds it under `if (is_mac)` (line 45)

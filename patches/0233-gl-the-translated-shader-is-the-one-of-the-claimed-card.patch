@@ -7,7 +7,8 @@ with the language of Metal. A profile with a card of Direct3D 11 on macOS or
 Linux, or of a Mac on Windows or Linux, answered with the text of the host.
 
 ANGLE now builds its HLSL translator on macOS and Linux too, and the one for
-Metal on Windows and Linux. When a page asks, the source of the last compile
+Metal on Windows and Linux; the one for OpenGL is on all three. When a page
+asks, the source of the last compile
 is translated once more with the options of the claimed back end, for
 Direct3D those for the maker of the card too, and the page reads this text
 and these warnings. Nothing is drawn with it, and a page that does not ask
@@ -15,8 +16,9 @@ pays nothing. On the 19 shaders of the test the text is the one of Chrome 160
 on Windows and on a Mac with an Apple chip, byte for byte.
 
 What Direct3D adds to the text when a program is linked, the shader with its
-inputs and outputs filled in, is not there. A Linux profile on Windows or
-macOS still has the text of the host.
+inputs and outputs filled in, is not there. A Linux profile with an OpenGL card
+(0256) has the text of Mesa's driver on every host; one with a Vulkan card still
+has the text of the host.
 
 diff --git a/third_party/angle/gni/angle.gni b/third_party/angle/gni/angle.gni
 index 8084e546d0..e6350bd069 100644
@@ -85,7 +87,7 @@ index 16521cfd00..08839b9dcf 100644
  
                  fclose(file);
 diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
-index 031d0d048a..c80967e149 100644
+index 031d0d048a..90cf12ad4f 100644
 --- a/third_party/angle/src/libANGLE/Shader.cpp
 +++ b/third_party/angle/src/libANGLE/Shader.cpp
 @@ -32,6 +32,7 @@
@@ -96,16 +98,19 @@ index 031d0d048a..c80967e149 100644
  #include "platform/autogen/FrontendFeatures_autogen.h"
  
  namespace gl
-@@ -69,6 +70,34 @@ void GetSourceImpl(const std::string &source, GLsizei bufSize, GLsizei *length,
+@@ -69,6 +70,37 @@ void GetSourceImpl(const std::string &source, GLsizei bufSize, GLsizei *length,
      }
  }
  
 +// AliasMode: the PCI number of the maker of the profile's card if this computer translates shaders
-+// for another system than that card's: Apple's cards use Metal, the others here Direct3D 11. Else
-+// 0. The embedder answers 1 for a maker without workarounds in the translator.
++// for another system than that card's: Apple's cards use Metal, those of Linux OpenGL, the others
++// here Direct3D 11. Else 0. The embedder answers 1 for a maker without workarounds in the
++// translator, and adds kOpenGLCard to the number of a card of Linux.
++constexpr int64_t kVendorAMD    = 0x1002;
 +constexpr int64_t kVendorApple  = 0x106B;
 +constexpr int64_t kVendorIntel  = 0x8086;
 +constexpr int64_t kVendorNvidia = 0x10DE;
++constexpr int64_t kOpenGLCard   = 0x10000;
 +
 +int64_t GetClaimedTextVendor()
 +{
@@ -118,7 +123,7 @@ index 031d0d048a..c80967e149 100644
 +            return int64_t{0};
 +        }
 +#if defined(ANGLE_PLATFORM_WINDOWS)
-+        return value == kVendorApple ? value : 0;
++        return value == kVendorApple || value >= kOpenGLCard ? value : 0;
 +#elif defined(ANGLE_PLATFORM_APPLE)
 +        return value == kVendorApple ? 0 : value;
 +#else
@@ -131,7 +136,7 @@ index 031d0d048a..c80967e149 100644
  class CompileTask final : public angle::Closure
  {
    public:
-@@ -514,27 +543,120 @@ void Shader::setSource(const Context *context,
+@@ -514,27 +546,137 @@ void Shader::setSource(const Context *context,
      mState.mSourceHash = sourceHash;
  }
  
@@ -147,10 +152,11 @@ index 031d0d048a..c80967e149 100644
 +        // The options that the claimed card's back end adds, and none of this computer.
 +        const int64_t vendor              = GetClaimedTextVendor();
 +        const bool isMetal                = vendor == kVendorApple;
++        const bool isOpenGL               = vendor >= kOpenGLCard;
 +        ShCompileOptions options          = mClaimedOptions;
 +        options.clampPointSize            = isMetal;
 +        options.ensureLoopForwardProgress = isMetal;
-+        options.removeInactiveVariables   = true;
++        options.removeInactiveVariables   = !isOpenGL;
 +        options.validateAST               = false;
 +        if (isMetal)
 +        {
@@ -166,9 +172,23 @@ index 031d0d048a..c80967e149 100644
 +            options.metal.driverUniformsBindingIndex       = 17;
 +            options.metal.defaultUniformsBindingIndex      = 19;
 +            options.metal.UBOArgumentBufferBindingIndex    = 24;
-+            options.metal.allowSamplerCompareGradient      = true;
-+            options.metal.writeHelperSampleMask            = true;
-+            options.metal.obscureIndirectIndices           = true;
++            // Every Apple chip has barycentric coordinates in fragment shaders.
++            options.metal.useBarycentricCoordinatesForHelperInvocations = true;
++            options.metal.obscureIndirectIndices                        = true;
++        }
++        else if (isOpenGL)
++        {
++            // As in ShaderGL::compile() on Linux with Mesa's driver for this maker.
++            const bool isAMD                                = vendor == kOpenGLCard + kVendorAMD;
++            options.initializeUninitializedLocals           = true;
++            options.initOutputVariables                     = true;
++            options.validateResourceUseCount                = true;
++            options.disableARBTextureRectangle              = true;
++            options.useUnusedStandardSharedBlocks           = isAMD;
++            options.removeInvariantAndCentroidForESSL3      = isAMD;
++            options.initializeBuiltinsForInstancedMultiview = true;
++            options.selectViewInNvGLSLVertexShader          = true;
++            options.clampIndirectArrayBounds                = true;
 +        }
 +        else
 +        {
@@ -187,14 +207,16 @@ index 031d0d048a..c80967e149 100644
 +        text->infoLog         = mInfoLog;
 +        const ShHandle handle = sh::ConstructCompiler(
 +            ToGLenum(getType()), Compiler::SelectShaderSpec(context->getState()),
-+            isMetal ? SH_MSL_METAL_OUTPUT : SH_HLSL_4_1_OUTPUT,
++            isMetal    ? SH_MSL_METAL_OUTPUT
++            : isOpenGL ? SH_GLSL_450_CORE_OUTPUT
++                       : SH_HLSL_4_1_OUTPUT,
 +            &context->getCompiler()->getBuiltInResources());
 +        const char *source = mClaimedSource->c_str();
 +        if (handle != nullptr && sh::Compile(handle, &source, 1, options))
 +        {
 +            text->infoLog   = sh::GetInfoLog(handle);
 +            text->debugInfo = sh::GetObjectCode(handle);
-+            if (!isMetal)
++            if (!isMetal && !isOpenGL)
 +            {
 +                // As in ShaderTranslateTaskD3D::postTranslate() and ShaderD3D::getDebugInfo().
 +                text->debugInfo = "// INITIAL HLSL BEGIN\n\n" + text->debugInfo +
@@ -219,7 +241,7 @@ index 031d0d048a..c80967e149 100644
 +
 +std::string Shader::getPageDebugInfo(const Context *context)
 +{
-+    // A shader that did not compile has no text in Direct3D 11 and Metal.
++    // A shader that did not compile has no text in Direct3D 11, Metal and OpenGL.
 +    const ClaimedText *text = getClaimedText(context);
 +    return text != nullptr  ? text->debugInfo
 +           : mClaimedSource ? std::string()
@@ -257,7 +279,7 @@ index 031d0d048a..c80967e149 100644
  
          ANGLE_UNSAFE_TODO(infoLog[index]) = '\0';
      }
-@@ -571,7 +693,7 @@ int Shader::getTranslatedSourceWithDebugInfoLength(const Context *context)
+@@ -571,7 +713,7 @@ int Shader::getTranslatedSourceWithDebugInfoLength(const Context *context)
  {
      resolveCompile(context);
  
@@ -266,7 +288,7 @@ index 031d0d048a..c80967e149 100644
      if (debugInfo.empty())
      {
          return 0;
-@@ -611,7 +733,7 @@ void Shader::getTranslatedSourceWithDebugInfo(const Context *context,
+@@ -611,7 +753,7 @@ void Shader::getTranslatedSourceWithDebugInfo(const Context *context,
                                                char *buffer)
  {
      resolveCompile(context);
@@ -275,7 +297,7 @@ index 031d0d048a..c80967e149 100644
      GetSourceImpl(debugInfo, bufSize, length, buffer);
  }
  
-@@ -695,6 +817,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+@@ -695,6 +837,15 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
          options.clampPointSize = true;
      }
  
@@ -327,7 +349,7 @@ index 14fa99f5ed..7f54031831 100644
  };
  
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index f7454c18c9..ca960f4649 100644
+index f7454c18c9..b7a8c8af8b 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -5,6 +5,7 @@
@@ -338,17 +360,22 @@ index f7454c18c9..ca960f4649 100644
  #include <string_view>
  
  #include "base/apostate/profile.h"
-@@ -74,6 +75,23 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+@@ -74,6 +75,28 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
    if (!profile) {
      return false;
    }
-+  // AliasMode: the maker of a claimed card of Direct3D 11 or Metal, for the
-+  // text of a translated shader (0233): the PCI number of Apple or of a maker
-+  // for which the translator to HLSL has workarounds, or 1.
++  // AliasMode: the maker of a claimed card of Direct3D 11, Metal or OpenGL, for
++  // the text of a translated shader (0233): the PCI number of Apple or of a
++  // maker for which the translator has workarounds, or 1. A card of OpenGL has
++  // 0x10000 more.
 +  if (requested == "APOSTATE_SHADER_TEXT_VENDOR") {
 +    const std::string renderer = profile->gpu_renderer().value_or("");
 +    if (renderer.contains("ANGLE Metal Renderer")) {
 +      *value = 0x106B;
++      return true;
++    }
++    if (renderer.contains(", OpenGL 4.")) {
++      *value = 0x10000 + (renderer.starts_with("ANGLE (AMD,") ? 0x1002 : 1);
 +      return true;
 +    }
 +    if (!renderer.contains("Direct3D11")) {

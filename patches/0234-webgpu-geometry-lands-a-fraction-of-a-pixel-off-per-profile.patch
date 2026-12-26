@@ -1192,7 +1192,7 @@ index c971571845..3e236bd16e 100644
      // produces is also guarded against downstream compilers reconstructing a switch.
      if (options.workarounds.polyfill_case_switch) {
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
-index ca960f4649..4830423427 100644
+index b7a8c8af8b..ed3c27a50b 100644
 --- a/ui/gl/angle_platform_impl.cc
 +++ b/ui/gl/angle_platform_impl.cc
 @@ -33,43 +33,24 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,

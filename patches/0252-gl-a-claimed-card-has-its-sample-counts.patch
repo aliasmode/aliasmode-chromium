@@ -2,7 +2,8 @@ Subject: [PATCH] gl: a claimed card has its sample counts
 
 Direct3D 11 has at least 8 samples on every card (16 on Intel's), Metal
 and SwiftShader have 4, and a page lists the counts of each format:
-[8, 4, 2, 1] on a Windows computer with an NVIDIA card, [4, 2] on a Mac.
+[8, 4, 2, 1] on a Windows computer with an NVIDIA card, [4, 2] on a Mac,
+[8, 4, 2] on Linux with an AMD card.
 A Windows profile on a Mac showed MAX_SAMPLES 4 and [4, 2], and a macOS
 profile on Windows [4, 2, 1].
 
@@ -12,7 +13,7 @@ sample is a picture without multisampling where the card has no such
 count, and RENDERBUFFER_SAMPLES gives the count the page asked for.
 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 5f5925fc3a..db2981419a 100644
+index 5f5925fc3a..5d9c8dab9b 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
 @@ -27,6 +27,7 @@
@@ -23,13 +24,14 @@ index 5f5925fc3a..db2981419a 100644
  #include "common/string_utils.h"
  #include "common/system_utils.h"
  #include "common/tls.h"
-@@ -107,6 +108,29 @@ void ApplyProfilePointSizeCaps(Caps *caps)
+@@ -107,6 +108,31 @@ void ApplyProfilePointSizeCaps(Caps *caps)
      caps->profilePointSizeClamp = true;
  }
  
 +// AliasMode (0252): the sample counts that a format has on the claimed card, if that is one of
 +// another system than this computer's. Direct3D 11 has 1 and every power of two up to MAX_SAMPLES,
-+// and Metal starts at 2. The embedder's answer names Apple's cards (0233).
++// Metal and OpenGL start at 2. The embedder's answer names Apple's cards, and those of OpenGL with
++// a number from 0x10000 (0233).
 +SupportedSampleSet GetClaimedSampleCounts(int64_t maxSamples)
 +{
 +    SupportedSampleSet counts;
@@ -38,12 +40,13 @@ index 5f5925fc3a..db2981419a 100644
 +    {
 +        return counts;
 +    }
-+    const bool claimsMetal = vendor == 0x106B;
-+    if (claimsMetal ? angle::IsApple() : angle::IsWindows())
++    const bool claimsMetal  = vendor == 0x106B;
++    const bool claimsOpenGL = vendor >= 0x10000;
++    if (!claimsOpenGL && (claimsMetal ? angle::IsApple() : angle::IsWindows()))
 +    {
 +        return counts;
 +    }
-+    for (GLuint count = claimsMetal ? 2 : 1; count <= maxSamples; count *= 2)
++    for (GLuint count = claimsMetal || claimsOpenGL ? 2 : 1; count <= maxSamples; count *= 2)
 +    {
 +        counts.insert(count);
 +    }
@@ -53,7 +56,7 @@ index 5f5925fc3a..db2981419a 100644
  void ApplyProfileIntegerCaps(Caps *caps)
  {
      ApplyProfilePointSizeCaps(caps);
-@@ -4927,6 +4951,17 @@ void Context::updateCaps()
+@@ -4927,6 +4953,17 @@ void Context::updateCaps()
      int64_t profileMaxSamples       = 0;
      const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
  
@@ -71,7 +74,7 @@ index 5f5925fc3a..db2981419a 100644
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
-@@ -4970,7 +5005,11 @@ void Context::updateCaps()
+@@ -4970,7 +5007,11 @@ void Context::updateCaps()
              // AliasMode (0187): no format supports a count above the claimed
              // MAX_SAMPLES, so a renderbuffer above it is refused as on the
              // claimed device.

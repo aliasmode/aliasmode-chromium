@@ -12,7 +12,7 @@ navigator.deviceMemory counts it, to the nearest power of two. The first
 table keeps the reported figure, so an older profile keeps its memory.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 8985eab6be..bcfdb07336 100644
+index f1ecf10bff..b37cf31e51 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -5,6 +5,7 @@
@@ -37,7 +37,7 @@ index 8985eab6be..bcfdb07336 100644
  // The two GPU tables. One launch draws one of them.
  constexpr std::string_view kGpuIdentityAxis = "gpu_identity";
  constexpr std::string_view kGpuIdentityV2Axis = "gpu_identity_v2";
-@@ -2129,6 +2137,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2137,6 +2145,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
                                switches::kFingerprintGpuCatalogue) == "2"
                                ? 2
                                : 1;

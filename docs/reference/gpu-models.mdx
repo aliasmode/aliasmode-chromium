@@ -120,9 +120,46 @@ Every model's vendor string is `Google Inc. (Apple)`.
 | Apple M4 Pro | 9% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)` |
 | Apple M4 Max | 20% | yes | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)` |
 
+## Linux, AMD, OpenGL
+
+The family id is `linux-opengl-amd-3476b4066098`. Linux personas draw from this family with the second GPU table. It has 6 models. It was measured on AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO).
+
+Every model's vendor string is `Google Inc. (AMD)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| AMD Radeon RX 580 Series (radeonsi polaris10 ACO) | 35.7% | no | `ANGLE (AMD, AMD Radeon RX 580 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO) | 16.7% | yes | `ANGLE (AMD, AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO) | 16.7% | no | `ANGLE (AMD, AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX Vega (radeonsi vega10 ACO) | 11.9% | no | `ANGLE (AMD, AMD Radeon RX Vega (radeonsi vega10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 590 Series (radeonsi polaris10 ACO) | 9.5% | no | `ANGLE (AMD, AMD Radeon RX 590 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 570 Series (radeonsi polaris10 ACO) | 9.5% | no | `ANGLE (AMD, AMD Radeon RX 570 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+
+## Linux, Intel, OpenGL
+
+The family id is `linux-opengl-intel-a682033a6d72`. Linux personas on an x86 host draw from this family with the second GPU table. It has 13 models. It was measured on Mesa Intel(R) UHD Graphics 620 (KBL GT2), Mesa Intel(R) HD Graphics 620 (KBL GT2), Mesa Intel(R) UHD Graphics (CML GT2), Mesa Intel(R) UHD Graphics 630 (CFL GT2), Mesa Intel(R) HD Graphics 520 (SKL GT2), Mesa Intel(R) HD Graphics 630 (KBL GT2), Mesa Intel(R) UHD Graphics (ICL GT1) and Mesa Intel(R) UHD Graphics 630 (CML GT2).
+
+Every model's vendor string is `Google Inc. (Intel)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| Mesa Intel(R) UHD Graphics 630 (CFL GT2) | 19.1% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 630 (KBL GT2) | 14% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 630 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 530 (SKL GT2) | 11.5% | no | `ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 620 (KBL GT2) | 10.2% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 630 (CML GT2) | 9.6% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CML GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 620 (KBL GT2) | 7.6% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 620 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics (CML GT2) | 7.6% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 520 (SKL GT2) | 5.1% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 520 (SKL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 600 (GLK 2) | 3.8% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 600 (GLK 2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics (ICL GT1) | 3.2% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics (ICL GT1), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 610 (CML GT1) | 3.2% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CML GT1), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 610 (CFL GT1) | 2.5% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CFL GT1), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 610 (KBL GT1) | 2.5% | no | `ANGLE (Intel, Mesa Intel(R) HD Graphics 610 (KBL GT1), OpenGL 4.6)` |
+
 ## Linux, NVIDIA, Vulkan
 
-The family id is `linux-vulkan-nvidia-adf287b8f0ee`. Linux personas draw from this family. It has 11 models. It was measured on NVIDIA GeForce RTX 4070 Ti SUPER, NVIDIA GeForce RTX 4080 SUPER, NVIDIA GeForce RTX 3090 and NVIDIA RTX PRO 4000 Blackwell.
+The family id is `linux-vulkan-nvidia-adf287b8f0ee`. Linux personas draw from this family with the first GPU table. It has 11 models. It was measured on NVIDIA GeForce RTX 4070 Ti SUPER, NVIDIA GeForce RTX 4080 SUPER, NVIDIA GeForce RTX 3090 and NVIDIA RTX PRO 4000 Blackwell.
 
 Every model's vendor string is `Google Inc. (NVIDIA)`.
 
@@ -152,7 +189,7 @@ Every model's vendor string is `Google Inc. (Google)`.
 
 ## Second GPU table
 
-Under [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) a seed draws from these models instead. The families and their measured values are the same.
+Under [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue) a seed draws from these models instead. The measured values of a family are the same. A Linux persona draws other families with this table.
 
 ### Windows, Intel, Direct3D 11
 
@@ -293,39 +330,62 @@ Every model's vendor string is `Google Inc. (Apple)`.
 | Apple M4 Pro | 9.2% | no | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Pro, Unspecified Version)` |
 | Apple M4 Max | 6.1% | yes | `ANGLE (Apple, ANGLE Metal Renderer: Apple M4 Max, Unspecified Version)` |
 
+### Linux, AMD, OpenGL
+
+The family id is `linux-opengl-amd-3476b4066098`. Linux personas draw from this family with the second GPU table. It has 6 models. It was measured on AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO).
+
+Every model's vendor string is `Google Inc. (AMD)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| AMD Radeon RX 580 Series (radeonsi polaris10 ACO) | 35.7% | no | `ANGLE (AMD, AMD Radeon RX 580 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO) | 16.7% | yes | `ANGLE (AMD, AMD Radeon RX 580 2048SP (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO) | 16.7% | no | `ANGLE (AMD, AMD Radeon RX 480 Graphics (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX Vega (radeonsi vega10 ACO) | 11.9% | no | `ANGLE (AMD, AMD Radeon RX Vega (radeonsi vega10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 590 Series (radeonsi polaris10 ACO) | 9.5% | no | `ANGLE (AMD, AMD Radeon RX 590 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+| AMD Radeon RX 570 Series (radeonsi polaris10 ACO) | 9.5% | no | `ANGLE (AMD, AMD Radeon RX 570 Series (radeonsi polaris10 ACO), OpenGL 4.6)` |
+
+### Linux, Intel, OpenGL
+
+The family id is `linux-opengl-intel-a682033a6d72`. Linux personas on an x86 host draw from this family with the second GPU table. It has 13 models. It was measured on Mesa Intel(R) UHD Graphics 620 (KBL GT2), Mesa Intel(R) HD Graphics 620 (KBL GT2), Mesa Intel(R) UHD Graphics (CML GT2), Mesa Intel(R) UHD Graphics 630 (CFL GT2), Mesa Intel(R) HD Graphics 520 (SKL GT2), Mesa Intel(R) HD Graphics 630 (KBL GT2), Mesa Intel(R) UHD Graphics (ICL GT1) and Mesa Intel(R) UHD Graphics 630 (CML GT2).
+
+Every model's vendor string is `Google Inc. (Intel)`.
+
+| Model | Share | Measured | Renderer string |
+| --- | --- | --- | --- |
+| Mesa Intel(R) UHD Graphics 630 (CFL GT2) | 19.1% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CFL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 630 (KBL GT2) | 14% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 630 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 530 (SKL GT2) | 11.5% | no | `ANGLE (Intel, Mesa Intel(R) HD Graphics 530 (SKL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 620 (KBL GT2) | 10.2% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 630 (CML GT2) | 9.6% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 630 (CML GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 620 (KBL GT2) | 7.6% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 620 (KBL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics (CML GT2) | 7.6% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics (CML GT2), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 520 (SKL GT2) | 5.1% | yes | `ANGLE (Intel, Mesa Intel(R) HD Graphics 520 (SKL GT2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 600 (GLK 2) | 3.8% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 600 (GLK 2), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics (ICL GT1) | 3.2% | yes | `ANGLE (Intel, Mesa Intel(R) UHD Graphics (ICL GT1), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 610 (CML GT1) | 3.2% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CML GT1), OpenGL 4.6)` |
+| Mesa Intel(R) UHD Graphics 610 (CFL GT1) | 2.5% | no | `ANGLE (Intel, Mesa Intel(R) UHD Graphics 610 (CFL GT1), OpenGL 4.6)` |
+| Mesa Intel(R) HD Graphics 610 (KBL GT1) | 2.5% | no | `ANGLE (Intel, Mesa Intel(R) HD Graphics 610 (KBL GT1), OpenGL 4.6)` |
+
 ### Linux, NVIDIA, Vulkan
 
-The family id is `linux-vulkan-nvidia-adf287b8f0ee`. Linux personas draw from this family. It has 25 models. It was measured on NVIDIA GeForce RTX 4070 Ti SUPER, NVIDIA GeForce RTX 4080 SUPER, NVIDIA GeForce RTX 3090 and NVIDIA RTX PRO 4000 Blackwell.
+The family id is `linux-vulkan-nvidia-adf287b8f0ee`. Linux personas draw from this family with the first GPU table. It has 11 models. It was measured on NVIDIA GeForce RTX 4070 Ti SUPER, NVIDIA GeForce RTX 4080 SUPER, NVIDIA GeForce RTX 3090 and NVIDIA RTX PRO 4000 Blackwell.
 
 Every model's vendor string is `Google Inc. (NVIDIA)`.
 
 | Model | Share | Measured | Renderer string |
 | --- | --- | --- | --- |
-| NVIDIA GeForce RTX 4060 | 7.6% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 (0x00002882)), NVIDIA)` |
-| NVIDIA GeForce RTX 4060 Ti | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 Ti (0x00002803)), NVIDIA)` |
-| NVIDIA GeForce RTX 4070 | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 (0x00002786)), NVIDIA)` |
-| NVIDIA GeForce RTX 4070 SUPER | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 SUPER (0x00002783)), NVIDIA)` |
-| NVIDIA GeForce RTX 4070 Ti | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti (0x00002782)), NVIDIA)` |
-| NVIDIA GeForce RTX 4070 Ti SUPER | 4.2% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti SUPER (0x00002705)), NVIDIA)` |
-| NVIDIA GeForce RTX 4080 | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 (0x00002704)), NVIDIA)` |
-| NVIDIA GeForce RTX 4080 SUPER | 3.4% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 SUPER (0x00002702)), NVIDIA)` |
-| NVIDIA GeForce RTX 4090 | 4.2% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4090 (0x00002684)), NVIDIA)` |
-| NVIDIA GeForce RTX 3090 | 3.4% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3090 (0x00002204)), NVIDIA)` |
-| NVIDIA RTX PRO 4000 Blackwell | 0.8% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA RTX PRO 4000 Blackwell (0x00002C34)), NVIDIA)` |
-| NVIDIA GeForce RTX 3050 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3050 (0x00002507)), NVIDIA)` |
-| NVIDIA GeForce RTX 3060 | 8.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3060 (0x00002504)), NVIDIA)` |
-| NVIDIA GeForce RTX 3060 Ti | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3060 Ti (0x00002486)), NVIDIA)` |
-| NVIDIA GeForce RTX 3070 | 5.9% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3070 (0x00002484)), NVIDIA)` |
-| NVIDIA GeForce RTX 3070 Ti | 2.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3070 Ti (0x00002482)), NVIDIA)` |
-| NVIDIA GeForce RTX 3080 | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3080 (0x00002206)), NVIDIA)` |
-| NVIDIA GeForce RTX 3080 Ti | 1.7% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3080 Ti (0x00002208)), NVIDIA)` |
-| NVIDIA GeForce RTX 3090 Ti | 0.8% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3090 Ti (0x00002203)), NVIDIA)` |
-| NVIDIA GeForce RTX 5060 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5060 (0x00002D05)), NVIDIA)` |
-| NVIDIA GeForce RTX 5060 Ti | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5060 Ti (0x00002D04)), NVIDIA)` |
-| NVIDIA GeForce RTX 5070 | 5.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5070 (0x00002F04)), NVIDIA)` |
-| NVIDIA GeForce RTX 5070 Ti | 4.2% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5070 Ti (0x00002C05)), NVIDIA)` |
-| NVIDIA GeForce RTX 5080 | 3.4% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5080 (0x00002C02)), NVIDIA)` |
-| NVIDIA GeForce RTX 5090 | 1.7% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 5090 (0x00002B85)), NVIDIA)` |
+| NVIDIA GeForce RTX 4060 | 9.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 (0x00002882)), NVIDIA)` |
+| NVIDIA GeForce RTX 4060 Ti | 9.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4060 Ti (0x00002803)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 | 12.7% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 (0x00002786)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 SUPER | 9.1% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 SUPER (0x00002783)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 Ti | 7.3% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti (0x00002782)), NVIDIA)` |
+| NVIDIA GeForce RTX 4070 Ti SUPER | 12.7% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4070 Ti SUPER (0x00002705)), NVIDIA)` |
+| NVIDIA GeForce RTX 4080 | 5.5% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 (0x00002704)), NVIDIA)` |
+| NVIDIA GeForce RTX 4080 SUPER | 9.1% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4080 SUPER (0x00002702)), NVIDIA)` |
+| NVIDIA GeForce RTX 4090 | 7.3% | no | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 4090 (0x00002684)), NVIDIA)` |
+| NVIDIA GeForce RTX 3090 | 12.7% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA GeForce RTX 3090 (0x00002204)), NVIDIA)` |
+| NVIDIA RTX PRO 4000 Blackwell | 5.5% | yes | `ANGLE (NVIDIA, Vulkan 1.4.312 (NVIDIA NVIDIA RTX PRO 4000 Blackwell (0x00002C34)), NVIDIA)` |
 
 ### Linux, SwiftShader software renderer
 

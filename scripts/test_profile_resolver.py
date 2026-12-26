@@ -494,6 +494,24 @@ class CompositionTests(unittest.TestCase):
                 self.assertEqual(claimed, resolved["profile"]["platform"]["architecture"])
             self.assertTrue(drawn)
 
+    def test_a_linux_card_of_the_second_table_is_an_opengl_one(self) -> None:
+        """Mirror of patch 0256: Chrome on Linux shows OpenGL cards, and a seed of the first table keeps its own.
+        Chrome there has no WebGPU adapter for the offered ones, and an ARM computer has no Intel graphics."""
+        for architecture, vendors in (("x86_64", {"Intel", "AMD"}), ("arm64", {"AMD"})):
+            drawn: dict[int, set[str]] = {1: set(), 2: set()}
+            for seed in range(20):
+                for table, renderers in drawn.items():
+                    profile = resolver.resolve(dict(
+                        BASE_CONFIG, fingerprint=f"linux-card-{seed}", fingerprint_platform="linux",
+                        host_platform="linux", host_backend="ANGLE/Vulkan", host_architecture=architecture,
+                        gpu_catalogue=table))
+                    renderers.add(profile["gpu"]["unmasked_renderer"])
+                    if table == 2:
+                        self.assertFalse(profile["webgpu"]["available"])
+            self.assertTrue(all("NVIDIA, Vulkan" in renderer for renderer in drawn[1]), drawn[1])
+            self.assertTrue(all(renderer.endswith(", OpenGL 4.6)") for renderer in drawn[2]), drawn[2])
+            self.assertEqual(vendors, {renderer[len("ANGLE ("):].split(",")[0] for renderer in drawn[2]})
+
     def test_gpu_host_serves_the_host_gpu_and_moves_nothing_else(self) -> None:
         """Mirror of patch 0174: `gpu_host` drops the GPU surfaces only."""
         gpu = ("gpu", "webgpu", "gl_limits", "gl_extensions", "gl_precisions")
@@ -547,7 +565,7 @@ class CompositionTests(unittest.TestCase):
                     architectures.add(stated)
                 for section in ("platform", "fonts", "locale"):
                     self.assertEqual(first["profile"].get(section), profile.get(section), section)
-        self.assertLessEqual({"gen-12lp", "ampere", "blackwell"}, architectures)
+        self.assertLessEqual({"gen-12lp", "turing", "blackwell"}, architectures)
 
     def test_gpu_catalogue_2_counts_the_memory_the_host_was_sold_with(self) -> None:
         """Mirror of patch 0251: a PC with 32 GB reports 31.8, and stock Chrome reads 32 there."""
@@ -561,7 +579,8 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(drawn, sizes)
 
     def test_a_named_os_release_is_the_only_one_drawn(self) -> None:
-        """Mirror of patch 0217: `os_release` keeps the rows of one release of the persona's system."""
+        """Mirror of patch 0217: `os_release` moves only a seed that drew another release of its system."""
+        redrawn = set()
         for persona, releases in {"windows": ("10", "11"), "macos": ("15", "26")}.items():
             for seed in range(25):
                 config = dict(BASE_CONFIG, fingerprint=f"os-release-{seed}", fingerprint_platform=persona)
@@ -571,10 +590,15 @@ class CompositionTests(unittest.TestCase):
                     named = resolver.resolve_with_diagnostics(dict(config, os_release=release))
                     row = named["diagnostics"]["axes"]["os_release"]["options"][0]
                     self.assertIn(release, row.split("-"))
-                    if row == drawn["diagnostics"]["axes"]["os_release"]["options"][0]:
+                    if release in drawn["diagnostics"]["axes"]["os_release"]["options"][0].split("-"):
                         self.assertEqual(drawn["profile"], named["profile"])
+                    else:
+                        redrawn.add(row)
                     for section in ("gpu", "cpu", "memory"):
                         self.assertEqual(drawn["profile"].get(section), named["profile"].get(section), section)
+        # The second draw reaches every row of a release.
+        self.assertEqual(redrawn, {option["id"] for option_set in resolver.load_dispersion()["os_release"]["option_sets"]
+                                   if option_set["key"]["platform"] != "linux" for option in option_set["options"]})
 
     def test_media_catalogue_2_moves_only_the_media_devices(self) -> None:
         """Mirror of patch 0177: `media_catalogue` 2 draws media_topology_v2 instead."""

@@ -29,7 +29,7 @@ def test_a_named_release_is_the_only_one_drawn(binary, record, platform, release
     for (seed, release), (row, machine) in drawn.items():
         free, same = drawn[seed, None]
         assert machine == same, f"seed {seed}: release {release} moved another part of the machine"
-        if release in releases:
+        if release in releases and release not in free.split("-"):
             assert release in row.split("-"), f"seed {seed}: release {release} drew {row}"
         else:
             assert row == free

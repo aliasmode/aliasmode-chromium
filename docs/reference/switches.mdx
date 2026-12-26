@@ -73,7 +73,7 @@ The operating system the machine presents: `windows`, `macos` or `linux`. The pe
 
 ### `--fingerprint-os-release`
 
-Keeps the seed to one release of the persona's system: `10` or `11` for a Windows persona, `15` or `26` for a macOS one. The Client Hints platform version, the fonts, the voices and the height of the taskbar follow the release. The GPU, CPU, memory and screen of the seed do not change.
+Keeps the seed to one release of the persona's system: `10` or `11` for a Windows persona, `15` or `26` for a macOS one. A seed that draws that release anyway keeps exactly what it drew, so an older profile can get the switch later. The Client Hints platform version, the fonts, the voices and the height of the taskbar follow the release. The GPU, CPU, memory and screen of the seed do not change.
 
 - **When to use it.** The emoji a page draws and the size of a maximized window come from the host, and Windows 10 and Windows 11 differ in both. For a persona of the host's own system, name the host's release.
 - **Default.** Without the switch a seed draws from all releases, and 30% of Windows seeds are Windows 10.
@@ -91,6 +91,8 @@ Pins the GPU family instead of letting the seed draw one. The value is a family 
 | `windows-d3d11-qualcomm-6388f9914f3f` | Windows, Qualcomm, Direct3D 11 |
 | `macos-metal-apple-850a91233555` | macOS, Apple, Metal |
 | `linux-vulkan-nvidia-adf287b8f0ee` | Linux, NVIDIA, Vulkan |
+| `linux-opengl-intel-a682033a6d72` | Linux, Intel, OpenGL |
+| `linux-opengl-amd-3476b4066098` | Linux, AMD, OpenGL |
 | `linux-swiftshader-google-6922d61bab83` | Linux, SwiftShader software renderer |
 
 - A persona draws only from the families of its own platform, and never draws SwiftShader. Only this switch selects SwiftShader.
@@ -115,7 +117,7 @@ Presents the host's own GPU. A page reads the host's WebGL vendor and renderer s
 
 ### `--fingerprint-gpu-catalogue`
 
-With `2`, the seed draws the GPU model from the second GPU table. It has the same families as the first and more models in the Windows Intel and Linux NVIDIA families, with the CPU thread counts, memory sizes and machine classes of the processors those Intel parts shipped in. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. The family itself does not change. The host's memory counts as `navigator.deviceMemory` counts it, to the nearest power of two: a PC with 16 GB reports a little less, and its profiles can still have 16 GB.
+With `2`, the seed draws the GPU model from the second GPU table. It has more models in the Windows Intel family, with the CPU thread counts, memory sizes and machine classes of the processors those parts shipped in, and an Intel or AMD card with an OpenGL name for a Linux persona, where the first table has an NVIDIA card with a Vulkan name. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. On Windows and macOS the family itself does not change. The host's memory counts as `navigator.deviceMemory` counts it, to the nearest power of two: a PC with 16 GB reports a little less, and its profiles can still have 16 GB.
 
 ### `--fingerprint-media-catalogue`
 
