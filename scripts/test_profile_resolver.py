@@ -719,6 +719,21 @@ class CompositionTests(unittest.TestCase):
                 self.assertIs(profile["extensions"]["externally_connectable"], False,
                               (persona, seed))
 
+    def test_a_laptop_is_full_and_on_its_charger(self) -> None:
+        """The claimed battery stands still, so it may only claim a state that does.
+
+        A level below 1 that is the same in every visit, and in many profiles,
+        is one no laptop shows, and it links them. A full battery on its
+        charger is what a desktop reports too.
+        """
+        for persona in sorted(resolver.PLATFORMS):
+            for seed in range(60):
+                battery = resolver.resolve_profile(dict(
+                    BASE_CONFIG, fingerprint=seed, fingerprint_platform=persona))["battery"]
+                if battery["present"]:
+                    self.assertEqual(battery, {"present": True, "charging": True, "level": 1.0},
+                                     (persona, seed))
+
     def test_work_area_is_derived_from_the_panel_and_the_furniture_insets(self) -> None:
         for seed in range(25):
             screen = resolver.resolve_profile(dict(BASE_CONFIG, fingerprint=seed))["screen"]
