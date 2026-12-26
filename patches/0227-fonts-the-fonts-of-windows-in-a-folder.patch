@@ -844,7 +844,7 @@ index 2af0533d49..3250b8e3e5 100644
      sources += [
        "fonts/linux/font_cache_linux.cc",
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 29f3df78cc..517708767d 100644
+index fa546e58eb..0d581f06bc 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -177,13 +177,13 @@ const AtomicString& PersonaSystemUiFamily() {
@@ -910,9 +910,9 @@ index 29f3df78cc..517708767d 100644
 +    return !english.IsNull() && ProfileListsFamily(english);
 +  }
 +#endif
-   if (const auto it = reaches_listed_family_.find(family);
-       it != reaches_listed_family_.end()) {
-     return it->value;
+   // Half of a surrogate pair has no UTF-8 form: such a name is null here.
+   if (family.IsNull()) {
+     return false;
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
 index 95f5ff697d..edde2e2576 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h

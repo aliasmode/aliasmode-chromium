@@ -139,7 +139,7 @@ index b1f969eef7..d0118b3d58 100644
    // Cache the system font metrics in blink.
    WebFontRendering::SetMenuFontMetrics(
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index f6f8abb7db..39eaff1913 100644
+index cdb97c7947..790cb145b7 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -68,6 +68,7 @@
@@ -150,7 +150,7 @@ index f6f8abb7db..39eaff1913 100644
  #include "third_party/blink/renderer/platform/fonts/font_performance.h"
  #include "third_party/blink/renderer/platform/fonts/font_platform_data_cache.h"
  #include "third_party/blink/renderer/platform/fonts/font_unique_name_lookup.h"
-@@ -449,13 +450,27 @@ FontCache::FontCache() {
+@@ -453,13 +454,27 @@ FontCache::FontCache() {
    // comes in steps of 1/64 px, so profiles would share their drawings of it.
    // The curve sets them apart. Every thread that draws text makes its
    // FontCache first. On macOS web fonts are the Fontations typefaces.

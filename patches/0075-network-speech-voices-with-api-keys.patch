@@ -4,12 +4,13 @@ A build with Google API keys lists the nineteen remote "Google
 <language>" voices in speechSynthesis.getVoices(), as Chrome does. These
 voices synthesize through Google's speech API with the build's key, so
 the key is what makes them work. The network speech component extension
-loads whenever HasAPIKeyConfigured() is true, regardless of branding. A
+loads whenever there is an API key, regardless of branding; the placeholder
+GOOGLE_API_KEY=no is none. A
 build without keys lists no network voices, since a listed voice that
 cannot speak fails a page's speak() call.
 
 diff --git a/chrome/browser/extensions/component_loader.cc b/chrome/browser/extensions/component_loader.cc
-index 348e6c244c..d5e7d21b4e 100644
+index 348e6c244c..1725e0b300 100644
 --- a/chrome/browser/extensions/component_loader.cc
 +++ b/chrome/browser/extensions/component_loader.cc
 @@ -65,6 +65,7 @@
@@ -20,7 +21,7 @@ index 348e6c244c..d5e7d21b4e 100644
  #include "pdf/buildflags.h"
  #include "printing/buildflags/buildflags.h"
  #include "ui/accessibility/accessibility_features.h"
-@@ -822,10 +823,24 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
+@@ -822,10 +823,28 @@ void ComponentLoader::AddDefaultComponentExtensionsWithBackgroundPages(
    AddGlicExtension();
    AddContextualTasksExtension();
  
@@ -41,8 +42,12 @@ index 348e6c244c..d5e7d21b4e 100644
 +// keyless build exactly as honest as it is today — no voices listed, none
 +// promised — and lets a build configured with keys present the voices it can
 +// really serve. Listing a voice that cannot speak is what patch 0043 forbids.
++//
++// GOOGLE_API_KEY=no is the usual way to be rid of the bar about missing keys.
++// With that key the extension waits for its sound for ever: speak() gave no
++// event at all.
 +#if !BUILDFLAG(IS_CHROMEOS)
-+  if (google_apis::HasAPIKeyConfigured()) {
++  if (google_apis::HasAPIKeyConfigured() && google_apis::GetAPIKey() != "no") {
 +    AddNetworkSpeechSynthesisExtension();
 +  }
 +#endif  // !BUILDFLAG(IS_CHROMEOS)

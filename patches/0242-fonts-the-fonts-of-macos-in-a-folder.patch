@@ -101,10 +101,10 @@ index 64d8ea57a3..0fa7e0a6de 100644
      public += [ "ext/platform_canvas.h" ]
 diff --git a/skia/ext/mac_font_collection.cc b/skia/ext/mac_font_collection.cc
 new file mode 100644
-index 0000000000..de5151c0eb
+index 0000000000..5293d72c46
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.cc
-@@ -0,0 +1,424 @@
+@@ -0,0 +1,434 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -490,10 +490,20 @@ index 0000000000..de5151c0eb
 +sk_sp<SkTypeface> MacFontCollection::GetTypeface(const MacFont& font,
 +                                                 const Axes& axes) const {
 +  base::AutoLock lock(lock_);
-+  // A page may ask for system-ui in any number of sizes, each a typeface.
-+  constexpr size_t kMostTypefaces = 2048;
-+  if (typefaces_.size() > kMostTypefaces) {
-+    typefaces_.clear();
++  // A page may ask for system-ui in any number of sizes, each a typeface. Those
++  // that nobody holds any more go when their number has doubled.
++  if (typefaces_.size() > most_typefaces_) {
++    for (auto it = typefaces_.begin(); it != typefaces_.end();) {
++      if (it->second && !it->second->unique()) {
++        ++it;
++        continue;
++      }
++      if (it->second) {
++        font_by_typeface_.erase(it->second->uniqueID());
++      }
++      it = typefaces_.erase(it);
++    }
++    most_typefaces_ = std::max(kMostTypefaces, 2 * typefaces_.size());
 +  }
 +  sk_sp<SkTypeface>& typeface = typefaces_[{&font, axes}];
 +  if (!typeface) {
@@ -531,10 +541,10 @@ index 0000000000..de5151c0eb
 +}  // namespace skia
 diff --git a/skia/ext/mac_font_collection.h b/skia/ext/mac_font_collection.h
 new file mode 100644
-index 0000000000..7d448550fd
+index 0000000000..1b4a525f2b
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.h
-@@ -0,0 +1,164 @@
+@@ -0,0 +1,166 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -694,6 +704,8 @@ index 0000000000..7d448550fd
 +      typefaces_ GUARDED_BY(lock_);
 +  mutable std::map<SkTypefaceID, const MacFont*> font_by_typeface_
 +      GUARDED_BY(lock_);
++  static constexpr size_t kMostTypefaces = 2048;
++  mutable size_t most_typefaces_ GUARDED_BY(lock_) = kMostTypefaces;
 +};
 +
 +}  // namespace skia
@@ -841,7 +853,7 @@ index 3b77755639..ba5e1dd57a 100644
    // On Windows, 'Courier New' (truetype font) is always present and
    // 'Courier' is a bitmap font. On Mac on the other hand 'Courier' is
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index daf3750ff3..576000ac23 100644
+index 8f9e576634..62ab22cf0c 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -93,7 +93,7 @@
@@ -885,9 +897,9 @@ index daf3750ff3..576000ac23 100644
 +    return !english.IsNull() && ProfileListsFamily(english);
 +  }
  #endif
-   if (const auto it = reaches_listed_family_.find(family);
-       it != reaches_listed_family_.end()) {
-@@ -461,7 +468,7 @@ FontCache& FontCache::Get() {
+   // Half of a surrogate pair has no UTF-8 form: such a name is null here.
+   if (family.IsNull()) {
+@@ -465,7 +472,7 @@ FontCache& FontCache::Get() {
  }
  
  FontCache::FontCache() {
@@ -896,7 +908,7 @@ index daf3750ff3..576000ac23 100644
    // AliasMode: text is as wide in every profile, and hinted text on Linux
    // comes in steps of 1/64 px, so profiles would share their drawings of it.
    // The curve sets them apart. Every thread that draws text makes its
-@@ -471,6 +478,12 @@ FontCache::FontCache() {
+@@ -475,6 +482,12 @@ FontCache::FontCache() {
    // letters as its font library does.
    static const bool curve_set = [] {
      const FontMetrics::System system = FontMetrics::ClaimedSystem();
@@ -909,7 +921,7 @@ index daf3750ff3..576000ac23 100644
      if (const auto curve = base::apostate::ProfileTextCurve()) {
        SkTypeface_Fontations_SetTextCurve(curve->contrast, curve->gamma);
  #if BUILDFLAG(IS_MAC)
-@@ -482,7 +495,7 @@ FontCache::FontCache() {
+@@ -486,7 +499,7 @@ FontCache::FontCache() {
        SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kDirectWrite);
      }
@@ -918,7 +930,7 @@ index daf3750ff3..576000ac23 100644
      if (system == FontMetrics::System::kMac) {
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
      }
-@@ -547,7 +560,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -551,7 +564,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
                                   AlternateFontName::kNoAlternate);
      }
  #if !BUILDFLAG(IS_MAC)
@@ -929,7 +941,7 @@ index daf3750ff3..576000ac23 100644
  #endif
    }
  
-@@ -624,6 +639,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+@@ -628,6 +643,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
        }
        return family.GetString();
      }
@@ -944,7 +956,7 @@ index daf3750ff3..576000ac23 100644
  #endif
      shown.emplace_back(name);
    }
-@@ -674,6 +697,9 @@ void FontCache::Invalidate() {
+@@ -678,6 +701,9 @@ void FontCache::Invalidate() {
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
    reaches_listed_family_.clear();

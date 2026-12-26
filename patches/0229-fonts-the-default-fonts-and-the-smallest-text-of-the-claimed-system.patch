@@ -294,7 +294,7 @@ index a92ea8f49f..41e8fb84d0 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 517708767d..f6f8abb7db 100644
+index 0d581f06bc..cdb97c7947 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -36,6 +36,7 @@
@@ -313,7 +313,7 @@ index 517708767d..f6f8abb7db 100644
  #include "base/strings/string_util.h"
  #include "base/system/sys_info.h"
  #include "base/timer/elapsed_timer.h"
-@@ -575,8 +577,27 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+@@ -579,8 +581,27 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
    // For now we prefer shared code over the cost because a) inputs are
    // only from grd/xtb and all ASCII, and b) at most only a few times per
    // setting change/script.
