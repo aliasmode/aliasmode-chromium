@@ -561,7 +561,8 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual(drawn, sizes)
 
     def test_a_named_os_release_is_the_only_one_drawn(self) -> None:
-        """Mirror of patch 0217: `os_release` keeps the rows of one release of the persona's system."""
+        """Mirror of patch 0217: `os_release` moves only a seed that drew another release of its system."""
+        redrawn = set()
         for persona, releases in {"windows": ("10", "11"), "macos": ("15", "26")}.items():
             for seed in range(25):
                 config = dict(BASE_CONFIG, fingerprint=f"os-release-{seed}", fingerprint_platform=persona)
@@ -571,10 +572,15 @@ class CompositionTests(unittest.TestCase):
                     named = resolver.resolve_with_diagnostics(dict(config, os_release=release))
                     row = named["diagnostics"]["axes"]["os_release"]["options"][0]
                     self.assertIn(release, row.split("-"))
-                    if row == drawn["diagnostics"]["axes"]["os_release"]["options"][0]:
+                    if release in drawn["diagnostics"]["axes"]["os_release"]["options"][0].split("-"):
                         self.assertEqual(drawn["profile"], named["profile"])
+                    else:
+                        redrawn.add(row)
                     for section in ("gpu", "cpu", "memory"):
                         self.assertEqual(drawn["profile"].get(section), named["profile"].get(section), section)
+        # The second draw reaches every row of a release.
+        self.assertEqual(redrawn, {option["id"] for option_set in resolver.load_dispersion()["os_release"]["option_sets"]
+                                   if option_set["key"]["platform"] != "linux" for option in option_set["options"]})
 
     def test_media_catalogue_2_moves_only_the_media_devices(self) -> None:
         """Mirror of patch 0177: `media_catalogue` 2 draws media_topology_v2 instead."""

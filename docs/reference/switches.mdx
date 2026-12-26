@@ -73,7 +73,7 @@ The operating system the machine presents: `windows`, `macos` or `linux`. The pe
 
 ### `--fingerprint-os-release`
 
-Keeps the seed to one release of the persona's system: `10` or `11` for a Windows persona, `15` or `26` for a macOS one. The Client Hints platform version, the fonts, the voices and the height of the taskbar follow the release. The GPU, CPU, memory and screen of the seed do not change.
+Keeps the seed to one release of the persona's system: `10` or `11` for a Windows persona, `15` or `26` for a macOS one. A seed that draws that release anyway keeps exactly what it drew, so an older profile can get the switch later. The Client Hints platform version, the fonts, the voices and the height of the taskbar follow the release. The GPU, CPU, memory and screen of the seed do not change.
 
 - **When to use it.** The emoji a page draws and the size of a maximized window come from the host, and Windows 10 and Windows 11 differ in both. For a persona of the host's own system, name the host's release.
 - **Default.** Without the switch a seed draws from all releases, and 30% of Windows seeds are Windows 10.

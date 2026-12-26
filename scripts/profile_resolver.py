@@ -365,7 +365,7 @@ def draw(root: bytes, label: str, index: int) -> int:
     return int.from_bytes(hashlib.sha256(material).digest()[:8], "big")
 
 
-def weighted_pick(root: bytes, label: str, options: Sequence[Mapping[str, Any]]) -> int:
+def weighted_pick(root: bytes, label: str, options: Sequence[Mapping[str, Any]], round_: int = 0) -> int:
     """Cumulative-weight index. No modulo, no rejection, no floating point."""
     # coh: coh.per-seed-entropy-across-axes - every draw is a pure function of the
     # seed root, so one seed is constant across launches and two seeds are
@@ -375,7 +375,7 @@ def weighted_pick(root: bytes, label: str, options: Sequence[Mapping[str, Any]])
     total = sum(int(option["weight"]) for option in options)
     if total <= 0:
         raise ResolverError(f"axis {label} has no positive total weight")
-    target = (draw(root, label, 0) * total) >> 64
+    target = (draw(root, label, round_) * total) >> 64
     cumulative = 0
     for index, option in enumerate(options):
         cumulative += int(option["weight"])
@@ -1847,11 +1847,6 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
                 _named_locale_tag(profile.get("locale")), table, parents)
         options = _option_set(axis, table, parents)
         options = _servable(axis, table["servability"], options, host_for_axes, dropped)
-        if axis == "os_release" and cfg.get("os_release"):
-            # Mirror of patch 0217: the rows of one release of the persona's system.
-            release = f"{platform}-{cfg['os_release']}"
-            options = [option for option in options
-                       if option["id"] == release or option["id"].startswith(release + "-")] or options
         if not options:
             chosen[axis] = {"options": [], "evidence": ["host-inherited"], "offered": 0}
             warnings.append(
@@ -1862,6 +1857,15 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
             continue
         if table["selection"] == "single":
             index = weighted_pick(root, axis, options)
+            if axis == "os_release" and cfg.get("os_release"):
+                # Mirror of patch 0217: a seed that drew the named release keeps its
+                # row, another one draws again among the rows of that release.
+                release = f"{platform}-{cfg['os_release']}"
+                rows = [option for option in options
+                        if option["id"] == release or option["id"].startswith(release + "-")]
+                if rows and options[index] not in rows:
+                    options = rows
+                    index = weighted_pick(root, axis, options, 1)
             picked = [options[index]]
         else:
             picked = [option for option in options if option.get("pack_kind") == "core"]
