@@ -1,8 +1,8 @@
-"""A page does not learn when the computer was started (0264).
+"""A page does not learn when the computer was started (0264, 0266).
 
-Two clocks of a page count from that moment: the time of a picture that arrives over a call, and the timestamps of
-WebGPU. The time of day minus such a clock is one exact moment for all profiles of the computer. Without a profile the
-browser shows the real one, as stock Chrome does.
+Three clocks of a page count from that moment: the time of a picture that arrives over a call, the timestamps of WebGPU
+and, on Linux, the timestamp query of WebGL. The time of day minus such a clock is one exact moment for all profiles of
+the computer. Without a profile the browser shows the real one, as stock Chrome does.
 """
 
 from __future__ import annotations
@@ -86,3 +86,53 @@ def test_a_pass_keeps_its_length_and_an_unwritten_query_its_zero(starts, record)
     for name, seen in starts.items():
         if "card" in seen:
             assert seen["unwritten"] == 0 and 0 <= seen["pass"] < 10_000, name
+
+
+# The timestamp query of WebGL: whether it answers within a second, and what.
+TIMER = """async () => {
+    const answers = {};
+    for (const [kind, name] of [["webgl", "EXT_disjoint_timer_query"], ["webgl2", "EXT_disjoint_timer_query_webgl2"]]) {
+        const gl = document.createElement("canvas").getContext(kind), timer = gl?.getExtension(name), two = kind === "webgl2";
+        if (!timer) continue;
+        const query = two ? gl.createQuery() : timer.createQueryEXT();
+        const ask = (what) => two ? gl.getQueryParameter(query, what) : timer.getQueryObjectEXT(query, what);
+        timer.queryCounterEXT(query, timer.TIMESTAMP_EXT); gl.flush();
+        const sent = Date.now(); let ready = false;
+        for (let i = 0; i < 40 && !ready; i++) {
+            await new Promise((done) => setTimeout(done, 25));
+            ready = ask(two ? gl.QUERY_RESULT_AVAILABLE : timer.QUERY_RESULT_AVAILABLE_EXT);
+        }
+        answers[kind] = {ready, time: ask(two ? gl.QUERY_RESULT : timer.QUERY_RESULT_EXT) / 1e6, sent};
+    }
+    return answers;
+}"""
+
+
+@pytest.fixture(scope="module")
+def timers(server, binary, tmp_path_factory):
+    from playwright.sync_api import sync_playwright
+
+    seen = {}
+    with sync_playwright() as playwright:
+        for name, persona, seed in (("windows", "windows", "42"), ("macos", "macos", "7"), ("linux", "linux", "42"), ("linux again", "linux", "42")):
+            args = [*harness.switches(harness.Launch(persona, seed)), "--ignore-gpu-blocklist"]
+            context = playwright.chromium.launch_persistent_context(str(tmp_path_factory.mktemp("timer")), executable_path=binary, headless=True, args=args)
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            seen[name] = page.evaluate(TIMER)
+            context.close()
+    return seen
+
+
+def test_a_webgl_timestamp_answers_as_in_the_claimed_system(timers, record):
+    record.update(timers)
+    if not timers["windows"]:
+        pytest.skip("no timer queries on this computer")
+    for kind in timers["windows"]:
+        windows, linux, again = (timers[name][kind] for name in ("windows", "linux", "linux again"))
+        assert windows["ready"] and windows["time"] == 0, "Direct3D answers 0"
+        assert not timers["macos"][kind]["ready"], "Metal does not answer"
+        assert linux["ready"] and again["ready"]
+        for start in (linux, again):
+            assert 3 * 60 < start["time"] / 1000 < 3 * 86400 + 600, "a claimed computer runs for 3 minutes to 3 days"
+        assert abs((linux["sent"] - linux["time"]) - (again["sent"] - again["time"])) > 1000, "two starts name one moment"
