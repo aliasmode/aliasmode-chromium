@@ -66,7 +66,7 @@ index 3c67b0f..b5e0236 100644
    std::vector<SpeechVoice> speech_voices_;
    std::optional<std::string> timezone_;
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 60348e1..4515240 100644
+index 99e61f0..1a68b42 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -145,6 +145,16 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
@@ -102,7 +102,7 @@ index 60348e1..4515240 100644
              FontCache::Get().ReachesListedFamily(
                  AtomicString::FromUtf8(candidate)));
    };
-@@ -341,6 +351,11 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+@@ -345,6 +355,11 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
    }
    bool answers = false;
    bool listed = false;
@@ -114,7 +114,7 @@ index 60348e1..4515240 100644
    // A font manager may give another font for a name it does not know, so the
    // name itself has to be among those of the font.
    if (sk_sp<SkTypeface> typeface = skia::DefaultFontMgr()->matchFamilyStyle(
-@@ -355,6 +370,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+@@ -359,6 +374,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
      }
      names->unref();
    }
@@ -122,7 +122,7 @@ index 60348e1..4515240 100644
    reaches_listed_family_.Set(family, answers && listed);
    return answers && listed;
  }
-@@ -362,7 +378,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+@@ -366,7 +382,7 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
  // static
  bool FontCache::ProfileListsFamily(const AtomicString& family) {
    const base::apostate::Profile* profile = base::apostate::Profile::Get();
