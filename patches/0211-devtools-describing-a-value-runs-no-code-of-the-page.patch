@@ -292,7 +292,7 @@ index f65c04ddf0..662b958d1a 100644
          }
          if (tryCatch.HasTerminated()) return nullptr;
 diff --git a/v8/src/inspector/value-mirror.cc b/v8/src/inspector/value-mirror.cc
-index 138fb91070..d9caef7ea8 100644
+index 138fb91070..a8e9b8f3d3 100644
 --- a/v8/src/inspector/value-mirror.cc
 +++ b/v8/src/inspector/value-mirror.cc
 @@ -329,27 +329,13 @@ bool isBuiltinGetter(v8::Local<v8::Function> function) {
@@ -425,7 +425,7 @@ index 138fb91070..d9caef7ea8 100644
        } else {
          v8::TryCatch tryCatchDescriptor(isolate);
          v8::debug::PropertyDescriptor descriptor;
-@@ -1678,13 +1655,19 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
+@@ -1678,13 +1655,20 @@ bool ValueMirror::getProperties(v8::Local<v8::Context> context,
              setterMirror = ValueMirror::create(context, descriptor.set);
            }
            isAccessorProperty = getterMirror || setterMirror;
@@ -443,11 +443,12 @@ index 138fb91070..d9caef7ea8 100644
 +                    context, object, v8Name,
 +                    v8::debug::DescriptionScope::kPrototypeChain)
 +                    .ToLocal(&value) ||
-+                object->Get(context, v8Name).ToLocal(&value)) {
++                (!tryCatchFunction.HasCaught() &&
++                 object->Get(context, v8Name).ToLocal(&value))) {
                if (value->IsPromise() &&
                    value.As<v8::Promise>()->State() == v8::Promise::kRejected) {
                  value.As<v8::Promise>()->MarkAsHandled();
-@@ -1875,7 +1858,9 @@ std::unique_ptr<ValueMirror> clientMirror(v8::Local<v8::Context> context,
+@@ -1875,7 +1859,9 @@ std::unique_ptr<ValueMirror> clientMirror(v8::Local<v8::Context> context,
      v8::Isolate* isolate = v8::Isolate::GetCurrent();
      v8::TryCatch tryCatch(isolate);
      v8::Local<v8::Value> lengthValue;

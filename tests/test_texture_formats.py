@@ -168,8 +168,8 @@ def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record)
 
 def test_a_listed_texture_is_drawn_as_on_a_card_that_reads_it(seen, record):
     card, answers = seen
-    # Direct3D has no ASTC, so the browser's own decoder draws there, in the bytes of an Apple chip.
-    decoded = card and sys.platform == "win32"
+    # A macOS profile draws ASTC by the browser's own decoder, in the bytes of an Apple chip. So does any on Direct3D, which has none.
+    decoded = card and (sys.platform == "win32" or card.startswith("macos"))
     for kind, row in answers.items():
         for name, format in row["formats"].items():
             near, etc1 = 0 if decoded and name == "astc 4x4" else 2, name == "etc1"

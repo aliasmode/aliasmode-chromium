@@ -1010,7 +1010,7 @@ index 5d9c8dab9b..9cc381c041 100644
  
          // Update the format caps based on the client version and extensions.
 diff --git a/third_party/angle/src/libANGLE/Texture.cpp b/third_party/angle/src/libANGLE/Texture.cpp
-index 18c14bf153..176270d68a 100644
+index 18c14bf153..56c288e7a0 100644
 --- a/third_party/angle/src/libANGLE/Texture.cpp
 +++ b/third_party/angle/src/libANGLE/Texture.cpp
 @@ -9,8 +9,11 @@
@@ -1025,7 +1025,7 @@ index 18c14bf153..176270d68a 100644
  #include "libANGLE/Config.h"
  #include "libANGLE/Context.h"
  #include "libANGLE/Display.h"
-@@ -55,8 +58,138 @@ InitState DetermineInitState(const Context *context, Buffer *unpackBuffer, const
+@@ -55,8 +58,144 @@ InitState DetermineInitState(const Context *context, Buffer *unpackBuffer, const
  
      return (!pixels && !unpackBuffer) ? InitState::MayNeedInit : InitState::Initialized;
  }
@@ -1128,6 +1128,12 @@ index 18c14bf153..176270d68a 100644
 +    return angle::Result::Continue;
 +}
 +
++// Vulkan copies the pixels of a call after its end, when the decoded ones are gone.
++void CopyDecodedPixelsNow()
++{
++    egl::Display::GetCurrentThreadUnlockedTailCall()->run(nullptr);
++}
++
 +PixelUnpackState GetTightUnpackState()
 +{
 +    PixelUnpackState unpackState;
@@ -1164,7 +1170,7 @@ index 18c14bf153..176270d68a 100644
  GLenum ConvertToNearestFilterMode(GLenum filterMode)
  {
      switch (filterMode)
-@@ -1406,7 +1539,8 @@ size_t Texture::getDepth(TextureTarget target, size_t level) const
+@@ -1406,7 +1545,8 @@ size_t Texture::getDepth(TextureTarget target, size_t level) const
  const Format &Texture::getFormat(TextureTarget target, size_t level) const
  {
      ASSERT(TextureTargetToType(target) == mState.mType);
@@ -1174,7 +1180,7 @@ index 18c14bf153..176270d68a 100644
  }
  
  GLsizei Texture::getSamples(TextureTarget target, size_t level) const
-@@ -1635,13 +1769,37 @@ angle::Result Texture::setCompressedImage(Context *context,
+@@ -1635,13 +1775,38 @@ angle::Result Texture::setCompressedImage(Context *context,
  
      ImageIndex index = ImageIndex::MakeFromTarget(target, level, size.depth);
  
@@ -1197,6 +1203,7 @@ index 18c14bf153..176270d68a 100644
 +        ANGLE_TRY(mTexture->setImage(context, index, decodedFormat, size, decodedInfo.format,
 +                                     decodedInfo.type, GetTightUnpackState(), nullptr,
 +                                     decoded.data()));
++        CopyDecodedPixelsNow();
 +    }
 +    else
 +    {
@@ -1216,7 +1223,7 @@ index 18c14bf153..176270d68a 100644
      signalDirtyStorage(initState);
  
      return angle::Result::Continue;
-@@ -1661,8 +1819,24 @@ angle::Result Texture::setCompressedSubImage(const Context *context,
+@@ -1661,8 +1826,24 @@ angle::Result Texture::setCompressedSubImage(const Context *context,
      ImageIndex index = ImageIndex::MakeFromTarget(target, level, area.depth);
      ANGLE_TRY(ensureSubImageInitialized(context, index, area));
  
@@ -1228,12 +1235,12 @@ index 18c14bf153..176270d68a 100644
 +    {
 +        const InternalFormat &decodedInfo = GetSizedInternalFormatInfo(decodedFormat);
 +        angle::MemoryBuffer decoded;
-+        ANGLE_TRY(DecodeImage(context, format, decodedFormat,
-+                              Extents(area.width, area.height, area.depth), imageSize,
-+                              context->getState().getTargetBuffer(BufferBinding::PixelUnpack),
-+                              pixels, &decoded));
++        ANGLE_TRY(DecodeImage(
++            context, format, decodedFormat, Extents(area.width, area.height, area.depth), imageSize,
++            context->getState().getTargetBuffer(BufferBinding::PixelUnpack), pixels, &decoded));
 +        ANGLE_TRY(mTexture->setSubImage(context, index, area, decodedInfo.format, decodedInfo.type,
 +                                        GetTightUnpackState(), nullptr, decoded.data()));
++        CopyDecodedPixelsNow();
 +    }
 +    else
 +    {
@@ -1243,7 +1250,7 @@ index 18c14bf153..176270d68a 100644
  
      onStateChange(angle::SubjectMessage::ContentsChanged);
  
-@@ -1965,10 +2139,23 @@ angle::Result Texture::setStorage(Context *context,
+@@ -1965,10 +2146,23 @@ angle::Result Texture::setStorage(Context *context,
      mState.mImmutableLevels = static_cast<GLuint>(levels);
      mState.clearImageDescs();
      InitState initState = DetermineInitState(context, nullptr, nullptr);
@@ -1269,7 +1276,7 @@ index 18c14bf153..176270d68a 100644
  
      // Changing the texture to immutable can trigger a change in the base and max levels:
      // GLES 3.0.4 section 3.8.10 pg 158:
-@@ -2435,7 +2622,8 @@ Format Texture::getAttachmentFormat(GLenum /*binding*/, const ImageIndex &imageI
+@@ -2435,7 +2629,8 @@ Format Texture::getAttachmentFormat(GLenum /*binding*/, const ImageIndex &imageI
              return Format::Invalid();
          }
      }
@@ -1279,7 +1286,7 @@ index 18c14bf153..176270d68a 100644
  }
  
  GLsizei Texture::getAttachmentSamples(const ImageIndex &imageIndex) const
-@@ -2844,6 +3032,40 @@ bool Texture::isEGLImageSource(const OwnerImageIndex &index) const
+@@ -2844,6 +3039,41 @@ bool Texture::isEGLImageSource(const OwnerImageIndex &index) const
      return false;
  }
  
@@ -1313,6 +1320,7 @@ index 18c14bf153..176270d68a 100644
 +        ANGLE_TRY(mTexture->setSubImage(
 +            context, layerIndex, Box(0, 0, z, layer.width, layer.height, 1), decodedInfo.format,
 +            decodedInfo.type, GetTightUnpackState(), nullptr, decoded.data()));
++        CopyDecodedPixelsNow();
 +    }
 +    return angle::Result::Continue;
 +}
