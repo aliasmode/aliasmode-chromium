@@ -37,6 +37,9 @@ ANSWERS = """async () => {
   const wide = (type) => {
     const field = document.body.appendChild(document.createElement("input")); field.type = type; field.style = `font:${font};position:absolute`;
     const box = field.getBoundingClientRect(); field.remove(); return box.width; };
+  const named = document.body.appendChild(document.createElement("p"));
+  r.fonts = ["menu", "small-caption", "status-bar", "caption", "icon", "message-box"].map((font) => {
+    named.style.font = font; const { fontFamily, fontSize } = getComputedStyle(named); return `${fontFamily} ${fontSize}`; });
   // The characters between a date and a time: a comma and a space, or a space.
   r.between = 2 + Math.round((wide("datetime-local") - wide("date") - wide("time")) / width("0"));
   r.latency = [];
@@ -105,17 +108,17 @@ SYSTEMS = {
     "windows": {
         "gzip": 10, "addresses": ["file:///C:/y", "file:///C:/a", "file://server/a", "file:///C:/b", "file:///C:/a"],
         "desynchronized": [True, True, True, True, False], "rates": [96000, 128000, 160000, 192000, 50000, 100000, 150000, 500000],
-        "latency": [480, 480, 960, 128, 960, 1440, 4800, 8160], "between": 1,
+        "latency": [480, 480, 960, 128, 960, 1440, 4800, 8160], "between": 1, "fonts": ['"Segoe UI" 12px'] * 3 + ["Arial 16px"] * 3,
     },
     "macos": {
         "gzip": 19, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
         "desynchronized": [True, True, False, False, False], "rates": [50000, 100000, 150000, 500000] * 2,
-        "latency": [256, 480, 1024, 128, 640, 1536, 8192, 8192], "between": 2,
+        "latency": [256, 480, 1024, 128, 640, 1536, 8192, 8192], "between": 2, "fonts": ["Arial 16px"] * 6,
     },
     "linux": {
         "gzip": 3, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
         "desynchronized": [True, True, True, True, False], "rates": [50000, 100000, 150000, 500000] * 2,
-        "latency": [512, 480, 1024, 128, 640, 1536, 4864, 8192], "between": 2,
+        "latency": [512, 480, 1024, 128, 640, 1536, 4864, 8192], "between": 2, "fonts": ["Arial 16px"] * 6,
     },
 }
 INTERVALS = {"windows": [16, 32], "macos": [10, 30], "linux": [10, 30]}

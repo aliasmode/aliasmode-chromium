@@ -5,8 +5,9 @@ status-bar system fonts resolve to "Segoe UI" at 12px, as on real
 Windows. Composed profiles never list these fonts, and without this a
 Windows profile on a Linux or Mac build reports Arial at 16px. caption,
 icon and message-box stay Arial at the default size, which is what macOS
-and Linux report for all six. A Windows build gives a macOS or Linux
-profile the same Arial answer instead of its own shell fonts.
+and Linux report for all six. A Windows build gives the same answers and
+not those of its shell: a Chinese Windows has another menu font, and all
+profiles of that computer would show it.
 
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_default.cc
 index 26eaf04..c530855 100644
@@ -87,49 +88,61 @@ index 26eaf04..c530855 100644
    switch (system_font_id) {
      case CSSValueID::kWebkitMiniControl:
 diff --git a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-index 89c4266..94cd872 100644
+index 89c4266..69c91b2 100644
 --- a/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
 +++ b/third_party/blink/renderer/core/layout/layout_theme_font_provider_win.cc
-@@ -25,6 +25,7 @@
+@@ -25,6 +25,10 @@
  
  #include "third_party/blink/renderer/core/layout/layout_theme_font_provider.h"
  
++#include <string>
++
 +#include "base/apostate/profile.h"
++#include "base/no_destructor.h"
  #include "third_party/blink/renderer/core/css_value_keywords.h"
  #include "third_party/blink/renderer/platform/fonts/font_cache.h"
  #include "third_party/blink/renderer/platform/fonts/font_description.h"
-@@ -39,9 +40,22 @@ static float PointsToPixels(float points) {
+@@ -39,9 +43,33 @@ static float PointsToPixels(float points) {
    return points / kPointsPerInch * kPixelsPerInch;
  }
  
-+// Apostate: the shell's non-client metrics answer menu, small-caption and
-+// status-bar only when no profile claims another platform. Real macOS and
-+// Linux Chrome report the default GUI font at the default size for all six
-+// keywords, so a profile claiming either gets that here too.
-+static bool ServesNonClientMetrics() {
++// Apostate: the platform the profile claims, or null without one. The shell's
++// non-client metrics answer menu, small-caption and status-bar only without
++// one: they follow this computer's display language, text size and theme, so
++// all its profiles would show the same. A profile that claims Windows gets the
++// font of a fresh install, and one that claims macOS or Linux the default GUI
++// font, which real Chrome reports there for all six keywords.
++static const std::string* ClaimedPlatform() {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  return !profile || !profile->ua_platform() ||
-+         *profile->ua_platform() == "Windows";
++  return profile && profile->ua_platform() ? &*profile->ua_platform() : nullptr;
++}
++
++static bool IsNonClientFont(CSSValueID id) {
++  return id == CSSValueID::kMenu || id == CSSValueID::kSmallCaption ||
++         id == CSSValueID::kStatusBar;
 +}
 +
  // static
  const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
      CSSValueID system_font_id) {
-+  if (!ServesNonClientMetrics()) {
++  if (const std::string* platform = ClaimedPlatform()) {
++    if (IsNonClientFont(system_font_id) && *platform == "Windows") {
++      static const base::NoDestructor<AtomicString> family(
++          AtomicString::FromLiteral<"Segoe UI">());
++      return *family;
++    }
 +    return DefaultGUIFont();
 +  }
    switch (system_font_id) {
      case CSSValueID::kSmallCaption:
        return FontCache::SmallCaptionFontFamily();
-@@ -57,6 +71,12 @@ const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
+@@ -57,6 +85,10 @@ const AtomicString& LayoutThemeFontProvider::SystemFontFamily(
  // static
  float LayoutThemeFontProvider::SystemFontSize(CSSValueID system_font_id,
                                                const Document* document) {
-+  if (!ServesNonClientMetrics() &&
-+      (system_font_id == CSSValueID::kSmallCaption ||
-+       system_font_id == CSSValueID::kMenu ||
-+       system_font_id == CSSValueID::kStatusBar)) {
-+    return DefaultFontSize(document);
++  if (const std::string* platform = ClaimedPlatform();
++      platform && IsNonClientFont(system_font_id)) {
++    return *platform == "Windows" ? 12 : DefaultFontSize(document);
 +  }
    switch (system_font_id) {
      case CSSValueID::kSmallCaption:
