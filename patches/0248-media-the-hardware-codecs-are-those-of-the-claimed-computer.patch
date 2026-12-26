@@ -395,6 +395,40 @@ index 79ce5fc..22ed8ed 100644
    pending_cb->is_gpu_factories_supported = is_supported;
    ResolveCallbackIfReady(callback_id);
  }
+diff --git a/third_party/blink/renderer/modules/webcodecs/decoder_selector.cc b/third_party/blink/renderer/modules/webcodecs/decoder_selector.cc
+index 4623f64..a7a41ea 100644
+--- a/third_party/blink/renderer/modules/webcodecs/decoder_selector.cc
++++ b/third_party/blink/renderer/modules/webcodecs/decoder_selector.cc
+@@ -88,12 +88,13 @@ DecoderSelector<StreamType>::DecoderSelector(
+     scoped_refptr<base::SequencedTaskRunner> task_runner,
+     CreateDecodersCB create_decoders_cb,
+     media::MediaLog* media_log,
+-    typename Decoder::OutputCB output_cb)
++    typename Decoder::OutputCB output_cb,
++    bool order_by_resolution)
+     : media_log_(media_log),
+       impl_(std::move(task_runner),
+             std::move(create_decoders_cb),
+             media_log_,
+-            /*enable_priority_based_selection=*/true),
++            /*enable_priority_based_selection=*/order_by_resolution),
+       demuxer_stream_(new NullDemuxerStream<StreamType>()),
+       stream_traits_(CreateStreamTraits()),
+       output_cb_(output_cb) {
+diff --git a/third_party/blink/renderer/modules/webcodecs/decoder_selector.h b/third_party/blink/renderer/modules/webcodecs/decoder_selector.h
+index 9b0da4d..a566565 100644
+--- a/third_party/blink/renderer/modules/webcodecs/decoder_selector.h
++++ b/third_party/blink/renderer/modules/webcodecs/decoder_selector.h
+@@ -45,7 +45,8 @@ class DecoderSelector {
+   DecoderSelector(scoped_refptr<base::SequencedTaskRunner> task_runner,
+                   CreateDecodersCB create_decoders_cb,
+                   media::MediaLog* media_log,
+-                  typename Decoder::OutputCB output_cb);
++                  typename Decoder::OutputCB output_cb,
++                  bool order_by_resolution = true);
+ 
+   // Aborts any pending decoder selection.
+   ~DecoderSelector();
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
 index 127a100..4b9135e 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder.cc
@@ -416,7 +450,7 @@ index 127a100..4b9135e 100644
      support->setSupported(false);
      resolver->Resolve(support);
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
-index 572b891..34dcf6b 100644
+index 60654e4..4a54885 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 @@ -18,6 +18,9 @@
@@ -429,10 +463,10 @@ index 572b891..34dcf6b 100644
  #include "media/mojo/buildflags.h"
  #include "media/mojo/clients/mojo_decoder_factory.h"
  #include "media/mojo/mojom/interface_factory.mojom.h"
-@@ -125,6 +128,28 @@ class MediaVideoTaskWrapper {
-         (hardware_preference_ == HardwarePreference::kPreferSoftware ||
+@@ -126,6 +129,28 @@ class MediaVideoTaskWrapper {
           !media::IsDecoderSupportedVideoType(
-              media::VideoType::FromDecoderConfig(config)));
+              {config.codec(), config.profile(), config.level(),
+               media::VideoColorSpace::REC709()}));
 +
 +    // AliasMode (0248): the decoders of the claimed card. The software ones
 +    // stand in for them where the host has none, and the card of the host
@@ -458,7 +492,18 @@ index 572b891..34dcf6b 100644
      selector_ = std::make_unique<WebCodecsVideoDecoderSelector>(
          media_task_runner_,
          // TODO(chcunningham): Its ugly that we don't use a WeakPtr here, but
-@@ -207,7 +232,8 @@ class MediaVideoTaskWrapper {
+@@ -137,7 +162,9 @@ class MediaVideoTaskWrapper {
+                       Unretained(this)),
+         media_log_.get(),
+         blink::BindRepeating(&MediaVideoTaskWrapper::OnDecodeOutput,
+-                             weak_factory_.GetWeakPtr()));
++                             weak_factory_.GetWeakPtr()),
++        // AliasMode (0248): a wish for the card asks it first at every size.
++        hardware_preference_ != HardwarePreference::kPreferHardware);
+ 
+     // Prefer the existing decoder if the `config` is still supported by it.
+     // This avoids unnecessary decoder churn during repeated flush() operations.
+@@ -208,7 +235,8 @@ class MediaVideoTaskWrapper {
      // Bind the |interface_factory_| above before passing to
      // |external_decoder_factory|.
      std::unique_ptr<media::DecoderFactory> external_decoder_factory;
@@ -468,7 +513,7 @@ index 572b891..34dcf6b 100644
  #if BUILDFLAG(ENABLE_MOJO_VIDEO_DECODER)
        external_decoder_factory = std::make_unique<media::MojoDecoderFactory>(
            media_interface_factory_.get());
-@@ -219,7 +245,8 @@ class MediaVideoTaskWrapper {
+@@ -220,7 +248,8 @@ class MediaVideoTaskWrapper {
  #endif
      }
  
@@ -478,7 +523,7 @@ index 572b891..34dcf6b 100644
        decoder_factory_ = std::move(external_decoder_factory);
        return;
      }
-@@ -292,10 +319,39 @@ class MediaVideoTaskWrapper {
+@@ -293,10 +322,39 @@ class MediaVideoTaskWrapper {
                              weak_client_, status, decoder_details));
    }
  
@@ -518,7 +563,7 @@ index 572b891..34dcf6b 100644
      PostCrossThreadTask(
          *main_task_runner_, FROM_HERE,
          CrossThreadBindOnce(&CrossThreadVideoDecoderClient::OnDecodeOutput,
-@@ -336,6 +392,11 @@ class MediaVideoTaskWrapper {
+@@ -337,6 +395,11 @@ class MediaVideoTaskWrapper {
    HardwarePreference hardware_preference_ = HardwarePreference::kNoPreference;
    bool decoder_factory_needs_update_ = true;
    bool no_decoder_ = false;
