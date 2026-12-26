@@ -1,0 +1,45 @@
+Subject: [PATCH] fonts: the languages of a Mac do not choose the fonts of a profile
+
+Core Text looks for a font that has a letter in the order of the languages in
+the settings of the Mac. A person who lists Japanese as a second language got
+the signs of East Asia, wide forms and circled numbers of all profiles, some
+thousand, in the fonts of Japan, where an English Mac takes those of China.
+
+The process of a page now has one language in its own settings, that of the
+profile. On Macs with Japanese, Korean and Traditional Chinese it then picks the
+font of an English Mac for each of 23,010 letters. The settings of the computer
+stay as they are, and without a profile nothing changes.
+
+diff --git a/content/renderer/renderer_main_platform_delegate_mac.mm b/content/renderer/renderer_main_platform_delegate_mac.mm
+index d4db3b1797..a6889ca31f 100644
+--- a/content/renderer/renderer_main_platform_delegate_mac.mm
++++ b/content/renderer/renderer_main_platform_delegate_mac.mm
+@@ -6,7 +6,11 @@
+ 
+ #import <Cocoa/Cocoa.h>
+ 
++#include <string>
++
++#include "base/apostate/compose.h"
+ #include "base/check_op.h"
++#include "base/strings/sys_string_conversions.h"
+ #include "sandbox/mac/seatbelt.h"
+ #include "sandbox/mac/system_services.h"
+ 
+@@ -43,6 +47,16 @@ RendererMainPlatformDelegate::~RendererMainPlatformDelegate() = default;
+ // running a renderer needs to also be reflected in chrome_main.cc for
+ // --single-process support.
+ void RendererMainPlatformDelegate::PlatformInitialize() {
++  // AliasMode: the fonts that Core Text takes for a letter follow these
++  // languages, and those of the computer are the same for all its profiles.
++  if (const std::string language = base::apostate::ComposedApplicationLocale();
++      !language.empty()) {
++    NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
++    NSMutableDictionary* arguments =
++        [[defaults volatileDomainForName:NSArgumentDomain] mutableCopy];
++    arguments[@"AppleLanguages"] = @[ base::SysUTF8ToNSString(language) ];
++    [defaults setVolatileDomain:arguments forName:NSArgumentDomain];
++  }
+   if (![NSThread isMultiThreaded]) {
+     NSString* string = @"";
+     [NSThread detachNewThreadSelector:@selector(length)

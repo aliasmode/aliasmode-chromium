@@ -248,3 +248,5 @@
 0261-text-date-fields-have-the-format-of-the-claimed-user.patch
 0262-gl-a-claimed-mac-has-its-texture-formats-on-every-computer.patch
 0263-webgpu-the-claimed-card-on-a-computer-s-own-card.patch
+0264-profile-a-page-does-not-learn-when-the-computer-was-started.patch
+0265-fonts-the-languages-of-a-mac-do-not-choose-the-fonts-of-a-profile.patch
