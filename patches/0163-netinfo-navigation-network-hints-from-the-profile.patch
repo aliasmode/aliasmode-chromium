@@ -6,12 +6,12 @@ network to navigator.connection and to subresource requests from the
 renderer, so the navigation request disagreed with both: browserleaks
 read RTT 0 and Downlink 10 in the headers where JavaScript read rtt 100
 and downlink 4.55 (the profile's 4.15 with Chromium's per-host noise). The browser now works the profile's values out the same way
-NetworkStateNotifier does, with the same bands and floors, and Chromium's
+NetworkStateNotifier does, with the same bands, and Chromium's
 own per-host noise and rounding still apply. A profile without a network
 section leaves the host's estimate in place.
 
 diff --git a/content/browser/client_hints/client_hints.cc b/content/browser/client_hints/client_hints.cc
-index e6dac69686..9b767dbe8d 100644
+index e6dac69686..eadef8edd6 100644
 --- a/content/browser/client_hints/client_hints.cc
 +++ b/content/browser/client_hints/client_hints.cc
 @@ -8,6 +8,7 @@
@@ -22,7 +22,7 @@ index e6dac69686..9b767dbe8d 100644
  #include "base/check_is_test.h"
  #include "base/command_line.h"
  #include "base/dcheck_is_on.h"
-@@ -211,6 +212,85 @@ GetWebHoldbackEffectiveConnectionType() {
+@@ -211,6 +212,80 @@ GetWebHoldbackEffectiveConnectionType() {
    return effective_connection_type;
  }
  
@@ -90,17 +90,12 @@ index e6dac69686..9b767dbe8d 100644
 +    }
 +  }
 +
-+  // Throughput never goes under the claimed type's typical value.
-+  const std::optional<double> downlink_mbps = profile->network_downlink_mbps();
-+  if (downlink_mbps) {
-+    quality.downlink_kbps = base::ClampRound<int32_t>(*downlink_mbps * 1000);
-+  }
-+  if (quality.type) {
-+    const int32_t typical =
++  if (std::optional<double> mbps = profile->network_downlink_mbps()) {
++    quality.downlink_kbps = base::ClampRound<int32_t>(*mbps * 1000);
++  } else if (quality.type) {
++    quality.downlink_kbps =
 +        net::NetworkQualityEstimatorParams::GetDefaultTypicalDownlinkKbps(
 +            *quality.type);
-+    quality.downlink_kbps = std::max(quality.downlink_kbps.value_or(typical),
-+                                     typical);
 +  }
 +  return quality;
 +}
@@ -108,7 +103,7 @@ index e6dac69686..9b767dbe8d 100644
  void SetHeaderToDouble(net::HttpRequestHeaders* headers,
                         WebClientHintsType client_hint_type,
                         double value) {
-@@ -395,6 +475,9 @@ void AddRttHeader(net::HttpRequestHeaders* headers,
+@@ -395,6 +470,9 @@ void AddRttHeader(net::HttpRequestHeaders* headers,
    if (web_holdback_ect.has_value()) {
      http_rtt = net::NetworkQualityEstimatorParams::GetDefaultTypicalHttpRtt(
          web_holdback_ect.value());
@@ -118,7 +113,7 @@ index e6dac69686..9b767dbe8d 100644
    } else if (network_quality_tracker) {
      http_rtt = network_quality_tracker->GetHttpRTT();
    } else {
-@@ -418,6 +501,9 @@ void AddDownlinkHeader(net::HttpRequestHeaders* headers,
+@@ -418,6 +496,9 @@ void AddDownlinkHeader(net::HttpRequestHeaders* headers,
      downlink_throughput_kbps =
          net::NetworkQualityEstimatorParams::GetDefaultTypicalDownlinkKbps(
              web_holdback_ect.value());
@@ -128,7 +123,7 @@ index e6dac69686..9b767dbe8d 100644
    } else if (network_quality_tracker) {
      downlink_throughput_kbps =
          network_quality_tracker->GetDownstreamThroughputKbps();
-@@ -442,6 +528,9 @@ void AddEctHeader(net::HttpRequestHeaders* headers,
+@@ -442,6 +523,9 @@ void AddEctHeader(net::HttpRequestHeaders* headers,
    int effective_connection_type;
    if (web_holdback_ect.has_value()) {
      effective_connection_type = web_holdback_ect.value();

@@ -1604,11 +1604,10 @@ def main(argv: list[str] | None = None) -> int:
         # `media_topology` because it describes the same claimed machine's audio
         # output, but it is conditioned on the platform rather than the machine
         # class: the buffer size comes from the AudioManager the claimed OS runs,
-        # and the corpus shows no variation within a platform. `network` and
-        # `extensions` are unconditioned and only have to land before the
-        # profile is serialised; `extensions` is last of the axes because
-        # nothing is conditioned on it either, and it describes what the
-        # machine's owner installed rather than what the machine is.
+        # and the corpus shows no variation within a platform. `extensions` is
+        # unconditioned and last of the axes because nothing is conditioned on
+        # it either, and it describes what the machine's owner installed rather
+        # than what the machine is.
         # `media_topology_v2` follows `media_topology`, and the compositor
         # draws only one of the two: v2 under --fingerprint-media-catalogue=2.
         # `gpu_identity_v2` follows `gpu_identity` by the same rule, under

@@ -719,6 +719,34 @@ class CompositionTests(unittest.TestCase):
                 self.assertIs(profile["extensions"]["externally_connectable"], False,
                               (persona, seed))
 
+    def test_a_laptop_is_full_and_on_its_charger(self) -> None:
+        """The claimed battery stands still, so it may only claim a state that does.
+
+        A level below 1 that is the same in every visit, and in many profiles,
+        is one no laptop shows, and it links them. A full battery on its
+        charger is what a desktop reports too.
+        """
+        for persona in sorted(resolver.PLATFORMS):
+            for seed in range(60):
+                battery = resolver.resolve_profile(dict(
+                    BASE_CONFIG, fingerprint=seed, fingerprint_platform=persona))["battery"]
+                if battery["present"]:
+                    self.assertEqual(battery, {"present": True, "charging": True, "level": 1.0},
+                                     (persona, seed))
+
+    def test_the_line_is_one_of_chromes_own_first_estimates(self) -> None:
+        """navigator.connection says what Chrome says before it has measured much.
+
+        Real Chrome showed rtt 100 with downlink 1.3 to 1.6 in every run on a
+        cable. A written pair such as 100 with 4.15 was in none of them.
+        """
+        for persona in sorted(resolver.PLATFORMS):
+            for seed in range(60):
+                network = resolver.resolve_profile(dict(
+                    BASE_CONFIG, fingerprint=seed, fingerprint_platform=persona))["network"]
+                self.assertIn(network["downlink_mbps"], (1.456, 1.961, 2.658), (persona, seed))
+                self.assertIn(network["http_rtt_ms"], (50, 90, 115, 116), (persona, seed))
+
     def test_work_area_is_derived_from_the_panel_and_the_furniture_insets(self) -> None:
         for seed in range(25):
             screen = resolver.resolve_profile(dict(BASE_CONFIG, fingerprint=seed))["screen"]

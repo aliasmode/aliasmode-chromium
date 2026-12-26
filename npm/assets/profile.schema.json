@@ -832,7 +832,7 @@
           "type": "number",
           "minimum": 0,
           "maximum": 10,
-          "description": "The raw downlink throughput estimate in Mbps, again pre-rounding. NetworkStateNotifier::RoundMbps applies the same per-origin multiplier, rounds to the nearest 50 kbps bucket and caps at 10 Mbps, so a larger figure is not observable and the ceiling here is that cap rather than a claim about real links. Floored by the emitter at the claimed type's own typical throughput from kTypicalDownlinkMbpsEffectiveConnectionType (4g 1.600, 3g 0.400, 2g 0.075, slow-2g 0.040), so 4g cannot ship a 2G figure."
+          "description": "The raw downlink throughput estimate in Mbps, again pre-rounding. NetworkStateNotifier::RoundMbps applies the same per-origin multiplier, rounds to the nearest 50 kbps bucket and caps at 10 Mbps, so a larger figure is not observable and the ceiling here is that cap rather than a claim about real links. No floor: Chromium derives the type from the round trip alone, and its own first estimate of a cable is a 4g line of 1.456 Mbps. Absent with a named type, it is that type's typical throughput from kTypicalDownlinkMbpsEffectiveConnectionType."
         },
         "save_data": {
           "type": "boolean",

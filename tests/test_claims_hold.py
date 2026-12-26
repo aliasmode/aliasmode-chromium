@@ -178,13 +178,15 @@ def answers(request, pytestconfig, binary):
 
             def answer(route):
                 requests.append(route.request.headers)
-                route.fulfill(headers={"content-type": "text/html", "accept-ch": "Sec-CH-DPR"}, body="<!doctype html>")
+                route.fulfill(headers={"content-type": "text/html", "accept-ch": "Sec-CH-DPR, RTT, Downlink, ECT"}, body="<!doctype html>")
 
             page.route("https://probe.test/", answer)
             page.goto("https://probe.test/")
             seen[name] = page.evaluate(PROBE)
             page.goto("https://probe.test/")
             seen[name]["ratio"] = [requests[-1].get("sec-ch-dpr"), page.evaluate("String(devicePixelRatio)")]
+            seen[name]["line"] = [[requests[-1].get(hint) for hint in ("ect", "rtt", "downlink")],
+                                  page.evaluate("['effectiveType', 'rtt', 'downlink'].map((key) => String(navigator.connection[key]))")]
         finally:
             browser.close()
     return seen
@@ -258,6 +260,17 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                     assert (row["plain"], row["decoded"]) == (picture, picture if in_hardware else "OperationError"), codec
             assert (row["encoded"] == "a picture") == row["encodes"], codec
         assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
+
+
+def test_the_line_is_a_first_estimate_of_chrome(answers, record):
+    """Real Chrome says 1.3 to 1.6 on a cable, 1.75 to 2.15 with several adapters and 2.4 to 2.9 on Wi-Fi in nearly every short visit.
+    The request for a page says the same as the page."""
+    record.update({name: seen["line"] for name, seen in answers.items()})
+    for in_the_request, on_the_page in (seen["line"] for seen in answers.values()):
+        kind, round_trip, speed = on_the_page
+        assert in_the_request == on_the_page
+        assert kind == "4g" and round_trip in ("50", "100", "150")
+        assert any(low <= float(speed) <= high for low, high in ((1.3, 1.6), (1.75, 2.15), (2.4, 2.9))), speed
 
 
 def test_a_page_request_names_the_ratio_of_the_page(answers, record):

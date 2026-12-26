@@ -104,7 +104,7 @@ index 8c8c90329b..47798bddcc 100644
    std::optional<bool> has_hover_;
    std::optional<uint32_t> css_highlight_argb_;
 diff --git a/third_party/blink/renderer/platform/network/network_state_notifier.cc b/third_party/blink/renderer/platform/network/network_state_notifier.cc
-index 76ecb3b113..894dd4f418 100644
+index 76ecb3b113..f857ff1e6d 100644
 --- a/third_party/blink/renderer/platform/network/network_state_notifier.cc
 +++ b/third_party/blink/renderer/platform/network/network_state_notifier.cc
 @@ -25,9 +25,13 @@
@@ -221,7 +221,7 @@ index 76ecb3b113..894dd4f418 100644
    }
  }
  
-@@ -376,6 +459,76 @@ String NetworkStateNotifier::EffectiveConnectionTypeToString(
+@@ -376,6 +459,74 @@ String NetworkStateNotifier::EffectiveConnectionTypeToString(
        static_cast<size_t>(type));
  }
  
@@ -269,21 +269,19 @@ index 76ecb3b113..894dd4f418 100644
 +    effective_type = EffectiveTypeForHttpRtt(*http_rtt);
 +  }
 +
++  // Chromium derives the type from the round trip alone, so throughput has no
++  // floor: its first estimate of a cable is a 4g line of 1.456 Mbps, less than
++  // the 1.6 typical of 4g.
++  if (profile_downlink_mbps) {
++    state.downlink_throughput_mbps = *profile_downlink_mbps;
++  }
 +  if (effective_type) {
 +    state.effective_type = *effective_type;
-+    // Throughput under the claimed type's own typical value is the same
-+    // contradiction seen from the other side, so the floor comes from
-+    // Chromium's table rather than from a number of ours. Nothing caps the
-+    // value here: RoundMbps stops at 10 Mbps, so a larger estimate is not
-+    // observable and the stored figure stays the one the profile stated.
-+    const double typical_downlink_mbps =
-+        kTypicalDownlinkMbpsEffectiveConnectionType[static_cast<size_t>(
-+            *effective_type)];
-+    state.downlink_throughput_mbps =
-+        std::max(profile_downlink_mbps.value_or(typical_downlink_mbps),
-+                 typical_downlink_mbps);
-+  } else if (profile_downlink_mbps) {
-+    state.downlink_throughput_mbps = *profile_downlink_mbps;
++    if (!profile_downlink_mbps) {
++      state.downlink_throughput_mbps =
++          kTypicalDownlinkMbpsEffectiveConnectionType[static_cast<size_t>(
++              *effective_type)];
++    }
 +  }
 +
 +  if (http_rtt) {
