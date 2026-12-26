@@ -30,6 +30,12 @@ ANSWERS = """async () => {
     recorder.start(); const rate = recorder.audioBitsPerSecond; recorder.stop(); return rate; }));
   r.sampleRate = context.sampleRate;
   await context.close();
+  const text = document.createElement("canvas").getContext("2d"), wide = (type) => {
+    const field = document.body.appendChild(document.createElement("input")); field.type = type; field.style = "font:100px monospace;position:absolute";
+    const { width } = field.getBoundingClientRect(); field.remove(); return width; };
+  text.font = "100px monospace";
+  // The characters between a date and a time: a comma and a space, or a space.
+  r.between = 2 + Math.round((wide("datetime-local") - wide("date") - wide("time")) / text.measureText("0").width);
   r.latency = [];
   for (const latencyHint of ["interactive", "balanced", "playback", 0, 0.013, 0.03, 0.1, 0.5]) {
     const one = new AudioContext({ latencyHint });
@@ -77,17 +83,17 @@ SYSTEMS = {
     "windows": {
         "gzip": 10, "addresses": ["file:///C:/y", "file:///C:/a", "file://server/a", "file:///C:/b", "file:///C:/a"],
         "desynchronized": [True, True, True, True, False], "rates": [96000, 128000, 160000, 192000, 50000, 100000, 150000, 500000],
-        "latency": [480, 480, 960, 128, 960, 1440, 4800, 8160],
+        "latency": [480, 480, 960, 128, 960, 1440, 4800, 8160], "between": 1,
     },
     "macos": {
         "gzip": 19, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
         "desynchronized": [True, True, False, False, False], "rates": [50000, 100000, 150000, 500000] * 2,
-        "latency": [256, 480, 1024, 128, 640, 1536, 8192, 8192],
+        "latency": [256, 480, 1024, 128, 640, 1536, 8192, 8192], "between": 2,
     },
     "linux": {
         "gzip": 3, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
         "desynchronized": [True, True, True, True, False], "rates": [50000, 100000, 150000, 500000] * 2,
-        "latency": [512, 480, 1024, 128, 640, 1536, 4864, 8192],
+        "latency": [512, 480, 1024, 128, 640, 1536, 4864, 8192], "between": 2,
     },
 }
 INTERVALS = {"windows": [16, 32], "macos": [10, 30], "linux": [10, 30]}
@@ -174,3 +180,21 @@ def test_a_sound_is_computed_as_on_the_claimed_computer(opened, record):
     expected = HEARD[system, architecture]
     sounds["filters"] = {name: sounds["filters"][name] for name in expected["filters"]}
     assert {name: sounds[name] for name in expected} == expected
+
+
+@pytest.mark.parametrize("system", ["windows", "linux"])
+def test_a_scroll_bar_has_whole_pixels_at_125_percent(binary, server, tmp_path, record, system):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True, ignore_default_args=["--hide-scrollbars"],
+            args=[*harness.switches(harness.Launch(system, "42")), "--force-device-scale-factor=1.25"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        record["bars"] = page.evaluate("""() => ["auto", "thin"].map((width) => {
+            const box = document.body.appendChild(document.createElement("div"));
+            box.style = `width:100px;height:100px;overflow:scroll;scrollbar-width:${width}`; box.innerHTML = "<p>x</p>";
+            return 100 - box.firstChild.getBoundingClientRect().width; })""")
+        context.close()
+    assert record["bars"] == pytest.approx([15.2, 10.4], abs=0.01)
