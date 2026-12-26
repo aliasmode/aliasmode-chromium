@@ -2,6 +2,7 @@
 
 An Apple chip and an Intel card on Linux read the textures of phones: ASTC, ETC1 and ETC2. The cards of most PCs do
 not, and there the browser decodes them. The pictures and the errors are those of stock Chrome 160 on an Apple chip.
+A texture that the page never fills, or fills with zeros, has blocks of zeros there, which most formats do not draw black.
 Google Chrome runs the tests too when CHROME_BIN names one, or google-chrome is on the PATH.
 """
 
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
 
 import pytest
 
@@ -25,20 +27,21 @@ PHONES = {"WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_etc", "WEBG
 
 ASTC, ETC, PUNCH = "4220755ffb97853a0747cb68fd39dc00", "4a4a2ef000000013", "4b286ef200000013"
 ALPHA, EAC = "c051000000000000", "8042000000000fff"
-# Extension, number and block of a format, then the 16 pixels and the colours that they name. A signed value v is drawn as v / 2 + 0.5.
+# Extension, number and block of a format, then the 16 pixels, the colours that they name, and the colour of a block of zeros. A signed value v
+# is drawn as v / 2 + 0.5.
 FORMATS = {
-    "astc 4x4": ("astc", 0x93B0, ASTC, "0000323003123332", "ddfea1ff e5f5a6ff edecaaff f4e3afff"),
-    "astc 4x4 srgb": ("astc", 0x93D0, ASTC, "0000323003123332", "b8fd5bff c8e961ff d6d666ff e7c46dff"),
-    "etc1": ("etc1", 0x8D64, ETC, "2211201100110011", "737351ff bcbcffff fbfbd9ff"),
-    "rgb8": ("etc", 0x9274, ETC, "2211201100110011", "737351ff bcbcffff fbfbd9ff"),
-    "srgb8": ("etc", 0x9275, ETC, "2211201100110011", "2c2c15ff 8080ffff f6f6b1ff"),
-    "rgb8 a1": ("etc", 0x9276, PUNCH, "2200210011001100", "753b6cff 79589aff ffe0ffff"),
-    "rgba8": ("etc", 0x9278, ALPHA + ETC, "2211201100110011", "737351b1 bcbcffb1 fbfbd9b1"),
-    "srgb8 alpha8": ("etc", 0x9279, ALPHA + ETC, "2211201100110011", "2c2c15b1 8080ffb1 f6f6b1b1"),
-    "r11": ("etc", 0x9270, EAC, "0001000100010001", "780000ff b00000ff"),
-    "signed r11": ("etc", 0x9271, EAC, "0001000100010001", "008080ff 318080ff"),
-    "rg11": ("etc", 0x9272, EAC * 2, "0001000100010001", "787800ff b0b000ff"),
-    "signed rg11": ("etc", 0x9273, EAC * 2, "0001000100010001", "000080ff 313180ff"),
+    "astc 4x4": ("astc", 0x93B0, ASTC, "0000323003123332", "ddfea1ff e5f5a6ff edecaaff f4e3afff", "ff00ffff"),
+    "astc 4x4 srgb": ("astc", 0x93D0, ASTC, "0000323003123332", "b8fd5bff c8e961ff d6d666ff e7c46dff", "ff00ffff"),
+    "etc1": ("etc1", 0x8D64, ETC, "2211201100110011", "737351ff bcbcffff fbfbd9ff", "020202ff"),
+    "rgb8": ("etc", 0x9274, ETC, "2211201100110011", "737351ff bcbcffff fbfbd9ff", "020202ff"),
+    "srgb8": ("etc", 0x9275, ETC, "2211201100110011", "2c2c15ff 8080ffff f6f6b1ff", "000000ff"),
+    "rgb8 a1": ("etc", 0x9276, PUNCH, "2200210011001100", "753b6cff 79589aff ffe0ffff", "000000ff"),
+    "rgba8": ("etc", 0x9278, ALPHA + ETC, "2211201100110011", "737351b1 bcbcffb1 fbfbd9b1", "02020200"),
+    "srgb8 alpha8": ("etc", 0x9279, ALPHA + ETC, "2211201100110011", "2c2c15b1 8080ffb1 f6f6b1b1", "00000000"),
+    "r11": ("etc", 0x9270, EAC, "0001000100010001", "780000ff b00000ff", "000000ff"),
+    "signed r11": ("etc", 0x9271, EAC, "0001000100010001", "008080ff 318080ff", "7f8080ff"),
+    "rg11": ("etc", 0x9272, EAC * 2, "0001000100010001", "787800ff b0b000ff", "000000ff"),
+    "signed rg11": ("etc", 0x9273, EAC * 2, "0001000100010001", "000080ff 313180ff", "7f7f80ff"),
 }
 INVALID_VALUE, INVALID_OPERATION, INCOMPLETE_ATTACHMENT = 0x0501, 0x0502, 0x8CD6
 REFUSED = {"plain part": INVALID_OPERATION, "mipmap": INVALID_OPERATION, "unaligned": INVALID_OPERATION, "short": INVALID_VALUE}
@@ -47,32 +50,40 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
     const canvas = document.createElement('canvas'); canvas.width = 8; canvas.height = 4;
     const gl = canvas.getContext(kind, {premultipliedAlpha: false, preserveDrawingBuffer: true});
     if (!gl) return [kind, null];
-    const row = {listed: gl.getSupportedExtensions(), formats: {}}, program = gl.createProgram();
-    for (const [type, source] of [
-        [gl.VERTEX_SHADER, 'attribute vec2 p; varying vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }'],
-        [gl.FRAGMENT_SHADER, 'precision highp float; varying vec2 u; uniform sampler2D s; uniform bool negative; void main() { vec4 c = texture2D(s, u); gl_FragColor = negative ? c * .5 + .5 : c; }'],
-    ]) {
-        const shader = gl.createShader(type);
-        gl.shaderSource(shader, source); gl.compileShader(shader); gl.attachShader(program, shader);
-    }
-    gl.bindAttribLocation(program, 0, 'p'); gl.linkProgram(program); gl.useProgram(program);
+    const row = {listed: gl.getSupportedExtensions(), formats: {}};
+    const programs = [
+        ['attribute vec2 p; varying vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }',
+         'precision highp float; varying vec2 u; uniform sampler2D s; uniform bool negative; void main() { vec4 c = texture2D(s, u); gl_FragColor = negative ? c * .5 + .5 : c; }'],
+        ...(kind === 'webgl' ? [] : [['2DArray', '1.'], ['3D', '.75']]).map(([sampler, z]) => [`#version 300 es
+            in vec2 p; out vec2 u; void main() { u = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`, `#version 300 es
+            precision highp float; precision highp sampler${sampler}; in vec2 u; uniform sampler${sampler} s; uniform bool negative; out vec4 o;
+            void main() { vec4 c = texture(s, vec3(u, ${z})); o = negative ? c * .5 + .5 : c; }`]),
+    ].map((sources) => {
+        const program = gl.createProgram();
+        for (const [index, type] of [gl.VERTEX_SHADER, gl.FRAGMENT_SHADER].entries()) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, sources[index]); gl.compileShader(shader); gl.attachShader(program, shader);
+        }
+        gl.bindAttribLocation(program, 0, 'p'); gl.linkProgram(program);
+        return program;
+    });
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const after = (call) => { while (gl.getError()) {} call(); return gl.getError(); };
-    const texture = () => {
-        gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-        for (const name of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${name}`], gl.NEAREST);
-        for (const name of ['WRAP_S', 'WRAP_T']) gl.texParameteri(gl.TEXTURE_2D, gl[`TEXTURE_${name}`], gl.CLAMP_TO_EDGE);
+    const texture = (target = gl.TEXTURE_2D) => {
+        gl.bindTexture(target, gl.createTexture());
+        for (const name of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(target, gl[`TEXTURE_${name}`], gl.NEAREST);
+        for (const name of ['WRAP_S', 'WRAP_T']) gl.texParameteri(target, gl[`TEXTURE_${name}`], gl.CLAMP_TO_EDGE);
     };
     for (const [name, [extension, format, block]] of Object.entries(formats)) {
         const object = gl.getExtension(`WEBGL_compressed_texture_${extension}`);
         if (!object) continue;
         const one = Uint8Array.from(block.match(/../g), (byte) => parseInt(byte, 16)), none = new Uint8Array(one.length), seen = row.formats[name] = {};
         const row1 = (...blocks) => Uint8Array.from(blocks.flatMap((bytes) => [...bytes]));
-        const drawn = (width, height) => {
+        const drawn = (width, height, program = programs[0]) => {
             const pixels = new Uint8Array(width * height * 4);
             gl.viewport(0, 0, width, height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-            gl.uniform1i(gl.getUniformLocation(program, 'negative'), name.startsWith('signed')); gl.drawArrays(gl.TRIANGLES, 0, 3);
+            gl.useProgram(program); gl.uniform1i(gl.getUniformLocation(program, 'negative'), name.startsWith('signed')); gl.drawArrays(gl.TRIANGLES, 0, 3);
             gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
             return [...pixels];
         };
@@ -89,13 +100,15 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
         seen.part = [part(4, 4), drawn(8, 4)];
         texture(); seen.edge = [upload(3, 2, one), drawn(3, 2)];
         if (kind === 'webgl') continue;
+        texture(); seen.empty = [after(() => gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4)), drawn(8, 4)];
         texture(); gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4); seen.stored = [part(0, 4), drawn(8, 4)];
         texture(); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, gl.createBuffer()); gl.bufferData(gl.PIXEL_UNPACK_BUFFER, row1(none, one, none), gl.STATIC_DRAW);
         seen.buffer = [after(() => gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format, 8, 4, 0, one.length * 2, one.length)), drawn(8, 4)];
         gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-        seen.volumes = [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_3D].map((target) => {
-            gl.bindTexture(target, gl.createTexture());
-            return after(() => gl.compressedTexImage3D(target, 0, format, 4, 4, 2, 0, row1(one, one)));
+        // Two images, of which the second has the picture.
+        seen.volumes = [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_3D].map((target, index) => {
+            texture(target);
+            return [after(() => gl.compressedTexImage3D(target, 0, format, 8, 4, 2, 0, row1(none, none, one, none))), drawn(8, 4, programs[index + 1])];
         });
     }
     if (kind === 'webgl2') {
@@ -117,8 +130,10 @@ def seen(request, pytestconfig, binary, server, tmp_path_factory):
     args = ["--ignore-gpu-blocklist"]
     if ours:
         args += [*harness.switches(harness.Launch(request.param.split("-")[0], "42")), f"--fingerprint-anchor={request.param}"]
+        # Vulkan in software has these formats itself. Direct3D has none, and on Linux OpenGL, which needs a window (--headed), lacks ASTC in most
+        # drivers.
+        args += ["--use-angle=d3d11-warp"] if sys.platform == "win32" else []
     with sync_playwright() as playwright:
-        # On Linux only a window (--headed) is drawn with OpenGL. The renderer without one has these formats itself.
         context = playwright.chromium.launch_persistent_context(
             str(tmp_path_factory.mktemp("textures")), executable_path=path, headless=not pytestconfig.getoption("--headed"), args=args)
         page = context.pages[0]
@@ -130,15 +145,11 @@ def seen(request, pytestconfig, binary, server, tmp_path_factory):
     return request.param if ours else None, answers
 
 
-def picture(name: str, width: int, height: int) -> list[int]:
-    """The first pixels of the block, as the page reads them."""
-    *_, pixels, colours = FORMATS[name]
+def picture(name: str, width: int = 8, height: int = 4, empty: bool = False) -> list[int]:
+    """The pixels of the block and of a block of zeros at its right, as the page reads them."""
+    *_, pixels, colours, zeros = FORMATS[name]
     named = [bytes.fromhex(colour) for colour in colours.split()]
-    return [value for y in range(height) for x in range(width) for value in named[int(pixels[y * 4 + x])]]
-
-
-def left(drawn: list[int]) -> list[int]:
-    return [value for y in range(4) for value in drawn[y * 32:y * 32 + 16]]
+    return [value for y in range(height) for x in range(width) for value in (bytes.fromhex(zeros) if empty or x > 3 else named[int(pixels[y * 4 + x])])]
 
 
 def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record):
@@ -155,31 +166,40 @@ def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record)
 
 
 def test_a_listed_texture_is_drawn_as_on_a_card_that_reads_it(seen, record):
-    _, answers = seen
+    card, answers = seen
+    # Direct3D has no ASTC, so the browser's own decoder draws there, in the bytes of an Apple chip.
+    decoded = card and sys.platform == "win32"
     for kind, row in answers.items():
         for name, format in row["formats"].items():
-            block, etc1 = pytest.approx(picture(name, 4, 4), abs=2), name == "etc1"
-            for way in ("upload", "buffer", *([] if etc1 else ["stored"])):
-                if way in format:
-                    error, drawn = format[way]
-                    record[f"{kind} {name} {way}"] = [error, left(drawn)]
-                    assert not error and left(drawn) == block, (kind, name, way)
-            error, drawn = format["edge"]
-            assert not error and drawn == pytest.approx(picture(name, 3, 2), abs=2), (kind, name)
-            # ETC1 has no parts. In the other formats a part takes the place of a whole block.
+            near, etc1 = 0 if decoded and name == "astc 4x4" else 2, name == "etc1"
+            for way in ("upload", "buffer", "empty", "stored", "edge"):
+                # ETC1 has no storage and no parts.
+                if way not in format or etc1 and way in ("empty", "stored"):
+                    continue
+                error, drawn = format[way]
+                record[f"{kind} {name} {way}"] = [error, drawn[:16], drawn[16:32]]
+                wanted = picture(name, *((3, 2) if way == "edge" else ()), empty=way == "empty")
+                assert not error and drawn == pytest.approx(wanted, abs=near), (kind, name, way)
+            for error, drawn in format.get("volumes", ()):
+                assert error or drawn == pytest.approx(picture(name), abs=near), (kind, name)
+            # In the other formats a part takes the place of a whole block.
             error, drawn = format["part"]
             assert error == (INVALID_OPERATION if etc1 else 0), (kind, name)
-            assert (left(drawn[16:] + [0] * 16) == block) != etc1, (kind, name)
+            right = [value for y in range(4) for value in drawn[y * 32 + 16:y * 32 + 32]]
+            assert (right == pytest.approx(picture(name, 4), abs=near)) != etc1, (kind, name)
 
 
 def test_what_a_compressed_texture_refuses_stays_refused(seen, record):
     _, answers = seen
     for kind, row in answers.items():
         for name, format in row["formats"].items():
-            record[f"{kind} {name}"] = [format["refused"], format["target"], format.get("volumes")]
+            volumes = [error for error, _ in format.get("volumes", ())]
+            record[f"{kind} {name}"] = [format["refused"], format["target"], volumes]
             assert format["refused"] == REFUSED and format["target"] == INCOMPLETE_ATTACHMENT, (kind, name)
             if kind == "webgl2":
-                assert format["volumes"] == [INVALID_OPERATION if name == "etc1" else 0, INVALID_OPERATION], name
+                # ETC1 has no layers, and only ASTC with the HDR profile has volumes.
+                hdr = "hdr" in format.get("profiles", ())
+                assert volumes == [INVALID_OPERATION if name == "etc1" else 0, 0 if hdr else INVALID_OPERATION], name
 
 
 def test_the_binding_points_for_uniform_blocks_are_those_of_the_claimed_card(seen, record):
