@@ -1360,6 +1360,30 @@ index 3a1ca00..64ae9a1 100644
      bool doesSubImageNeedInit(const Context *context,
                                const ImageIndex &imageIndex,
                                const Box &area) const;
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/TextureGL.cpp b/third_party/angle/src/libANGLE/renderer/gl/TextureGL.cpp
+index c15212f..d54ce7c 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/TextureGL.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/TextureGL.cpp
+@@ -1386,6 +1386,8 @@ angle::Result TextureGL::setImageHelper(const gl::Context *context,
+     const angle::FeaturesGL &features = GetFeaturesGL(context);
+ 
+     ANGLE_TRY(stateManager->setPixelUnpackBuffer(context, unpackBuffer));
++    // AliasMode (0262): a decoded image does not have the row layout of the page.
++    ANGLE_TRY(stateManager->setPixelUnpackState(context, unpack));
+     const bool hasUnpackBuffer = unpackBuffer != nullptr;
+ 
+     if (mState.hasBeenBoundAsAttachment())
+@@ -1662,6 +1664,10 @@ angle::Result TextureGL::setSubImage(const gl::Context *context,
+ 
+     const GLuint unpackBufferID = GetNativeBufferID(unpackBuffer);
+ 
++    // AliasMode (0262): a decoded image has neither the row layout nor the buffer of the page.
++    ANGLE_TRY(stateManager->setPixelUnpackState(context, unpack));
++    ANGLE_TRY(stateManager->setPixelUnpackBuffer(context, unpackBuffer));
++
+     if (features.splitLevel0PboFullSubImage2D.enabled && nlt.level == 0 && unpackBuffer &&
+         nativegl::UseTexImage2D(bindType) && isFullImage && area.width > 0 && area.height > 0)
+     {
 diff --git a/third_party/angle/src/libGLESv2.gni b/third_party/angle/src/libGLESv2.gni
 index 6c099b4..6dffc5f 100644
 --- a/third_party/angle/src/libGLESv2.gni

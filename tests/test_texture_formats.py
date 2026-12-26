@@ -98,14 +98,20 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, gl.getParameter(gl.TEXTURE_BINDING_2D), 0);
         seen.target = gl.checkFramebufferStatus(gl.FRAMEBUFFER); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         seen.part = [part(4, 4), drawn(8, 4)];
-        texture(); seen.edge = [upload(3, 2, one), drawn(3, 2)];
+        // The page's own row layout is for plain pixels only.
+        texture(); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 8); seen.edge = [upload(3, 2, one), drawn(3, 2)]; gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
         if (kind === 'webgl') continue;
         texture(); seen.empty = [after(() => gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4)), drawn(8, 4)];
         texture(gl.TEXTURE_2D_ARRAY); seen['empty layer'] = [after(() => gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, format, 8, 4, 2)), drawn(8, 4, programs[1])];
         texture(); gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4); seen.stored = [part(0, 4), drawn(8, 4)];
         texture(); gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, gl.createBuffer()); gl.bufferData(gl.PIXEL_UNPACK_BUFFER, row1(none, one, none), gl.STATIC_DRAW);
         seen.buffer = [after(() => gl.compressedTexImage2D(gl.TEXTURE_2D, 0, format, 8, 4, 0, one.length * 2, one.length)), drawn(8, 4)];
+        texture(); gl.texStorage2D(gl.TEXTURE_2D, 1, format, 8, 4);
+        seen['buffer part'] = [after(() => gl.compressedTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, 4, format, one.length, one.length)), drawn(8, 4)];
         gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+        for (const [name, value] of [['ROW_LENGTH', 64], ['SKIP_ROWS', 2], ['SKIP_PIXELS', 5]]) gl.pixelStorei(gl[`UNPACK_${name}`], value);
+        texture(); seen['own rows'] = [upload(8, 4, row1(one, none)), drawn(8, 4)];
+        for (const name of ['ROW_LENGTH', 'SKIP_ROWS', 'SKIP_PIXELS']) gl.pixelStorei(gl[`UNPACK_${name}`], 0);
         // Two images, of which the second has the picture.
         seen.volumes = [gl.TEXTURE_2D_ARRAY, gl.TEXTURE_3D].map((target, index) => {
             texture(target);
@@ -173,9 +179,9 @@ def test_a_listed_texture_is_drawn_as_on_a_card_that_reads_it(seen, record):
     for kind, row in answers.items():
         for name, format in row["formats"].items():
             near, etc1 = 0 if decoded and name == "astc 4x4" else 2, name == "etc1"
-            for way in ("upload", "buffer", "empty", "empty layer", "stored", "edge"):
+            for way in ("upload", "buffer", "empty", "empty layer", "stored", "edge", "buffer part", "own rows"):
                 # ETC1 has no storage and no parts.
-                if way not in format or etc1 and way in ("empty", "empty layer", "stored"):
+                if way not in format or etc1 and way in ("empty", "empty layer", "stored", "buffer part"):
                     continue
                 error, drawn = format[way]
                 record[f"{kind} {name} {way}"] = [error, drawn[:16], drawn[16:32]]
