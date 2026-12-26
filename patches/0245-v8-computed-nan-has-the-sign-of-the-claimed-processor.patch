@@ -17,7 +17,7 @@ builtins do not change, and so their optimisation profile stays valid. Code
 that is compiled for a page has nothing to do when the processors agree.
 
 diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
-index 01c050ae0a..1b66fef196 100644
+index d8df1b326a..b914a5d09b 100644
 --- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 @@ -109,6 +109,7 @@
@@ -25,25 +25,24 @@ index 01c050ae0a..1b66fef196 100644
  #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  #include "tools/v8_context_snapshot/buildflags.h"
 +#include "v8/include/v8-arm-nan.h"
+ #include "v8/include/v8-claimed-pow.h"
  #include "v8/include/v8-initialization.h"
  #include "v8/include/v8-profiler.h"
- #include "v8/include/v8-windows-pow.h"
-@@ -1006,6 +1007,13 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
-       profile && profile->ua_platform() == "Windows") {
-     v8::UseWindowsMathPow();
-   }
+@@ -1017,6 +1018,12 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+         profile->ua_architecture() == "arm") {
+       v8::UseMathPowOf(v8::MathPowSystem::kMacWithAppleChip);
+     }
 +#endif
 +#if defined(ARCH_CPU_X86_64)
-+  // AliasMode (0245): the sign of a NaN tells an Apple chip from an x86 one.
-+  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+      profile && profile->ua_architecture() == "arm") {
-+    v8::UseArmNaN();
-+  }
++    // AliasMode (0245): the sign of a NaN tells an Apple chip from an x86 one.
++    if (profile->ua_architecture() == "arm") {
++      v8::UseArmNaN();
++    }
  #endif
+   }
    v8::Isolate* isolate = V8PerIsolateData::Initialize(
-       scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskRunner(),
 diff --git a/v8/BUILD.gn b/v8/BUILD.gn
-index d281613dcd..95d48e7c5d 100644
+index 8c463ca9fe..3ead6f18cc 100644
 --- a/v8/BUILD.gn
 +++ b/v8/BUILD.gn
 @@ -4058,6 +4058,7 @@ v8_header_set("v8_headers") {
@@ -53,23 +52,23 @@ index d281613dcd..95d48e7c5d 100644
 +    "include/v8-arm-nan.h",
      "include/v8-array-buffer.h",
      "include/v8-callbacks.h",
-     "include/v8-container.h",
+     "include/v8-claimed-pow.h",
 @@ -4839,6 +4840,7 @@ v8_header_set("v8_internal_headers") {
      "src/logging/runtime-call-stats-scope.h",
      "src/logging/runtime-call-stats.h",
      "src/logging/tracing-flags.h",
 +    "src/numbers/arm-nan.h",
+     "src/numbers/claimed-pow.h",
      "src/numbers/conversions-inl.h",
      "src/numbers/conversions.h",
-     "src/numbers/hash-seed-inl.h",
 @@ -6724,6 +6726,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
      "src/logging/metrics.cc",
      "src/logging/runtime-call-stats.cc",
      "src/logging/tracing-flags.cc",
 +    "src/numbers/arm-nan.cc",
+     "src/numbers/claimed-pow.cc",
      "src/numbers/conversions.cc",
      "src/numbers/hash-seed.cc",
-     "src/numbers/ieee754.cc",
 diff --git a/v8/include/v8-arm-nan.h b/v8/include/v8-arm-nan.h
 new file mode 100644
 index 0000000000..e11e7651ef
@@ -536,7 +535,7 @@ index 0000000000..ff135ea2ee
 +
 +#endif  // V8_NUMBERS_ARM_NAN_H_
 diff --git a/v8/src/numbers/ieee754.cc b/v8/src/numbers/ieee754.cc
-index 6b964abde6..c6829c881b 100644
+index 1d05aa13c3..631adcaa95 100644
 --- a/v8/src/numbers/ieee754.cc
 +++ b/v8/src/numbers/ieee754.cc
 @@ -8,6 +8,7 @@
@@ -544,7 +543,7 @@ index 6b964abde6..c6829c881b 100644
  #include "src/base/ieee754.h"
  #include "src/flags/flags.h"
 +#include "src/numbers/arm-nan.h"
- #include "src/numbers/windows-pow.h"
+ #include "src/numbers/claimed-pow.h"
  
  namespace v8::internal::math {
 @@ -41,7 +42,7 @@ double pow(double x, double y) {
@@ -556,12 +555,14 @@ index 6b964abde6..c6829c881b 100644
      }
    }
  
-@@ -54,7 +55,7 @@ double pow(double x, double y) {
+@@ -53,8 +54,8 @@ double pow(double x, double y) {
+       // differences in std::pow during differential correctness fuzzing.
        return 42;
      }
-     if (g_use_windows_pow) return WindowsPow(x, y);  // AliasMode (0232)
+-    if (g_claimed_pow) return g_claimed_pow(x, y);  // AliasMode (0232)
 -    return std::pow(x, y);
-+    return ComputedNaN(std::pow(x, y));  // AliasMode (0245)
++    // AliasMode (0232, 0245)
++    return ComputedNaN(g_claimed_pow ? g_claimed_pow(x, y) : std::pow(x, y));
    }
    return base::ieee754::legacy::pow(x, y);
  }

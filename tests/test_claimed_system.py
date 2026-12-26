@@ -294,10 +294,10 @@ def test_the_numbers_of_a_font_are_those_of_the_claimed_system(opened, record):
     assert record["plain"] and {k: record[k] for k in names} == {k: NUMBERS[system][k] for k in names}
 
 
-def test_powers_have_the_last_bits_of_windows_on_a_windows_profile_only(opened, record):
+def test_powers_have_the_last_bits_of_the_claimed_system(opened, record):
     system, page = opened
     record["powers"] = page.evaluate(POWERS)
-    assert (record["powers"] == "908dd1095250785a") == (system == "windows" or HOST == "windows")
+    assert record["powers"] == {"windows": "908dd1095250785a", "macos": "08fdc9ab0e718319", "linux": "76e7b46ada539c47"}[system]
 
 
 def test_a_computed_nan_has_the_sign_of_the_claimed_processor(opened, record):

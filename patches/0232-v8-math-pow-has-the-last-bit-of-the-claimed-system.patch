@@ -1,19 +1,22 @@
-Subject: [PATCH] v8: Math.pow has the last bit of the claimed Windows
+Subject: [PATCH] v8: Math.pow has the last bit of the claimed system
 
-V8 takes Math.pow and ** from the C library. The one of Chrome for Windows,
-glibc and the one of macOS round some results in ten thousand another way,
-and a page that compares a few thousand powers knows the system.
+V8 takes Math.pow and ** from the C library. Those of Windows, Linux and macOS
+round some results in a thousand another way, and a page that compares a few
+thousand powers knows the system.
 
-For a profile that claims Windows on Linux or macOS, V8 now computes the
-power as the C runtime in Chrome for Windows does. On 230,000 pairs of
-numbers no bit differs. Every compiler of V8 and constant folding call the
-one function that changes. Results that are exact, zero, infinite or NaN are
-the same on all systems and still come from the C library.
+For a profile that claims another system than the computer's, V8 now computes
+the power as the library of that system does. On ten million pairs of numbers
+no bit differs from Windows, from Linux or from a Mac with an Apple chip. Every
+compiler of V8 and constant folding call the one function that changes. Results
+that are exact, zero, infinite or NaN are the same on all systems.
+
+An Intel Mac has a library of its own. Only a profile on such a Mac claims it,
+and there it is the C library.
 
 All other functions of Math are V8's own and have the same bits everywhere.
 
 diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
-index 03c91489ad..01c050ae0a 100644
+index 03c91489ad..d8df1b326a 100644
 --- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 @@ -30,6 +30,7 @@
@@ -24,129 +27,124 @@ index 03c91489ad..01c050ae0a 100644
  #include "base/memory/scoped_refptr.h"
  #include "base/no_destructor.h"
  #include "base/numerics/safe_conversions.h"
-@@ -110,6 +111,7 @@
+@@ -108,6 +109,7 @@
+ #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
  #include "tools/v8_context_snapshot/buildflags.h"
++#include "v8/include/v8-claimed-pow.h"
  #include "v8/include/v8-initialization.h"
  #include "v8/include/v8-profiler.h"
-+#include "v8/include/v8-windows-pow.h"
  #include "v8/include/v8.h"
- 
- #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
-@@ -998,6 +1000,13 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+@@ -998,6 +1000,25 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
      create_histogram_callback = CreateHistogram;
      add_histogram_sample_callback = AddHistogramSample;
    }
-+#if !BUILDFLAG(IS_WIN)
 +  // AliasMode (0232): every C library has other last bits for Math.pow.
-+  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+      profile && profile->ua_platform() == "Windows") {
-+    v8::UseWindowsMathPow();
-+  }
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++#if !BUILDFLAG(IS_WIN)
++    if (profile->ua_platform() == "Windows") {
++      v8::UseMathPowOf(v8::MathPowSystem::kWindows);
++    }
 +#endif
++#if !BUILDFLAG(IS_LINUX)
++    if (profile->ua_platform() == "Linux") {
++      v8::UseMathPowOf(v8::MathPowSystem::kLinux);
++    }
++#endif
++#if !BUILDFLAG(IS_MAC) || defined(ARCH_CPU_X86_64)
++    if (profile->ua_platform() == "macOS" &&
++        profile->ua_architecture() == "arm") {
++      v8::UseMathPowOf(v8::MathPowSystem::kMacWithAppleChip);
++    }
++#endif
++  }
    v8::Isolate* isolate = V8PerIsolateData::Initialize(
        scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskRunner(),
        scheduler->V8BestEffortTaskRunner(), snapshot_mode,
 diff --git a/v8/BUILD.gn b/v8/BUILD.gn
-index c0959939f7..d281613dcd 100644
+index c0959939f7..8c463ca9fe 100644
 --- a/v8/BUILD.gn
 +++ b/v8/BUILD.gn
-@@ -4112,6 +4112,7 @@ v8_header_set("v8_headers") {
-     "include/v8-value.h",
-     "include/v8-wasm.h",
-     "include/v8-weak-callback-info.h",
-+    "include/v8-windows-pow.h",
-     "include/v8.h",
-   ]
- 
-@@ -4844,6 +4845,7 @@ v8_header_set("v8_internal_headers") {
-     "src/numbers/hash-seed.h",
-     "src/numbers/ieee754.h",
-     "src/numbers/math-random.h",
-+    "src/numbers/windows-pow.h",
-     "src/objects/all-objects-inl.h",
-     "src/objects/all-objects.h",
-     "src/objects/allocation-site-inl.h",
-@@ -6726,6 +6728,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
+@@ -4060,6 +4060,7 @@ v8_header_set("v8_headers") {
+   sources = [
+     "include/v8-array-buffer.h",
+     "include/v8-callbacks.h",
++    "include/v8-claimed-pow.h",
+     "include/v8-container.h",
+     "include/v8-context.h",
+     "include/v8-cpp-heap-external.h",
+@@ -4838,6 +4839,7 @@ v8_header_set("v8_internal_headers") {
+     "src/logging/runtime-call-stats-scope.h",
+     "src/logging/runtime-call-stats.h",
+     "src/logging/tracing-flags.h",
++    "src/numbers/claimed-pow.h",
+     "src/numbers/conversions-inl.h",
+     "src/numbers/conversions.h",
+     "src/numbers/hash-seed-inl.h",
+@@ -6722,6 +6724,7 @@ v8_cluster_source_set("v8_base_without_compiler") {
+     "src/logging/metrics.cc",
+     "src/logging/runtime-call-stats.cc",
+     "src/logging/tracing-flags.cc",
++    "src/numbers/claimed-pow.cc",
+     "src/numbers/conversions.cc",
      "src/numbers/hash-seed.cc",
      "src/numbers/ieee754.cc",
-     "src/numbers/math-random.cc",
-+    "src/numbers/windows-pow.cc",
-     "src/objects/abstract-code.cc",
-     "src/objects/backing-store.cc",
-     "src/objects/bigint.cc",
-diff --git a/v8/include/v8-windows-pow.h b/v8/include/v8-windows-pow.h
+diff --git a/v8/include/v8-claimed-pow.h b/v8/include/v8-claimed-pow.h
 new file mode 100644
-index 0000000000..66e3a7da32
+index 0000000000..bb4ffbe59f
 --- /dev/null
-+++ b/v8/include/v8-windows-pow.h
-@@ -0,0 +1,21 @@
++++ b/v8/include/v8-claimed-pow.h
+@@ -0,0 +1,24 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef INCLUDE_V8_WINDOWS_POW_H_
-+#define INCLUDE_V8_WINDOWS_POW_H_
++#ifndef INCLUDE_V8_CLAIMED_POW_H_
++#define INCLUDE_V8_CLAIMED_POW_H_
 +
 +#include "v8config.h"  // NOLINT(build/include_directory)
 +
 +namespace v8 {
 +
++/** The systems whose C libraries V8 can compute as. */
++enum class MathPowSystem { kWindows, kMacWithAppleChip, kLinux };
++
 +/**
-+ * Math.pow() and ** get the last bit that they have in Chrome for Windows.
++ * Math.pow() and ** get the last bit that they have in Chrome for |system|.
 + * Otherwise it is the one of the C library. Call this before the first Isolate
 + * is created. Not in v8.h, which nearly every file of Blink includes.
 + */
-+V8_EXPORT void UseWindowsMathPow();
++V8_EXPORT void UseMathPowOf(MathPowSystem system);
 +
 +}  // namespace v8
 +
-+#endif  // INCLUDE_V8_WINDOWS_POW_H_
-diff --git a/v8/src/numbers/ieee754.cc b/v8/src/numbers/ieee754.cc
-index 381c6c062e..6b964abde6 100644
---- a/v8/src/numbers/ieee754.cc
-+++ b/v8/src/numbers/ieee754.cc
-@@ -8,6 +8,7 @@
- 
- #include "src/base/ieee754.h"
- #include "src/flags/flags.h"
-+#include "src/numbers/windows-pow.h"
- 
- namespace v8::internal::math {
- 
-@@ -52,6 +53,7 @@ double pow(double x, double y) {
-       // differences in std::pow during differential correctness fuzzing.
-       return 42;
-     }
-+    if (g_use_windows_pow) return WindowsPow(x, y);  // AliasMode (0232)
-     return std::pow(x, y);
-   }
-   return base::ieee754::legacy::pow(x, y);
-diff --git a/v8/src/numbers/windows-pow.cc b/v8/src/numbers/windows-pow.cc
++#endif  // INCLUDE_V8_CLAIMED_POW_H_
+diff --git a/v8/src/numbers/claimed-pow.cc b/v8/src/numbers/claimed-pow.cc
 new file mode 100644
-index 0000000000..b003c6a878
+index 0000000000..f150633ffc
 --- /dev/null
-+++ b/v8/src/numbers/windows-pow.cc
-@@ -0,0 +1,529 @@
++++ b/v8/src/numbers/claimed-pow.cc
+@@ -0,0 +1,832 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+// The pow() that Chrome for Windows links from libucrt.lib, on a processor with
-+// FMA3. It is the one of Arm's optimized-routines (math/pow.c, Copyright (c)
-+// 2018-2020 Arm Limited, SPDX-License-Identifier: MIT OR Apache-2.0 WITH
-+// LLVM-exception) with 128 intervals for the logarithm and 256 for the
-+// exponential. The tables and the polynomials are Arm's.
++// The pow() of the C libraries that Chrome uses on Windows, on Linux and on a
++// Mac with an Apple chip. Those of Windows and Linux are the one of Arm's
++// optimized-routines (math/pow.c, Copyright (c) 2018-2020 Arm Limited,
++// SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception) on a
++// processor with FMA3. They differ in the steps of the exponential.
 +//
 +// Every __builtin_fma() below is one rounding and every other operation has its
 +// own, in this order. A compiler that joins or splits one changes last bits.
 +
-+#include "src/numbers/windows-pow.h"
++#include "src/numbers/claimed-pow.h"
 +
 +#include <bit>
 +#include <cmath>
 +#include <cstdint>
 +
-+#include "include/v8-windows-pow.h"
++#include "include/v8-claimed-pow.h"
 +#include "src/base/macros.h"
 +#include "src/codegen/cpu-features.h"
 +
@@ -154,22 +152,26 @@ index 0000000000..b003c6a878
 +
 +namespace v8 {
 +
-+void UseWindowsMathPow() { internal::math::g_use_windows_pow = true; }
-+
 +namespace internal::math {
 +
-+bool g_use_windows_pow = false;
++double (*g_claimed_pow)(double x, double y) = nullptr;
 +
 +namespace {
 +
 +constexpr uint64_t kSignBit = 0x8000000000000000;
 +constexpr uint64_t kOneBits = 0x3ff0000000000000;
++constexpr uint64_t kExponentBits = 0xfff0000000000000;
++
++V8_INLINE uint64_t Bits(double x) { return std::bit_cast<uint64_t>(x); }
++V8_INLINE double Double(uint64_t bits) { return std::bit_cast<double>(bits); }
++V8_INLINE uint32_t Top12(double x) {
++  return static_cast<uint32_t>(Bits(x) >> 52);
++}
++
++// Windows and Linux.
 +
 +constexpr double kLn2Hi = 0x1.62e42fefa38p-1;
 +constexpr double kLn2Lo = 0x1.ef35793c7673p-45;
-+constexpr double kInvLn2N = 0x1.71547652b82fep8;
-+constexpr double kNegLn2HiN = -0x1.62e42fefcp-9;
-+constexpr double kNegLn2LoN = 0x1.c610ca86c3899p-45;
 +
 +// The logarithm: 1/c, log(c) rounded, and the rest of log(c).
 +constexpr uint64_t kInvC[128] = {
@@ -496,24 +498,42 @@ index 0000000000..b003c6a878
 +// exp(r) - 1 - r = r^2 (C2 + r C3 + ...).
 +constexpr double kC2 = 0x1.ffffffffffdbdp-2;
 +constexpr double kC3 = 0x1.555555555543cp-3;
-+constexpr double kC4 = 0x1.55555cf16e1edp-5;
-+constexpr double kC5 = 0x1.1111167a4b553p-7;
 +
-+// z + kShift has round(z) from bit 16 up.
-+constexpr double kShift = 0x1800000000.8p0;
-+
-+V8_INLINE uint64_t Bits(double x) { return std::bit_cast<uint64_t>(x); }
-+V8_INLINE double Double(uint64_t bits) { return std::bit_cast<double>(bits); }
-+V8_INLINE uint32_t Top12(double x) {
-+  return static_cast<uint32_t>(Bits(x) >> 52);
-+}
++// The exponential of a library has N steps from one power of two to the next.
++struct ExpSteps {
++  int bits;  // log2(N)
++  double inv_ln2_n;
++  double neg_ln2_hi_n;
++  double neg_ln2_lo_n;
++  // z + shift has round(z) from bit |shift_bits| up.
++  double shift;
++  int shift_bits;
++  double c4;
++  double c5;
++};
++constexpr ExpSteps kWindowsSteps = {8,
++                                    0x1.71547652b82fep8,
++                                    -0x1.62e42fefcp-9,
++                                    0x1.c610ca86c3899p-45,
++                                    0x1800000000.8p0,
++                                    16,
++                                    0x1.55555cf16e1edp-5,
++                                    0x1.1111167a4b553p-7};
++constexpr ExpSteps kLinuxSteps = {7,
++                                  0x1.71547652b82fep7,
++                                  -0x1.62e42fefa0000p-8,
++                                  -0x1.cf79abc9e3b39p-47,
++                                  0x1.8p52,
++                                  0,
++                                  0x1.55555cf172b91p-5,
++                                  0x1.1111167a4d017p-7};
 +
 +// Returns log(x) and in |tail| what its rounding lost.
 +V8_INLINE double Log(uint64_t ix, double* tail) {
 +  const uint64_t tmp = ix - 0x3fe6955500000000;
 +  const int i = (tmp >> 45) & 127;
 +  const double k = static_cast<double>(static_cast<int64_t>(tmp) >> 52);
-+  const double z = Double(ix - (tmp & (uint64_t{0xfff} << 52)));
++  const double z = Double(ix - (tmp & kExponentBits));
 +  const double r = __builtin_fma(Double(kInvC[i]), z, -1.0);
 +  const double t1 = __builtin_fma(k, kLn2Hi, Double(kLogC[i]));
 +  const double t2 = t1 + r;
@@ -525,11 +545,11 @@ index 0000000000..b003c6a878
 +  const double hi = t2 + ar2;
 +  const double lo3 = __builtin_fma(ar, r, -ar2);
 +  const double lo4 = t2 - hi + ar2;
-+  const double p = __builtin_fma(
-+      ar2,
-+      __builtin_fma(ar2, __builtin_fma(r, kA[6], kA[5]),
-+                    __builtin_fma(r, kA[4], kA[3])),
-+      __builtin_fma(r, kA[2], kA[1]));
++  const double p =
++      __builtin_fma(ar2,
++                    __builtin_fma(ar2, __builtin_fma(r, kA[6], kA[5]),
++                                  __builtin_fma(r, kA[4], kA[3])),
++                    __builtin_fma(r, kA[2], kA[1]));
 +  const double lo = __builtin_fma(ar3, p, (lo3 + (lo1 + lo2)) + lo4);
 +  const double y = hi + lo;
 +  *tail = hi - y + lo;
@@ -560,6 +580,7 @@ index 0000000000..b003c6a878
 +}
 +
 +// Returns exp(x + tail), negative if |negative|.
++template <const ExpSteps& kSteps>
 +V8_INLINE double Exp(double x, double tail, bool negative) {
 +  const uint32_t exponent = Top12(x) & 0x7ff;
 +  if (exponent < 0x3c9) {
@@ -571,17 +592,18 @@ index 0000000000..b003c6a878
 +    const double result = x < 0 ? 0.0 : V8_INFINITY;
 +    return negative ? -result : result;
 +  }
-+  const uint64_t k = Bits(__builtin_fma(x, kInvLn2N, kShift)) >> 16;
++  const uint64_t k = Bits(__builtin_fma(x, kSteps.inv_ln2_n, kSteps.shift)) >>
++                     kSteps.shift_bits;
 +  const double kd = static_cast<double>(static_cast<int32_t>(k));
-+  double r = __builtin_fma(kd, kNegLn2HiN, x);
-+  r = __builtin_fma(kd, kNegLn2LoN, r);
++  double r = __builtin_fma(kd, kSteps.neg_ln2_hi_n, x);
++  r = __builtin_fma(kd, kSteps.neg_ln2_lo_n, r);
 +  r = r + tail;
-+  const int i = 2 * (k & 255);
++  const int i = 2 * ((k << (8 - kSteps.bits)) & 255);
 +  const uint64_t scale_bits =
-+      kExp[i + 1] + ((k + (negative ? 0x80000 : 0)) << 44);
++      kExp[i + 1] + (k << (52 - kSteps.bits)) + (negative ? kSignBit : 0);
 +  const double r2 = r * r;
 +  const double tmp = __builtin_fma(
-+      r2 * r2, __builtin_fma(r, kC5, kC4),
++      r2 * r2, __builtin_fma(r, kSteps.c5, kSteps.c4),
 +      __builtin_fma(r2, __builtin_fma(r, kC3, kC2), Double(kExp[i]) + r));
 +  if (exponent >= 0x408) {
 +    // |x| >= 512
@@ -590,6 +612,269 @@ index 0000000000..b003c6a878
 +  const double scale = Double(scale_bits);
 +  return __builtin_fma(scale, tmp, scale);
 +}
++
++template <const ExpSteps& kSteps>
++struct OfArm {
++  V8_INLINE static double Pow(uint64_t ix, double y, bool negative) {
++    double lo;
++    const double hi = Log(ix, &lo);
++    const double e_hi = y * hi;
++    const double e_lo = __builtin_fma(y, lo, __builtin_fma(y, hi, -e_hi));
++    return Exp<kSteps>(e_hi, e_lo, negative);
++  }
++};
++
++// A Mac with an Apple chip.
++
++// The logarithm: for c = 1 + i/128 or a number close to it, the upper halves of
++// the rest of log2(c) and of 1/c, and log2(c) rounded.
++constexpr uint64_t kAppleLog[258] = {
++    0x000000003ff00000, 0x0000000000000000, 0xbc0ebef93fefc068,
++    0x3f8706adaf949f49, 0x3bab0b5d3fef81a8, 0x3f96f6435f8f3269,
++    0x3c2ec7643fef445d, 0x3fa11d9d6edefdb8, 0x3bbbc33d3fef0871,
++    0x3fa6aa8c69f82995, 0x3b8261bf3feecc32, 0x3fac4a04287d6529,
++    0xbb6669b23fee920f, 0x3fb0e0c68e424ace, 0xbc0ca7313fee56ee,
++    0x3fb3add69167a803, 0xbc20d8513fee1e52, 0x3fb6617ac26d3c85,
++    0xbbc630d63fede50f, 0x3fb92246d1c79540, 0x3b74d1953fedad92,
++    0x3fbbd24b77dbb164, 0x3c043bb83fed7712, 0x3fbe7af7c8933e03,
++    0x3c6e54c13fed411b, 0x3fc090e9025eddd4, 0x3c1ef8a03fed0cfe,
++    0x3fc1db051c140737, 0xbc117e843fecd75d, 0x3fc33127811d49f6,
++    0xbc15ffe33feca3c2, 0x3fc47cbbf2792a04, 0x3bf265a13fec72bb,
++    0x3fc5b9eaf8e6028b, 0x3c423d8f3fec404b, 0x3fc70275f1837cd6,
++    0x3c438f233fec0df8, 0x3fc84c8ea3631e5b, 0x3bca3acf3febdc79,
++    0x3fc9937c528da973, 0xbb9531f63febac9a, 0x3fcad1d89ecd0361,
++    0x3c6563203feb7d57, 0x3fcc0e457f1a4606, 0xbc0c163d3feb4e23,
++    0x3fcd4c6ec7f0fa9b, 0xbbba40e13feb2043, 0x3fce83b51de1e130,
++    0xbbc7e2273feaf2f4, 0x3fcfb929fcb47417, 0xbc1c14b63feac4f8,
++    0x3fd07aa91b2ca230, 0x3bd5ff933fea985d, 0x3fd1150405368efc,
++    0x3c1cf38b3fea6c72, 0x3fd1adfba4172d24, 0x3c054efc3fea41fc,
++    0x3fd242d294235c3a, 0xbba4d3ba3fea1613, 0x3fd2ddbbfb7f3c85,
++    0xbc5100723fe9ec65, 0x3fd371b8e9222827, 0xbc7cd2013fe9c1f1,
++    0x3fd4096a3fa76078, 0x3bdf75713fe999e1, 0x3fd49976c7cfb747,
++    0xbc041a1c3fe971c7, 0x3fd52a89b6126155, 0xbbd3ca043fe9495a,
++    0x3fd5bdb10e1494ce, 0x3c039bdd3fe92122, 0x3fd65101a7359962,
++    0x3b93fcad3fe8fa0a, 0x3fd6e11602431b0e, 0x3c3c1b243fe8d2f8,
++    0x3fd771f64145b29f, 0x3c2f706a3fe8ada3, 0x3fd7fd3a0cd1729b,
++    0x3bd918b83fe887a8, 0x3fd88bc1f2b8fde1, 0xbc2608613fe861f5,
++    0x3fd91a168bad4093, 0xbbfe1d823fe83bac, 0x3fd9ab83601c2e99,
++    0xbc2aee253fe81812, 0x3fda338d65098fbf, 0x3c1a69003fe7f4e7,
++    0x3fdabab52f19a9cb, 0xbc0f037e3fe7d08a, 0x3fdb47463d06a5f0,
++    0x3c2340b73fe7adab, 0x3fdbcedccd4da020, 0xbbed72fc3fe78ac8,
++    0x3fdc574b4f99ab6d, 0xbc2e1aae3fe7674e, 0x3fdce2d8491411da,
++    0xbc5131033fe74516, 0x3fdd6a3ba17a98be, 0xbc118bbe3fe7237e,
++    0x3fddefe824a6fe07, 0x3c2e68a13fe701f8, 0x3fde760f0bc2be8b,
++    0x3c3ea09e3fe6e2c1, 0x3fdef3a91e17bbc9, 0xbc6f56bb3fe6c240,
++    0x3fdf77299fcad5de, 0x3c4a86963fe6a196, 0x3fdffc0dbd620500,
++    0xbc25c2883fe6810c, 0x3fe04097743d5c6f, 0x3c7fac703fe66156,
++    0x3fe081d335d14e25, 0x3c33a9f83fe6421b, 0x3fe0c26c86b500df,
++    0x3c6397df3fe6239f, 0x3fe101d26a8d3ec4, 0x3c4eed683fe6057d,
++    0x3fe140d32757ef1b, 0xbbdc85393fe5e6c8, 0x3fe181602d908fc1,
++    0x3c257ab03fe5c88f, 0x3fe1c1412597d32d, 0x3bc639043fe5ac59,
++    0x3fe1fd31c7e401e5, 0x3c5c090a3fe58e2f, 0x3fe23d9f51b99eb2,
++    0x3c167a3e3fe572b0, 0x3fe278a8c472c40f, 0xbbf2e2123fe5552c,
++    0xbfda8f468bea6bab, 0x3c50b09f3fe538c4, 0xbfda1401a35e2207,
++    0x3c3d724e3fe51da3, 0xbfd99dad548d5854, 0x3bdb2df33fe5014f,
++    0xbfd9217b478247c6, 0x3c7dc05c3fe4e5f6, 0xbfd8a8f65b8148dc,
++    0xbc6280263fe4cb44, 0xbfd832b8e69895b4, 0xbc42ec4d3fe4af97,
++    0xbfd7b78304d09278, 0x3be07f8f3fe494df, 0xbfd73ff3131de57a,
++    0x3c5aa8043fe47a6e, 0xbfd6c907a7936f76, 0xbc23a9d13fe46037,
++    0xbfd6528920cd0775, 0x3c157e153fe44758, 0xbfd5e190433aef0e,
++    0xbc1c5e8c3fe42d10, 0xbfd56998ac049478, 0xbc26d1ef3fe414a2,
++    0xbfd4f9884d6cfb2f, 0x3c57b5cf3fe3faa2, 0xbfd481adba3bc479,
++    0x3c4c44373fe3e1a4, 0xbfd40de517e6879c, 0xbc702b7b3fe3c990,
++    0xbfd39dce8d0c6f05, 0x3c7803ce3fe3b1bb, 0xbfd32e56a8c00a1e,
++    0xbc76ff603fe398b0, 0xbfd2b8a31c011109, 0x3bd74b4a3fe380a5,
++    0xbfd24714e481adf7, 0x3bd6010c3fe36a2c, 0xbfd1dc7279db548f,
++    0x3c48b8973fe351dc, 0xbfd16889c7153834, 0xbc2a84b23fe339e9,
++    0xbfd0f5cd7fa7752c, 0xbbd88c373fe323ac, 0xbfd08ac35435c943,
++    0xbbc6fbf93fe30c53, 0xbfd019dc059d0e54, 0x3bf111ca3fe2f6db,
++    0xbfcf6320a3e9eb20, 0xbbfb7cc43fe2e05b, 0xbfce87862d120f6b,
++    0xbbc4f1023fe2ca3a, 0xbfcdae8b05ec1659, 0x3c056e0a3fe2b461,
++    0xbfccd75698d83d8e, 0x3bf96f3e3fe29f22, 0xbfcc051d7f25d8c7,
++    0xbbec0f453fe28808, 0xbfcb1f77901c26d4, 0xbbf3bc703fe27389,
++    0xbfca52c7fa334e41, 0xbbbf1f003fe25d32, 0xbfc972ab200ae538,
++    0xbc6a2c6d3fe249c6, 0xbfc8aef62d76aa72, 0x3c41beab3fe233c6,
++    0xbfc7d04afe225801, 0xbc54f6153fe21f57, 0xbfc70088de1f5b2d,
++    0x3c290e853fe20b41, 0xbfc6336ad8a92825, 0xbba6ad5e3fe1f655,
++    0xbfc55cd01eaa9487, 0x3bc5753a3fe1e203, 0xbfc48b713902f7fe,
++    0xbbdbbf393fe1ce6e, 0xbfc3c0cc1d1b1692, 0xbb8ae1d33fe1bb6e,
++    0xbfc2fb577a193876, 0xbbd4d76f3fe1a8ac, 0xbfc2379731e9df8f,
++    0x3c0bb1b03fe194f0, 0xbfc168c50866af19, 0x3c3a48a53fe18154,
++    0xbfc09a5bcb833e9e, 0x3ba5a0983fe16ed7, 0xbfbfadd6b7f005b1,
++    0x3c0b41903fe15b12, 0xbfbe0a139ddec9d0, 0xbc4080e43fe14803,
++    0xbfbc73a3428818bc, 0x3bc9b8cb3fe1358a, 0xbfbae8051978c11b,
++    0xbc2d8b833fe12303, 0xbfb9598fa7feff2b, 0xbba7a1293fe11141,
++    0xbfb7da11dd576bbe, 0xbbe388f73fe0fe07, 0xbfb63919388d8212,
++    0x3bedc80c3fe0ed3a, 0xbfb4cb396209a15a, 0x3c597adf3fe0da57,
++    0xbfb32e39f0a97dd1, 0x3bfa2e1c3fe0ca09, 0xbfb1c83bbb91b133,
++    0x3b44b8943fe0b80b, 0xbfb03b9bf822af8e, 0x3bc4ae6c3fe0a76c,
++    0xbfad977378a15b0c, 0xbc473d493fe095dd, 0xbfaa8b0f9d7eed2f,
++    0x3bfc4c603fe084a8, 0xbfa78b28a5f18eb0, 0xbbc08d1e3fe07294,
++    0xbfa461023c6c2b3f, 0x3b9e5abc3fe062fa, 0xbfa1a30ab127d27f,
++    0xbbf9605e3fe05187, 0xbf9d1dafa56778af, 0x3bcf176c3fe04027,
++    0xbf96f5700660f22d, 0x3c1200bd3fe02fe4, 0xbf912c35b1e2912e,
++    0xbc1b6a1c3fe01f94, 0xbf86b1027d8347ea, 0x3b806a723fe00f11,
++    0xbf75b2440dc383d5, 0x000000003fe00000, 0x0000000000000000,
++};
++
++// The exponential: 2^(k/128) and the rest of it.
++constexpr uint64_t kAppleExp[256] = {
++    0x3ff0000000000000, 0x0000000000000000, 0x3ff0163da9fb3335,
++    0xbd13a4bc88ab6f0b, 0x3ff02c9a3e778061, 0x3ce91137d36a5dac,
++    0x3ff04315e86e7f85, 0x3d079d9482b6e550, 0x3ff059b0d3158574,
++    0xbd04ca556a1b2fa8, 0x3ff0706b29ddf6de, 0x3d040ee9a808de1d,
++    0x3ff0874518759bc8, 0xbcd87a10f84f53b7, 0x3ff09e3ecac6f383,
++    0xbd0801b99f4f5b18, 0x3ff0b5586cf9890f, 0xbd1106d9ba253401,
++    0x3ff0cc922b7247f7, 0xbd06269675ff4e35, 0x3ff0e3ec32d3d1a2,
++    0xbcb62d2d983e6844, 0x3ff0fb66affed31b, 0x3ce2c399e6b423b5,
++    0x3ff11301d0125b51, 0x3d0ec8769e7386f7, 0x3ff12abdc06c31cc,
++    0x3cc7cf4b389b60d3, 0x3ff1429aaea92de0, 0x3d09a8cab70c1007,
++    0x3ff15a98c8a58e51, 0xbcf846f8d141b1d0, 0x3ff172b83c7d517b,
++    0x3cf73c5aec1a0547, 0x3ff18af9388c8dea, 0x3d0673a724b46d55,
++    0x3ff1a35beb6fcb75, 0xbd03dd2c819e0908, 0x3ff1bbe084045cd4,
++    0x3d107b9a3e9b6a86, 0x3ff1d4873168b9aa, 0xbd136c3949dfc34e,
++    0x3ff1ed5022fcd91d, 0x3d07039d1ea652dc, 0x3ff2063b88628cd6,
++    0xbd03118ae698d206, 0x3ff21f49917ddc96, 0xbcf7c551db68456f,
++    0x3ff2387a6e756238, 0xbd1045c6a6d3eecb, 0x3ff251ce4fb2a63f,
++    0xbd00db2bd14acf32, 0x3ff26b4565e27cdd, 0xbcf77bf4b6a48214,
++    0x3ff284dfe1f56381, 0x3d1063b457a17edb, 0x3ff29e9df51fdee1,
++    0xbcfb5d8e0885ab1b, 0x3ff2b87fd0dad990, 0x3cb5038687737bee,
++    0x3ff2d285a6e4030b, 0xbd03a1fee8c9225c, 0x3ff2ecafa93e2f56,
++    0xbce5b2c9eff60911, 0x3ff306fe0a31b715, 0xbcfbd9046b69ea24,
++    0x3ff32170fc4cd831, 0xbd000e3e54fb7d75, 0x3ff33c08b26416ff,
++    0xbd06fc3180aac683, 0x3ff356c55f929ff1, 0x3d005491f94cc017,
++    0x3ff371a7373aa9cb, 0x3d0a6409cdf25d3a, 0x3ff38cae6d05d866,
++    0x3d120e5f6745f2e3, 0x3ff3a7db34e59ff7, 0x3ce9b570deeb4717,
++    0x3ff3c32dc313a8e5, 0x3d121abaf1248342, 0x3ff3dea64c123422,
++    0xbcff31b9fb32e2e4, 0x3ff3fa4504ac801c, 0x3d0b83c7e85e695f,
++    0x3ff4160a21f72e2a, 0x3cd1c8d3f3908470, 0x3ff431f5d950a897,
++    0x3cf452cbd4449600, 0x3ff44e086061892d, 0xbcbbf96ee8afb9fb,
++    0x3ff46a41ed1d0057, 0xbd10283b91b051a3, 0x3ff486a2b5c13cd0,
++    0xbce637bd8150db7d, 0x3ff4a32af0d7d3de, 0xbd0cd9f521d33a36,
++    0x3ff4bfdad5362a27, 0xbcf04715f70da237, 0x3ff4dcb299fddd0d,
++    0xbd0b942d586961a7, 0x3ff4f9b2769d2ca7, 0x3d06c785171c0daa,
++    0x3ff516daa2cf6642, 0x3d013802b6c9135a, 0x3ff5342b569d4f82,
++    0x3cf1f0a88738ea6a, 0x3ff551a4ca5d920f, 0x3cffd7a06db1d675,
++    0x3ff56f4736b527da, 0xbd0bb5c29f573dd8, 0x3ff58d12d497c7fd,
++    0xbcf3e81d7478cc39, 0x3ff5ab07dd485429, 0xbd07a560f05eeddb,
++    0x3ff5c9268a5946b7, 0xbcadfa723ae1bf17, 0x3ff5e76f15ad2148,
++    0xbd0d2407ce0f6433, 0x3ff605e1b976dc09, 0x3d04d74bbcd33652,
++    0x3ff6247eb03a5585, 0x3d0457f6a88ab15f, 0x3ff6434634ccc320,
++    0x3cfd5305865039df, 0x3ff6623882552225, 0x3d0c93b642e08a78,
++    0x3ff68155d44ca973, 0xbcd0a350f225390e, 0x3ff6a09e667f3bcd,
++    0x3d0c6cdcb8cfcc24, 0x3ff6c012750bdabf, 0x3ce2cec326ee0b73,
++    0x3ff6dfb23c651a2f, 0x3cdbff379bac560e, 0x3ff6ff7df9519484,
++    0x3cf85304766e7062, 0x3ff71f75e8ec5f74, 0x3cf1669aa6aea2d3,
++    0x3ff73f9a48a58174, 0x3d008a8544a7c319, 0x3ff75feb564267c9,
++    0x3cffe19bb8ecd7c4, 0x3ff780694fde5d3f, 0xbd07f77c42eaf147,
++    0x3ff7a11473eb0187, 0x3cf39ea4b4e0a91d, 0x3ff7c1ed0130c132,
++    0xbd0e308095c8fab2, 0x3ff7e2f336cf4e62, 0xbcdfa03bd08bcda3,
++    0x3ff80427543e1a12, 0x3d01c4a6d87e2162, 0x3ff82589994cce13,
++    0x3d0c01c85abda967, 0x3ff8471a4623c7ad, 0x3cf79da32bfd8963,
++    0x3ff868d99b4492ed, 0x3d0e0ce7d31c17b4, 0x3ff88ac7d98a6699,
++    0xbd080f72957b0484, 0x3ff8ace5422aa0db, 0xbd056f6cd720fba3,
++    0x3ff8cf3216b5448c, 0x3cdf530b22c146b2, 0x3ff8f1ae99157736,
++    0xbcf42bc69235780f, 0x3ff9145b0b91ffc6, 0x3d0b766e6aa0a1df,
++    0x3ff93737b0cdc5e5, 0x3cd565b633aaadee, 0x3ff95a44cbc8520f,
++    0x3ce44c91b60b1f8d, 0x3ff97d829fde4e50, 0x3d0a58fa485235a1,
++    0x3ff9a0f170ca07ba, 0x3cff6ff7608a3078, 0x3ff9c49182a3f090,
++    0xbce984806660caa6, 0x3ff9e86319e32323, 0xbce582eb35cac3f3,
++    0x3ffa0c667b5de565, 0x3d0125694bb46c7e, 0x3ffa309bec4a2d33,
++    0xbd038e88295250ef, 0x3ffa5503b23e255d, 0x3d099593455a26b5,
++    0x3ffa799e1330b358, 0xbd083bde4707301a, 0x3ffa9e6b5579fdbf,
++    0xbcfd72d3f1e40a93, 0x3ffac36bbfd3f37a, 0x3cfb3ad1802c5436,
++    0x3ffae89f995ad3ad, 0xbd0445b6038d7018, 0x3ffb0e07298db666,
++    0x3d07c789b4248453, 0x3ffb33a2b84f15fb, 0x3ccf667a98d32ac1,
++    0x3ffb59728de5593a, 0x3d0801f60c88f9bd, 0x3ffb7f76f2fb5e47,
++    0x3ce1eb0404780ad1, 0x3ffba5b030a1064a, 0x3d09df3f08eda153,
++    0x3ffbcc1e904bc1d2, 0xbcee4bb29d39c3a3, 0x3ffbf2c25bd71e09,
++    0x3d0998b2be294a3f, 0x3ffc199bdd85529c, 0xbcec08f260a0042a,
++    0x3ffc40ab5fffd07a, 0xbd0647d6355e9b74, 0x3ffc67f12e57d14b,
++    0xbcfe1e92a1c04f0d, 0x3ffc8f6d9406e7b5, 0xbcdc920234dbf34d,
++    0x3ffcb720dcef9069, 0xbce0e49a8304ef1f, 0x3ffcdf0b555dc3fa,
++    0x3cf7dc824b04c033, 0x3ffd072d4a07897c, 0x3d06d9ab77ff22ef,
++    0x3ffd2f87080d89f2, 0x3d072904080a5c48, 0x3ffd5818dcfba487,
++    0xbcedc682d68358e2, 0x3ffd80e316c98398, 0x3cfaca05497de9c9,
++    0x3ffda9e603db3285, 0xbd05e51917091778, 0x3ffdd321f301b460,
++    0xbcfd2ec7bfc90fd9, 0x3ffdfc97337b9b5f, 0x3cfb2b6b3f445f87,
++    0x3ffe264614f5a129, 0x3d02277152860520, 0x3ffe502ee78b3ff6,
++    0xbcede1319abb2ae2, 0x3ffe7a51fbc74c83, 0xbcfc86cfb6cd46e4,
++    0x3ffea4afa2a490da, 0x3d070ed6ccceec4b, 0x3ffecf482d8e67f1,
++    0x3d05693ab0188765, 0x3ffefa1bee615a27, 0xbd063124664aaf80,
++    0x3fff252b376bba97, 0xbcfd19790d732ab4, 0x3fff50765b6e4540,
++    0xbd0309e68da0499f, 0x3fff7bfdad9cbe14, 0x3d05cc2651e079fb,
++    0x3fffa7c1819e90d8, 0xbcf0fa4931906b80, 0x3fffd3c22b8f71f1,
++    0xbccb71923d729650,
++};
++
++struct OfApple {
++  V8_INLINE static double Pow(uint64_t ix, double y, bool negative) {
++    // x = z * 2^n, and z * (1/c) = 1 + r + r_lo.
++    const uint64_t mantissa = ix & ~kExponentBits;
++    const int i = 2 * ((mantissa + (uint64_t{1} << 44)) >> 45);
++    const double n = static_cast<double>(
++        static_cast<int64_t>(ix - 0x3fe7f00000000000) >> 52);
++    const double inv_c = Double(kAppleLog[i] << 32);
++    const double log_c = Double(kAppleLog[i + 1]);
++    const double log_c_lo = Double(kAppleLog[i] >> 32 << 32);
++    const double z = Double(mantissa | kOneBits);
++    const double z_hi = Double(Bits(z) >> 21 << 21);
++    const double product = inv_c * z;
++    const double r = product - 1.0;
++    const double r_lo =
++        __builtin_fma(inv_c, z - z_hi, __builtin_fma(inv_c, z_hi, -product));
++
++    // log2(1 + r + r_lo) = s + s_lo + q
++    double q = __builtin_fma(r, -0x1.714b312ffc98ep-3, 0x1.a619f928980a6p-3);
++    q = __builtin_fma(r, q, -0x1.ec709dd391af8p-3);
++    q = __builtin_fma(r, q, 0x1.2776c50e28d61p-2);
++    q = __builtin_fma(r, q, -0x1.71547652b82c7p-2);
++    const double r2 = r * r;
++    q = (r2 * r2) * q;
++    constexpr double kB3 = 0x1.ec709dc3a04p-2;
++    constexpr double kB2 = -0x1.71547652b82fep-1;
++    constexpr double kB1 = 0x1.71547652b82fep0;
++    const double b = __builtin_fma(kB3, r, kB2);
++    double b_lo =
++        __builtin_fma(0x1.746f307c00c8ep-58, r, -0x1.77aa5cbc36d0fp-57);
++    b_lo = __builtin_fma(kB3, r_lo, b_lo);
++    b_lo = __builtin_fma(kB3, r, -(b - kB2)) + b_lo;
++    const double a = __builtin_fma(b, r, kB1);
++    double a_lo = __builtin_fma(b_lo, r, 0x1.777cbae0ed1aap-56);
++    a_lo = __builtin_fma(b, r_lo, a_lo);
++    a_lo = __builtin_fma(b, r, -(a - kB1)) + a_lo;
++    const double s = a * r;
++    double s_lo = __builtin_fma(a, r_lo, a_lo * r);
++    s_lo = __builtin_fma(a, r, -s) + s_lo;
++
++    // log2(x) = hi + lo, where the last bit of hi is 0.
++    const double hi = Double(Bits(((n + log_c) + s) + q) & ~uint64_t{1});
++    const double lo = (log_c_lo + ((((n - hi) + log_c) + s) + q)) + s_lo;
++
++    // 128 y log2(x) = e_hi + e_lo = k + f + e_lo
++    const double y128 = y * 128.0;
++    const double e_hi = y128 * hi;
++    const double e_lo = __builtin_fma(y128, lo, __builtin_fma(y128, hi, -e_hi));
++    if (e_hi > 131200.0) return negative ? -V8_INFINITY : V8_INFINITY;
++    if (e_hi < -137600.0) return negative ? -0.0 : 0.0;
++    const double floor = std::floor(e_hi);
++    const uint64_t k = static_cast<uint64_t>(static_cast<int64_t>(floor));
++    const double f = e_hi - floor;
++    const double g = (e_lo - Double(kAppleExp[2 * (k & 127) + 1])) + f;
++    double p = __builtin_fma(f, 0x1.5e52272171bcdp-45, 0x1.3b2a8abdac87bp-35);
++    p = __builtin_fma(f, p, 0x1.c6b08d783107ap-26);
++    p = __builtin_fma(g, p, 0x1.ebfbdff82bda7p-17);
++    p = __builtin_fma(g, p, 0x1.62e42fefa39efp-8);
++    p = g * p;
++
++    // The exponent of k in two factors, because the result can be subnormal.
++    const uint64_t first = (k << 44) & kExponentBits;
++    const uint64_t second = ((k << 45) & kExponentBits) - first;
++    const double scale =
++        Double((first ^ (negative ? kSignBit : 0)) + kAppleExp[2 * (k & 127)]);
++    return __builtin_fma(scale, p, scale) * Double(second + kOneBits);
++  }
++};
 +
 +// Whether |y|, not zero and finite, is an odd or an even integer.
 +enum class Integer { kNo, kOdd, kEven };
@@ -602,6 +887,8 @@ index 0000000000..b003c6a878
 +  return iy & one ? Integer::kOdd : Integer::kEven;
 +}
 +
++// All libraries agree where the result is exact, or too large or too small.
++template <typename Library>
 +V8_INLINE double Pow(double x, double y) {
 +  if (y == 1.0) return x;
 +  uint64_t ix = Bits(x);
@@ -627,58 +914,89 @@ index 0000000000..b003c6a878
 +    // A subnormal |x|, with the exponent that it has.
 +    ix = (Bits(Double(ix) * 0x1p52) & ~kSignBit) - (uint64_t{52} << 52);
 +  }
-+  double lo;
-+  const double hi = Log(ix, &lo);
-+  const double e_hi = y * hi;
-+  const double e_lo = __builtin_fma(y, lo, __builtin_fma(y, hi, -e_hi));
-+  return Exp(e_hi, e_lo, negative);
++  return Library::Pow(ix, y, negative);
 +}
 +
 +#if V8_HOST_ARCH_X64 && V8_TARGET_ARCH_X64
 +// The same with the instructions of FMA3 for __builtin_fma(), which is a call
 +// into the C library without them.
++template <typename Library>
 +__attribute__((target("fma"))) double PowWithFma3(double x, double y) {
-+  return Pow(x, y);
++  return Pow<Library>(x, y);
 +}
 +#endif
 +
-+}  // namespace
-+
-+double WindowsPow(double x, double y) {
++template <typename Library>
++double ClaimedPow(double x, double y) {
 +  if (!std::isfinite(x) || !std::isfinite(y) || x == 0 || y == 0) {
 +    return std::pow(x, y);
 +  }
 +#if V8_HOST_ARCH_X64 && V8_TARGET_ARCH_X64
-+  if (CpuFeatures::IsSupported(FMA3)) return PowWithFma3(x, y);
++  if (CpuFeatures::IsSupported(FMA3)) return PowWithFma3<Library>(x, y);
 +#endif
-+  return Pow(x, y);
++  return Pow<Library>(x, y);
 +}
 +
++}  // namespace
++
 +}  // namespace internal::math
++
++void UseMathPowOf(MathPowSystem system) {
++  using namespace internal::math;
++  switch (system) {
++    case MathPowSystem::kWindows:
++      g_claimed_pow = &ClaimedPow<OfArm<kWindowsSteps>>;
++      break;
++    case MathPowSystem::kMacWithAppleChip:
++      g_claimed_pow = &ClaimedPow<OfApple>;
++      break;
++    case MathPowSystem::kLinux:
++      g_claimed_pow = &ClaimedPow<OfArm<kLinuxSteps>>;
++      break;
++  }
++}
++
 +}  // namespace v8
-diff --git a/v8/src/numbers/windows-pow.h b/v8/src/numbers/windows-pow.h
+diff --git a/v8/src/numbers/claimed-pow.h b/v8/src/numbers/claimed-pow.h
 new file mode 100644
-index 0000000000..3df39d71aa
+index 0000000000..6aad4edaf6
 --- /dev/null
-+++ b/v8/src/numbers/windows-pow.h
-@@ -0,0 +1,20 @@
++++ b/v8/src/numbers/claimed-pow.h
+@@ -0,0 +1,17 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
 +
-+#ifndef V8_NUMBERS_WINDOWS_POW_H_
-+#define V8_NUMBERS_WINDOWS_POW_H_
++#ifndef V8_NUMBERS_CLAIMED_POW_H_
++#define V8_NUMBERS_CLAIMED_POW_H_
 +
 +namespace v8::internal::math {
 +
-+// Whether v8::UseWindowsMathPow() was called.
-+extern bool g_use_windows_pow;
-+
-+// Returns |x| to the power of |y| with the last bit that Chrome for Windows
-+// gives it. std::pow is the one of the C library, and no two systems have the
-+// same.
-+double WindowsPow(double x, double y);
++// Set by v8::UseMathPowOf(): |x| to the power of |y| with the last bit that
++// Chrome for the claimed system gives it. Without it, std::pow is right, which
++// is the one of the C library.
++extern double (*g_claimed_pow)(double x, double y);
 +
 +}  // namespace v8::internal::math
 +
-+#endif  // V8_NUMBERS_WINDOWS_POW_H_
++#endif  // V8_NUMBERS_CLAIMED_POW_H_
+diff --git a/v8/src/numbers/ieee754.cc b/v8/src/numbers/ieee754.cc
+index 381c6c062e..1d05aa13c3 100644
+--- a/v8/src/numbers/ieee754.cc
++++ b/v8/src/numbers/ieee754.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "src/base/ieee754.h"
+ #include "src/flags/flags.h"
++#include "src/numbers/claimed-pow.h"
+ 
+ namespace v8::internal::math {
+ 
+@@ -52,6 +53,7 @@ double pow(double x, double y) {
+       // differences in std::pow during differential correctness fuzzing.
+       return 42;
+     }
++    if (g_claimed_pow) return g_claimed_pow(x, y);  // AliasMode (0232)
+     return std::pow(x, y);
+   }
+   return base::ieee754::legacy::pow(x, y);

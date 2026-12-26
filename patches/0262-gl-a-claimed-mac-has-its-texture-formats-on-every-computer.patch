@@ -1,0 +1,575 @@
+Subject: [PATCH] gl: a claimed Mac has its texture formats on every computer
+
+Every Mac with an Apple chip has the compressed texture formats ETC1, ETC2 and
+ASTC. A Windows computer and an Intel Mac have none of them, and a list of the
+WebGL extensions can only leave out what the driver has. So a macOS profile
+there had 36 extensions, and WebGPU listed the same formats.
+
+A name alone would break the 3D pages that take ASTC first. ANGLE now decodes
+these formats when the claimed card has them and this computer's card has not.
+The page still has a texture of its compressed format: the same calls succeed
+and fail as on a Mac. The decoder for ASTC is the one that SwiftShader has.
+
+A Mac has 32 binding points for uniform blocks too, and Direct3D 24. They are
+slots of ANGLE's front end, so a page can have as many as the claim says.
+
+diff --git a/third_party/angle/BUILD.gn b/third_party/angle/BUILD.gn
+index 0c2f31c1e7..ea4bdc3e11 100644
+--- a/third_party/angle/BUILD.gn
++++ b/third_party/angle/BUILD.gn
+@@ -705,6 +705,12 @@ angle_static_library("angle_image_util") {
+   public_configs += [ ":angle_image_util_config" ]
+   public_deps = [ ":angle_image_util_headers" ]
+ 
++  # AliasMode (0262): SwiftShader's decoder for ASTC.
++  if (!angle_has_astc_encoder) {
++    deps = [ "//third_party/swiftshader/src/Device:astc_encoder" ]
++    include_dirs = [ "//third_party/swiftshader/third_party/astc-encoder/Source" ]
++  }
++
+   if (angle_has_astc_encoder) {
+     public_deps += [ "third_party/astc-encoder:astcenc" ]
+     include_dirs = [ "third_party/astc-encoder/src/Source/" ]
+diff --git a/third_party/angle/src/image_util/AstcDecompressorSwiftShader.cpp b/third_party/angle/src/image_util/AstcDecompressorSwiftShader.cpp
+new file mode 100644
+index 0000000000..d868c740ff
+--- /dev/null
++++ b/third_party/angle/src/image_util/AstcDecompressorSwiftShader.cpp
+@@ -0,0 +1,124 @@
++//
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++//
++
++// AstcDecompressorSwiftShader.cpp: Decodes ASTC-encoded textures with the decoder that SwiftShader
++// has. Chromium does not check out ANGLE's own (AliasMode 0262).
++
++#ifdef UNSAFE_BUFFERS_BUILD
++#    pragma allow_unsafe_buffers
++#endif
++
++#include <string.h>
++
++#include <algorithm>
++#include <memory>
++#include <mutex>
++
++#include "astc_codec_internals.h"
++#include "common/SimpleMutex.h"
++#include "image_util/AstcDecompressor.h"
++
++namespace angle
++{
++namespace
++{
++
++constexpr size_t kBlockBytes = 16;
++
++struct BlockSizeDeleter
++{
++    void operator()(block_size_descriptor *blockSize)
++    {
++        term_block_size_descriptor(blockSize);
++        delete blockSize;
++    }
++};
++
++uint8_t ToByte(float value)
++{
++    // False for a NaN too.
++    return value > 0.0f ? static_cast<uint8_t>(std::min(value, 1.0f) * 255.0f + 0.5f) : 0;
++}
++
++class AstcDecompressorSwiftShader : public AstcDecompressor
++{
++  public:
++    AstcDecompressorSwiftShader() { build_quantization_mode_table(); }
++
++    bool available() const override { return true; }
++
++    int32_t decompress(std::shared_ptr<WorkerThreadPool> singleThreadPool,
++                       std::shared_ptr<WorkerThreadPool> multiThreadPool,
++                       uint32_t imgWidth,
++                       uint32_t imgHeight,
++                       uint32_t blockWidth,
++                       uint32_t blockHeight,
++                       const uint8_t *input,
++                       size_t inputLength,
++                       uint8_t *output) override
++    {
++        const size_t blocksX = (imgWidth + blockWidth - 1) / blockWidth;
++        const size_t blocksY = (imgHeight + blockHeight - 1) / blockHeight;
++        if (inputLength < blocksX * blocksY * kBlockBytes)
++        {
++            return -1;
++        }
++
++        std::lock_guard<angle::SimpleMutex> lock(mMutex);
++        // The tables of a block size take milliseconds, and the levels of a texture share them.
++        if (!mBlockSize || mBlockSize->xdim != static_cast<int>(blockWidth) ||
++            mBlockSize->ydim != static_cast<int>(blockHeight))
++        {
++            mBlockSize.reset(new block_size_descriptor);
++            init_block_size_descriptor(blockWidth, blockHeight, 1, mBlockSize.get());
++        }
++
++        auto symbols = std::make_unique<symbolic_compressed_block>();
++        auto texels  = std::make_unique<imageblock>();
++        for (size_t blockY = 0; blockY < blocksY; ++blockY)
++        {
++            const size_t top  = blockY * blockHeight;
++            const size_t rows = std::min<size_t>(blockHeight, imgHeight - top);
++            for (size_t blockX = 0; blockX < blocksX; ++blockX, input += kBlockBytes)
++            {
++                const size_t left    = blockX * blockWidth;
++                const size_t columns = std::min<size_t>(blockWidth, imgWidth - left);
++                physical_compressed_block block;
++                memcpy(&block, input, kBlockBytes);
++                physical_to_symbolic(mBlockSize.get(), block, symbols.get());
++                // The values of an LDR block are the same in this mode.
++                decompress_symbolic_block(DECODE_HDR, mBlockSize.get(), 0, 0, 0, symbols.get(),
++                                          texels.get());
++                for (size_t y = 0; y < rows; ++y)
++                {
++                    const float *in = &texels->orig_data[y * blockWidth * 4];
++                    std::transform(in, in + columns * 4, output + ((top + y) * imgWidth + left) * 4,
++                                   ToByte);
++                }
++            }
++        }
++        return 0;
++    }
++
++    const char *getStatusString(int32_t statusCode) const override
++    {
++        return statusCode == 0 ? "OK" : "Not enough ASTC data";
++    }
++
++  private:
++    angle::SimpleMutex mMutex;
++    std::unique_ptr<block_size_descriptor, BlockSizeDeleter> mBlockSize;
++};
++
++}  // namespace
++
++AstcDecompressor &AstcDecompressor::get()
++{
++    static AstcDecompressorSwiftShader *instance = new AstcDecompressorSwiftShader();
++    return *instance;
++}
++
++}  // namespace angle
+diff --git a/third_party/angle/src/libANGLE/Caps.h b/third_party/angle/src/libANGLE/Caps.h
+index 07b356d184..ad3a6ab8cd 100644
+--- a/third_party/angle/src/libANGLE/Caps.h
++++ b/third_party/angle/src/libANGLE/Caps.h
+@@ -143,6 +143,12 @@ struct Limitations
+     // ASTC texture support is emulated.
+     bool emulatedAstc = false;
+ 
++    // AliasMode (0262): formats of the claimed card that this computer's card lacks. Texture
++    // stores such a texture decoded.
++    bool decodesEtc1 = false;
++    bool decodesEtc2 = false;
++    bool decodesAstc = false;
++
+     // D3D does not support compressed textures where the base mip level is not a multiple of 4
+     bool compressedBaseMipLevelMultipleOfFour = false;
+ 
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+index 5d9c8dab9b..9cc381c041 100644
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -189,6 +189,16 @@ void ApplyProfileIntegerCaps(Caps *caps)
+         }
+     }
+ 
++    // AliasMode (0262): the binding points for uniform blocks are slots of this front end. Direct3D
++    // gives as many of them as a program can use, and a Mac has more.
++    int64_t bindings = 0;
++    if (GetProfileIntegerCap("MAX_UNIFORM_BUFFER_BINDINGS", &bindings) &&
++        (angle::IsWindows() || bindings < caps->maxUniformBufferBindings))
++    {
++        caps->maxUniformBufferBindings = static_cast<GLint>(
++            std::min<int64_t>(bindings, IMPLEMENTATION_MAX_UNIFORM_BUFFER_BINDINGS));
++    }
++
+     int64_t blockSize = 0;
+     if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
+     {
+@@ -4747,6 +4757,34 @@ void Context::initCaps()
+ 
+     bool disableProgramBinary = mDisplay->getFrontendFeatures().disableProgramBinary.enabled;
+ 
++    // AliasMode (0262): a page can use the texture formats of the claimed card that this computer's
++    // card lacks. The embedder names them as bits: ETC2, ETC1, ASTC, and ASTC with HDR.
++    int64_t claimedFormats = 0;
++    if (mWebGLContext && GetProfileIntegerCap("APOSTATE_TEXTURE_FORMATS", &claimedFormats))
++    {
++        Limitations *decoded = mState.getMutableLimitations();
++        if ((claimedFormats & 1) != 0 && !mSupportedExtensions.compressedTextureEtcANGLE)
++        {
++            decoded->decodesEtc2                           = true;
++            mSupportedExtensions.compressedTextureEtcANGLE = true;
++        }
++        if ((claimedFormats & 2) != 0 && !mSupportedExtensions.compressedETC1RGB8TextureOES)
++        {
++            decoded->decodesEtc1                                 = true;
++            mSupportedExtensions.compressedETC1RGB8TextureOES    = true;
++            mSupportedExtensions.compressedETC1RGB8SubTextureEXT = true;
++        }
++        const bool astcHdr = (claimedFormats & 8) != 0;
++        if ((claimedFormats & 4) != 0 &&
++            !(astcHdr ? mSupportedExtensions.textureCompressionAstcHdrKHR
++                      : mSupportedExtensions.textureCompressionAstcLdrKHR))
++        {
++            decoded->decodesAstc                              = true;
++            mSupportedExtensions.textureCompressionAstcLdrKHR = true;
++            mSupportedExtensions.textureCompressionAstcHdrKHR = astcHdr;
++        }
++    }
++
+     // If we're capturing application calls for replay, apply some feature limits to increase
+     // portability of the trace.
+     if (getShareGroup()->getFrameCaptureShared()->enabled() ||
+@@ -4967,6 +5005,12 @@ void Context::updateCaps()
+     for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
+     {
+         TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
++        // AliasMode (0262): Texture stores this format as one that every card has.
++        if (GetDecodedFormat(getLimitations(), sizedInternalFormat) != GL_NONE)
++        {
++            formatCaps.texturable = true;
++            formatCaps.filterable = true;
++        }
+         const InternalFormat &formatInfo = GetSizedInternalFormatInfo(sizedInternalFormat);
+ 
+         // Update the format caps based on the client version and extensions.
+diff --git a/third_party/angle/src/libANGLE/Texture.cpp b/third_party/angle/src/libANGLE/Texture.cpp
+index 18c14bf153..900a9ae325 100644
+--- a/third_party/angle/src/libANGLE/Texture.cpp
++++ b/third_party/angle/src/libANGLE/Texture.cpp
+@@ -9,8 +9,10 @@
+ #include "libANGLE/Texture.h"
+ #include "common/unsafe_buffers.h"
+ 
++#include "common/MemoryBuffer.h"
+ #include "common/mathutil.h"
+ #include "common/utilities.h"
++#include "image_util/loadimage.h"
+ #include "libANGLE/Config.h"
+ #include "libANGLE/Context.h"
+ #include "libANGLE/Display.h"
+@@ -55,8 +57,131 @@ InitState DetermineInitState(const Context *context, Buffer *unpackBuffer, const
+ 
+     return (!pixels && !unpackBuffer) ? InitState::MayNeedInit : InitState::Initialized;
+ }
++
++// AliasMode (0262): the page's compressed image, as an image of GetDecodedFormat().
++angle::Result DecodeImage(const Context *context,
++                          GLenum internalFormat,
++                          GLenum decodedFormat,
++                          const Extents &size,
++                          size_t imageSize,
++                          const uint8_t *pixels,
++                          angle::MemoryBuffer *decoded)
++{
++    rx::ContextImpl *contextImpl = context->getImplementation();
++    const InternalFormat &info   = GetSizedInternalFormatInfo(internalFormat);
++    GLuint rowPitch              = 0;
++    GLuint depthPitch            = 0;
++    ANGLE_CHECK_GL_MATH(contextImpl, info.computeCompressedImageRowPitch(size.width, &rowPitch));
++    ANGLE_CHECK_GL_MATH(contextImpl,
++                        info.computeCompressedImageDepthPitch(size.height, rowPitch, &depthPitch));
++    const size_t decodedRowPitch =
++        static_cast<size_t>(size.width) * GetSizedInternalFormatInfo(decodedFormat).pixelBytes;
++    const size_t decodedDepthPitch = decodedRowPitch * size.height;
++    ANGLE_CHECK_GL_ALLOC(contextImpl, decoded->resize(decodedDepthPitch * size.depth));
++
++    // With a buffer for unpacking, `pixels` is an offset in it.
++    Buffer *unpackBuffer = context->getState().getTargetBuffer(BufferBinding::PixelUnpack);
++    if (unpackBuffer)
++    {
++        ANGLE_TRY(unpackBuffer->mapRange(context, reinterpret_cast<GLintptr>(pixels), imageSize,
++                                         GL_MAP_READ_BIT));
++        pixels = static_cast<const uint8_t *>(unpackBuffer->getMapPointer());
++    }
++
++    rx::LoadImageFunction load = nullptr;
++    switch (internalFormat)
++    {
++        case GL_ETC1_RGB8_OES:
++            load = angle::LoadETC1RGB8ToRGBA8;
++            break;
++        case GL_COMPRESSED_RGB8_ETC2:
++            load = angle::LoadETC2RGB8ToRGBA8;
++            break;
++        case GL_COMPRESSED_SRGB8_ETC2:
++            load = angle::LoadETC2SRGB8ToRGBA8;
++            break;
++        case GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2:
++            load = angle::LoadETC2RGB8A1ToRGBA8;
++            break;
++        case GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2:
++            load = angle::LoadETC2SRGB8A1ToRGBA8;
++            break;
++        case GL_COMPRESSED_RGBA8_ETC2_EAC:
++            load = angle::LoadETC2RGBA8ToRGBA8;
++            break;
++        case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC:
++            load = angle::LoadETC2SRGBA8ToSRGBA8;
++            break;
++        case GL_COMPRESSED_R11_EAC:
++            load = angle::LoadEACR11ToR8;
++            break;
++        case GL_COMPRESSED_SIGNED_R11_EAC:
++            load = angle::LoadEACR11SToR8;
++            break;
++        case GL_COMPRESSED_RG11_EAC:
++            load = angle::LoadEACRG11ToRG8;
++            break;
++        case GL_COMPRESSED_SIGNED_RG11_EAC:
++            load = angle::LoadEACRG11SToRG8;
++            break;
++        default:
++            break;
++    }
++    if (load)
++    {
++        load(angle::ImageLoadContext(), size.width, size.height, size.depth, pixels, rowPitch,
++             depthPitch, decoded->data(), decodedRowPitch, decodedDepthPitch);
++    }
++    else
++    {
++        ASSERT(IsASTC2DFormat(internalFormat));
++        angle::LoadASTCToRGBA8Inner(angle::ImageLoadContext(), size.width, size.height, size.depth,
++                                    info.compressedBlockWidth, info.compressedBlockHeight, pixels,
++                                    rowPitch, depthPitch, decoded->data(), decodedRowPitch,
++                                    decodedDepthPitch);
++    }
++
++    if (unpackBuffer)
++    {
++        GLboolean unmapped = GL_FALSE;
++        ANGLE_TRY(unpackBuffer->unmap(context, &unmapped));
++    }
++    return angle::Result::Continue;
++}
++
++PixelUnpackState GetTightUnpackState()
++{
++    PixelUnpackState unpackState;
++    unpackState.alignment = 1;
++    return unpackState;
++}
+ }  // namespace
+ 
++GLenum GetDecodedFormat(const Limitations &limitations, GLenum internalFormat)
++{
++    if (!(limitations.decodesEtc1 && IsETC1Format(internalFormat)) &&
++        !(limitations.decodesEtc2 && IsETC2EACFormat(internalFormat)) &&
++        !(limitations.decodesAstc && IsASTC2DFormat(internalFormat)))
++    {
++        return GL_NONE;
++    }
++    switch (internalFormat)
++    {
++        case GL_COMPRESSED_R11_EAC:
++            return GL_R8;
++        case GL_COMPRESSED_SIGNED_R11_EAC:
++            return GL_R8_SNORM;
++        case GL_COMPRESSED_RG11_EAC:
++            return GL_RG8;
++        case GL_COMPRESSED_SIGNED_RG11_EAC:
++            return GL_RG8_SNORM;
++        default:
++            return GetSizedInternalFormatInfo(internalFormat).colorEncoding == GL_SRGB
++                       ? GL_SRGB8_ALPHA8
++                       : GL_RGBA8;
++    }
++}
++
+ GLenum ConvertToNearestFilterMode(GLenum filterMode)
+ {
+     switch (filterMode)
+@@ -1406,7 +1531,8 @@ size_t Texture::getDepth(TextureTarget target, size_t level) const
+ const Format &Texture::getFormat(TextureTarget target, size_t level) const
+ {
+     ASSERT(TextureTargetToType(target) == mState.mType);
+-    return mState.getImageDesc(target, level).format;
++    const ImageDesc &desc = mState.getImageDesc(target, level);
++    return desc.claimedFormat.valid() ? desc.claimedFormat : desc.format;
+ }
+ 
+ GLsizei Texture::getSamples(TextureTarget target, size_t level) const
+@@ -1635,13 +1761,37 @@ angle::Result Texture::setCompressedImage(Context *context,
+ 
+     ImageIndex index = ImageIndex::MakeFromTarget(target, level, size.depth);
+ 
+-    ANGLE_TRY(mTexture->setCompressedImage(context, index, internalFormat, size, unpackState,
+-                                           imageSize, pixels));
+-
+     Buffer *unpackBuffer = context->getState().getTargetBuffer(BufferBinding::PixelUnpack);
+ 
++    // AliasMode (0262): this computer's card gets the decoded image.
++    const GLenum decodedFormat = GetDecodedFormat(context->getLimitations(), internalFormat);
++    if (decodedFormat != GL_NONE)
++    {
++        const InternalFormat &decodedInfo = GetSizedInternalFormatInfo(decodedFormat);
++        angle::MemoryBuffer decoded;
++        if ((pixels || unpackBuffer) && !size.empty())
++        {
++            ANGLE_TRY(DecodeImage(context, internalFormat, decodedFormat, size, imageSize, pixels,
++                                  &decoded));
++        }
++        ANGLE_TRY(mTexture->setImage(context, index, decodedFormat, size, decodedInfo.format,
++                                     decodedInfo.type, GetTightUnpackState(), nullptr,
++                                     decoded.data()));
++    }
++    else
++    {
++        ANGLE_TRY(mTexture->setCompressedImage(context, index, internalFormat, size, unpackState,
++                                               imageSize, pixels));
++    }
++
+     InitState initState = DetermineInitState(context, unpackBuffer, pixels);
+-    mState.setImageDesc(target, level, ImageDesc(size, Format(internalFormat), initState));
++    ImageDesc desc(size, Format(decodedFormat != GL_NONE ? decodedFormat : internalFormat),
++                   initState);
++    if (decodedFormat != GL_NONE)
++    {
++        desc.claimedFormat = Format(internalFormat);
++    }
++    mState.setImageDesc(target, level, desc);
+     signalDirtyStorage(initState);
+ 
+     return angle::Result::Continue;
+@@ -1661,8 +1811,23 @@ angle::Result Texture::setCompressedSubImage(const Context *context,
+     ImageIndex index = ImageIndex::MakeFromTarget(target, level, area.depth);
+     ANGLE_TRY(ensureSubImageInitialized(context, index, area));
+ 
+-    ANGLE_TRY(mTexture->setCompressedSubImage(context, index, area, format, unpackState, imageSize,
+-                                              pixels));
++    // AliasMode (0262): this computer's card gets the decoded image.
++    const GLenum decodedFormat = GetDecodedFormat(context->getLimitations(), format);
++    if (decodedFormat != GL_NONE)
++    {
++        const InternalFormat &decodedInfo = GetSizedInternalFormatInfo(decodedFormat);
++        angle::MemoryBuffer decoded;
++        ANGLE_TRY(DecodeImage(context, format, decodedFormat,
++                              Extents(area.width, area.height, area.depth), imageSize, pixels,
++                              &decoded));
++        ANGLE_TRY(mTexture->setSubImage(context, index, area, decodedInfo.format, decodedInfo.type,
++                                        GetTightUnpackState(), nullptr, decoded.data()));
++    }
++    else
++    {
++        ANGLE_TRY(mTexture->setCompressedSubImage(context, index, area, format, unpackState,
++                                                  imageSize, pixels));
++    }
+ 
+     onStateChange(angle::SubjectMessage::ContentsChanged);
+ 
+@@ -1965,10 +2130,23 @@ angle::Result Texture::setStorage(Context *context,
+     mState.mImmutableLevels = static_cast<GLuint>(levels);
+     mState.clearImageDescs();
+     InitState initState = DetermineInitState(context, nullptr, nullptr);
+-    mState.setImageDescChain(0, static_cast<GLuint>(levels - 1), size, Format(internalFormat),
++    // AliasMode (0262): this computer's card gets decoded images.
++    const GLenum decodedFormat = GetDecodedFormat(context->getLimitations(), internalFormat);
++    const GLenum storedFormat  = decodedFormat != GL_NONE ? decodedFormat : internalFormat;
++    mState.setImageDescChain(0, static_cast<GLuint>(levels - 1), size, Format(storedFormat),
+                              initState);
++    if (decodedFormat != GL_NONE)
++    {
++        for (ImageDesc &desc : mState.mImageDescs)
++        {
++            if (desc.format.valid())
++            {
++                desc.claimedFormat = Format(internalFormat);
++            }
++        }
++    }
+ 
+-    ANGLE_TRY(mTexture->setStorage(context, type, levels, internalFormat, size));
++    ANGLE_TRY(mTexture->setStorage(context, type, levels, storedFormat, size));
+ 
+     // Changing the texture to immutable can trigger a change in the base and max levels:
+     // GLES 3.0.4 section 3.8.10 pg 158:
+@@ -2435,7 +2613,8 @@ Format Texture::getAttachmentFormat(GLenum /*binding*/, const ImageIndex &imageI
+             return Format::Invalid();
+         }
+     }
+-    return mState.getImageDesc(imageIndex).format;
++    const ImageDesc &desc = mState.getImageDesc(imageIndex);
++    return desc.claimedFormat.valid() ? desc.claimedFormat : desc.format;
+ }
+ 
+ GLsizei Texture::getAttachmentSamples(const ImageIndex &imageIndex) const
+diff --git a/third_party/angle/src/libANGLE/Texture.h b/third_party/angle/src/libANGLE/Texture.h
+index 219bcaa841..fcf47a2e49 100644
+--- a/third_party/angle/src/libANGLE/Texture.h
++++ b/third_party/angle/src/libANGLE/Texture.h
+@@ -87,8 +87,15 @@ struct ImageDesc final
+ 
+     // Needed for robust resource initialization.
+     InitState initState;
++
++    // AliasMode (0262): the compressed format that the page gave, if `format` is another one.
++    Format claimedFormat = Format::Invalid();
+ };
+ 
++// AliasMode (0262): the format that a texture of this compressed format is stored in, or GL_NONE if
++// it needs no decoding.
++GLenum GetDecodedFormat(const Limitations &limitations, GLenum internalFormat);
++
+ struct SwizzleState final
+ {
+     SwizzleState();
+diff --git a/third_party/angle/src/libGLESv2.gni b/third_party/angle/src/libGLESv2.gni
+index fc80343854..656bed7b21 100644
+--- a/third_party/angle/src/libGLESv2.gni
++++ b/third_party/angle/src/libGLESv2.gni
+@@ -194,7 +194,8 @@ libangle_image_util_sources = [
+ if (angle_has_astc_encoder) {
+   libangle_image_util_sources += [ "src/image_util/AstcDecompressor.cpp" ]
+ } else {
+-  libangle_image_util_sources += [ "src/image_util/AstcDecompressorNoOp.cpp" ]
++  libangle_image_util_sources +=
++      [ "src/image_util/AstcDecompressorSwiftShader.cpp" ]
+ }
+ 
+ libangle_gpu_info_util_sources = [
+diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
+index ed3c27a50b..df11448719 100644
+--- a/ui/gl/angle_platform_impl.cc
++++ b/ui/gl/angle_platform_impl.cc
+@@ -5,6 +5,7 @@
+ #include "ui/gl/angle_platform_impl.h"
+ 
+ #include <algorithm>
++#include <set>
+ #include <string>
+ #include <string_view>
+ 
+@@ -56,6 +57,19 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+   if (!profile) {
+     return false;
+   }
++  // AliasMode (0262): the compressed texture formats of the claimed card that
++  // not every computer has, as bits: ETC2, ETC1, ASTC, and ASTC with HDR, which
++  // every Apple chip has.
++  if (requested == "APOSTATE_TEXTURE_FORMATS") {
++    const std::set<std::string>& claimed = profile->gl_extensions();
++    *value = claimed.contains("WEBGL_compressed_texture_etc") ? 1 : 0;
++    *value |= claimed.contains("WEBGL_compressed_texture_etc1") ? 2 : 0;
++    if (claimed.contains("WEBGL_compressed_texture_astc")) {
++      const std::string renderer = profile->gpu_renderer().value_or("");
++      *value |= renderer.contains("ANGLE Metal Renderer") ? 12 : 4;
++    }
++    return *value != 0;
++  }
+   // AliasMode: the maker of a claimed card of Direct3D 11, Metal or OpenGL, for
+   // the text of a translated shader (0233): the PCI number of Apple or of a
+   // maker for which the translator has workarounds, or 1. A card of OpenGL has
