@@ -266,8 +266,8 @@ index 3036410931..d0f8a51a51 100644
 +        var low = (chunks[0] | (chunks[1] << 16u)) & params.quantization_mask;
 +        var high = chunks[2] | (chunks[3] << 16u);
 +
-+        // AliasMode (0264): 0 is a query that was not written and stays.
-+        if (low != 0u || high != 0u) {
++        // AliasMode (0264): 0 is a query that was not written, and only ones is Metal's error. Both stay.
++        if ((low != 0u || high != 0u) && high != 0xFFFFFFFFu) {
 +            var move_low = params.move_low;
 +            var move_high = params.move_high;
 +            if (high >= 0x10000000u) {
