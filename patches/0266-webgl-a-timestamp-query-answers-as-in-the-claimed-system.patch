@@ -15,7 +15,7 @@ the time the claimed computer has been running. Without a profile nothing
 changes.
 
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
-index e4a1ecf..5a2c5e5 100644
+index eba065e504..9e453785c4 100644
 --- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 +++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 @@ -11,6 +11,7 @@
@@ -26,7 +26,7 @@ index e4a1ecf..5a2c5e5 100644
  #include "base/command_line.h"
  #include "base/compiler_specific.h"
  #include "base/containers/flat_map.h"
-@@ -73,6 +74,30 @@ BASE_FEATURE(kRejectUnclearedSharedImageOnClearFailure,
+@@ -74,6 +75,30 @@ BASE_FEATURE(kRejectZeroPassthroughServiceIds,
  
  namespace {
  
@@ -57,7 +57,7 @@ index e4a1ecf..5a2c5e5 100644
  // TODO(https://crbug.com/574216445): Remove post safe roll out of M160.
  BASE_FEATURE(kDisallowSharedImageRedifinition,
               base::FEATURE_ENABLED_BY_DEFAULT);
-@@ -2763,6 +2788,23 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+@@ -2781,6 +2806,23 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
          break;
        }
  
@@ -81,7 +81,7 @@ index e4a1ecf..5a2c5e5 100644
        default:
          DCHECK(!IsEmulatedQueryTarget(query.target));
          if (did_finish) {
-@@ -2775,6 +2817,9 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+@@ -2793,6 +2835,9 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
            if (feature_info_->feature_flags().ext_disjoint_timer_query) {
              api()->glGetQueryObjectui64vFn(query.service_id, GL_QUERY_RESULT,
                                             &result);
@@ -92,18 +92,18 @@ index e4a1ecf..5a2c5e5 100644
              GLuint temp_result = 0;
              api()->glGetQueryObjectuivFn(query.service_id, GL_QUERY_RESULT,
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
-index 809a1fb..342ebf1 100644
+index 3316d81c4e..39da5a4c9d 100644
 --- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
 +++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough_doers.cc
-@@ -6,6 +6,7 @@
- #include <array>
+@@ -7,6 +7,7 @@
  #include <memory>
+ #include <vector>
  
 +#include "base/apostate/profile.h"
- #include "base/check.h"
  #include "base/bits.h"
+ #include "base/check.h"
  #include "base/compiler_specific.h"
-@@ -3894,6 +3895,10 @@ error::Error GLES2DecoderPassthroughImpl::DoQueryCounterEXT(
+@@ -4129,6 +4130,10 @@ error::Error GLES2DecoderPassthroughImpl::DoQueryCounterEXT(
    pending_query.shm = std::move(buffer);
    pending_query.sync = sync;
    pending_query.submit_count = submit_count;
