@@ -251,10 +251,10 @@ index fe61f76214..bfbd024629 100644
  
  blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
 diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
-index 3ea77d9a61..8c837a2f23 100644
+index 16704c5554..c3880ba3e9 100644
 --- a/content/browser/web_contents/web_contents_impl.cc
 +++ b/content/browser/web_contents/web_contents_impl.cc
-@@ -238,6 +238,7 @@
+@@ -239,6 +239,7 @@
  #include "ui/color/color_provider_manager.h"
  #include "ui/color/color_provider_utils.h"
  #include "ui/compositor/compositor.h"
@@ -262,7 +262,7 @@ index 3ea77d9a61..8c837a2f23 100644
  #include "ui/display/screen.h"
  #include "ui/display/types/display_constants.h"
  #include "ui/events/base_event_utils.h"
-@@ -559,7 +560,8 @@ int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHostImpl* host) {
+@@ -560,7 +561,8 @@ int64_t AdjustWindowRectForDisplay(gfx::Rect* rect, RenderFrameHostImpl* host) {
      gfx::NativeView view = host->GetOutermostMainFrame()->GetNativeView();
      display = screen->GetDisplayNearestView(view);
    }

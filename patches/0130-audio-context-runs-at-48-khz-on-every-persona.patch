@@ -1,17 +1,19 @@
-Subject: [PATCH] audio: AudioContext runs at 48 kHz for every profile
+Subject: [PATCH] audio: AudioContext runs at 48 kHz, in stereo, for every profile
 
 A page reads AudioContext.sampleRate, and baseLatency is the buffer size
 divided by it. On a Linux host without a sound card the host rate is
 44100 Hz, which gives a Windows profile a baseLatency of 0.010884 where
 real Windows reads 0.01. When the profile names a platform, the renderer
 uses 48 kHz, and the audio service resamples if the real device runs
-another rate. Host mode and OfflineAudioContext are unchanged.
+another rate. The output has two channels: a page reads the count of the
+real device as maxChannelCount, and a surround set of 6 or 8 would mark every
+profile of its computer. Host mode and OfflineAudioContext are unchanged.
 
 diff --git a/content/renderer/media/renderer_webaudiodevice_impl.cc b/content/renderer/media/renderer_webaudiodevice_impl.cc
-index 6c084cf946..63b846358a 100644
+index 6c084cf946..36285cb1b3 100644
 --- a/content/renderer/media/renderer_webaudiodevice_impl.cc
 +++ b/content/renderer/media/renderer_webaudiodevice_impl.cc
-@@ -322,6 +322,20 @@ void RendererWebAudioDeviceImpl::HandleDeviceStatus(
+@@ -322,6 +322,25 @@ void RendererWebAudioDeviceImpl::HandleDeviceStatus(
            *profile->audio_hardware_buffer_frames());
        original_sink_params_.set_hardware_capabilities(std::nullopt);
      }
@@ -26,8 +28,13 @@ index 6c084cf946..63b846358a 100644
 +    // The stream still plays on any host, because the audio service resamples
 +    // a rate its device does not run, as it already does for a context created
 +    // with its own sampleRate.
++    // The channels are two, those of the speakers a profile lists. A surround
++    // set of this computer (AudioDestinationNode.maxChannelCount 6 or 8) is
++    // rare, and all its profiles would show it.
 +    if (profile->ua_platform().has_value()) {
 +      original_sink_params_.set_sample_rate(48000);
++      original_sink_params_.set_channel_layout_config(
++          media::ChannelLayoutConfig::Stereo());
 +    }
    }
  

@@ -5,7 +5,9 @@ color. Dark or light mode changes prefers-color-scheme and about thirty
 CSS system colors at once, so it has to match the claimed machine.
 Highlight differs between macOS and Linux, and a Linux host claiming
 macOS would show the Linux value in getComputedStyle. An explicit
---force-dark-mode still wins over the profile.
+--force-dark-mode still wins over the profile. Less transparency and
+inverted colors are settings of the person at this computer: no profile
+shows them.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
 index 423665c8e7..b792246382 100644
@@ -72,6 +74,33 @@ index 5f924bc0e8..4c856b5978 100644
    std::string source_id_;
  };
  
+diff --git a/content/browser/web_contents/web_contents_impl.cc b/content/browser/web_contents/web_contents_impl.cc
+index 3ea77d9a61..16704c5554 100644
+--- a/content/browser/web_contents/web_contents_impl.cc
++++ b/content/browser/web_contents/web_contents_impl.cc
+@@ -17,6 +17,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/auto_reset.h"
+ #include "base/base_switches.h"
+ #include "base/check_op.h"
+@@ -4166,8 +4167,12 @@ const blink::web_pref::WebPreferences WebContentsImpl::ComputeWebPreferences(
+   const auto* const theme = ui::NativeTheme::GetInstanceForWeb();
+   prefers_reduced_transparency_ = theme->prefers_reduced_transparency();
+   inverted_colors_ = theme->inverted_colors();
+-  prefs.prefers_reduced_transparency = prefers_reduced_transparency_;
+-  prefs.inverted_colors = inverted_colors_;
++  // Apostate: few people change these two, so a page would know all profiles of
++  // a computer by them. A profile never asks for either.
++  const base::apostate::Profile* const profile = base::apostate::Profile::Get();
++  const bool own = !profile || !profile->ua_platform();
++  prefs.prefers_reduced_transparency = own && prefers_reduced_transparency_;
++  prefs.inverted_colors = own && inverted_colors_;
+ 
+   if (ChildProcessSecurityPolicyImpl::GetInstance()->HasWebUIBindings(
+           GetRenderViewHost()->GetProcess()->GetID())) {
 diff --git a/ui/color/css_system_color_mixer.cc b/ui/color/css_system_color_mixer.cc
 index 2e51a2527f..3ddbe856a8 100644
 --- a/ui/color/css_system_color_mixer.cc

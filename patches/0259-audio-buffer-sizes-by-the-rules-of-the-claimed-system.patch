@@ -16,7 +16,7 @@ Web Audio now follows the claimed platform in both. Sounds of media elements and
 of calls keep the rules of the computer. Without a profile nothing changes.
 
 diff --git a/content/renderer/media/renderer_webaudiodevice_impl.cc b/content/renderer/media/renderer_webaudiodevice_impl.cc
-index 63b846358a..be5ba513da 100644
+index 36285cb1b3..7485575cdd 100644
 --- a/content/renderer/media/renderer_webaudiodevice_impl.cc
 +++ b/content/renderer/media/renderer_webaudiodevice_impl.cc
 @@ -146,6 +146,12 @@ int RendererWebAudioDeviceImpl::GetOutputBufferSize(
