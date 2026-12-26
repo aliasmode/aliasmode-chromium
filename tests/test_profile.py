@@ -196,11 +196,13 @@ def test_webgpu(case, record):
         "architecture": (webgpu["architecture"], want["info"]["architecture"]),
         "subgroupMinSize": (webgpu["subgroupMinSize"], want["info"].get("subgroup_min_size")),
         "subgroupMaxSize": (webgpu["subgroupMaxSize"], want["info"].get("subgroup_max_size")),
-        "features": (sorted(set(webgpu["features"]) - UNMEASURED_WEBGPU_FEATURES), sorted(want.get("features", []))),
     }
+    features, claimed = set(webgpu["features"]) - UNMEASURED_WEBGPU_FEATURES, set(want.get("features", []))
+    pairs["features the profile lacks"] = (sorted(features - claimed), [])
+    pairs["features the host lacks"] = (sorted(claimed - features), [])
     for name, value in want.get("limits", {}).items():
         pairs[f"limit {name}"] = (webgpu["limits"].get(name), value)
-    compare(record, pairs)
+    compare(record, pairs, "host-webgpu-features", {"features the host lacks"})
 
 
 def test_fonts_are_the_personas(case, record):

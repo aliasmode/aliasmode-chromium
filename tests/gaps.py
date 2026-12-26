@@ -18,6 +18,10 @@ GAPS = {
         "persona's renderer string.",
         f"{DOCS}#webgl-limits-above-the-hosts",
     ),
+    "host-webgpu-features": (
+        "The host's GPU has no hardware for a WebGPU feature of the persona's GPU, so the adapter lacks it.",
+        f"{DOCS}#webgpu-limits-above-the-hosts",
+    ),
     "font-filter-iphey": (
         "iphey.com flags every composed persona, the macOS persona on a Mac included, as "
         "'inconsistent browser fingerprint (roadmap)', and the Windows persona also as "
