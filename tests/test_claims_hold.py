@@ -98,14 +98,16 @@ PROBE = """async () => {
             return [count, gl.getError(), new Set(pixels.filter((_, i) => i % 4 === 0)).size];
         });
     }
-    out.hevc = {};
+    out.hevc = {}; out.colours = {};
     for (const hardwareAcceleration of ['prefer-software', 'no-preference', 'prefer-hardware']) {
         const config = {codec: 'hvc1.1.6.L93.B0', codedWidth: 640, codedHeight: 360, hardwareAcceleration};
-        out.hevc[hardwareAcceleration] = [(await VideoDecoder.isConfigSupported(config)).supported, await new Promise((resolve) => {
+        const opened = (more) => new Promise((resolve) => {
             const decoder = new VideoDecoder({output: () => {}, error: (e) => resolve(e.name)});
-            decoder.configure(config);
+            decoder.configure({...config, ...more});
             decoder.flush().then(() => resolve('decodes'), (e) => resolve(e.name));
-        })];
+        });
+        out.hevc[hardwareAcceleration] = [(await VideoDecoder.isConfigSupported(config)).supported, await opened()];
+        out.colours[hardwareAcceleration] = [await opened({colorSpace: {}}), await opened({colorSpace: {primaries: 'bt709', transfer: 'bt709', matrix: 'bt709'}})];
     }
     // Hardware codecs: what WebCodecs answers, what the media capabilities answer, and whether they work.
     out.hardware = {};
@@ -225,6 +227,9 @@ def test_hevc_is_decoded_where_it_is_claimed(answers, record):
         assert supported or configured == "OperationError"
         # Only a card decodes it, so a page that asks for the card gets the same answer.
         assert seen["hevc"]["prefer-hardware"] == seen["hevc"]["no-preference"]
+        # Nor do the colours change it: a page may leave some or all of them out.
+        for wish, (_, configured) in seen["hevc"].items():
+            assert seen["colours"][wish] == [configured] * 2, wish
 
 
 def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, request):

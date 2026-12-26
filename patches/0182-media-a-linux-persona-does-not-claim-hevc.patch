@@ -22,7 +22,8 @@ prefer-software answers no and configure() fails, for every persona. The
 built-in decoder answered yes there, which stealthpilot.app reads.
 
 configure() also fails without a wish where isConfigSupported() says no, as
-on a Linux persona. The built-in decoder played such a stream.
+on a Linux persona. The built-in decoder played such a stream. The colours of
+the configuration do not count there: a page may leave some of them out.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
 index bba3d921ed..d1aa78921b 100644
@@ -86,7 +87,7 @@ index 8dc472da92..127a100362 100644
      support->setSupported(false);
      return ToResolvedPromise<VideoDecoderSupport>(script_state, support);
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
-index cea453d577..572b8917cd 100644
+index cea453d577..60654e44a0 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_decoder_broker.cc
 @@ -14,7 +14,9 @@
@@ -99,23 +100,24 @@ index cea453d577..572b8917cd 100644
  #include "media/base/video_decoder_config.h"
  #include "media/mojo/buildflags.h"
  #include "media/mojo/clients/mojo_decoder_factory.h"
-@@ -114,6 +116,15 @@ class MediaVideoTaskWrapper {
+@@ -114,6 +116,16 @@ class MediaVideoTaskWrapper {
      DVLOG(2) << __func__;
      DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
  
 +    // AliasMode: the built-in HEVC decoder is not one a page may find where
 +    // VideoDecoder::isConfigSupported() says no: with a wish for a software
 +    // decoder, which Chrome does not have, and on a machine without a hardware
-+    // decoder for it.
++    // decoder for it. The colours change no answer, a page may leave them out.
 +    no_decoder_ =
 +        config.codec() == media::VideoCodec::kHEVC &&
 +        (hardware_preference_ == HardwarePreference::kPreferSoftware ||
 +         !media::IsDecoderSupportedVideoType(
-+             media::VideoType::FromDecoderConfig(config)));
++             {config.codec(), config.profile(), config.level(),
++              media::VideoColorSpace::REC709()}));
      selector_ = std::make_unique<WebCodecsVideoDecoderSelector>(
          media_task_runner_,
          // TODO(chcunningham): Its ugly that we don't use a WeakPtr here, but
-@@ -133,7 +144,7 @@ class MediaVideoTaskWrapper {
+@@ -133,7 +145,7 @@ class MediaVideoTaskWrapper {
      // automatic call to Initialize() after Flush() destroys the codec;
      // invalidating any unrendered output buffers.
      // See https://crbug.com/474398415
@@ -124,7 +126,7 @@ index cea453d577..572b8917cd 100644
        selector_->PrependDecoder(std::move(decoder_));
      }
  
-@@ -235,6 +246,10 @@ class MediaVideoTaskWrapper {
+@@ -235,6 +247,10 @@ class MediaVideoTaskWrapper {
  
      std::vector<std::unique_ptr<media::VideoDecoder>> video_decoders;
  
@@ -135,7 +137,7 @@ index cea453d577..572b8917cd 100644
      // We can end up with a null |decoder_factory_| if
      // |hardware_preference_| filtered out all available factories.
      if (decoder_factory_) {
-@@ -320,6 +335,7 @@ class MediaVideoTaskWrapper {
+@@ -320,6 +336,7 @@ class MediaVideoTaskWrapper {
    gfx::ColorSpace target_color_space_;
    HardwarePreference hardware_preference_ = HardwarePreference::kNoPreference;
    bool decoder_factory_needs_update_ = true;
