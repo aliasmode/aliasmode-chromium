@@ -241,3 +241,8 @@
 0254-window-a-page-behind-another-tab-reads-its-window-as-claimed.patch
 0255-input-a-profile-of-another-system-shows-no-touch-screen.patch
 0256-compose-a-gpu-table-draws-its-own-linux-cards.patch
+0257-streams-a-gzip-stream-names-the-claimed-system.patch
+0258-apis-answers-that-chrome-compiles-per-system.patch
+0259-audio-buffer-sizes-by-the-rules-of-the-claimed-system.patch
+0260-audio-sound-is-computed-as-on-the-claimed-system.patch
+0261-text-date-fields-have-the-format-of-the-claimed-user.patch

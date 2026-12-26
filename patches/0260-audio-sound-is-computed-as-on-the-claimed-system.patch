@@ -1,0 +1,505 @@
+Subject: [PATCH] audio: sound is computed as on the claimed system
+
+Web Audio is mostly the same code on every system, and a page can hash what it
+gives. Four parts still followed the real computer:
+
+- Decibels. AnalyserNode and DynamicsCompressorNode call log10f() of the C
+  library. The one of Windows is AMD's and is wrong in the last bit for 0.1% of
+  all numbers. macOS, and Linux since glibc 2.41, round the exact value. A
+  profile now gets the function of its platform. The Windows one is written out
+  here and gives the bits of the Windows library for every positive float.
+- Filters. A BiquadFilterNode without automation runs in Accelerate on a Mac and
+  keeps its last two outputs as doubles. Elsewhere it rounds them to floats.
+- Sums. Convolutions (ConvolverNode, HRTF panners, oversampling WaveShaperNode)
+  add in another order in Accelerate. On a Mac a Windows or Linux profile now
+  uses the code that Chrome runs there.
+- Oscillators whose frequency changes. The ARM code rounds the position in the
+  wave table to a float before it cuts it, the x86 code after. A macOS profile
+  on another computer now takes the ARM order.
+
+A macOS profile on another computer still adds convolutions as the ARM code of
+Chrome does, not as Accelerate. Without a profile nothing changes.
+
+diff --git a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
+index da9a01bb63..ef512b02a7 100644
+--- a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
++++ b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <array>
+ 
++#include "base/apostate/profile.h"
+ #include "base/bit_cast.h"
+ #include "base/compiler_specific.h"
+ #include "third_party/blink/renderer/modules/webaudio/oscillator_handler.h"
+@@ -15,6 +16,16 @@ namespace blink {
+ 
+ namespace {
+ 
++// AliasMode: a profile with an Apple chip computes as the ARM code of Chrome.
++bool ClaimsAppleChip() {
++  static const bool claims = [] {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    return profile && profile->ua_platform() == "macOS" &&
++           profile->ua_architecture() == "arm";
++  }();
++  return claims;
++}
++
+ __m128 WrapVirtualIndexVector(__m128 x,
+                               __m128 wave_size,
+                               __m128 inv_wave_size) {
+@@ -239,10 +250,18 @@ double OscillatorHandler::ProcessARateVectorKernel(
+       reinterpret_cast<__m128>(_mm_cvttpd_epi32(v_read_index_lo)),
+       reinterpret_cast<__m128>(_mm_cvttpd_epi32(v_read_index_hi))));
+ 
+-  const __m128 v_factor =
+-      _mm_sub_ps(_mm_movelh_ps(_mm_cvtpd_ps(v_read_index_lo),
+-                               _mm_cvtpd_ps(v_read_index_hi)),
+-                 _mm_cvtepi32_ps(v_read0));
++  __m128 v_read_index = _mm_movelh_ps(_mm_cvtpd_ps(v_read_index_lo),
++                                      _mm_cvtpd_ps(v_read_index_hi));
++  if (ClaimsAppleChip()) {
++    // The ARM code rounds the index to a float first, which can reach the next
++    // sample or the end of the wave.
++    v_read_index =
++        WrapVirtualIndexVector(v_read_index, _mm_set1_ps(periodic_wave_size),
++                               _mm_set1_ps(inv_periodic_wave_size));
++    v_read0 = _mm_cvttps_epi32(v_read_index);
++  }
++
++  const __m128 v_factor = _mm_sub_ps(v_read_index, _mm_cvtepi32_ps(v_read0));
+ 
+   // Get index to next element being sure to wrap the index around if needed.
+   __m128i v_read1 = _mm_add_epi32(v_read0, _mm_set1_epi32(1));
+diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
+index edaa81c871..1772b9a108 100644
+--- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
++++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
+@@ -25,9 +25,15 @@
+ 
+ #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
+ 
++#include <algorithm>
++#include <array>
++#include <bit>
++#include <cmath>
+ #include <limits>
+ #include <sstream>
++#include <string>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/notreached.h"
+ #include "build/build_config.h"
+@@ -43,6 +49,113 @@
+ 
+ namespace blink::audio_utilities {
+ 
++namespace {
++
++// AliasMode: log10f() belongs to the C library, and the libraries of the
++// systems differ in the last bit. These two give what the others give.
++
++// The largest float that is not above a positive `value`.
++float RoundDown(double value) {
++  const float rounded = static_cast<float>(value);
++  return rounded > value ? std::nextafter(rounded, 0.0f) : rounded;
++}
++
++// The function of the C library of Windows on an x64 processor with FMA. It is
++// the one of AMD's libm: log10(x) = e * log10(2) + log10(f) + log10(m / f),
++// with f = 1 + i / 128 next to the mantissa m and a short series for the last
++// part. The order of the steps and the constants decide the last bit.
++float WindowsLog10(float x) {
++#pragma clang fp contract(off)
++  struct Tables {
++    std::array<float, 129> high;
++    std::array<float, 129> low;
++    std::array<float, 129> inverse;
++  };
++  static const Tables tables = [] {
++    Tables t = {};
++    for (int i = 0; i <= 128; ++i) {
++      const double log = std::log10(1.0 + i / 128.0);
++      // The high part has ten bits, so that e * log10(2) + high is exact.
++      t.high[i] = std::bit_cast<float>(std::bit_cast<uint32_t>(RoundDown(log)) &
++                                       0xffffc000u);
++      t.low[i] = RoundDown(log - t.high[i]);
++      t.inverse[i] = 256.0f / (128 + i);
++    }
++    return t;
++  }();
++
++  if (!(x > 0) || std::isinf(x)) {
++    return log10f(x);
++  }
++  const uint32_t bits = std::bit_cast<uint32_t>(x);
++  uint32_t mantissa = bits & 0x7fffff;
++  float e = static_cast<int>(bits >> 23) - 127;
++  if (bits < 0x800000) {
++    const uint32_t normal =
++        std::bit_cast<uint32_t>(std::bit_cast<float>(bits | 0x3f800000) - 1.0f);
++    mantissa = normal & 0x7fffff;
++    e = static_cast<int>(normal >> 23) - 253;
++    x = std::bit_cast<float>(mantissa);
++  }
++
++  const float distance = x - 1.0f;
++  if (std::fabs(distance) < 0.0625f) {
++    constexpr float kHigh = 0.43359375f;  // log10(e) in two parts
++    constexpr float kLow = 0x1.6f62a4p-11f;
++    float u = distance / (2.0f + distance);
++    const float correction = distance * u;
++    u += u;
++    const float v = u * u;
++    float rest = std::fma(std::fma(v, 0x1.99999ap-7f, 0x1.555556p-4f), u * v,
++                          -correction);
++    const float high =
++        std::bit_cast<float>(std::bit_cast<uint32_t>(distance) & 0xffff0000u);
++    rest += distance - high;
++    const float sum = std::fma(rest, kLow, high * kLow) + rest * kHigh;
++    return sum + high * kHigh;
++  }
++
++  const uint32_t i = (mantissa >> 16) + ((mantissa >> 15) & 1);
++  const float r = (std::bit_cast<float>((i << 16) | 0x3f000000) -
++                   std::bit_cast<float>(mantissa | 0x3f000000)) *
++                  tables.inverse[i];
++  const float series =
++      std::fma(std::fma(0x1.555556p-2f, r, 0.5f), r * r, r) * 0x1.bcb7b2p-2f;
++  const float high = std::fma(0x1.34p-2f, e, tables.high[i]);
++  const float low = std::fma(0x1.04d426p-12f, e, -series) + tables.low[i];
++  return high + low;
++}
++
++// The function of macOS and of glibc since 2.41, and nearly that of Windows on
++// ARM.
++float RoundedLog10(float x) {
++  return static_cast<float>(std::log10(static_cast<double>(x)));
++}
++
++float HostLog10(float x) {
++  return log10f(x);
++}
++
++float (*ClaimedLog10())(float) {
++#if BUILDFLAG(IS_WIN)
++  constexpr char kHost[] = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr char kHost[] = "macOS";
++#else
++  constexpr char kHost[] = "Linux";
++#endif
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform() || *profile->ua_platform() == kHost) {
++    return &HostLog10;
++  }
++  return *profile->ua_platform() == "Windows" &&
++                 profile->ua_architecture() != "arm"
++             ? &WindowsLog10
++             : &RoundedLog10;
++}
++
++}  // namespace
++
+ float DecibelsToLinear(float decibels) {
+   return powf(10, 0.05f * decibels);
+ }
+@@ -50,7 +163,8 @@ float DecibelsToLinear(float decibels) {
+ float LinearToDecibels(float linear) {
+   DCHECK_GE(linear, 0);
+ 
+-  return 20 * log10f(linear);
++  static float (*const log10_of_claim)(float) = ClaimedLog10();
++  return 20 * log10_of_claim(linear);
+ }
+ 
+ double DiscreteTimeConstantForSampleRate(double time_constant,
+diff --git a/third_party/blink/renderer/platform/audio/biquad.cc b/third_party/blink/renderer/platform/audio/biquad.cc
+index 8218f30fc9..3580792473 100644
+--- a/third_party/blink/renderer/platform/audio/biquad.cc
++++ b/third_party/blink/renderer/platform/audio/biquad.cc
+@@ -35,6 +35,7 @@
+ #include <limits>
+ #include <numbers>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/containers/span.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -53,6 +54,19 @@ namespace blink {
+ constexpr size_t kBiquadBufferSize = 1024;
+ #endif
+ 
++// AliasMode: on macOS a filter with constant coefficients keeps its last
++// outputs as doubles (Accelerate does), elsewhere it rounds them to floats. The
++// claimed platform decides.
++static bool KeepsDoubles() {
++  static const bool keeps_doubles = [] {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    return profile && profile->ua_platform()
++               ? *profile->ua_platform() == "macOS"
++               : BUILDFLAG(IS_MAC);
++  }();
++  return keeps_doubles;
++}
++
+ // Compute 10^x = exp(x*log(10))
+ static double pow10(double x) {
+   return fdlibm::expf(x * std::numbers::ln10);
+@@ -142,8 +156,11 @@ void Biquad::Process(const BiquadCoefficients& coefficients,
+     // If so, then we never have to update the state variables for the MACOSX
+     // path.  The structure of the state variable in these cases aren't well
+     // documented so it's not clear how to update them anyway.
+-  } else {
++    return;
++  }
++
+ #if BUILDFLAG(IS_MAC)
++  if (KeepsDoubles()) {
+     // Set up filter state.  This is needed in case we're switching from
+     // filtering with variable coefficients (i.e., with automations) to
+     // fixed coefficients (without automations).
+@@ -166,42 +183,44 @@ void Biquad::Process(const BiquadCoefficients& coefficients,
+     x2_ = input_buffer_[0];
+     y1_ = output_buffer_[1];
+     y2_ = output_buffer_[0];
+-
+-#else
+-    // Create local copies of member variables
+-    double x1 = x1_;
+-    double x2 = x2_;
+-    double y1 = y1_;
+-    double y2 = y2_;
+-
+-    double b0 = coefficients.b0()[0];
+-    double b1 = coefficients.b1()[0];
+-    double b2 = coefficients.b2()[0];
+-    double a1 = coefficients.a1()[0];
+-    double a2 = coefficients.a2()[0];
+-
+-    for (size_t k = 0; k < frames_to_process; ++k) {
+-      // FIXME: this can be optimized by pipelining the multiply adds...
+-      float x = source[k];
+-      float y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+-
+-      dest[k] = y;
+-
+-      // Update state variables
+-      x2 = x1;
+-      x1 = x;
+-      y2 = y1;
+-      y1 = y;
+-    }
+-
+-    // Local variables back to member. Flush denormals here so we
+-    // don't slow down the inner loop above.
+-    x1_ = DenormalDisabler::FlushDenormalFloatToZero(x1);
+-    x2_ = DenormalDisabler::FlushDenormalFloatToZero(x2);
+-    y1_ = DenormalDisabler::FlushDenormalFloatToZero(y1);
+-    y2_ = DenormalDisabler::FlushDenormalFloatToZero(y2);
++    return;
++  }
+ #endif
++
++  // Create local copies of member variables
++  double x1 = x1_;
++  double x2 = x2_;
++  double y1 = y1_;
++  double y2 = y2_;
++
++  double b0 = coefficients.b0()[0];
++  double b1 = coefficients.b1()[0];
++  double b2 = coefficients.b2()[0];
++  double a1 = coefficients.a1()[0];
++  double a2 = coefficients.a2()[0];
++
++  const bool keeps_doubles = KeepsDoubles();
++  for (size_t k = 0; k < frames_to_process; ++k) {
++    // FIXME: this can be optimized by pipelining the multiply adds...
++    float x = source[k];
++    const double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
++    const float rounded_y = y;
++
++    dest[k] = rounded_y;
++
++    // Update state variables
++    x2 = x1;
++    x1 = x;
++    y2 = y1;
++    y1 = keeps_doubles ? y : rounded_y;
+   }
++
++  // Local variables back to member. Flush denormals here so we
++  // don't slow down the inner loop above.
++  x1_ = DenormalDisabler::FlushDenormalFloatToZero(x1);
++  x2_ = DenormalDisabler::FlushDenormalFloatToZero(x2);
++  y1_ = keeps_doubles ? y1 : DenormalDisabler::FlushDenormalFloatToZero(y1);
++  y2_ = keeps_doubles ? y2 : DenormalDisabler::FlushDenormalFloatToZero(y2);
+ }
+ 
+ #if BUILDFLAG(IS_MAC)
+diff --git a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.cc b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.cc
+index cf81333c97..d31cbaf8a0 100644
+--- a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.cc
++++ b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.cc
+@@ -4,7 +4,7 @@
+ 
+ #include "build/build_config.h"
+ 
+-#if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#if defined(ARCH_CPU_X86_FAMILY)
+ 
+ #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.h"
+ 
+@@ -24,4 +24,4 @@ using MType = __m256;
+ #undef MM_PS
+ #undef VECTOR_MATH_SIMD_NAMESPACE_NAME
+ 
+-#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#endif  // defined(ARCH_CPU_X86_FAMILY)
+diff --git a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_impl.h b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_impl.h
+index 01cce6b600..a36941d082 100644
+--- a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_impl.h
++++ b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_impl.h
+@@ -10,7 +10,7 @@
+ #include "base/compiler_specific.h"
+ #include "build/build_config.h"
+ 
+-#if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#if defined(ARCH_CPU_X86_FAMILY)
+ 
+ #include <algorithm>
+ #include <array>
+@@ -441,4 +441,4 @@ void Zvmul(base::span<const float> real1,
+ 
+ }  // namespace blink::vector_math::VECTOR_MATH_SIMD_NAMESPACE_NAME
+ 
+-#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#endif  // defined(ARCH_CPU_X86_FAMILY)
+diff --git a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_sse.cc b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_sse.cc
+index 07daa121a6..6bc640e8e3 100644
+--- a/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_sse.cc
++++ b/third_party/blink/renderer/platform/audio/cpu/x86/vector_math_sse.cc
+@@ -4,7 +4,7 @@
+ 
+ #include "build/build_config.h"
+ 
+-#if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#if defined(ARCH_CPU_X86_FAMILY)
+ 
+ #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_sse.h"
+ 
+@@ -24,4 +24,4 @@ using MType = __m128;
+ #undef MM_PS
+ #undef VECTOR_MATH_SIMD_NAMESPACE_NAME
+ 
+-#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#endif  // defined(ARCH_CPU_X86_FAMILY)
+diff --git a/third_party/blink/renderer/platform/audio/vector_math.cc b/third_party/blink/renderer/platform/audio/vector_math.cc
+index 876bd43d5e..2881fbe512 100644
+--- a/third_party/blink/renderer/platform/audio/vector_math.cc
++++ b/third_party/blink/renderer/platform/audio/vector_math.cc
+@@ -32,8 +32,10 @@
+ #include "build/build_config.h"
+ 
+ #if BUILDFLAG(IS_MAC)
++#include "base/apostate/profile.h"
+ #include "third_party/blink/renderer/platform/audio/mac/vector_math_mac.h"
+-#elif defined(CPU_ARM_NEON)
++#endif
++#if defined(CPU_ARM_NEON)
+ #include "third_party/blink/renderer/platform/audio/cpu/arm/vector_math_neon.h"
+ #elif defined(ARCH_CPU_X86_FAMILY)
+ #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_x86.h"
+@@ -46,6 +48,24 @@ namespace blink::vector_math {
+ namespace {
+ #if BUILDFLAG(IS_MAC)
+ namespace impl = mac;
++
++// AliasMode: Accelerate adds in another order than Chrome's own code. Those of
++// the functions below whose last bits depend on it take the code that Chrome
++// runs elsewhere when the profile claims another platform.
++#if defined(CPU_ARM_NEON)
++namespace elsewhere = neon;
++#else
++namespace elsewhere = x86;
++#endif
++
++bool ClaimsAnotherPlatform() {
++  static const bool claims = [] {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    return profile && profile->ua_platform() &&
++           *profile->ua_platform() != "macOS";
++  }();
++  return claims;
++}
+ #elif defined(CPU_ARM_NEON)
+ namespace impl = neon;
+ #elif defined(ARCH_CPU_X86_FAMILY)
+@@ -58,7 +78,12 @@ namespace impl = scalar;
+ void PrepareFilterForConv(base::span<const float> filter,
+                           AudioFloatArray& prepared_filter) {
+   // Only contiguous convolution is implemented by all implementations.
+-#if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
++#if defined(ARCH_CPU_X86_FAMILY)
++#if BUILDFLAG(IS_MAC)
++  if (!ClaimsAnotherPlatform()) {
++    return;
++  }
++#endif
+   x86::PrepareFilterForConv(filter, &prepared_filter);
+ #endif
+ }
+@@ -68,6 +93,12 @@ void Conv(base::span<const float> source,
+           base::span<float> dest,
+           const AudioFloatArray& prepared_filter) {
+   // Only contiguous convolution is implemented by all implementations.
++#if BUILDFLAG(IS_MAC)
++  if (ClaimsAnotherPlatform()) {
++    elsewhere::Conv(source, filter, dest, prepared_filter.as_span());
++    return;
++  }
++#endif
+   impl::Conv(source, filter, dest, prepared_filter.as_span());
+ }
+ 
+@@ -111,6 +142,12 @@ void Vmul(base::span<const float> source1,
+ }
+ 
+ void Vsma(base::span<const float> source, float scale, base::span<float> dest) {
++#if BUILDFLAG(IS_MAC)
++  if (ClaimsAnotherPlatform()) {
++    elsewhere::Vsma(source, scale, dest);
++    return;
++  }
++#endif
+   impl::Vsma(source, scale, dest);
+ }
+ 
+@@ -127,6 +164,11 @@ void Vsadd(base::span<const float> source,
+ }
+ 
+ float Vsvesq(base::span<const float> source) {
++#if BUILDFLAG(IS_MAC)
++  if (ClaimsAnotherPlatform()) {
++    return elsewhere::Vsvesq(source);
++  }
++#endif
+   return impl::Vsvesq(source);
+ }
+ 
+@@ -136,6 +178,12 @@ void Zvmul(base::span<const float> real1,
+            base::span<const float> imag2,
+            base::span<float> real_dest,
+            base::span<float> imag_dest) {
++#if BUILDFLAG(IS_MAC)
++  if (ClaimsAnotherPlatform()) {
++    elsewhere::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
++    return;
++  }
++#endif
+   impl::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
+ }
+ 

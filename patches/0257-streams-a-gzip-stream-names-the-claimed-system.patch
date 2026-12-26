@@ -1,0 +1,75 @@
+Subject: [PATCH] streams: a gzip stream names the claimed system
+
+The tenth byte of a gzip stream is the system that wrote it. zlib has it as a
+constant of the build: 10 on Windows, 19 on macOS, 3 on Linux. So
+new CompressionStream("gzip") told every page the real system: a macOS or Linux
+profile on a Windows computer said Windows, and a Windows profile on a Mac or
+Linux computer did not. One line of script reads it, in pages and in workers,
+and the checker of aliasmode.com calls it "another operating system".
+
+The header now names the claimed platform. All other bytes stay as they were:
+zlib writes the same header when it is given one with nothing but the system.
+Without a profile zlib's own value stays.
+
+diff --git a/third_party/blink/renderer/modules/compression/deflate_transformer.cc b/third_party/blink/renderer/modules/compression/deflate_transformer.cc
+index 1d007b37f6..00f03b0112 100644
+--- a/third_party/blink/renderer/modules/compression/deflate_transformer.cc
++++ b/third_party/blink/renderer/modules/compression/deflate_transformer.cc
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <limits>
+ 
++#include "base/apostate/profile.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "third_party/blink/renderer/bindings/core/v8/script_promise.h"
+ #include "third_party/blink/renderer/bindings/core/v8/to_v8_traits.h"
+@@ -24,6 +25,24 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++// AliasMode: the number of the claimed platform in the header of a gzip stream,
++// zlib's OS_CODE there, or -1 without a claim.
++int ClaimedGzipSystem() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform()) {
++    return -1;
++  }
++  const std::string& platform = *profile->ua_platform();
++  if (platform == "Windows") {
++    return 10;
++  }
++  return platform == "macOS" ? 19 : 3;
++}
++
++}  // namespace
++
+ DeflateTransformer::DeflateTransformer(ScriptState* script_state,
+                                        CompressionFormat format,
+                                        int level)
+@@ -41,6 +60,10 @@ DeflateTransformer::DeflateTransformer(ScriptState* script_state,
+     case CompressionFormat::kGzip:
+       err = deflateInit2(&stream_, level, Z_DEFLATED, kWindowBits + kUseGzip, 8,
+                          Z_DEFAULT_STRATEGY);
++      if (const int system = ClaimedGzipSystem(); err == Z_OK && system >= 0) {
++        gzip_header_.os = system;
++        deflateSetHeader(&stream_, &gzip_header_);
++      }
+       break;
+     case CompressionFormat::kDeflateRaw:
+       err = deflateInit2(&stream_, level, Z_DEFLATED, -kWindowBits, 8,
+diff --git a/third_party/blink/renderer/modules/compression/deflate_transformer.h b/third_party/blink/renderer/modules/compression/deflate_transformer.h
+index a367722fb5..59a67cb4f9 100644
+--- a/third_party/blink/renderer/modules/compression/deflate_transformer.h
++++ b/third_party/blink/renderer/modules/compression/deflate_transformer.h
+@@ -50,6 +50,9 @@ class DeflateTransformer final : public TransformStreamTransformer {
+ 
+   z_stream stream_ = {};
+ 
++  // AliasMode: the header of a gzip stream when a profile claims a platform.
++  gz_header gzip_header_ = {};
++
+   bool was_flush_called_ = false;
+ 
+   // This buffer size has been experimentally verified to be optimal.

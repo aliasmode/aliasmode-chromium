@@ -1,0 +1,226 @@
+Subject: [PATCH] audio: buffer sizes by the rules of the claimed system
+
+A page can ask for a latency with new AudioContext({latencyHint}) and reads the
+buffer that it got from baseLatency. The profile has had the buffer of its
+device (0019) and its rate (0130), but Chrome also rounds by system: Windows
+takes multiples of the device buffer and has no 10 ms rule for "balanced",
+other systems take a power of two for "playback". So a Windows profile on a Mac
+or Linux computer gave 0.0213 s for "playback" where Windows gives 0.02 s, and a
+Linux profile on Windows gave 0.1067 s for 0.1 s, not 0.1013 s.
+
+The largest buffer of the device counts too, and the profile had none: a Mac
+says 4096 frames, so 0.1 s becomes 0.1707 s there, and the audio engine of
+Windows says 480 frames, so its longest latency is 0.17 s.
+
+Web Audio now follows the claimed platform in both. Sounds of media elements and
+of calls keep the rules of the computer. Without a profile nothing changes.
+
+diff --git a/content/renderer/media/renderer_webaudiodevice_impl.cc b/content/renderer/media/renderer_webaudiodevice_impl.cc
+index 63b846358a..be5ba513da 100644
+--- a/content/renderer/media/renderer_webaudiodevice_impl.cc
++++ b/content/renderer/media/renderer_webaudiodevice_impl.cc
+@@ -146,6 +146,12 @@ int RendererWebAudioDeviceImpl::GetOutputBufferSize(
+     const blink::WebAudioLatencyHint& latency_hint,
+     int resolved_context_sample_rate,
+     const media::AudioParameters& hardware_params) {
++  // AliasMode: the rules of the claimed platform.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const bool windows_rules = profile && profile->ua_platform()
++                                 ? *profile->ua_platform() == "Windows"
++                                 : BUILDFLAG(IS_WIN);
++
+   const media::AudioParameters::HardwareCapabilities hardware_capabilities =
+       hardware_params.hardware_capabilities().value_or(
+           media::AudioParameters::HardwareCapabilities());
+@@ -198,17 +204,19 @@ int RendererWebAudioDeviceImpl::GetOutputBufferSize(
+       break;
+     case WebAudioLatencyHint::kCategoryBalanced:
+       output_buffer_size = media::AudioLatency::GetRtcBufferSize(
+-          resolved_context_sample_rate, scaled_default_buffer_size);
++          resolved_context_sample_rate, scaled_default_buffer_size,
++          windows_rules);
+       break;
+     case WebAudioLatencyHint::kCategoryPlayback:
+       output_buffer_size = media::AudioLatency::GetHighLatencyBufferSize(
+-          resolved_context_sample_rate, scaled_default_buffer_size);
++          resolved_context_sample_rate, scaled_default_buffer_size,
++          windows_rules);
+       break;
+     case WebAudioLatencyHint::kCategoryExact:
+       output_buffer_size = media::AudioLatency::GetExactBufferSize(
+           base::Seconds(latency_hint.Seconds()), resolved_context_sample_rate,
+           scaled_default_buffer_size, min_buffer_size, max_buffer_size,
+-          kMaxWebAudioBufferSize);
++          kMaxWebAudioBufferSize, windows_rules);
+       break;
+     case WebAudioLatencyHint::kLastValue:
+       NOTREACHED();
+@@ -310,17 +318,24 @@ void RendererWebAudioDeviceImpl::HandleDeviceStatus(
+   // genuinely runs the buffer it reports rather than reporting one number and
+   // rendering with another.
+   //
+-  // The hardware capability limits are cleared along with it. They describe the
+-  // host's real device, so a Linux backend advertising a 480-frame minimum
+-  // would clamp a claimed 256 straight back up and the override would silently
+-  // do nothing. Cleared, the code falls through to kMinWebAudioBufferSize and
+-  // kMaxWebAudioBufferSize, which are the constants a device with unknown
+-  // limits already gets.
++  // The hardware capability limits go along with it. They describe the host's
++  // real device, so a Linux backend advertising a 480-frame minimum would clamp
++  // a claimed 256 straight back up and the override would silently do nothing.
++  // A Mac says 128 to 4096 frames (media::limits), and a Windows device 128 to
++  // 480 with the audio driver of Windows itself. Chrome on Linux has no limits
++  // from PulseAudio and takes kMinWebAudioBufferSize and
++  // kMaxWebAudioBufferSize.
+   if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
+     if (profile->audio_hardware_buffer_frames().has_value()) {
+       original_sink_params_.set_frames_per_buffer(
+           *profile->audio_hardware_buffer_frames());
+-      original_sink_params_.set_hardware_capabilities(std::nullopt);
++      if (profile->ua_platform() == "Linux" || !profile->ua_platform()) {
++        original_sink_params_.set_hardware_capabilities(std::nullopt);
++      } else {
++        original_sink_params_.set_hardware_capabilities(
++            media::AudioParameters::HardwareCapabilities(
++                128, *profile->ua_platform() == "macOS" ? 4096 : 480));
++      }
+     }
+ 
+     // The output rate is the claimed machine's as well. The buffer above is a
+diff --git a/media/base/audio_latency.cc b/media/base/audio_latency.cc
+index 614e2346c1..e64ddcf06b 100644
+--- a/media/base/audio_latency.cc
++++ b/media/base/audio_latency.cc
+@@ -50,7 +50,8 @@ bool AudioLatency::IsResamplingPassthroughSupported(Type type) {
+ }
+ 
+ int AudioLatency::GetHighLatencyBufferSize(int sample_rate,
+-                                           int preferred_buffer_size) {
++                                           int preferred_buffer_size,
++                                           bool windows_rules) {
+ #if BUILDFLAG(IS_FUCHSIA) || BUILDFLAG(USE_CRAS)
+   static constexpr base::TimeDelta kDefaultPeriod = base::Milliseconds(80);
+ #else
+@@ -64,21 +65,23 @@ int AudioLatency::GetHighLatencyBufferSize(int sample_rate,
+   // multiple of the scheduling period used for audio threads.
+   static_assert((kDefaultPeriod % base::kAudioSchedulingPeriod).is_zero());
+   const int high_latency_buffer_size = default_buffer_size;
+-#elif BUILDFLAG(IS_WIN)
++#else
+   // Windows doesn't use power of two buffer sizes, so we should always round up
+   // to the nearest multiple of the preferred buffer size.
+-  preferred_buffer_size = std::max(preferred_buffer_size, 1);
+-  const int high_latency_buffer_size =
+-      RoundUpToMultiple(default_buffer_size, preferred_buffer_size);
+-#else
+   const int high_latency_buffer_size =
+-      std::bit_ceil(static_cast<uint32_t>(default_buffer_size));
++      windows_rules
++          ? RoundUpToMultiple(default_buffer_size,
++                              std::max(preferred_buffer_size, 1))
++          : static_cast<int>(
++                std::bit_ceil(static_cast<uint32_t>(default_buffer_size)));
+ #endif
+ 
+   return std::max(preferred_buffer_size, high_latency_buffer_size);
+ }
+ 
+-int AudioLatency::GetRtcBufferSize(int sample_rate, int hardware_buffer_size) {
++int AudioLatency::GetRtcBufferSize(int sample_rate,
++                                   int hardware_buffer_size,
++                                   bool windows_rules) {
+   // WebRTC processes audio in 10 ms frames of `floor(sample_rate / 100)`
+   // samples (see `webrtc::AudioProcessing::GetFrameSize()`), and consumers such
+   // as `WebRtcAudioRenderer` compute their source buffer size the same way. Use
+@@ -94,16 +97,14 @@ int AudioLatency::GetRtcBufferSize(int sample_rate, int hardware_buffer_size) {
+   // TODO(crbug.com/449042042): These settings are very old, need to be
+   // revisited.
+   return std::max(hardware_buffer_size, 2 * default_buffer_size);
+-#elif BUILDFLAG(IS_WIN)
++#else
+   // On Windows, strive to open using the native hardware buffer size to achieve
+   // best performance and to ensure that no FIFO is needed on the browser side
+   // to match the client request. Fall back to 10ms if no hardware buffer size
+   // is specified.
+-  if (hardware_buffer_size <= 0) {
+-    return default_buffer_size;
++  if (windows_rules && hardware_buffer_size > 0) {
++    return hardware_buffer_size;
+   }
+-  return hardware_buffer_size;
+-#else
+   // On other platforms, the low-level IO implementations on the browser side
+   // support any buffer size requested by clients. Use the native peer
+   // connection buffer size (10ms) to achieve best performance.
+@@ -141,7 +142,8 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
+                                      int hardware_buffer_size,
+                                      int min_hardware_buffer_size,
+                                      int max_hardware_buffer_size,
+-                                     int max_allowed_buffer_size) {
++                                     int max_allowed_buffer_size,
++                                     bool windows_rules) {
+   CHECK_GT(sample_rate, 0);
+   DCHECK_NE(0, hardware_buffer_size);
+   DCHECK_NE(0, max_allowed_buffer_size);
+@@ -165,15 +167,12 @@ int AudioLatency::GetExactBufferSize(base::TimeDelta duration,
+     return hardware_buffer_size;
+   }
+ 
+-#if BUILDFLAG(IS_WIN)
+   // On Windows we allow either exactly the minimum buffer size (using
+   // IAudioClient3) or multiples of the default buffer size using the previous
+   // IAudioClient API.
+-  const int multiplier = hardware_buffer_size;
+-#else
+-  const int multiplier = min_hardware_buffer_size > 0 ? min_hardware_buffer_size
+-                                                      : hardware_buffer_size;
+-#endif
++  const int multiplier = min_hardware_buffer_size > 0 && !windows_rules
++                             ? min_hardware_buffer_size
++                             : hardware_buffer_size;
+ 
+   int buffer_size = RoundUpToMultiple(requested_buffer_size, multiplier);
+ 
+diff --git a/media/base/audio_latency.h b/media/base/audio_latency.h
+index 72d5caec6f..6a47cf57b2 100644
+--- a/media/base/audio_latency.h
++++ b/media/base/audio_latency.h
+@@ -5,6 +5,7 @@
+ #ifndef MEDIA_BASE_AUDIO_LATENCY_H_
+ #define MEDIA_BASE_AUDIO_LATENCY_H_
+ 
++#include "build/build_config.h"
+ #include "media/base/media_export.h"
+ 
+ namespace base {
+@@ -38,12 +39,18 @@ class MEDIA_EXPORT AudioLatency {
+   // Indicates if the OS does not require resampling for playback.
+   static bool IsResamplingPassthroughSupported(Type type);
+ 
++  // AliasMode: with `windows_rules` the three functions that have it round as
++  // on Windows, and without it as on macOS and Linux.
++
+   // `preferred_buffer_size` should be set to 0 if a client has no preference.
+   static int GetHighLatencyBufferSize(int sample_rate,
+-                                      int preferred_buffer_size);
++                                      int preferred_buffer_size,
++                                      bool windows_rules = BUILDFLAG(IS_WIN));
+ 
+   // `hardware_buffer_size` should be set to 0 if unknown/invalid/not preferred.
+-  static int GetRtcBufferSize(int sample_rate, int hardware_buffer_size);
++  static int GetRtcBufferSize(int sample_rate,
++                              int hardware_buffer_size,
++                              bool windows_rules = BUILDFLAG(IS_WIN));
+ 
+   static int GetInteractiveBufferSize(int hardware_buffer_size);
+ 
+@@ -74,7 +81,8 @@ class MEDIA_EXPORT AudioLatency {
+                                 int hardware_buffer_size,
+                                 int min_hardware_buffer_size,
+                                 int max_hardware_buffer_size,
+-                                int max_allowed_buffer_size);
++                                int max_allowed_buffer_size,
++                                bool windows_rules = BUILDFLAG(IS_WIN));
+ 
+   static const char* ToString(Type type);
+ };

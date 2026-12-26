@@ -164,8 +164,9 @@ def answers(request, pytestconfig, binary):
     import apostate
 
     seen = {}
+    opengl = ["--fingerprint-gpu-catalogue=2"] if request.param == "linux" else []
     for name, seed, extra in (("first", "42", ["--fingerprint-noise=2"]), ("second", "1337", ["--fingerprint-noise=2"]),
-                              ("without", "42", [])):
+                              ("without", "42", opengl)):
         browser = apostate.launch(fingerprint=seed, fingerprint_platform=request.param, geoip=False, locale=harness.LOCALE,
                                   timezone=harness.TIMEZONE, headless=not pytestconfig.getoption("--headed"),
                                   binary_path=binary, args=["--ignore-gpu-blocklist", *extra])
@@ -197,7 +198,7 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
 
 
 def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, request):
-    """Direct3D 11 lists every power of two from 1, Metal starts at 2 (0252). With each count the page gets its picture.
+    """Direct3D 11 lists every power of two from 1, Metal and OpenGL start at 2 (0252). With each count the page gets its picture.
 
     One sample draws no smooth edge, also where this computer's card has no such count."""
     record.update({name: seen.get("samples") for name, seen in answers.items()})
@@ -206,7 +207,9 @@ def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, requ
     for samples in (seen["samples"] for seen in answers.values() if "samples" in seen):
         for format, counts in samples["counts"].items():
             assert counts == sorted(counts, reverse=True) and counts[0] == samples["most"], format
-            if of_another_system and platform != "linux":
+            if "OpenGL" in samples["card"]:
+                assert counts == ([16, 8, 4, 2] if "Intel" in samples["card"] else [8, 4, 2]), format
+            elif of_another_system and platform != "linux":
                 assert counts == ([4, 2] if platform == "macos" else [16, 8, 4, 2, 1] if "Intel" in samples["card"] else [8, 4, 2, 1]), format
         for count, *seen in samples["drawn"]:
             assert seen == [count, count, True, 0, [255, 0, 51, 255]], count

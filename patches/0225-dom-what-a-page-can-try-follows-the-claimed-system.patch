@@ -342,18 +342,21 @@ index b0116dea84..fe8f85c424 100644
  }
  
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-index 18bd5836bc..23c788933a 100644
+index 18bd5836bc..5e5a63bd95 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-@@ -27,6 +27,7 @@
+@@ -27,8 +27,10 @@
  
  #include <variant>
  
 +#include "base/apostate/profile.h"
  #include "base/check.h"
  #include "base/no_destructor.h"
++#include "base/numerics/safe_conversions.h"
  #include "skia/ext/skia_utils_mac.h"
-@@ -71,6 +72,13 @@ struct NSScrollerImpValues {
+ #include "third_party/blink/public/common/input/web_mouse_event.h"
+ #include "third_party/blink/public/platform/mac/web_scrollbar_theme.h"
+@@ -71,6 +73,13 @@ struct NSScrollerImpValues {
    float track_end_inset;
    float knob_end_inset;
  };
@@ -367,7 +370,7 @@ index 18bd5836bc..23c788933a 100644
  const NSScrollerImpValues& GetScrollbarPainterValues(bool overlay,
                                                       EScrollbarWidth width) {
    static NSScrollerImpValues overlay_small_values = {
-@@ -80,7 +88,7 @@ const NSScrollerImpValues& GetScrollbarPainterValues(bool overlay,
+@@ -80,7 +89,7 @@ const NSScrollerImpValues& GetScrollbarPainterValues(bool overlay,
        16.0, 16.0, 26.0, 0.0, 0.0, 0.0, 1.0,
    };
    static NSScrollerImpValues legacy_small_values = {
@@ -376,6 +379,17 @@ index 18bd5836bc..23c788933a 100644
    };
    static NSScrollerImpValues legacy_regular_values = {
        15.0, 15.0, 20.0, 0.0, 0.0, 0.0, 2.0,
+@@ -324,7 +333,9 @@ int ScrollbarThemeMac::ScrollbarThickness(
+     return 0;
+   const auto& painter_values =
+       GetScrollbarPainterValues(UsesOverlayScrollbars(), scrollbar_width);
+-  return painter_values.track_box_width * scale_from_dip;
++  // Apostate: rounded as on Windows and Linux (scrollbar_theme_fluent.cc). It
++  // is a whole number at every scale that macOS has.
++  return base::ClampRound(painter_values.track_box_width * scale_from_dip);
+ }
+ 
+ bool ScrollbarThemeMac::UsesOverlayScrollbars() const {
 diff --git a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc b/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
 index 595428c3ab..a50494f1cd 100644
 --- a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc

@@ -1,0 +1,219 @@
+Subject: [PATCH] apis: answers that Chrome compiles per system
+
+Four answers are constants of the build, so a profile gave the ones of the
+real computer, and a page reads each of them without a permission:
+
+- WebGL getContextAttributes().desynchronized is false on macOS and follows the
+  request everywhere else.
+- Profiler.sampleInterval is a multiple of 16 ms on Windows and of 10 ms
+  elsewhere.
+- MediaRecorder.audioBitsPerSecond of an MP4 recording is one of the four rates
+  of the Windows encoder on Windows (50000 becomes 96000), and the requested
+  rate elsewhere.
+- Windows ignores an at sign before a font name, so "@Arial" is Arial there and
+  no font elsewhere. This one was wrong for a Windows profile on a Windows
+  computer too, because the font list of the profile has no such names.
+
+They follow the claimed platform now. The canvas of a Windows or Linux profile
+on a Mac is still drawn as Chrome draws it there, and a Windows computer still
+gives its encoder a rate that it takes. Without a profile nothing changes.
+
+diff --git a/third_party/blink/renderer/core/timing/profiler_group.cc b/third_party/blink/renderer/core/timing/profiler_group.cc
+index 305c85ef75..f8a5cb3a18 100644
+--- a/third_party/blink/renderer/core/timing/profiler_group.cc
++++ b/third_party/blink/renderer/core/timing/profiler_group.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/apostate/profile.h"
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/permissions_policy/document_policy_features.h"
+@@ -45,6 +46,16 @@ static constexpr int kBaseSampleIntervalMs =
+ static constexpr int kBaseSampleIntervalMs = 10;
+ #endif  // BUILDFLAG(IS_WIN)
+ 
++// AliasMode: the interval of the claimed platform.
++int BaseSampleIntervalMs() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform()) {
++    return kBaseSampleIntervalMs;
++  }
++  // base::Time::kMinLowResolutionThresholdMs on Windows.
++  return *profile->ua_platform() == "Windows" ? 16 : 10;
++}
++
+ }  // namespace
+ 
+ class ProfilerGroup::ProfilingContextObserver
+@@ -147,7 +158,7 @@ ProfilerGroup* ProfilerGroup::From(v8::Isolate* isolate) {
+ }
+ 
+ base::TimeDelta ProfilerGroup::GetBaseSampleInterval() {
+-  return base::Milliseconds(kBaseSampleIntervalMs);
++  return base::Milliseconds(BaseSampleIntervalMs());
+ }
+ 
+ ProfilerGroup::ProfilerGroup(v8::Isolate* isolate)
+@@ -246,11 +257,12 @@ Profiler* ProfilerGroup::CreateProfiler(ScriptState* script_state,
+       // interval.
+       int effective_sample_interval_ms =
+           static_cast<int>(sample_interval.InMilliseconds());
+-      if (effective_sample_interval_ms % kBaseSampleIntervalMs != 0 ||
++      const int base_interval_ms = BaseSampleIntervalMs();
++      if (effective_sample_interval_ms % base_interval_ms != 0 ||
+           effective_sample_interval_ms == 0) {
+         effective_sample_interval_ms +=
+-            (kBaseSampleIntervalMs -
+-             effective_sample_interval_ms % kBaseSampleIntervalMs);
++            (base_interval_ms -
++             effective_sample_interval_ms % base_interval_ms);
+       }
+ 
+       auto* profiler = MakeGarbageCollected<Profiler>(
+@@ -310,7 +322,7 @@ void ProfilerGroup::InitV8Profiler(v8::CpuProfilingLoggingMode logging_mode) {
+   // interval in the worst case.
+   cpu_profiler_->SetUsePreciseSampling(false);
+ #endif  // BUILDFLAG(IS_WIN)
+-  cpu_profiler_->SetSamplingInterval(kBaseSampleIntervalMs *
++  cpu_profiler_->SetSamplingInterval(BaseSampleIntervalMs() *
+                                      base::Time::kMicrosecondsPerMillisecond);
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.cc b/third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.cc
+index e116ab304f..c29be28f9a 100644
+--- a/third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.cc
++++ b/third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/modules/canvas/htmlcanvas/canvas_context_creation_attributes_helpers.h"
+ 
++#include "base/apostate/profile.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_canvas_tone_mapping.h"
+ #include "third_party/blink/renderer/bindings/modules/v8/v8_canvas_context_creation_attributes_module.h"
+@@ -37,7 +38,11 @@ bool ToCanvasContextCreationAttributes(
+   // TODO(crbug.com/945835): enable desynchronized on Mac.
+   result.desynchronized = false;
+ #else
+-  result.desynchronized = result.desynchronized_specified;
++  // AliasMode: a macOS profile answers as a Mac. The reverse is in
++  // WebGLRenderingContextBase::getContextAttributes().
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  result.desynchronized = result.desynchronized_specified &&
++                          !(profile && profile->ua_platform() == "macOS");
+ #endif
+   switch (attrs->colorType().AsEnum()) {
+     case V8CanvasPixelFormat::Enum::kUnorm8:
+diff --git a/third_party/blink/renderer/modules/mediarecorder/media_recorder_handler.cc b/third_party/blink/renderer/modules/mediarecorder/media_recorder_handler.cc
+index d9afb11cfb..ac0ce157ea 100644
+--- a/third_party/blink/renderer/modules/mediarecorder/media_recorder_handler.cc
++++ b/third_party/blink/renderer/modules/mediarecorder/media_recorder_handler.cc
+@@ -12,6 +12,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/compiler_specific.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+@@ -598,15 +599,24 @@ bool MediaRecorderHandler::Start(int timeslice,
+             add_parameter_sets_in_bitstream_, write_callback),
+         optional_timeslice);
+ 
+-#if BUILDFLAG(IS_WIN)
+     // Windows OS uses MediaFoundation for MP4 muxing, which requires the
+     // specific audio bit rate for AAC encoding.
+-    if (audio_bits_per_second_ != 0u) {
+-      audio_bits_per_second_ =
+-          media::MFAudioEncoder::ClampAccCodecBitrate(audio_bits_per_second_);
+-      recorder_->UpdateAudioBitrate(audio_bits_per_second_);
++    // AliasMode: so does a recording of a Windows profile elsewhere, and only a
++    // Windows profile tells the page the rate that the encoder took. The rates
++    // are those of MFAudioEncoder::ClampAccCodecBitrate().
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    const bool claims_windows = profile && profile->ua_platform()
++                                    ? *profile->ua_platform() == "Windows"
++                                    : BUILDFLAG(IS_WIN);
++    if ((BUILDFLAG(IS_WIN) || claims_windows) && audio_bits_per_second_ != 0u) {
++      audio_bits_per_second_ = audio_bits_per_second_ <= 96000    ? 96000
++                               : audio_bits_per_second_ <= 128000 ? 128000
++                               : audio_bits_per_second_ <= 160000 ? 160000
++                                                                  : 192000;
++      if (claims_windows) {
++        recorder_->UpdateAudioBitrate(audio_bits_per_second_);
++      }
+     }
+-#endif
+   } else if (timeslice_.is_max() &&
+              base::FeatureList::IsEnabled(kMediaRecorderSeekableWebm)) {
+     // Write a seekable WebM instead of a live one.
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+index 96fea9df01..2115f64d52 100644
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -4004,6 +4004,15 @@ WebGLContextAttributes* WebGLRenderingContextBase::getContextAttributes()
+   result->setAntialias(GetDrawingBuffer()->Multisample());
+   result->setXrCompatible(xr_compatible_);
+   result->setDesynchronized(Host()->LowLatencyEnabled());
++#if BUILDFLAG(IS_MAC)
++  // AliasMode: Chrome refuses this on macOS only. A profile of another system
++  // answers as there, for a canvas of the page. The drawing does not change.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() && *profile->ua_platform() != "macOS" &&
++      !Host()->IsOffscreenCanvas()) {
++    result->setDesynchronized(CreationAttributes().desynchronized_specified);
++  }
++#endif
+   return result;
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 576000ac23..d8d19a7df2 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -145,6 +145,15 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
+   return profile.ua_platform() && *profile.ua_platform() == "Windows";
+ }
+ 
++// Windows ignores one at sign before a family name (FontFaceCreationParams
++// removes it there). This is the name without it, or nothing without one.
++AtomicString WithoutAtSign(const AtomicString& family) {
++  if (family.length() < 2 || family[0] != '@' || family[1] == '@') {
++    return AtomicString();
++  }
++  return AtomicString(family.Impl()->Substring(1));
++}
++
+ // Whether the claimed system finds a family by the name of one of its fonts
+ // too, as macOS does.
+ bool AnswersFontNames(const base::apostate::Profile& profile) {
+@@ -236,6 +245,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+   // Courier New, Microsoft Sans Serif and Times New Roman first, on Windows
+   // and on any other host. Such a name shows exactly when that family does.
+   if (ClaimsWindows(*profile)) {
++    if (const AtomicString name = WithoutAtSign(family); !name.empty()) {
++      return ProfileHidesFamily(name);
++    }
+     const AtomicString& adjusted =
+         AdjustFamilyNameToAvoidUnsupportedFonts(family);
+     if (adjusted != family) {
+@@ -541,6 +553,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+   TRACE_EVENT0("fonts", "FontCache::GetFontPlatformData");
+ 
+   if (creation_params.CreationType() == FontFaceCreationType::kFamily) {
++#if !BUILDFLAG(IS_WIN)
++    if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++        profile && ClaimsWindows(*profile)) {
++      if (const AtomicString name = WithoutAtSign(creation_params.Family());
++          !name.empty()) {
++        return GetFontPlatformData(font_description,
++                                   FontFaceCreationParams(name),
++                                   alternate_font_name);
++      }
++    }
++#endif
+     if (const AtomicString variable_font =
+             WindowsVariableFontFamily(creation_params.Family());
+         !variable_font.empty()) {

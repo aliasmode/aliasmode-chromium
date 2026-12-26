@@ -1,0 +1,257 @@
+Subject: [PATCH] text: date fields have the format of the claimed user
+
+Chrome draws <input type=date>, time and datetime-local with the formats of the
+system. On Windows and macOS those are the regional settings of the computer
+where the language is the same, so every English profile on a computer in
+Britain had the 24 hours and the date order of Britain, and a user who changed
+the format changed it in all profiles. A page measures the width of the field.
+
+A profile now has the formats of the first language it claims. They are those
+that Windows or macOS has for the region before a user changes them. Chrome on
+Linux knows no region and stays with the language of the browser.
+
+The systems also differ: Windows puts a space between a date and a time, and
+ICU, which macOS and Chrome on Linux use, a comma in most languages. A Windows
+profile on another computer now has the space, and a macOS or Linux profile on
+Windows uses the ICU code. Without a profile nothing changes.
+
+diff --git a/content/browser/sandbox_support_win_impl.cc b/content/browser/sandbox_support_win_impl.cc
+index 17de583b05..bd802285d9 100644
+--- a/content/browser/sandbox_support_win_impl.cc
++++ b/content/browser/sandbox_support_win_impl.cc
+@@ -7,6 +7,7 @@
+ #include <string>
+ #include <string_view>
+ 
++#include "base/apostate/profile.h"
+ #include "base/containers/span.h"
+ #include "base/strings/string_util.h"
+ #include "base/strings/string_util_win.h"
+@@ -81,7 +82,9 @@ LCID LCIDFromLocale(const std::u16string& locale, bool force_defaults) {
+   auto default_language_code = GetLocaleInfoString(
+       LOCALE_USER_DEFAULT, LOCALE_SISO639LANGNAME, force_defaults);
+   auto locale_language_code = LanguageCode(locale);
+-  if (base::EqualsCaseInsensitiveASCII(locale_language_code,
++  // AliasMode: a profile has no use for the region of this computer.
++  if (!base::apostate::Profile::Get() &&
++      base::EqualsCaseInsensitiveASCII(locale_language_code,
+                                        default_language_code)) {
+     return LOCALE_USER_DEFAULT;
+   }
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index f1ab3bc2d1..2691dc8741 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -2017,11 +2017,6 @@ component("platform") {
+   }
+ 
+   if (is_win) {
+-    sources -= [
+-      # Uses LocaleWin instead.
+-      "text/locale_icu.cc",
+-      "text/locale_icu.h",
+-    ]
+     cflags = [
+       "/wd4334",  # Result of 32-bit shift implicitly converted to 64 bits.
+       "/wd4724",  # Modulo by 0.
+diff --git a/third_party/blink/renderer/platform/text/locale_icu.cc b/third_party/blink/renderer/platform/text/locale_icu.cc
+index 27e89e3e89..edcdbf0771 100644
+--- a/third_party/blink/renderer/platform/text/locale_icu.cc
++++ b/third_party/blink/renderer/platform/text/locale_icu.cc
+@@ -41,14 +41,18 @@
+ 
+ #include "base/memory/ptr_util.h"
+ #include "base/numerics/safe_conversions.h"
++#include "build/build_config.h"
++#include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_buffer.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ 
+ namespace blink {
+ 
++#if !BUILDFLAG(IS_WIN)
+ std::unique_ptr<Locale> Locale::Create(const String& locale) {
+-  return std::make_unique<LocaleIcu>(locale.Utf8());
++  return std::make_unique<LocaleIcu>(LocaleOfClaimedUser(locale).Utf8());
+ }
++#endif
+ 
+ LocaleIcu::LocaleIcu(const std::string& locale) : locale_(locale) {}
+ 
+@@ -365,11 +369,17 @@ String LocaleIcu::ShortTimeFormat() {
+ }
+ 
+ String LocaleIcu::DateTimeFormatWithSeconds() {
++  if (ProfileClaimsWindows()) {
++    return StrCat({DateFormat(), " ", TimeFormat()});
++  }
+   InitializeDateTimeFormat();
+   return date_time_format_with_seconds_;
+ }
+ 
+ String LocaleIcu::DateTimeFormatWithoutSeconds() {
++  if (ProfileClaimsWindows()) {
++    return StrCat({DateFormat(), " ", ShortTimeFormat()});
++  }
+   InitializeDateTimeFormat();
+   return date_time_format_without_seconds_;
+ }
+diff --git a/third_party/blink/renderer/platform/text/locale_mac.mm b/third_party/blink/renderer/platform/text/locale_mac.mm
+index 2906d7d29b..3a2f6cf0b2 100644
+--- a/third_party/blink/renderer/platform/text/locale_mac.mm
++++ b/third_party/blink/renderer/platform/text/locale_mac.mm
+@@ -36,10 +36,12 @@
+ #include <iterator>
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/memory/ptr_util.h"
+ #include "third_party/blink/renderer/platform/language.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
++#include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+ #include "ui/base/ui_base_features.h"
+ 
+@@ -52,6 +54,11 @@ static inline String LanguageFromLocale(const String& locale) {
+ }
+ 
+ static NSLocale* DetermineLocale(const String& locale) {
++  // AliasMode: not the settings of this Mac.
++  if (base::apostate::Profile::Get()) {
++    return
++        [NSLocale localeWithLocaleIdentifier:LocaleOfClaimedUser(locale)];
++  }
+   if (!WebTestSupport::IsRunningWebTest()) {
+     NSLocale* current_locale = NSLocale.currentLocale;
+     String current_locale_language =
+@@ -239,7 +246,9 @@ String LocaleMac::DateTimeFormatWithSeconds() {
+   if (!date_time_format_with_seconds_.IsNull())
+     return date_time_format_with_seconds_;
+   date_time_format_with_seconds_ =
+-      NormalizeWhitespace(DateTimeFormatterWithSeconds().dateFormat);
++      ProfileClaimsWindows()
++          ? StrCat({DateFormat(), " ", TimeFormat()})
++          : NormalizeWhitespace(DateTimeFormatterWithSeconds().dateFormat);
+   return date_time_format_with_seconds_;
+ }
+ 
+@@ -247,7 +256,9 @@ String LocaleMac::DateTimeFormatWithoutSeconds() {
+   if (!date_time_format_without_seconds_.IsNull())
+     return date_time_format_without_seconds_;
+   date_time_format_without_seconds_ =
+-      NormalizeWhitespace(DateTimeFormatterWithoutSeconds().dateFormat);
++      ProfileClaimsWindows()
++          ? StrCat({DateFormat(), " ", ShortTimeFormat()})
++          : NormalizeWhitespace(DateTimeFormatterWithoutSeconds().dateFormat);
+   return date_time_format_without_seconds_;
+ }
+ 
+diff --git a/third_party/blink/renderer/platform/text/locale_win.cc b/third_party/blink/renderer/platform/text/locale_win.cc
+index 09d53afdf9..9683862701 100644
+--- a/third_party/blink/renderer/platform/text/locale_win.cc
++++ b/third_party/blink/renderer/platform/text/locale_win.cc
+@@ -36,6 +36,7 @@
+ #include <limits>
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -45,6 +46,7 @@
+ #include "third_party/blink/renderer/platform/language.h"
+ #include "third_party/blink/renderer/platform/text/date_components.h"
+ #include "third_party/blink/renderer/platform/text/date_time_format.h"
++#include "third_party/blink/renderer/platform/text/locale_icu.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
+ #include "third_party/blink/renderer/platform/wtf/hash_map.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_buffer.h"
+@@ -122,7 +124,8 @@ LCID LCIDFromLocaleInternal(LCID user_default_lcid,
+                             const String& user_default_language_code,
+                             const String& locale) {
+   String locale_language_code = ExtractLanguageCode(locale);
+-  if (DeprecatedEqualIgnoringCase(locale_language_code,
++  if (!base::apostate::Profile::Get() &&
++      DeprecatedEqualIgnoringCase(locale_language_code,
+                                   user_default_language_code))
+     return user_default_lcid;
+   // `locale` is null when the embedder reports an empty default locale; treat
+@@ -376,10 +379,17 @@ String ConvertWindowsDateTimeFormat(const String& format) {
+ }  // namespace
+ 
+ std::unique_ptr<Locale> Locale::Create(const String& locale) {
++  // AliasMode: a profile has the formats of the system and the region it
++  // claims, not those in the settings of this computer.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && profile->ua_platform().value_or("Windows") != "Windows") {
++    return std::make_unique<LocaleIcu>(LocaleOfClaimedUser(locale).Utf8());
++  }
+   // Whether the default settings for the locale should be used, ignoring user
+   // overrides.
+-  bool defaults_for_locale = WebTestSupport::IsRunningWebTest();
+-  auto lcid_day = GetLcidAndFirstDayOfWeek(locale, defaults_for_locale);
++  bool defaults_for_locale = profile || WebTestSupport::IsRunningWebTest();
++  auto lcid_day = GetLcidAndFirstDayOfWeek(LocaleOfClaimedUser(locale),
++                                           defaults_for_locale);
+   return LocaleWin::Create(lcid_day.first, lcid_day.second,
+                            defaults_for_locale);
+ }
+diff --git a/third_party/blink/renderer/platform/text/platform_locale.cc b/third_party/blink/renderer/platform/text/platform_locale.cc
+index e5583f85f1..ca8016511a 100644
+--- a/third_party/blink/renderer/platform/text/platform_locale.cc
++++ b/third_party/blink/renderer/platform/text/platform_locale.cc
+@@ -32,6 +32,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "third_party/blink/public/platform/platform.h"
+ #include "third_party/blink/public/strings/grit/blink_strings.h"
+ #include "third_party/blink/renderer/platform/text/date_time_format.h"
+@@ -46,6 +47,25 @@ namespace {
+ Locale* g_default_locale;
+ }
+ 
++String LocaleOfClaimedUser(const String& locale) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->accept_languages() ||
++      profile->ua_platform() == "Linux") {
++    return locale;
++  }
++  const String languages = String::FromUtf8(*profile->accept_languages());
++  const String first = languages.substr(0, languages.find(','));
++  return DeprecatedEqualIgnoringCase(first.substr(0, first.find('-')),
++                                     locale.substr(0, locale.find('-')))
++             ? first
++             : locale;
++}
++
++bool ProfileClaimsWindows() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile && profile->ua_platform() == "Windows";
++}
++
+ class DateTimeStringBuilder : private date_time_format::TokenHandler {
+  public:
+   // The argument objects must be alive until this object dies.
+diff --git a/third_party/blink/renderer/platform/text/platform_locale.h b/third_party/blink/renderer/platform/text/platform_locale.h
+index ffcb9e9b71..2e2a2024f4 100644
+--- a/third_party/blink/renderer/platform/text/platform_locale.h
++++ b/third_party/blink/renderer/platform/text/platform_locale.h
+@@ -36,6 +36,15 @@
+ 
+ namespace blink {
+ 
++// AliasMode: the first language of the profile if it has the language of
++// `locale`, else `locale`. Windows and macOS use the region in the settings of
++// the computer in this way, Chrome on Linux knows no region.
++PLATFORM_EXPORT String LocaleOfClaimedUser(const String& locale);
++
++// AliasMode: Windows puts a space between a date and a time, ICU and macOS
++// have a comma there in most languages.
++PLATFORM_EXPORT bool ProfileClaimsWindows();
++
+ class PLATFORM_EXPORT Locale {
+   USING_FAST_MALLOC(Locale);
+ 

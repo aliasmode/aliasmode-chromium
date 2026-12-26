@@ -1,0 +1,200 @@
+"""Answers that Chrome compiles per system, and sounds that its libraries compute per system, are those of the claimed one.
+
+The values are those of stock Chrome 160 on Windows (x64 and ARM), macOS (Apple chip and Intel) and Linux. Google Chrome
+runs the tests as the system it is on when CHROME_BIN names one, or google-chrome is on the PATH.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+
+import pytest
+
+import harness
+
+HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+WINDOWS_FONTS = os.environ.get("ALIASMODE_WINDOWS_FONTS")
+ANSWERS = """async () => {
+  const r = {}, address = (text) => { try { return new URL(text).href; } catch { return null; } };
+  const gzip = new Blob(["x"]).stream().pipeThrough(new CompressionStream("gzip"));
+  r.gzip = new Uint8Array(await new Response(gzip).arrayBuffer())[9];
+  r.addresses = ["file:///c|/x/../y", "file://c:/a", "file:////server/a", "file:///C:/a/../../b", "c:\\\\a"].map(address);
+  const low = (canvas, kind) => canvas.getContext(kind, { desynchronized: true })?.getContextAttributes().desynchronized ?? null;
+  r.desynchronized = [low(document.createElement("canvas"), "2d"), low(new OffscreenCanvas(9, 9), "2d"),
+    low(document.createElement("canvas"), "webgl"), low(document.createElement("canvas"), "webgl2"), low(new OffscreenCanvas(9, 9), "webgl")];
+  const context = new AudioContext(), { stream } = context.createMediaStreamDestination();
+  r.rates = ["audio/mp4", "audio/webm"].flatMap((mimeType) => [50000, 100000, 150000, 500000].map((audioBitsPerSecond) => {
+    const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond });
+    recorder.start(); const rate = recorder.audioBitsPerSecond; recorder.stop(); return rate; }));
+  r.sampleRate = context.sampleRate;
+  await context.close();
+  const text = document.createElement("canvas").getContext("2d"), wide = (type) => {
+    const field = document.body.appendChild(document.createElement("input")); field.type = type; field.style = "font:100px monospace;position:absolute";
+    const { width } = field.getBoundingClientRect(); field.remove(); return width; };
+  text.font = "100px monospace";
+  // The characters between a date and a time: a comma and a space, or a space.
+  r.between = 2 + Math.round((wide("datetime-local") - wide("date") - wide("time")) / text.measureText("0").width);
+  r.latency = [];
+  for (const latencyHint of ["interactive", "balanced", "playback", 0, 0.013, 0.03, 0.1, 0.5]) {
+    const one = new AudioContext({ latencyHint });
+    r.latency.push(Math.round(one.baseLatency * one.sampleRate));
+    await one.close();
+  }
+  return r;
+}"""
+PROFILER = """async () => {
+  const intervals = [];
+  for (const sampleInterval of [1, 25]) {
+    const profiler = new Profiler({ sampleInterval, maxBufferSize: 10 });
+    intervals.push(profiler.sampleInterval); await profiler.stop();
+  }
+  return intervals;
+}"""
+# Six thousand samples of a sound, as the first bytes of their SHA-256.
+SOUNDS = """async () => {
+  const hash = async (data) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", data), 0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const render = async (build) => {
+    const context = new OfflineAudioContext(1, 6000, 44100), wave = (type, hertz) => {
+      const node = context.createOscillator(); node.type = type; node.frequency.value = hertz; node.start(); return node; };
+    const node = build(context, wave); node.connect(context.destination);
+    return [node, await hash((await context.startRendering()).getChannelData(0))];
+  };
+  const r = { filters: {}, decibels: [] };
+  for (const type of ["lowpass", "highpass", "bandpass", "lowshelf", "highshelf", "peaking", "notch", "allpass"])
+    [, r.filters[type]] = await render((context, wave) => {
+      const filter = context.createBiquadFilter(); filter.type = type; filter.frequency.value = 900; filter.Q.value = 3; filter.gain.value = 7;
+      wave("sawtooth", 440).connect(filter); return filter; });
+  [, r.modulated] = await render((context, wave) => {
+    const saw = wave("sawtooth", 440), gain = context.createGain(); gain.gain.value = 100;
+    wave("sine", 30).connect(gain); gain.connect(saw.frequency); return saw; });
+  [, r.compressed] = await render((context, wave) => {
+    const compressor = context.createDynamicsCompressor(); wave("sawtooth", 440).connect(compressor); return compressor; });
+  for (const fftSize of [256, 2048, 8192]) {
+    const [analyser] = await render((context, wave) => {
+      const node = context.createAnalyser(); node.fftSize = fftSize; wave("sawtooth", 997).connect(node); return node; });
+    const levels = new Float32Array(analyser.frequencyBinCount); analyser.getFloatFrequencyData(levels);
+    r.decibels.push(await hash(levels));
+  }
+  return [(await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture, r];
+}"""
+SYSTEMS = {
+    "windows": {
+        "gzip": 10, "addresses": ["file:///C:/y", "file:///C:/a", "file://server/a", "file:///C:/b", "file:///C:/a"],
+        "desynchronized": [True, True, True, True, False], "rates": [96000, 128000, 160000, 192000, 50000, 100000, 150000, 500000],
+        "latency": [480, 480, 960, 128, 960, 1440, 4800, 8160], "between": 1,
+    },
+    "macos": {
+        "gzip": 19, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
+        "desynchronized": [True, True, False, False, False], "rates": [50000, 100000, 150000, 500000] * 2,
+        "latency": [256, 480, 1024, 128, 640, 1536, 8192, 8192], "between": 2,
+    },
+    "linux": {
+        "gzip": 3, "addresses": ["file:///c%7C/y", None, "file:///server/a", "file:///b", "c:\\a"],
+        "desynchronized": [True, True, True, True, False], "rates": [50000, 100000, 150000, 500000] * 2,
+        "latency": [512, 480, 1024, 128, 640, 1536, 4864, 8192], "between": 2,
+    },
+}
+INTERVALS = {"windows": [16, 32], "macos": [10, 30], "linux": [10, 30]}
+X64 = {
+    "filters": {"lowpass": "19c34cfcab2f", "allpass": "db045d1e28ac"}, "modulated": "60b2a1775fc3", "compressed": "7b418185d32e",
+}
+# The decibels of a Linux profile are those of the C library of this computer: glibc 2.41 changed them.
+HEARD = {
+    ("windows", "x86"): {**X64, "decibels": ["2ad66ca575ef", "a8fb4e2b49a7", "9cf84e3cd631"]},
+    ("linux", "x86"): X64,
+    ("macos", "arm"): {
+        "filters": {
+            "lowpass": "50e75aa2582d", "highpass": "fb8ccc49ff07", "bandpass": "45ddd21c582f", "lowshelf": "c05a27a1f2fe",
+            "highshelf": "4177031356a0", "peaking": "71c28d1efa57", "notch": "8a0c296780fc", "allpass": "6d9e7596829c"},
+        "modulated": "e05d2b19f5bc", "compressed": "576164fd4846", "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
+    },
+    ("macos", "x86"): {
+        "filters": {"lowpass": "3ec6a00d8d40", "allpass": "d829aa4455b7"}, "modulated": "60b2a1775fc3", "compressed": "7b418185d32e",
+        "decibels": ["2ad66ca575ef", "16ac16926816", "7907ea7472d1"],
+    },
+    ("windows", "arm"): {
+        "filters": {"lowpass": "77b1fc00088a", "allpass": "979622fc6b38"}, "modulated": "e05d2b19f5bc",
+        "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
+    },
+}
+
+
+@pytest.fixture(params=[*SYSTEMS, "google-chrome"])
+def opened(request, binary, server, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    ours = request.param in SYSTEMS
+    path = binary if ours else os.environ.get("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chrome")
+    if not path:
+        pytest.skip("Google Chrome is not installed (set CHROME_BIN)")
+    args = harness.switches(harness.Launch(request.param, "42")) if ours else []
+    if request.param == "windows" and WINDOWS_FONTS and HOST != "windows":
+        args.append(f"--aliasmode-windows-fonts={WINDOWS_FONTS}")
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(str(tmp_path), executable_path=path, headless=True, args=args)
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        yield request.param if ours else HOST, page, ours
+        context.close()
+
+
+def test_a_page_gets_the_answers_of_the_claimed_system(opened, record):
+    system, page, ours = opened
+    record.update(page.evaluate(ANSWERS))
+    expected = dict(SYSTEMS[system])
+    if not ours and record["sampleRate"] != 48000:
+        del expected["latency"]  # of the sound card of this computer
+    without = [index for index, value in enumerate(record["desynchronized"]) if value is None]  # a computer without WebGL
+    expected["desynchronized"] = [None if index in without else value for index, value in enumerate(expected["desynchronized"])]
+    assert set(without) <= {2, 3, 4} and {name: record[name] for name in expected} == expected
+
+
+def test_the_profiler_has_the_clock_of_the_claimed_system(opened, record):
+    system, page, _ = opened
+    page.route("**/profiled.html", lambda route: route.fulfill(headers={"document-policy": "js-profiling"}, content_type="text/html", body="x"))
+    page.goto(page.url.replace("frame", "profiled"))
+    record["intervals"] = page.evaluate(PROFILER)
+    assert record["intervals"] == INTERVALS[system]
+
+
+def test_a_name_for_vertical_text_is_a_font_on_windows_only(opened, record):
+    system, page, _ = opened
+    if system == "windows" and not (WINDOWS_FONTS or HOST == "windows"):
+        pytest.skip("set ALIASMODE_WINDOWS_FONTS to a folder with the fonts of Windows 11")
+    record["found"] = page.evaluate("""(names) => {
+        const text = document.createElement("canvas").getContext("2d");
+        const width = (font) => { text.font = `100px ${font}`; return text.measureText("mmmwwwlliWAVE").width; };
+        return names.filter((name) => width(`"${name}", monospace`) !== width("monospace"));
+    }""", ["@Arial", "@Verdana", "@@Arial", "@No such font"])
+    assert record["found"] == (["@Arial", "@Verdana"] if system == "windows" else [])
+
+
+def test_a_sound_is_computed_as_on_the_claimed_computer(opened, record):
+    system, page, _ = opened
+    architecture, sounds = page.evaluate(SOUNDS)
+    record.update({"architecture": architecture, "sounds": sounds})
+    if (system, architecture) not in HEARD:
+        pytest.skip(f"no stock values for {system} on {architecture}")
+    expected = HEARD[system, architecture]
+    sounds["filters"] = {name: sounds["filters"][name] for name in expected["filters"]}
+    assert {name: sounds[name] for name in expected} == expected
+
+
+@pytest.mark.parametrize("system", ["windows", "linux"])
+def test_a_scroll_bar_has_whole_pixels_at_125_percent(binary, server, tmp_path, record, system):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True, ignore_default_args=["--hide-scrollbars"],
+            args=[*harness.switches(harness.Launch(system, "42")), "--force-device-scale-factor=1.25"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        record["bars"] = page.evaluate("""() => ["auto", "thin"].map((width) => {
+            const box = document.body.appendChild(document.createElement("div"));
+            box.style = `width:100px;height:100px;overflow:scroll;scrollbar-width:${width}`; box.innerHTML = "<p>x</p>";
+            return 100 - box.firstChild.getBoundingClientRect().width; })""")
+        context.close()
+    assert record["bars"] == pytest.approx([15.2, 10.4], abs=0.01)
