@@ -30,12 +30,14 @@ ANSWERS = """async () => {
     recorder.start(); const rate = recorder.audioBitsPerSecond; recorder.stop(); return rate; }));
   r.sampleRate = context.sampleRate;
   await context.close();
-  const text = document.createElement("canvas").getContext("2d"), wide = (type) => {
-    const field = document.body.appendChild(document.createElement("input")); field.type = type; field.style = "font:100px monospace;position:absolute";
-    const { width } = field.getBoundingClientRect(); field.remove(); return width; };
-  text.font = "100px monospace";
+  const text = document.createElement("canvas").getContext("2d"), width = (letter) => text.measureText(letter).width;
+  // A font of this computer whose letters all have one width.
+  const font = ["monospace", '"Courier New"', "Courier", "Menlo", "Consolas"].map((name) => `100px ${name}`).find((name) => { text.font = name; return width("i") === width("W"); });
+  const wide = (type) => {
+    const field = document.body.appendChild(document.createElement("input")); field.type = type; field.style = `font:${font};position:absolute`;
+    const box = field.getBoundingClientRect(); field.remove(); return box.width; };
   // The characters between a date and a time: a comma and a space, or a space.
-  r.between = 2 + Math.round((wide("datetime-local") - wide("date") - wide("time")) / text.measureText("0").width);
+  r.between = 2 + Math.round((wide("datetime-local") - wide("date") - wide("time")) / width("0"));
   r.latency = [];
   for (const latencyHint of ["interactive", "balanced", "playback", 0, 0.013, 0.03, 0.1, 0.5]) {
     const one = new AudioContext({ latencyHint });
@@ -52,7 +54,7 @@ PROFILER = """async () => {
   }
   return intervals;
 }"""
-# Six thousand samples of a sound, as the first bytes of their SHA-256.
+# Six thousand samples of a sound, or a decoded file, as the first bytes of their SHA-256.
 SOUNDS = """async () => {
   const hash = async (data) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", data), 0, 6)].map((b) => b.toString(16).padStart(2, "0")).join("");
   const render = async (build) => {
@@ -69,6 +71,25 @@ SOUNDS = """async () => {
   [, r.modulated] = await render((context, wave) => {
     const saw = wave("sawtooth", 440), gain = context.createGain(); gain.gain.value = 100;
     wave("sine", 30).connect(gain); gain.connect(saw.frequency); return saw; });
+  [, r.low] = await render((context, wave) => wave("sine", 30));
+  r.ramps = [];
+  for (const set of [
+    (offset) => { offset.setValueAtTime(0.01, 0); offset.linearRampToValueAtTime(1, 0.1); },
+    (offset) => { offset.setValueAtTime(0.01, 0); offset.setTargetAtTime(1, 0.01, 0.03); },
+    (offset) => offset.setValueCurveAtTime(new Float32Array(100).map((_, i) => ((i * 7919) % 100) / 100), 0.00321, 0.09)])
+    r.ramps.push((await render((context) => { const node = context.createConstantSource(); set(node.offset); node.start(); return node; }))[1]);
+  const noise = (i) => ((i * 48271) % 2003) / 1001.5 - 1;
+  const file = new DataView(new ArrayBuffer(18044)), words = (at, value) => [...value].forEach((letter, i) => file.setUint8(at + i, letter.charCodeAt(0)));
+  words(0, "RIFF"); words(8, "WAVEfmt "); words(36, "data");
+  for (const [at, value] of [[4, 18036], [16, 16], [24, 48000], [28, 96000], [40, 18000]]) file.setUint32(at, value, true);
+  for (const [at, value] of [[20, 1], [22, 1], [32, 2], [34, 16]]) file.setUint16(at, value, true);
+  for (let i = 0; i < 9000; i++) file.setInt16(44 + 2 * i, noise(i) * 32767, true);
+  r.resampled = await hash((await new OfflineAudioContext(1, 128, 44100).decodeAudioData(file.buffer)).getChannelData(0));
+  const two = new OfflineAudioContext(2, 6000, 44100), six = two.createBuffer(6, 6000, 44100), player = two.createBufferSource();
+  for (let j = 0; j < 6; j++) six.getChannelData(j).forEach((_, i, data) => { data[i] = noise(i + 77 * j); });
+  player.buffer = six; player.connect(two.destination); player.start();
+  const mixed = await two.startRendering();
+  r.mixed = await hash(new Float32Array([...mixed.getChannelData(0), ...mixed.getChannelData(1)]));
   [, r.compressed] = await render((context, wave) => {
     const compressor = context.createDynamicsCompressor(); wave("sawtooth", 440).connect(compressor); return compressor; });
   for (const fftSize of [256, 2048, 8192]) {
@@ -99,25 +120,27 @@ SYSTEMS = {
 INTERVALS = {"windows": [16, 32], "macos": [10, 30], "linux": [10, 30]}
 X64 = {
     "filters": {"lowpass": "19c34cfcab2f", "allpass": "db045d1e28ac"}, "modulated": "60b2a1775fc3", "compressed": "7b418185d32e",
+    "low": "f35c0e6d4a54", "ramps": ["9c0f5da88632", "97d3d47a8d81", "cfbca5470136"], "resampled": "14569412faff", "mixed": "7ab118436b39",
+}
+ARM = {
+    "modulated": "e05d2b19f5bc", "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
+    "low": "1391e3590f45", "ramps": ["088b289a44be", "83252f9915d1", "6a90fa08d286"], "resampled": "8e9b01eed4db",
 }
 # The decibels of a Linux profile are those of the C library of this computer: glibc 2.41 changed them.
 HEARD = {
     ("windows", "x86"): {**X64, "decibels": ["2ad66ca575ef", "a8fb4e2b49a7", "9cf84e3cd631"]},
     ("linux", "x86"): X64,
     ("macos", "arm"): {
-        "filters": {
+        **ARM, "filters": {
             "lowpass": "50e75aa2582d", "highpass": "fb8ccc49ff07", "bandpass": "45ddd21c582f", "lowshelf": "c05a27a1f2fe",
             "highshelf": "4177031356a0", "peaking": "71c28d1efa57", "notch": "8a0c296780fc", "allpass": "6d9e7596829c"},
-        "modulated": "e05d2b19f5bc", "compressed": "576164fd4846", "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
+        "compressed": "576164fd4846", "mixed": "dae0234678b9",
     },
     ("macos", "x86"): {
-        "filters": {"lowpass": "3ec6a00d8d40", "allpass": "d829aa4455b7"}, "modulated": "60b2a1775fc3", "compressed": "7b418185d32e",
+        **X64, "filters": {"lowpass": "3ec6a00d8d40", "allpass": "d829aa4455b7"}, "mixed": "dae0234678b9",
         "decibels": ["2ad66ca575ef", "16ac16926816", "7907ea7472d1"],
     },
-    ("windows", "arm"): {
-        "filters": {"lowpass": "77b1fc00088a", "allpass": "979622fc6b38"}, "modulated": "e05d2b19f5bc",
-        "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
-    },
+    ("windows", "arm"): {**ARM, "filters": {"lowpass": "77b1fc00088a", "allpass": "979622fc6b38"}, "mixed": "7ab118436b39"},
 }
 
 

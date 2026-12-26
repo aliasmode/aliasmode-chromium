@@ -112,7 +112,7 @@ An object of numbers keyed by the WebGL parameter name, such as `"MAX_TEXTURE_SI
 
 ## `gl_extensions`
 
-An array of WebGL extension names as `getSupportedExtensions()` spells them, each matching `^[A-Za-z0-9_]+$`. Extensions the host has and this list lacks are removed. An extension the host lacks is not added, except five that expose only constants: `EXT_render_snorm`, `EXT_texture_norm16`, `WEBGL_blend_func_extended`, `WEBGL_compressed_texture_pvrtc` and `WEBGL_render_shared_exponent`.
+An array of WebGL extension names as `getSupportedExtensions()` spells them, each matching `^[A-Za-z0-9_]+$`. Extensions the host has and this list lacks are removed. An extension the host lacks is not added, except five that expose only constants: `EXT_render_snorm`, `EXT_texture_norm16`, `WEBGL_blend_func_extended`, `WEBGL_compressed_texture_pvrtc` and `WEBGL_render_shared_exponent`. Three more work everywhere, because the browser decodes their textures where the host's GPU cannot: `WEBGL_compressed_texture_astc`, `WEBGL_compressed_texture_etc` and `WEBGL_compressed_texture_etc1`.
 
 ## `gl_precisions`
 

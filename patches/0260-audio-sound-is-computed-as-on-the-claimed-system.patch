@@ -1,7 +1,7 @@
 Subject: [PATCH] audio: sound is computed as on the claimed system
 
 Web Audio is mostly the same code on every system, and a page can hash what it
-gives. Four parts still followed the real computer:
+gives. Some parts still followed the real computer:
 
 - Decibels. AnalyserNode and DynamicsCompressorNode call log10f() of the C
   library. The one of Windows is AMD's and is wrong in the last bit for 0.1% of
@@ -13,43 +13,113 @@ gives. Four parts still followed the real computer:
 - Sums. Convolutions (ConvolverNode, HRTF panners, oversampling WaveShaperNode)
   add in another order in Accelerate. On a Mac a Windows or Linux profile now
   uses the code that Chrome runs there.
-- Oscillators whose frequency changes. The ARM code rounds the position in the
-  wave table to a float before it cuts it, the x86 code after. A macOS profile
-  on another computer now takes the ARM order.
+- Code that Chrome has in another form for ARM. The ARM code of an oscillator
+  rounds the position in the wave table to a float before it uses it. Ramps and
+  curves of an AudioParam have no vector code on ARM. A decoded file at another
+  sample rate is added up by four numbers at a time and not by eight. A macOS
+  profile on another computer now takes these forms.
+- Mixing six channels to two. Accelerate rounds a product and its sum once. A
+  macOS profile on another computer now does so too.
 
 A macOS profile on another computer still adds convolutions as the ARM code of
-Chrome does, not as Accelerate. Without a profile nothing changes.
+Chrome does, not as Accelerate, whose order is more complicated. Without a
+profile nothing changes.
 
-diff --git a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
-index da9a01b..ef512b0 100644
---- a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
-+++ b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
-@@ -6,6 +6,7 @@
- 
- #include <array>
+diff --git a/media/base/sinc_resampler.cc b/media/base/sinc_resampler.cc
+index 301fd78..07d8f66 100644
+--- a/media/base/sinc_resampler.cc
++++ b/media/base/sinc_resampler.cc
+@@ -80,6 +80,7 @@
+ #include <numbers>
+ #include <numeric>
  
 +#include "base/apostate/profile.h"
- #include "base/bit_cast.h"
+ #include "base/check_op.h"
+ #include "base/containers/span.h"
+ #include "base/cpu.h"
+@@ -131,8 +132,12 @@ void SincResampler::InitializeCPUSpecificFeatures() {
+   convolve_proc_ = Convolve_NEON;
+ #elif defined(ARCH_CPU_X86_FAMILY)
+   base::CPU cpu;
++  // AliasMode: the SSE2 code gives the bits of the ARM code.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const bool claims_apple_chip = profile && profile->ua_platform() == "macOS" &&
++                                 profile->ua_architecture() == "arm";
+   // Using AVX2 instead of SSE2 when AVX2/FMA3 supported.
+-  if (cpu.has_avx2() && cpu.has_fma3()) {
++  if (cpu.has_avx2() && cpu.has_fma3() && !claims_apple_chip) {
+     convolve_proc_ = Convolve_AVX2;
+   } else if (cpu.has_sse2()) {
+     convolve_proc_ = Convolve_SSE;
+diff --git a/third_party/blink/renderer/modules/webaudio/audio_param_handler.cc b/third_party/blink/renderer/modules/webaudio/audio_param_handler.cc
+index 06920d2..973f7ba 100644
+--- a/third_party/blink/renderer/modules/webaudio/audio_param_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/audio_param_handler.cc
+@@ -1840,7 +1840,9 @@ std::tuple<size_t, float, size_t> AudioParamHandler::ProcessLinearRamp(
+       delta_time <= std::numeric_limits<float>::min() ? 0 : 1 / delta_time;
+   const float value_delta = value2 - value1;
+ #if defined(ARCH_CPU_X86_FAMILY)
+-  if (fill_to_frame > write_index) {
++  // AliasMode: Chrome has no vector code for ARM here, and that of x86 gives
++  // other last bits.
++  if (fill_to_frame > write_index && !audio_utilities::ClaimsAppleChip()) {
+     // Minimize in-loop operations. Calculate starting value and increment.
+     // Next step: value += inc.
+     //  value = value1 +
+@@ -2023,7 +2025,7 @@ std::tuple<size_t, float, size_t> AudioParamHandler::ProcessSetTarget(
+     write_index = fill_to_frame;
+   } else {
+ #if defined(ARCH_CPU_X86_FAMILY)
+-    if (fill_to_frame > write_index) {
++    if (fill_to_frame > write_index && !audio_utilities::ClaimsAppleChip()) {
+       // Resolve recursion by expanding constants to achieve a 4-step
+       // loop unrolling.
+       //
+@@ -2166,7 +2168,7 @@ std::tuple<size_t, float, size_t> AudioParamHandler::ProcessSetValueCurve(
+   // desired.
+   size_t k = 0;
+ #if defined(ARCH_CPU_X86_FAMILY)
+-  if (fill_to_frame > write_index) {
++  if (fill_to_frame > write_index && !audio_utilities::ClaimsAppleChip()) {
+     const __m128 v_curve_virtual_index = _mm_set_ps1(curve_virtual_index);
+     const __m128 v_curve_points_per_frame = _mm_set_ps1(curve_points_per_frame);
+     const __m128 v_number_of_curve_points_m1 =
+diff --git a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
+index da9a01b..81dcc1c 100644
+--- a/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
++++ b/third_party/blink/renderer/modules/webaudio/cpu/x86/oscillator_kernel_sse2.cc
+@@ -10,11 +10,14 @@
  #include "base/compiler_specific.h"
  #include "third_party/blink/renderer/modules/webaudio/oscillator_handler.h"
-@@ -15,6 +16,16 @@ namespace blink {
+ #include "third_party/blink/renderer/modules/webaudio/periodic_wave_handler.h"
++#include "third_party/blink/renderer/platform/audio/audio_utilities.h"
+ 
+ namespace blink {
  
  namespace {
  
-+// AliasMode: a profile with an Apple chip computes as the ARM code of Chrome.
-+bool ClaimsAppleChip() {
-+  static const bool claims = [] {
-+    const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+    return profile && profile->ua_platform() == "macOS" &&
-+           profile->ua_architecture() == "arm";
-+  }();
-+  return claims;
-+}
++using audio_utilities::ClaimsAppleChip;
 +
  __m128 WrapVirtualIndexVector(__m128 x,
                                __m128 wave_size,
                                __m128 inv_wave_size) {
-@@ -239,10 +250,18 @@ double OscillatorHandler::ProcessARateVectorKernel(
+@@ -115,9 +118,13 @@ std::tuple<int, double> OscillatorHandler::ProcessKRateVector(
+   // The virtual index vector.  Ideally, to preserve accuracy, we should use
+   // (two) packed double vectors for this, but that degrades performance quite a
+   // bit.
++  // AliasMode: the ARM code rounds the index to a float before it adds.
++  const double first_index = ClaimsAppleChip()
++                                 ? static_cast<float>(virtual_read_index)
++                                 : virtual_read_index;
+   __m128 v_virt_index =
+-      _mm_set_ps(virtual_read_index + 3 * incr, virtual_read_index + 2 * incr,
+-                 virtual_read_index + incr, virtual_read_index);
++      _mm_set_ps(first_index + 3 * incr, first_index + 2 * incr,
++                 first_index + incr, first_index);
+ 
+   // It's possible that adding the incr above exceeded the bounds, so wrap them
+   // if needed.
+@@ -239,10 +246,18 @@ double OscillatorHandler::ProcessARateVectorKernel(
        reinterpret_cast<__m128>(_mm_cvttpd_epi32(v_read_index_lo)),
        reinterpret_cast<__m128>(_mm_cvttpd_epi32(v_read_index_hi))));
  
@@ -73,7 +143,7 @@ index da9a01b..ef512b0 100644
    // Get index to next element being sure to wrap the index around if needed.
    __m128i v_read1 = _mm_add_epi32(v_read0, _mm_set1_epi32(1));
 diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
-index edaa81c..1772b9a 100644
+index edaa81c..a892935 100644
 --- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
 +++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
 @@ -25,9 +25,15 @@
@@ -92,7 +162,7 @@ index edaa81c..1772b9a 100644
  #include "base/check_op.h"
  #include "base/notreached.h"
  #include "build/build_config.h"
-@@ -43,6 +49,113 @@
+@@ -43,6 +49,122 @@
  
  namespace blink::audio_utilities {
  
@@ -203,10 +273,19 @@ index edaa81c..1772b9a 100644
 +
 +}  // namespace
 +
++bool ClaimsAppleChip() {
++  static const bool claims = [] {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    return profile && profile->ua_platform() == "macOS" &&
++           profile->ua_architecture() == "arm";
++  }();
++  return claims;
++}
++
  float DecibelsToLinear(float decibels) {
    return powf(10, 0.05f * decibels);
  }
-@@ -50,7 +163,8 @@ float DecibelsToLinear(float decibels) {
+@@ -50,7 +172,8 @@ float DecibelsToLinear(float decibels) {
  float LinearToDecibels(float linear) {
    DCHECK_GE(linear, 0);
  
@@ -216,6 +295,21 @@ index edaa81c..1772b9a 100644
  }
  
  double DiscreteTimeConstantForSampleRate(double time_constant,
+diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.h b/third_party/blink/renderer/platform/audio/audio_utilities.h
+index 0ae257a..51ee870 100644
+--- a/third_party/blink/renderer/platform/audio/audio_utilities.h
++++ b/third_party/blink/renderer/platform/audio/audio_utilities.h
+@@ -47,6 +47,10 @@ enum SampleFrameRounding {
+   kRoundUp
+ };
+ 
++// AliasMode: true if the profile claims a Mac with an Apple chip. Code that
++// Chrome has in another form for ARM then takes that form on every computer.
++PLATFORM_EXPORT bool ClaimsAppleChip();
++
+ // Standard functions for converting to and from decibel values from linear.
+ PLATFORM_EXPORT float LinearToDecibels(float);
+ PLATFORM_EXPORT float DecibelsToLinear(float);
 diff --git a/third_party/blink/renderer/platform/audio/biquad.cc b/third_party/blink/renderer/platform/audio/biquad.cc
 index d40df95..08b27aa 100644
 --- a/third_party/blink/renderer/platform/audio/biquad.cc
@@ -394,11 +488,14 @@ index 07daa12..6bc640e 100644
 -#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
 +#endif  // defined(ARCH_CPU_X86_FAMILY)
 diff --git a/third_party/blink/renderer/platform/audio/vector_math.cc b/third_party/blink/renderer/platform/audio/vector_math.cc
-index 876bd43..2881fbe 100644
+index 876bd43..68f69e3 100644
 --- a/third_party/blink/renderer/platform/audio/vector_math.cc
 +++ b/third_party/blink/renderer/platform/audio/vector_math.cc
-@@ -32,8 +32,10 @@
+@@ -30,10 +30,13 @@
+ #include "base/compiler_specific.h"
+ #include "base/numerics/safe_conversions.h"
  #include "build/build_config.h"
++#include "third_party/blink/renderer/platform/audio/audio_utilities.h"
  
  #if BUILDFLAG(IS_MAC)
 +#include "base/apostate/profile.h"
@@ -409,7 +506,7 @@ index 876bd43..2881fbe 100644
  #include "third_party/blink/renderer/platform/audio/cpu/arm/vector_math_neon.h"
  #elif defined(ARCH_CPU_X86_FAMILY)
  #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_x86.h"
-@@ -46,6 +48,24 @@ namespace blink::vector_math {
+@@ -46,6 +49,24 @@ namespace blink::vector_math {
  namespace {
  #if BUILDFLAG(IS_MAC)
  namespace impl = mac;
@@ -434,7 +531,7 @@ index 876bd43..2881fbe 100644
  #elif defined(CPU_ARM_NEON)
  namespace impl = neon;
  #elif defined(ARCH_CPU_X86_FAMILY)
-@@ -58,7 +78,12 @@ namespace impl = scalar;
+@@ -58,7 +79,12 @@ namespace impl = scalar;
  void PrepareFilterForConv(base::span<const float> filter,
                            AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
@@ -448,7 +545,7 @@ index 876bd43..2881fbe 100644
    x86::PrepareFilterForConv(filter, &prepared_filter);
  #endif
  }
-@@ -68,6 +93,12 @@ void Conv(base::span<const float> source,
+@@ -68,6 +94,12 @@ void Conv(base::span<const float> source,
            base::span<float> dest,
            const AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
@@ -461,7 +558,7 @@ index 876bd43..2881fbe 100644
    impl::Conv(source, filter, dest, prepared_filter.as_span());
  }
  
-@@ -111,6 +142,12 @@ void Vmul(base::span<const float> source1,
+@@ -111,6 +143,20 @@ void Vmul(base::span<const float> source1,
  }
  
  void Vsma(base::span<const float> source, float scale, base::span<float> dest) {
@@ -470,11 +567,19 @@ index 876bd43..2881fbe 100644
 +    elsewhere::Vsma(source, scale, dest);
 +    return;
 +  }
++#else
++  // AliasMode: Accelerate rounds a product and its sum once.
++  if (audio_utilities::ClaimsAppleChip()) {
++    for (size_t k = 0; k < dest.size(); ++k) {
++      dest[k] = std::fma(source[k], scale, dest[k]);
++    }
++    return;
++  }
 +#endif
    impl::Vsma(source, scale, dest);
  }
  
-@@ -127,6 +164,11 @@ void Vsadd(base::span<const float> source,
+@@ -127,6 +173,11 @@ void Vsadd(base::span<const float> source,
  }
  
  float Vsvesq(base::span<const float> source) {
@@ -486,7 +591,7 @@ index 876bd43..2881fbe 100644
    return impl::Vsvesq(source);
  }
  
-@@ -136,6 +178,12 @@ void Zvmul(base::span<const float> real1,
+@@ -136,6 +187,12 @@ void Zvmul(base::span<const float> real1,
             base::span<const float> imag2,
             base::span<float> real_dest,
             base::span<float> imag_dest) {
