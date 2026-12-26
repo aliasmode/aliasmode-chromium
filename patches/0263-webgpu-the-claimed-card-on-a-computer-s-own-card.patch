@@ -1,0 +1,679 @@
+Subject: [PATCH] webgpu: the claimed card on a computer's own card
+
+On the computer's own card the page read the lower of two limits and the
+features that both cards have. So a Windows profile on a Mac had an NVIDIA
+adapter with a Mac's 10 storage buffers in place of 16, and a macOS profile on
+Windows had an Apple adapter without its ASTC and ETC2 textures and with half of
+its largest buffer. No such card exists.
+
+The adapter now has the claimed limits. A device within them is made of what the
+card can do, and says so in its own limits, because pages size their shaders by
+those. The texture formats that the card lacks are decoded when the page writes
+them (DecodedWebGPUTextures), as in WebGL (0262).
+
+diff --git a/gpu/command_buffer/service/BUILD.gn b/gpu/command_buffer/service/BUILD.gn
+index a90f4e386a..badb335c19 100644
+--- a/gpu/command_buffer/service/BUILD.gn
++++ b/gpu/command_buffer/service/BUILD.gn
+@@ -354,6 +354,8 @@ target(link_target_type, "gles2_sources") {
+       "webgpu_decoder_impl.cc",
+       "webgpu_decoder_impl.h",
+       "profile_software_webgpu_policy.h",
++      "decoded_webgpu_textures.cc",
++      "decoded_webgpu_textures.h",
+     ]
+   }
+ 
+diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.cc b/gpu/command_buffer/service/decoded_webgpu_textures.cc
+new file mode 100644
+index 0000000000..a0299e2e45
+--- /dev/null
++++ b/gpu/command_buffer/service/decoded_webgpu_textures.cc
+@@ -0,0 +1,331 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "gpu/command_buffer/service/decoded_webgpu_textures.h"
++
++#include <algorithm>
++#include <array>
++#include <vector>
++
++#include "base/compiler_specific.h"
++#include "base/containers/span.h"
++// The whole set, because ANGLE has a copy with the same include guards.
++#include "base/numerics/safe_math.h"
++#include "third_party/angle/src/image_util/AstcDecoder.h"
++#include "third_party/angle/src/image_util/loadimage.h"
++#include "third_party/dawn/include/dawn/dawn_proc_table.h"
++#include "third_party/dawn/include/dawn/native/DawnNative.h"
++
++namespace gpu::webgpu {
++
++namespace {
++
++// One of ANGLE's decoders for ETC2 and EAC.
++using LoadImage = void (*)(const angle::ImageLoadContext& context,
++                           size_t width,
++                           size_t height,
++                           size_t depth,
++                           const uint8_t* input,
++                           size_t input_row_pitch,
++                           size_t input_depth_pitch,
++                           uint8_t* output,
++                           size_t output_row_pitch,
++                           size_t output_depth_pitch);
++
++// How the card stores a compressed format that it does not have.
++struct StoredFormat {
++  WGPUTextureFormat format;
++  uint32_t pixel_bytes;
++  uint32_t block_width;
++  uint32_t block_height;
++  uint32_t block_bytes;
++  // Null for ASTC.
++  LoadImage load;
++};
++
++std::optional<StoredFormat> FindStoredFormat(WGPUTextureFormat format) {
++  if (format >= WGPUTextureFormat_ASTC4x4Unorm &&
++      format <= WGPUTextureFormat_ASTC12x12UnormSrgb) {
++    struct Block {
++      uint8_t width;
++      uint8_t height;
++    };
++    static constexpr auto kBlocks = std::to_array<Block>({
++        {4, 4},
++        {5, 4},
++        {5, 5},
++        {6, 5},
++        {6, 6},
++        {8, 5},
++        {8, 6},
++        {8, 8},
++        {10, 5},
++        {10, 6},
++        {10, 8},
++        {10, 10},
++        {12, 10},
++        {12, 12},
++    });
++    const uint32_t index = format - WGPUTextureFormat_ASTC4x4Unorm;
++    const Block block = kBlocks[index / 2];
++    return StoredFormat{index % 2 ? WGPUTextureFormat_RGBA8UnormSrgb
++                                  : WGPUTextureFormat_RGBA8Unorm,
++                        4,
++                        block.width,
++                        block.height,
++                        angle::kAstcBlockBytes,
++                        nullptr};
++  }
++  switch (format) {
++    case WGPUTextureFormat_ETC2RGB8Unorm:
++      return StoredFormat{WGPUTextureFormat_RGBA8Unorm, 4, 4, 4, 8,
++                          angle::LoadETC2RGB8ToRGBA8};
++    case WGPUTextureFormat_ETC2RGB8UnormSrgb:
++      return StoredFormat{WGPUTextureFormat_RGBA8UnormSrgb, 4, 4, 4, 8,
++                          angle::LoadETC2SRGB8ToRGBA8};
++    case WGPUTextureFormat_ETC2RGB8A1Unorm:
++      return StoredFormat{WGPUTextureFormat_RGBA8Unorm, 4, 4, 4, 8,
++                          angle::LoadETC2RGB8A1ToRGBA8};
++    case WGPUTextureFormat_ETC2RGB8A1UnormSrgb:
++      return StoredFormat{WGPUTextureFormat_RGBA8UnormSrgb, 4, 4, 4, 8,
++                          angle::LoadETC2SRGB8A1ToRGBA8};
++    case WGPUTextureFormat_ETC2RGBA8Unorm:
++      return StoredFormat{WGPUTextureFormat_RGBA8Unorm, 4, 4, 4, 16,
++                          angle::LoadETC2RGBA8ToRGBA8};
++    case WGPUTextureFormat_ETC2RGBA8UnormSrgb:
++      return StoredFormat{WGPUTextureFormat_RGBA8UnormSrgb, 4, 4, 4, 16,
++                          angle::LoadETC2SRGBA8ToSRGBA8};
++    case WGPUTextureFormat_EACR11Unorm:
++      return StoredFormat{WGPUTextureFormat_R8Unorm, 1, 4, 4, 8,
++                          angle::LoadEACR11ToR8};
++    case WGPUTextureFormat_EACR11Snorm:
++      return StoredFormat{WGPUTextureFormat_R8Snorm, 1, 4, 4, 8,
++                          angle::LoadEACR11SToR8};
++    case WGPUTextureFormat_EACRG11Unorm:
++      return StoredFormat{WGPUTextureFormat_RG8Unorm, 2, 4, 4, 16,
++                          angle::LoadEACRG11ToRG8};
++    case WGPUTextureFormat_EACRG11Snorm:
++      return StoredFormat{WGPUTextureFormat_RG8Snorm, 2, 4, 4, 16,
++                          angle::LoadEACRG11SToRG8};
++    default:
++      return std::nullopt;
++  }
++}
++
++}  // namespace
++
++DecodedWebGPUTextures::DecodedWebGPUTextures() = default;
++DecodedWebGPUTextures::~DecodedWebGPUTextures() = default;
++
++// static
++bool DecodedWebGPUTextures::CanDecode(wgpu::FeatureName feature) {
++  return feature == wgpu::FeatureName::TextureCompressionETC2 ||
++         feature == wgpu::FeatureName::TextureCompressionASTC ||
++         feature == wgpu::FeatureName::TextureCompressionASTCSliced3D;
++}
++
++// static
++std::optional<wgpu::FeatureName> DecodedWebGPUTextures::RequiredFeature(
++    const WGPUTextureDescriptor& descriptor) {
++  const std::optional<StoredFormat> stored =
++      FindStoredFormat(descriptor.format);
++  if (!stored) {
++    return std::nullopt;
++  }
++  if (stored->load) {
++    return wgpu::FeatureName::TextureCompressionETC2;
++  }
++  return descriptor.dimension == WGPUTextureDimension_3D
++             ? wgpu::FeatureName::TextureCompressionASTCSliced3D
++             : wgpu::FeatureName::TextureCompressionASTC;
++}
++
++WGPUTexture DecodedWebGPUTextures::Create(
++    WGPUDevice device,
++    const WGPUTextureDescriptor& descriptor,
++    bool unaligned) {
++  const DawnProcTable& procs = dawn::native::GetProcs();
++  const StoredFormat stored = *FindStoredFormat(descriptor.format);
++  constexpr WGPUTextureUsage kUsage = WGPUTextureUsage_CopySrc |
++                                      WGPUTextureUsage_CopyDst |
++                                      WGPUTextureUsage_TextureBinding;
++  // No compressed texture is like these. Dawn refuses the page's own words.
++  if ((descriptor.usage & ~kUsage) || descriptor.sampleCount > 1 ||
++      descriptor.dimension == WGPUTextureDimension_1D ||
++      (descriptor.dimension == WGPUTextureDimension_3D && stored.load) ||
++      (!unaligned && (descriptor.size.width % stored.block_width ||
++                      descriptor.size.height % stored.block_height))) {
++    return procs.deviceCreateTexture(device, &descriptor);
++  }
++  // SAFETY: the wire server made this array of `viewFormatCount` formats.
++  const base::span<const WGPUTextureFormat> page_formats = UNSAFE_BUFFERS(
++      base::span(descriptor.viewFormats, descriptor.viewFormatCount));
++  std::vector<WGPUTextureFormat> view_formats(page_formats.begin(),
++                                              page_formats.end());
++  for (WGPUTextureFormat& format : view_formats) {
++    if (const std::optional<StoredFormat> view = FindStoredFormat(format)) {
++      format = view->format;
++    }
++  }
++  WGPUTextureDescriptor decoded = descriptor;
++  decoded.format = stored.format;
++  decoded.viewFormats = view_formats.data();
++  const WGPUTexture texture = procs.deviceCreateTexture(device, &decoded);
++  textures_.insert_or_assign(texture,
++                             Texture{descriptor.format, descriptor.size.width,
++                                     descriptor.size.height});
++  return texture;
++}
++
++void DecodedWebGPUTextures::Release(WGPUTexture texture) {
++  textures_.erase(texture);
++}
++
++WGPUTextureView DecodedWebGPUTextures::CreateView(
++    WGPUTexture texture,
++    const WGPUTextureViewDescriptor* descriptor) const {
++  const DawnProcTable& procs = dawn::native::GetProcs();
++  if (!descriptor || !textures_.contains(texture)) {
++    return procs.textureCreateView(texture, descriptor);
++  }
++  WGPUTextureViewDescriptor decoded = *descriptor;
++  if (const std::optional<StoredFormat> view =
++          FindStoredFormat(descriptor->format)) {
++    decoded.format = view->format;
++  }
++  return procs.textureCreateView(texture, &decoded);
++}
++
++WGPUExtent3D DecodedWebGPUTextures::ClipToLevel(
++    const WGPUTexelCopyTextureInfo& place,
++    WGPUExtent3D size) const {
++  const auto it = textures_.find(place.texture);
++  if (it == textures_.end() || place.mipLevel > 31) {
++    return size;
++  }
++  const uint32_t width = std::max(it->second.width >> place.mipLevel, 1u);
++  const uint32_t height = std::max(it->second.height >> place.mipLevel, 1u);
++  size.width = std::min(size.width, width - std::min(width, place.origin.x));
++  size.height =
++      std::min(size.height, height - std::min(height, place.origin.y));
++  return size;
++}
++
++void DecodedWebGPUTextures::Write(WGPUQueue queue,
++                                  const WGPUTexelCopyTextureInfo* destination,
++                                  const void* data,
++                                  size_t data_size,
++                                  const WGPUTexelCopyBufferLayout* layout,
++                                  const WGPUExtent3D* size) const {
++  const DawnProcTable& procs = dawn::native::GetProcs();
++  const auto it = textures_.find(destination->texture);
++  if (it == textures_.end()) {
++    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
++    return;
++  }
++  const StoredFormat stored = *FindStoredFormat(it->second.format);
++  const WGPUExtent3D clipped = ClipToLevel(*destination, *size);
++  const uint32_t images = size->depthOrArrayLayers;
++  const uint32_t rows = size->height / stored.block_height;
++  const uint32_t columns = size->width / stored.block_width;
++  const size_t row_bytes = size_t{columns} * stored.block_bytes;
++  const size_t row_pitch = layout->bytesPerRow == WGPU_COPY_STRIDE_UNDEFINED
++                               ? row_bytes
++                               : layout->bytesPerRow;
++  const base::CheckedNumeric<size_t> image_pitch = base::CheckMul(
++      row_pitch, layout->rowsPerImage == WGPU_COPY_STRIDE_UNDEFINED
++                     ? rows
++                     : layout->rowsPerImage);
++  size_t offset = 0;
++  size_t last_image = 0;
++  size_t end = 0;
++  // What a compressed texture refuses is no write of the decoded one either:
++  // the page's numbers name too few bytes for that many pixels.
++  if (!clipped.width || !clipped.height || !images || row_pitch < row_bytes ||
++      size->width % stored.block_width || size->height % stored.block_height ||
++      destination->origin.x % stored.block_width ||
++      destination->origin.y % stored.block_height ||
++      (clipped.width - 1) / stored.block_width + 1 != columns ||
++      (clipped.height - 1) / stored.block_height + 1 != rows ||
++      !base::CheckedNumeric<size_t>(layout->offset).AssignIfValid(&offset) ||
++      !(image_pitch * (images - 1) + offset).AssignIfValid(&last_image) ||
++      !(base::CheckMul(row_pitch, rows - 1) + last_image + row_bytes)
++           .AssignIfValid(&end) ||
++      end > data_size) {
++    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
++    return;
++  }
++
++  // SAFETY: the wire server names the size of the page's data.
++  const base::span<const uint8_t> page =
++      UNSAFE_BUFFERS(base::span(static_cast<const uint8_t*>(data), data_size));
++  const size_t pixel_pitch = size_t{clipped.width} * stored.pixel_bytes;
++  std::vector<uint8_t> pixels(pixel_pitch * clipped.height);
++  std::vector<uint8_t> blocks(row_bytes * rows);
++  WGPUTexelCopyTextureInfo place = *destination;
++  const WGPUTexelCopyBufferLayout pixel_layout = {
++      .offset = 0,
++      .bytesPerRow = static_cast<uint32_t>(pixel_pitch),
++      .rowsPerImage = clipped.height};
++  const WGPUExtent3D image_size = {clipped.width, clipped.height, 1};
++  for (uint32_t z = 0; z < images; ++z) {
++    const size_t image = offset + size_t{image_pitch.ValueOrDie()} * z;
++    for (size_t row = 0; row < rows; ++row) {
++      base::span(blocks)
++          .subspan(row * row_bytes, row_bytes)
++          .copy_from(page.subspan(image + row * row_pitch, row_bytes));
++    }
++    if (stored.load) {
++      stored.load(angle::ImageLoadContext(), clipped.width, clipped.height, 1,
++                  blocks.data(), row_bytes, blocks.size(), pixels.data(),
++                  pixel_pitch, pixels.size());
++    } else {
++      angle::DecodeAstc(blocks.data(), clipped.width, clipped.height,
++                        stored.block_width, stored.block_height,
++                        stored.format == WGPUTextureFormat_RGBA8UnormSrgb,
++                        pixels.data());
++    }
++    procs.queueWriteTexture(queue, &place, pixels.data(), pixels.size(),
++                            &pixel_layout, &image_size);
++    ++place.origin.z;
++  }
++}
++
++// The bytes of a buffer are known only when the card runs the commands, so
++// these two copies cannot be decoded here. They are left out, because one
++// command that fails takes the page's whole command buffer with it.
++void DecodedWebGPUTextures::CopyFromBuffer(
++    WGPUCommandEncoder encoder,
++    const WGPUTexelCopyBufferInfo* source,
++    const WGPUTexelCopyTextureInfo* destination,
++    const WGPUExtent3D* size) const {
++  if (!textures_.contains(destination->texture)) {
++    dawn::native::GetProcs().commandEncoderCopyBufferToTexture(
++        encoder, source, destination, size);
++  }
++}
++
++void DecodedWebGPUTextures::CopyToBuffer(
++    WGPUCommandEncoder encoder,
++    const WGPUTexelCopyTextureInfo* source,
++    const WGPUTexelCopyBufferInfo* destination,
++    const WGPUExtent3D* size) const {
++  if (!textures_.contains(source->texture)) {
++    dawn::native::GetProcs().commandEncoderCopyTextureToBuffer(
++        encoder, source, destination, size);
++  }
++}
++
++void DecodedWebGPUTextures::CopyToTexture(
++    WGPUCommandEncoder encoder,
++    const WGPUTexelCopyTextureInfo* source,
++    const WGPUTexelCopyTextureInfo* destination,
++    const WGPUExtent3D* size) const {
++  const WGPUExtent3D clipped =
++      ClipToLevel(*destination, ClipToLevel(*source, *size));
++  dawn::native::GetProcs().commandEncoderCopyTextureToTexture(
++      encoder, source, destination, &clipped);
++}
++
++}  // namespace gpu::webgpu
+diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.h b/gpu/command_buffer/service/decoded_webgpu_textures.h
+new file mode 100644
+index 0000000000..c3985d2465
+--- /dev/null
++++ b/gpu/command_buffer/service/decoded_webgpu_textures.h
+@@ -0,0 +1,81 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
++#define GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
++
++#include <stddef.h>
++#include <stdint.h>
++
++#include <map>
++#include <optional>
++
++#include "third_party/dawn/include/dawn/webgpu_cpp.h"
++
++namespace gpu::webgpu {
++
++// WebGPU textures in the formats of phones, ASTC and ETC2, of a claimed card
++// that has them on a card that has not. The card's texture holds the decoded
++// pixels. Each function does the call of its name, and passes the textures that
++// it does not know to the card unchanged.
++class DecodedWebGPUTextures {
++ public:
++  DecodedWebGPUTextures();
++  DecodedWebGPUTextures(const DecodedWebGPUTextures&) = delete;
++  DecodedWebGPUTextures& operator=(const DecodedWebGPUTextures&) = delete;
++  ~DecodedWebGPUTextures();
++
++  // Whether a card without `feature` can have it from here.
++  static bool CanDecode(wgpu::FeatureName feature);
++  // The feature of those that a texture needs, if any.
++  static std::optional<wgpu::FeatureName> RequiredFeature(
++      const WGPUTextureDescriptor& descriptor);
++
++  // For a device without the RequiredFeature(). An `unaligned` texture may end
++  // inside a block.
++  WGPUTexture Create(WGPUDevice device,
++                     const WGPUTextureDescriptor& descriptor,
++                     bool unaligned);
++  void Release(WGPUTexture texture);
++
++  WGPUTextureView CreateView(WGPUTexture texture,
++                             const WGPUTextureViewDescriptor* descriptor) const;
++  void Write(WGPUQueue queue,
++             const WGPUTexelCopyTextureInfo* destination,
++             const void* data,
++             size_t data_size,
++             const WGPUTexelCopyBufferLayout* layout,
++             const WGPUExtent3D* size) const;
++  void CopyFromBuffer(WGPUCommandEncoder encoder,
++                      const WGPUTexelCopyBufferInfo* source,
++                      const WGPUTexelCopyTextureInfo* destination,
++                      const WGPUExtent3D* size) const;
++  void CopyToBuffer(WGPUCommandEncoder encoder,
++                    const WGPUTexelCopyTextureInfo* source,
++                    const WGPUTexelCopyBufferInfo* destination,
++                    const WGPUExtent3D* size) const;
++  void CopyToTexture(WGPUCommandEncoder encoder,
++                     const WGPUTexelCopyTextureInfo* source,
++                     const WGPUTexelCopyTextureInfo* destination,
++                     const WGPUExtent3D* size) const;
++
++ private:
++  // The page's texture.
++  struct Texture {
++    WGPUTextureFormat format;
++    uint32_t width;
++    uint32_t height;
++  };
++
++  // The part of `size` that has pixels. A page copies whole blocks, and the
++  // last block of a small mip level is larger than the level.
++  WGPUExtent3D ClipToLevel(const WGPUTexelCopyTextureInfo& place,
++                           WGPUExtent3D size) const;
++
++  std::map<WGPUTexture, Texture> textures_;
++};
++
++}  // namespace gpu::webgpu
++
++#endif  // GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
+diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
+index a79a4e93ed..39b9a51a9c 100644
+--- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
++++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
+@@ -46,6 +46,7 @@
+ #include "gpu/command_buffer/service/dawn_service_memory_transfer_service.h"
+ #include "gpu/command_buffer/service/dawn_service_serializer.h"
+ #include "gpu/command_buffer/service/dawn_wire_server.h"
++#include "gpu/command_buffer/service/decoded_webgpu_textures.h"
+ #include "gpu/command_buffer/service/decoder_client.h"
+ #include "gpu/command_buffer/service/gl_utils.h"
+ #include "gpu/command_buffer/service/graphite_utils.h"
+@@ -597,10 +598,21 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+     return dawn_instance_->safety_level();
+   }
+ 
+-  // The claimed device's feature names when the software adapter stands in
+-  // for it and the profile lists any, else null.
++  // The claimed device's feature names when the profile lists any, else null.
+   const std::set<std::string>* ClaimedFeatures() const;
+ 
++  // Whether the page has this claimed feature although the adapter may not. On
++  // the stand-in that is every one, and on the computer's own card the texture
++  // formats that `decoded_textures_` brings.
++  bool AddsClaimedFeature(wgpu::FeatureName feature) const;
++  // Whether the page has a feature of the adapter that is newer than the
++  // measured cards, so that no claim names it. The stand-in shows the one that
++  // every Vulkan and every Metal card has.
++  bool ShowsOwnFeature(wgpu::FeatureName feature) const;
++
++  WGPUTexture DeviceCreateTextureImpl(WGPUDevice device,
++                                      const WGPUTextureDescriptor* descriptor);
++
+   bool ClearSharedImageWithSkia(const Mailbox& mailbox);
+ 
+   scoped_refptr<SharedContextState> shared_context_state_;
+@@ -618,7 +630,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+   bool force_fallback_adapter_ = false;
+   bool webgpu_on_vk_gl_interop_ = false;
+   bool profile_software_webgpu_ = false;
+-  // What the page asked of a device on the stand-in adapter, held for the
++  DecodedWebGPUTextures decoded_textures_;
++  // What the page asked of a device of the claimed adapter, held for the
+   // synchronous request in which the wire server reads the new device's
+   // features and limits. `limits` chains to `compat_limits` when the page sent
+   // them, so it is built in place and never copied.
+@@ -1462,6 +1475,44 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+         std::forward<decltype(args)>(args)...);
+   };
+ 
++  wire_procs.deviceCreateTexture = [](auto... args) {
++    DCHECK(parent_decoder);
++    return parent_decoder->DeviceCreateTextureImpl(
++        std::forward<decltype(args)>(args)...);
++  };
++  wire_procs.textureCreateView = [](auto... args) {
++    DCHECK(parent_decoder);
++    return parent_decoder->decoded_textures_.CreateView(
++        std::forward<decltype(args)>(args)...);
++  };
++  wire_procs.textureRelease = [](WGPUTexture texture) {
++    // The wire server also releases textures at its own end, without a decoder.
++    if (parent_decoder) {
++      parent_decoder->decoded_textures_.Release(texture);
++    }
++    dawn::native::GetProcs().textureRelease(texture);
++  };
++  wire_procs.queueWriteTexture = [](auto... args) {
++    DCHECK(parent_decoder);
++    parent_decoder->decoded_textures_.Write(
++        std::forward<decltype(args)>(args)...);
++  };
++  wire_procs.commandEncoderCopyBufferToTexture = [](auto... args) {
++    DCHECK(parent_decoder);
++    parent_decoder->decoded_textures_.CopyFromBuffer(
++        std::forward<decltype(args)>(args)...);
++  };
++  wire_procs.commandEncoderCopyTextureToBuffer = [](auto... args) {
++    DCHECK(parent_decoder);
++    parent_decoder->decoded_textures_.CopyToBuffer(
++        std::forward<decltype(args)>(args)...);
++  };
++  wire_procs.commandEncoderCopyTextureToTexture = [](auto... args) {
++    DCHECK(parent_decoder);
++    parent_decoder->decoded_textures_.CopyToTexture(
++        std::forward<decltype(args)>(args)...);
++  };
++
+   wire_server_ = DawnWireServer::Create(
+       wire_serializer_.get(), memory_transfer_service_.get(), wire_procs);
+ 
+@@ -1698,32 +1749,34 @@ WGPUBool WebGPUDecoderImpl::AdapterHasFeatureImpl(WGPUAdapter adapter,
+   if (!IsFeatureExposed(static_cast<wgpu::FeatureName>(feature))) {
+     return false;
+   }
+-  if (const std::set<std::string>* claimed = ClaimedFeatures()) {
+-    return IsClaimedFeature(*claimed, static_cast<wgpu::FeatureName>(feature));
+-  }
+   wgpu::Adapter adapter_obj(adapter);
+-  return adapter_obj.HasFeature(static_cast<wgpu::FeatureName>(feature));
++  const wgpu::FeatureName name = static_cast<wgpu::FeatureName>(feature);
++  return (ShowsOwnFeature(name) && adapter_obj.HasFeature(name)) ||
++         AddsClaimedFeature(name);
+ }
+ 
+ void WebGPUDecoderImpl::AdapterGetFeaturesImpl(
+     WGPUAdapter adapter,
+     WGPUSupportedFeatures* features_out) {
+   std::vector<wgpu::FeatureName> exposed_features;
+-  if (const std::set<std::string>* claimed = ClaimedFeatures()) {
++  wgpu::Adapter adapter_obj(adapter);
++  if (ClaimedFeatures()) {
++    // In Dawn's order, in which the claimed device lists them.
+     for (const ClaimableFeature& entry : kClaimableFeatures) {
+-      if (IsFeatureExposed(entry.feature) && claimed->contains(entry.name)) {
++      if (IsFeatureExposed(entry.feature) &&
++          (adapter_obj.HasFeature(entry.feature) ||
++           AddsClaimedFeature(entry.feature))) {
+         exposed_features.push_back(entry.feature);
+       }
+     }
+-  } else {
+-    wgpu::Adapter adapter_obj(adapter);
+-    wgpu::SupportedFeatures supported_features;
+-    adapter_obj.GetFeatures(&supported_features);
+-    for (uint32_t i = 0; i < supported_features.featureCount; ++i) {
+-      wgpu::FeatureName feature = UNSAFE_TODO(supported_features.features[i]);
+-      if (IsFeatureExposed(feature)) {
+-        exposed_features.push_back(feature);
+-      };
++  }
++  wgpu::SupportedFeatures supported_features;
++  adapter_obj.GetFeatures(&supported_features);
++  for (uint32_t i = 0; i < supported_features.featureCount; ++i) {
++    wgpu::FeatureName feature = UNSAFE_TODO(supported_features.features[i]);
++    if (IsFeatureExposed(feature) && ShowsOwnFeature(feature) &&
++        !std::ranges::contains(exposed_features, feature)) {
++      exposed_features.push_back(feature);
+     }
+   }
+   const size_t count = exposed_features.size();
+@@ -1759,7 +1812,7 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetLimitsImpl(WGPUAdapter adapter,
+   const WGPUStatus status =
+       dawn::native::GetProcs().adapterGetLimits(adapter, limits);
+   const auto* profile = base::apostate::Profile::Get();
+-  if (status == WGPUStatus_Success && profile_software_webgpu_ && profile) {
++  if (status == WGPUStatus_Success && profile) {
+     ServeClaimedLimits(profile->webgpu_limits(),
+                        *reinterpret_cast<wgpu::Limits*>(limits));
+   }
+@@ -1809,7 +1862,10 @@ WGPUStatus WebGPUDecoderImpl::DeviceGetLimitsImpl(WGPUDevice device,
+                                                   WGPULimits* limits) {
+   const WGPUStatus status =
+       dawn::native::GetProcs().deviceGetLimits(device, limits);
+-  if (status == WGPUStatus_Success && claimed_device_request_) {
++  // A device of the computer's own card tells what it can do. Pages size their
++  // shaders by that.
++  if (status == WGPUStatus_Success && profile_software_webgpu_ &&
++      claimed_device_request_) {
+     ReportRequestedLimits(claimed_device_request_->limits,
+                           *reinterpret_cast<wgpu::Limits*>(limits));
+   }
+@@ -1866,18 +1922,18 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
+     }
+   }
+ 
+-  // The stand-in advertises the claimed device, so a page may require a
+-  // feature or a limit SwiftShader cannot run. A request within the claim
++  // The adapter advertises the claimed device, so a page may require a
++  // feature or a limit this card cannot run. A request within the claim
+   // creates the real device within what the backend has and reports what the
+   // page asked for as granted: using it then fails the way a claimed WebGL
+   // limit is refused by the driver. A request beyond the claim fails the way
+   // the claimed device fails it.
+   wgpu::Limits fitted_limits;
+   wgpu::CompatibilityModeLimits fitted_compat_limits;
+-  if (profile_software_webgpu_) {
++  if (ClaimedFeatures()) {
+     ClaimedDeviceRequest& claimed = claimed_device_request_.emplace();
+     std::erase_if(required_features, [&](wgpu::FeatureName feature) {
+-      if (adapter_obj.HasFeature(feature)) {
++      if (adapter_obj.HasFeature(feature) || !AddsClaimedFeature(feature)) {
+         return false;
+       }
+       claimed.features.push_back(feature);
+@@ -2100,13 +2156,41 @@ bool WebGPUDecoderImpl::use_blocklist() const {
+ 
+ const std::set<std::string>* WebGPUDecoderImpl::ClaimedFeatures() const {
+   const auto* profile = base::apostate::Profile::Get();
+-  if (!profile_software_webgpu_ || !profile ||
+-      profile->webgpu_features().empty()) {
++  if (!profile || profile->webgpu_features().empty()) {
+     return nullptr;
+   }
+   return &profile->webgpu_features();
+ }
+ 
++bool WebGPUDecoderImpl::AddsClaimedFeature(wgpu::FeatureName feature) const {
++  const std::set<std::string>* claimed = ClaimedFeatures();
++  return claimed && IsClaimedFeature(*claimed, feature) &&
++         (profile_software_webgpu_ ||
++          DecodedWebGPUTextures::CanDecode(feature));
++}
++
++bool WebGPUDecoderImpl::ShowsOwnFeature(wgpu::FeatureName feature) const {
++  return !profile_software_webgpu_ ||
++         feature == wgpu::FeatureName::TextureCompressionUnaligned;
++}
++
++WGPUTexture WebGPUDecoderImpl::DeviceCreateTextureImpl(
++    WGPUDevice device,
++    const WGPUTextureDescriptor* descriptor) {
++  const DawnProcTable& procs = dawn::native::GetProcs();
++  const std::optional<wgpu::FeatureName> feature =
++      DecodedWebGPUTextures::RequiredFeature(*descriptor);
++  if (feature && AddsClaimedFeature(*feature) &&
++      !procs.deviceHasFeature(device,
++                              static_cast<WGPUFeatureName>(*feature))) {
++    return decoded_textures_.Create(
++        device, *descriptor,
++        procs.deviceHasFeature(device,
++                               WGPUFeatureName_TextureCompressionUnaligned));
++  }
++  return procs.deviceCreateTexture(device, descriptor);
++}
++
+ // Intersect the enumerated adapter with the claimed device before the page
+ // can read it. An empty feature set means the profile carries no webgpu
+ // section and the adapter is left exactly as the backend built it.
