@@ -15,7 +15,7 @@ the time the claimed computer has been running. Without a profile nothing
 changes.
 
 diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
-index eba065e504..9e453785c4 100644
+index eba065e504..39c18b537e 100644
 --- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 +++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
 @@ -11,6 +11,7 @@
@@ -26,38 +26,35 @@ index eba065e504..9e453785c4 100644
  #include "base/command_line.h"
  #include "base/compiler_specific.h"
  #include "base/containers/flat_map.h"
-@@ -74,6 +75,30 @@ BASE_FEATURE(kRejectZeroPassthroughServiceIds,
+@@ -74,6 +75,27 @@ BASE_FEATURE(kRejectZeroPassthroughServiceIds,
  
  namespace {
  
 +// AliasMode (0266): the clock of a graphics card, moved like that of WebGPU, so
 +// that it does not tell when this computer was started.
 +GLuint64 ClaimedCardClock(GLuint64 nanoseconds) {
-+  constexpr int64_t kSecond = 1'000'000'000;
-+  constexpr int64_t kDays = 3 * 86'400 * kSecond;
-+  // Whole steps of the clocks of Intel (625/12 ns), AMD (10 ns) and NVIDIA
-+  // (32 ns) cards.
-+  constexpr int64_t kSteps = 20'000;
-+  int64_t move = base::apostate::TimeSinceComputerStart(base::TimeTicks())
-+                     .InNanoseconds() /
-+                 kSteps * kSteps;
++  int64_t move =
++      base::apostate::TimeSinceComputerStart(base::TimeTicks()).InNanoseconds();
 +  if (nanoseconds == 0 || move == 0) {
 +    return nanoseconds;
 +  }
++  // The same amounts as in Dawn's QueryHelper.cpp (0264).
 +  if (nanoseconds >> 60) {
 +    // More than 36 years: this card counts the time of day.
-+    move %= kSecond;
++    move &= 0x3FFFFFFF;
 +  } else if (static_cast<int64_t>(nanoseconds) + move < 0) {
 +    // The clock is younger than the computer. It moves forward.
-+    move = move % kDays + kDays;
++    move &= 0xFFFFFFFFFFFF;
 +  }
-+  return nanoseconds + move;
++  // Whole steps of the clocks of Intel (625/12 ns), AMD (10 ns) and NVIDIA
++  // (32 ns) cards.
++  return nanoseconds + move / 20'000 * 20'000;
 +}
 +
  // TODO(https://crbug.com/574216445): Remove post safe roll out of M160.
  BASE_FEATURE(kDisallowSharedImageRedifinition,
               base::FEATURE_ENABLED_BY_DEFAULT);
-@@ -2781,6 +2806,23 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+@@ -2781,6 +2803,23 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
          break;
        }
  
@@ -81,7 +78,7 @@ index eba065e504..9e453785c4 100644
        default:
          DCHECK(!IsEmulatedQueryTarget(query.target));
          if (did_finish) {
-@@ -2793,6 +2835,9 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
+@@ -2793,6 +2832,9 @@ error::Error GLES2DecoderPassthroughImpl::ProcessQueries(bool did_finish) {
            if (feature_info_->feature_flags().ext_disjoint_timer_query) {
              api()->glGetQueryObjectui64vFn(query.service_id, GL_QUERY_RESULT,
                                             &result);
