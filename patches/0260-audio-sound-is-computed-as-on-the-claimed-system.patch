@@ -73,14 +73,15 @@ index da9a01b..ef512b0 100644
    // Get index to next element being sure to wrap the index around if needed.
    __m128i v_read1 = _mm_add_epi32(v_read0, _mm_set1_epi32(1));
 diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
-index edaa81c..aa19fa1 100644
+index edaa81c..1772b9a 100644
 --- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
 +++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
-@@ -25,9 +25,14 @@
+@@ -25,9 +25,15 @@
  
  #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
  
 +#include <algorithm>
++#include <array>
 +#include <bit>
 +#include <cmath>
  #include <limits>
@@ -91,7 +92,7 @@ index edaa81c..aa19fa1 100644
  #include "base/check_op.h"
  #include "base/notreached.h"
  #include "build/build_config.h"
-@@ -43,6 +48,113 @@
+@@ -43,6 +49,113 @@
  
  namespace blink::audio_utilities {
  
@@ -113,9 +114,9 @@ index edaa81c..aa19fa1 100644
 +float WindowsLog10(float x) {
 +#pragma clang fp contract(off)
 +  struct Tables {
-+    float high[129];
-+    float low[129];
-+    float inverse[129];
++    std::array<float, 129> high;
++    std::array<float, 129> low;
++    std::array<float, 129> inverse;
 +  };
 +  static const Tables tables = [] {
 +    Tables t = {};
@@ -205,7 +206,7 @@ index edaa81c..aa19fa1 100644
  float DecibelsToLinear(float decibels) {
    return powf(10, 0.05f * decibels);
  }
-@@ -50,7 +162,8 @@ float DecibelsToLinear(float decibels) {
+@@ -50,7 +163,8 @@ float DecibelsToLinear(float decibels) {
  float LinearToDecibels(float linear) {
    DCHECK_GE(linear, 0);
  
