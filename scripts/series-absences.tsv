@@ -39,6 +39,7 @@ base/system/sys_info_posix.cc	windows-*	platform	base/BUILD.gn:1710 adds it unde
 base/system/sys_info_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1834 adds it under `if (is_win)`
 content/browser/speech/tts_linux.cc	windows-*,macos-*	platform	content/browser/BUILD.gn:2563 adds it under `if (is_linux)`
 content/browser/sandbox_parameters_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2775 adds it under `if (is_mac)` (line 2711)
+content/browser/sandbox_support_win_impl.cc	linux-*,macos-*	platform	content/browser/BUILD.gn:3066 adds it under `if (is_win)` (line 3014)
 
 # ------------------------------------------------------------------------- gpu
 gpu/apostate_dawn_software_check.cc	windows-*,macos-*	platform	patches/0051-safe-software-webgpu-check.patch declares the executable under `if (is_linux && use_dawn && !is_component_build)`
@@ -69,6 +70,9 @@ third_party/blink/renderer/platform/fonts/mac/font_cache_mac.mm	windows-*,linux-
 third_party/blink/renderer/platform/fonts/mac/font_platform_data_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1785 adds it under `if (is_apple)` (line 1782)
 third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc	macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1929 removes it with `sources -=` under `if (is_mac)`, which uses FontCacheMac instead
 third_party/blink/renderer/platform/fonts/windows_fonts.cc	windows-*	platform	patches/0227-fonts-the-fonts-of-windows-in-a-folder.patch adds it to third_party/blink/renderer/platform/BUILD.gn under `if (is_linux || is_mac)`
+third_party/blink/renderer/platform/text/locale_icu.cc	macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:2004 takes it out under `if (is_mac)` (line 1998)
+third_party/blink/renderer/platform/text/locale_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1814 adds it under `if (is_mac)` (line 1801)
+third_party/blink/renderer/platform/text/locale_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1853 adds it under `if (is_win)` (line 1843)
 skia/ext/windows_font_collection.cc	windows-*	platform	patches/0227-fonts-the-fonts-of-windows-in-a-folder.patch adds it to skia/BUILD.gn under `if (is_linux || is_mac)`
 third_party/skia/src/ports/SkTypeface_mac_ct.cpp	windows-*,linux-*	platform	skia/BUILD.gn:466 adds skia_ports_fontmgr_coretext_sources, which lists it, under `if (is_apple)` (line 463)
 
