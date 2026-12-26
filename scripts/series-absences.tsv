@@ -40,6 +40,7 @@ base/system/sys_info_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1834 adds it 
 content/browser/speech/tts_linux.cc	windows-*,macos-*	platform	content/browser/BUILD.gn:2563 adds it under `if (is_linux)`
 content/browser/sandbox_parameters_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2775 adds it under `if (is_mac)` (line 2711)
 content/browser/sandbox_support_win_impl.cc	linux-*,macos-*	platform	content/browser/BUILD.gn:3044 adds it under `if (is_win)` (line 2994)
+content/renderer/renderer_main_platform_delegate_mac.mm	windows-*,linux-*	platform	content/renderer/BUILD.gn:195 adds it under `if (is_mac)` (line 193)
 
 # ------------------------------------------------------------------------- gpu
 gpu/apostate_dawn_software_check.cc	windows-*,macos-*	platform	patches/0051-safe-software-webgpu-check.patch declares the executable under `if (is_linux && use_dawn && !is_component_build)`

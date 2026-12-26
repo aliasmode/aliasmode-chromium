@@ -175,6 +175,8 @@ def test_a_page_gets_the_answers_of_the_claimed_system(opened, record):
         expected.update(sampleRate=48000, channels=2)  # not those of this computer's sound device
     elif record["sampleRate"] != 48000:
         del expected["latency"]  # of the sound card of this computer
+    if not ours and "MS Shell Dlg" in record["fonts"][0]:
+        del expected["fonts"]  # Windows without a desktop, such as a service
     without = [index for index, value in enumerate(record["desynchronized"]) if value is None]  # a computer without WebGL
     expected["desynchronized"] = [None if index in without else value for index, value in enumerate(expected["desynchronized"])]
     assert set(without) <= {2, 3, 4} and {name: record[name] for name in expected} == expected

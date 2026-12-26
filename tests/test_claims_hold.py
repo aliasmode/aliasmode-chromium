@@ -264,11 +264,9 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
 
 def test_the_line_is_a_first_estimate_of_chrome(answers, record):
     """Real Chrome says 1.3 to 1.6 on a cable, 1.75 to 2.15 with several adapters and 2.4 to 2.9 on Wi-Fi in nearly every short visit.
-    The request for a page says the same as the page."""
+    Chrome changes the value of a request and that of the page by two random factors, so they need not be the same."""
     record.update({name: seen["line"] for name, seen in answers.items()})
-    for in_the_request, on_the_page in (seen["line"] for seen in answers.values()):
-        kind, round_trip, speed = on_the_page
-        assert in_the_request == on_the_page
+    for kind, round_trip, speed in (line for seen in answers.values() for line in seen["line"]):
         assert kind == "4g" and round_trip in ("50", "100", "150")
         assert any(low <= float(speed) <= high for low, high in ((1.3, 1.6), (1.75, 2.15), (2.4, 2.9))), speed
 

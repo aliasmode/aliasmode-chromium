@@ -1,0 +1,314 @@
+Subject: [PATCH] profile: a page does not learn when the computer was started
+
+Two clocks that a page reads without a question count from the start of the
+computer: the time of a picture that arrives over a call, or from a camera, in
+MediaStreamTrackProcessor, and the timestamp queries of WebGPU. The time of day
+minus such a clock is the moment the computer was started, to the millisecond.
+All profiles of one computer gave the same moment until it was started again.
+
+The browser now draws at each of its starts how long the claimed computer has
+been running, between 3 minutes and 3 days, and hands that to its child
+processes. Both clocks move by the same amount, so they still agree where they
+do in stock Chrome, and the time between two readings does not change. A query
+that was not written stays 0. Some cards count the time of day instead; those
+stay within a second of it. Without a profile nothing changes.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index bb573ca..546c979 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -34,9 +34,11 @@
+ #include "base/logging.h"
+ #include "base/notreached.h"
+ #include "base/process/process.h"
++#include "base/rand_util.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/time/time.h"
+ #include "base/values.h"
+ #include "build/build_config.h"
+ #include "third_party/boringssl/src/include/openssl/sha.h"
+@@ -2332,6 +2334,22 @@ std::string ComposedApplicationLocale() {
+   return ComposedLocaleTag(named);
+ }
+ 
++namespace {
++
++// Draws how long the claimed computer has been running. A child process has the
++// switch from its browser.
++void InstallComputerStart(CommandLine& command_line) {
++  if (command_line.HasSwitch(::switches::kApostateComputerStart)) {
++    return;
++  }
++  const TimeDelta longer =
++      RandTimeDelta(Minutes(3), Days(3)) - (TimeTicks::Now() - TimeTicks());
++  command_line.AppendSwitchASCII(::switches::kApostateComputerStart,
++                                 NumberToString(longer.InMicroseconds()));
++}
++
++}  // namespace
++
+ void InstallComposedProfile(const FilePath& user_data_dir) {
+   if (!CommandLine::InitializedForCurrentProcess()) {
+     return;
+@@ -2351,6 +2369,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
+   // persona, so its locale is pinned exactly as a composed one is.
+   if (carried && Profile::PayloadDescribesDevice(supplied)) {
+     InstallComposedLocaleEnvironment(ComposedApplicationLocale());
++    InstallComputerStart(*command_line);
+     return;
+   }
+ 
+@@ -2393,6 +2412,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
+   // cores, and navigator.hardwareConcurrency would contradict the Device-Memory
+   // header from the same session.
+   command_line->AppendSwitchASCII(::switches::kApostateProfile, payload);
++  InstallComputerStart(*command_line);
+ 
+   // And the locale environment, from the accessor rather than from a second
+   // reading of the same inputs: ComposedApplicationLocale() is what
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index 8e43cce..0d73d36 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -27,6 +27,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/time/time.h"
+ #include "base/values.h"
+ #include "third_party/zlib/zlib.h"
+ 
+@@ -1566,4 +1567,15 @@ bool Profile::FontFamilyAnswers(std::string_view family) const {
+          unlisted_font_families_.contains(ToLowerASCII(family));
+ }
+ 
++TimeDelta TimeSinceComputerStart(TimeTicks time) {
++  static const TimeDelta longer = [] {
++    int64_t microseconds = 0;
++    StringToInt64(CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                      ::switches::kApostateComputerStart),
++                  &microseconds);
++    return Microseconds(microseconds);
++  }();
++  return time - TimeTicks() + longer;
++}
++
+ }  // namespace base::apostate
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index b5e0236..f3428a1 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -14,6 +14,7 @@
+ #include <vector>
+ 
+ #include "base/base_export.h"
++#include "base/time/time.h"
+ 
+ namespace base {
+ class CommandLine;
+@@ -888,6 +889,12 @@ class BASE_EXPORT Profile {
+   std::optional<ProxyCredentials> proxy_credentials_;
+ };
+ 
++// How long the claimed computer had been running at `time`. A page may only see
++// this, not `time - TimeTicks()`: that is one exact moment for all profiles of
++// a computer. Another moment at every start of the browser; without a profile
++// the real one.
++BASE_EXPORT TimeDelta TimeSinceComputerStart(TimeTicks time);
++
+ }  // namespace base::apostate
+ 
+ #endif  // BASE_APOSTATE_PROFILE_H_
+diff --git a/base/base_switches.h b/base/base_switches.h
+index 81998c9..1051319 100644
+--- a/base/base_switches.h
++++ b/base/base_switches.h
+@@ -19,6 +19,10 @@ namespace switches {
+ // readable by web content, so carrying it here discloses nothing to a page.
+ inline constexpr char kApostateProfile[] = "apostate-profile";
+ 
++// AliasMode: by how many microseconds the claimed computer has been running
++// longer than this one. The browser draws it for its child processes.
++inline constexpr char kApostateComputerStart[] = "apostate-computer-start";
++
+ // Apostate: opt in to profile-seeded variation, so profiles on one machine do
+ // not share their font metrics, canvas, WebGL and audio values. Since 0184
+ // nothing a page reads back is perturbed; the variation is applied where a
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 23d04b1..406e90a 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3249,6 +3249,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+       // child, which is why the switch belongs here rather than in a
+       // per-process-type list.
+       ::switches::kApostateProfile,
++      ::switches::kApostateComputerStart,
+       "fingerprint-webrtc-ip",
+       // Read in the network service, where it decides whether WebRTC's UDP
+       // sockets are relayed through the configured proxy, sent directly, or
+diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
+index 13a7107..ac918f9 100644
+--- a/gpu/command_buffer/service/dawn_instance.cc
++++ b/gpu/command_buffer/service/dawn_instance.cc
+@@ -8,6 +8,7 @@
+ 
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/base_paths.h"
+ #include "base/check.h"
+ #include "base/files/file_path.h"
+@@ -63,6 +64,9 @@ scoped_refptr<DawnInstance> DawnInstance::CreateForWebGPU(
+       /*uma_prefix=*/"GPU.WebGPU.",
+       /*record_cache_count_uma=*/false);
+   platform->PlaceVerticesOfProfile();
++  dawn::native::SetTimestampShift(
++      base::apostate::TimeSinceComputerStart(base::TimeTicks())
++          .InNanoseconds());
+   return Create(std::move(platform), gpu_preferences,
+                 GetWebGPUSafetyLevel(gpu_preferences),
+                 dawn_instance_descriptor);
+diff --git a/third_party/blink/renderer/modules/breakout_box/frame_queue_underlying_source.cc b/third_party/blink/renderer/modules/breakout_box/frame_queue_underlying_source.cc
+index 242f622..8a8a62f 100644
+--- a/third_party/blink/renderer/modules/breakout_box/frame_queue_underlying_source.cc
++++ b/third_party/blink/renderer/modules/breakout_box/frame_queue_underlying_source.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/task/bind_post_task.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -694,10 +695,12 @@ FrameQueueUnderlyingSource<scoped_refptr<media::VideoFrame>>::MakeBlinkFrame(
+           kBreakoutBoxPreferCaptureTimestampInVideoFrames)) {
+     if (auto cbt = media_frame->metadata().capture_begin_time) {
+       timestamp = time_clamper_.ClampTimeResolution(
+-          *cbt - base::TimeTicks(), ec->CrossOriginIsolatedCapability());
++          base::apostate::TimeSinceComputerStart(*cbt),
++          ec->CrossOriginIsolatedCapability());
+     } else if (auto rt = media_frame->metadata().reference_time) {
+       timestamp = time_clamper_.ClampTimeResolution(
+-          *rt - base::TimeTicks(), ec->CrossOriginIsolatedCapability());
++          base::apostate::TimeSinceComputerStart(*rt),
++          ec->CrossOriginIsolatedCapability());
+     }
+   }
+ 
+diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
+index 6620bc4..c5298d3 100644
+--- a/third_party/dawn/include/dawn/native/DawnNative.h
++++ b/third_party/dawn/include/dawn/native/DawnNative.h
+@@ -259,6 +259,9 @@ DAWN_NATIVE_EXPORT std::vector<const char*> GetDeviceTogglesUsed(
+ // Query the names of all the toggles that are enabled in device
+ DAWN_NATIVE_EXPORT std::vector<const char*> GetTogglesUsed(WGPUDevice device);
+ 
++// AliasMode (0264): the nanoseconds to add to the timestamps that a page resolves.
++DAWN_NATIVE_EXPORT void SetTimestampShift(int64_t nanoseconds);
++
+ // Backdoor to get the number of lazy clears for testing
+ DAWN_NATIVE_EXPORT size_t GetLazyClearCountForTesting(WGPUDevice device);
+ 
+diff --git a/third_party/dawn/src/dawn/native/QueryHelper.cpp b/third_party/dawn/src/dawn/native/QueryHelper.cpp
+index 84519c2..6e3fdbf 100644
+--- a/third_party/dawn/src/dawn/native/QueryHelper.cpp
++++ b/third_party/dawn/src/dawn/native/QueryHelper.cpp
+@@ -28,8 +28,10 @@
+ #include "src/dawn/native/QueryHelper.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cmath>
+ 
++#include "dawn/native/DawnNative.h"
+ #include "src/dawn/common/Strings.h"
+ #include "src/dawn/native/BindGroup.h"
+ #include "src/dawn/native/BindGroupLayout.h"
+@@ -45,12 +47,16 @@ namespace dawn::native {
+ 
+ namespace {
+ 
++std::atomic<int64_t> gTimestampShift = 0;
++
+ // Assert the offsets in dawn::native::TimestampParams are same with the ones in the shader
+ static_assert(offsetof(dawn::native::TimestampParams, count) == 0);
+ static_assert(offsetof(dawn::native::TimestampParams, offset) == 4);
+ static_assert(offsetof(dawn::native::TimestampParams, quantizationMask) == 8);
+ static_assert(offsetof(dawn::native::TimestampParams, multiplier) == 12);
+ static_assert(offsetof(dawn::native::TimestampParams, rightShift) == 16);
++static_assert(offsetof(dawn::native::TimestampParams, moveLow) == 20);
++static_assert(offsetof(dawn::native::TimestampParams, moveHigh) == 24);
+ 
+ // TODO(https://crbug.com/465714204): Use immediates instead of a params buffer, which will make
+ // EncodeConvertTimestampsToNanoseconds take a TimestampParams directly, and removes the need for
+@@ -71,6 +77,8 @@ static const char sConvertTimestampsToNanoseconds[] = DAWN_MULTILINE(
+         quantization_mask : u32,
+         multiplier : u32,
+         right_shift  : u32,
++        move_low : u32,
++        move_high : u32,
+     }
+ 
+     @group(0) @binding(0) var<storage, read_write> timestamps : TimestampArr;
+@@ -116,9 +124,26 @@ static const char sConvertTimestampsToNanoseconds[] = DAWN_MULTILINE(
+         }
+ 
+         // Apply quantization mask.
+-        var low = chunks[0] | (chunks[1] << 16u);
+-        timestamps.t[index].low = low & params.quantization_mask;
+-        timestamps.t[index].high = chunks[2] | (chunks[3] << 16u);
++        var low = (chunks[0] | (chunks[1] << 16u)) & params.quantization_mask;
++        var high = chunks[2] | (chunks[3] << 16u);
++
++        // AliasMode (0264): 0 is a query that was not written and stays.
++        if (low != 0u || high != 0u) {
++            var move_low = params.move_low;
++            var move_high = params.move_high;
++            if (high >= 0x10000000u) {
++                // More than 36 years: this card counts the time of day. It moves by up to a second.
++                move_low = move_low & 0x3FFFFFFFu;
++                move_high = 0u;
++            } else if (((high + move_high + u32(low + move_low < low)) >> 31u) == 1u) {
++                // The clock is younger than the computer and would become negative. It moves forward.
++                move_high = move_high & 0xFFFFu;
++            }
++            high = high + move_high + u32(low + move_low < low);
++            low = low + move_low;
++        }
++        timestamps.t[index].low = low;
++        timestamps.t[index].high = high;
+     }
+ );
+ 
+@@ -188,6 +213,15 @@ TimestampParams::TimestampParams(uint32_t count,
+     // informational so that's ok.
+     rightShift = 16u - std::min(upperLog2, 16u);
+     multiplier = static_cast<uint32_t>(period * static_cast<float>(1u << rightShift));
++
++    // The low bits are those that the quantization removes.
++    const uint64_t move = static_cast<uint64_t>(gTimestampShift.load()) & ~uint64_t{0xFFFF};
++    moveLow = static_cast<uint32_t>(move);
++    moveHigh = static_cast<uint32_t>(move >> 32);
++}
++
++void SetTimestampShift(int64_t nanoseconds) {
++    gTimestampShift = nanoseconds;
+ }
+ 
+ MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
+diff --git a/third_party/dawn/src/dawn/native/QueryHelper.h b/third_party/dawn/src/dawn/native/QueryHelper.h
+index 6fa7137..0bb2085 100644
+--- a/third_party/dawn/src/dawn/native/QueryHelper.h
++++ b/third_party/dawn/src/dawn/native/QueryHelper.h
+@@ -44,6 +44,9 @@ struct TimestampParams {
+     uint32_t quantizationMask = 0;
+     uint32_t multiplier = 0;
+     uint32_t rightShift = 0;
++    // AliasMode (0264): SetTimestampShift().
++    uint32_t moveLow = 0;
++    uint32_t moveHigh = 0;
+ };
+ 
+ MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
