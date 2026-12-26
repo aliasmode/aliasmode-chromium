@@ -29,6 +29,7 @@ ANSWERS = """async () => {
     const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond });
     recorder.start(); const rate = recorder.audioBitsPerSecond; recorder.stop(); return rate; }));
   r.sampleRate = context.sampleRate;
+  r.channels = context.destination.maxChannelCount;
   await context.close();
   const text = document.createElement("canvas").getContext("2d"), width = (letter) => text.measureText(letter).width;
   // A font of this computer whose letters all have one width.
@@ -167,7 +168,9 @@ def test_a_page_gets_the_answers_of_the_claimed_system(opened, record):
     system, page, ours = opened
     record.update(page.evaluate(ANSWERS))
     expected = dict(SYSTEMS[system])
-    if not ours and record["sampleRate"] != 48000:
+    if ours:
+        expected.update(sampleRate=48000, channels=2)  # not those of this computer's sound device
+    elif record["sampleRate"] != 48000:
         del expected["latency"]  # of the sound card of this computer
     without = [index for index, value in enumerate(record["desynchronized"]) if value is None]  # a computer without WebGL
     expected["desynchronized"] = [None if index in without else value for index, value in enumerate(expected["desynchronized"])]
