@@ -112,6 +112,13 @@ PROBE = """async (formats) => {
             short: [wide, [8, 4, 8], {}, {size: [8, 4, 8]}], enormous: [wide, [4, 4], {}, {size: [1 << 20, 4]}]}))
             row.refused[name] = (await checked(() => { fill(make(more), blocks(256), layout, extent, place); }))[0];
     }
+    // A device for which the page asked the flat textures only.
+    if (device.features.has('texture-compression-astc-sliced-3d')) {
+        const flat = await (await navigator.gpu.requestAdapter()).requestDevice({requiredFeatures: ['texture-compression-astc']});
+        flat.pushErrorScope('validation');
+        flat.createTexture({size: [8, 4, 2], dimension: '3d', format: 'astc-4x4-unorm', usage});
+        out.flat = {lists: flat.features.has('texture-compression-astc-sliced-3d'), refuses: !!await flat.popErrorScope()};
+    }
     return out;
 }"""
 
@@ -174,3 +181,11 @@ def test_what_a_compressed_texture_refuses_stays_refused(seen, record):
     for name, row in answers["formats"].items():
         record[name] = row["refused"]
         assert set(row["refused"].values()) == {1}, name
+
+
+def test_a_device_has_only_the_textures_that_the_page_asked_for(seen, record):
+    _, answers = seen
+    if "flat" not in answers:
+        pytest.skip("this card has no ASTC textures with a depth")
+    record.update(answers["flat"])
+    assert answers["flat"] == {"lists": False, "refuses": True}
