@@ -1,0 +1,4027 @@
+Subject: [PATCH] math: CSS and geometry round as in the claimed system
+
+sin() of CSS, DOMMatrix, the transforms of canvas and SVG, the angles of a
+pointer event, colours and the arcs of a path come from the C library of the
+system. Those of Windows, Linux and macOS round a few results in a hundred
+another way, so every profile of another system than the computer's had the
+digits of the computer. Fingerprint Pro reads the width
+
+  calc(1px * sin(66911823500 * (36781 / -0.55 * cos(-30780.497322536891))))
+
+whose large argument makes the last bit of the cosine visible: it is -0.34202px
+on Windows and 0.207912px on macOS and Linux. It reported a macOS profile on
+Windows as tampered with.
+
+These places now use base::apostate::math, which has the functions of the three
+C libraries. For the computer's own system it calls the C library as before.
+Patch 0232 does the same for Math.pow().
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index c95b11e..45f15a6 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -1740,6 +1740,12 @@ component("base") {
+     "scoped_native_library.cc",
+     "scoped_native_library.h",
+     "apostate/chrome_release.h",
++    "apostate/claimed_math.cc",
++    "apostate/claimed_math.h",
++    "apostate/claimed_math_apple.cc",
++    "apostate/claimed_math_glibc.cc",
++    "apostate/claimed_math_internal.h",
++    "apostate/claimed_math_ucrt.cc",
+     "apostate/media_devices.cc",
+     "apostate/media_devices.h",
+     "apostate/profile.cc",
+diff --git a/base/apostate/claimed_math.cc b/base/apostate/claimed_math.cc
+new file mode 100644
+index 0000000..aeceb89
+--- /dev/null
++++ b/base/apostate/claimed_math.cc
+@@ -0,0 +1,187 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#include "base/apostate/claimed_math.h"
++
++#include <cmath>
++
++#include "base/apostate/claimed_math_internal.h"
++#include "base/apostate/profile.h"
++#include "build/build_config.h"
++
++namespace base::apostate::math {
++
++namespace {
++
++const Library* ChooseLibrary() {
++  const Profile* profile = Profile::Get();
++  if (!profile) {
++    return nullptr;
++  }
++#if !BUILDFLAG(IS_WIN)
++  if (profile->ua_platform() == "Windows") {
++    return &WindowsLibrary();
++  }
++#endif
++#if !BUILDFLAG(IS_LINUX)
++  if (profile->ua_platform() == "Linux") {
++    return &LinuxLibrary();
++  }
++#endif
++#if !BUILDFLAG(IS_MAC) || defined(ARCH_CPU_X86_64)
++  if (profile->ua_platform() == "macOS" &&
++      profile->ua_architecture() == "arm") {
++    return &MacLibrary();
++  }
++#endif
++  return nullptr;
++}
++
++// Null for the functions of the computer.
++const Library* ClaimedLibrary() {
++  static const Library* const library = ChooseLibrary();
++  return library;
++}
++
++// The functions of a library are for a range of numbers. Outside of it all
++// libraries agree, or a page has no use for the result.
++bool IsBetween(double lowest, double x, double highest) {
++  return std::abs(x) >= lowest && std::abs(x) < highest;
++}
++constexpr double kInfinity = HUGE_VAL;
++
++float Round(double x) {
++  return static_cast<float>(x);
++}
++
++}  // namespace
++
++bool IsOfAnotherSystem() {
++  return ClaimedLibrary() != nullptr;
++}
++
++SineAndCosine<double> SinAndCos(double x) {
++  const Library* claimed = ClaimedLibrary();
++  if (claimed && IsBetween(0x1p-60, x, kInfinity)) {
++    return claimed->sin_and_cos(x);
++  }
++  return {std::sin(x), std::cos(x)};
++}
++
++double Sin(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, kInfinity) ? claimed->sin(x)
++                                                     : std::sin(x);
++}
++double Tan(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, kInfinity) ? claimed->tan(x)
++                                                     : std::tan(x);
++}
++double Asin(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, 1) ? claimed->asin(x) : std::asin(x);
++}
++double Acos(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, 1) ? claimed->acos(x) : std::acos(x);
++}
++double Atan(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, kInfinity) ? claimed->atan(x)
++                                                     : std::atan(x);
++}
++double Atan2(double y, double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-200, y, 0x1p+200) &&
++                 IsBetween(0x1p-200, x, 0x1p+200)
++             ? claimed->atan2(y, x)
++             : std::atan2(y, x);
++}
++double Exp(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-60, x, 700) ? claimed->exp(x) : std::exp(x);
++}
++double Log(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && x > 0 && x != 1 && IsBetween(0x1p-1022, x, kInfinity)
++             ? claimed->log(x)
++             : std::log(x);
++}
++double Log2(double x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && x > 0 && x != 1 && IsBetween(0x1p-1022, x, kInfinity)
++             ? claimed->log2(x)
++             : std::log2(x);
++}
++double Hypot(double x, double y) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && IsBetween(0x1p-400, x, 0x1p+400) &&
++                 IsBetween(0x1p-400, y, 0x1p+400)
++             ? claimed->hypot(x, y)
++             : std::hypot(x, y);
++}
++
++SineAndCosine<float> SinAndCos(float x) {
++  const Library* claimed = ClaimedLibrary();
++  if (!claimed) {
++    return {std::sin(x), std::cos(x)};
++  }
++  if (claimed->sin_and_cosf && std::abs(x) < 120) {
++    return claimed->sin_and_cosf(x);
++  }
++  const auto [sine, cosine] = SinAndCos(double{x});
++  return {Round(sine), Round(cosine)};
++}
++float Tan(float x) {
++  const Library* claimed = ClaimedLibrary();
++  if (claimed && claimed->tanf && std::abs(x) < 0x1p+26f) {
++    return claimed->tanf(x);
++  }
++  return claimed ? Round(Tan(double{x})) : std::tan(x);
++}
++float Asin(float x) {
++  return ClaimedLibrary() ? Round(Asin(double{x})) : std::asin(x);
++}
++float Acos(float x) {
++  return ClaimedLibrary() ? Round(Acos(double{x})) : std::acos(x);
++}
++float Atan(float x) {
++  return ClaimedLibrary() ? Round(Atan(double{x})) : std::atan(x);
++}
++float Atan2(float y, float x) {
++  const Library* claimed = ClaimedLibrary();
++  if (claimed && claimed->atan2f && std::isfinite(x) && std::isfinite(y) &&
++      (x != 0 || y != 0)) {
++    return claimed->atan2f(y, x);
++  }
++  return claimed ? Round(Atan2(double{y}, double{x})) : std::atan2(y, x);
++}
++float Exp(float x) {
++  return ClaimedLibrary() ? Round(Exp(double{x})) : std::exp(x);
++}
++float Log(float x) {
++  return ClaimedLibrary() ? Round(Log(double{x})) : std::log(x);
++}
++float Log2(float x) {
++  return ClaimedLibrary() ? Round(Log2(double{x})) : std::log2(x);
++}
++float Hypot(float x, float y) {
++  return ClaimedLibrary() ? Round(Hypot(double{x}, double{y}))
++                          : std::hypot(x, y);
++}
++float Pow(float x, float y) {
++  const Library* claimed = ClaimedLibrary();
++  if (!claimed) {
++    return std::pow(x, y);
++  }
++  // The power is far inside the range of the exponents of a float.
++  if (claimed->powf && x >= 0x1p-126f && y != 0 &&
++      std::abs(double{y} * std::log2(double{x})) < 120) {
++    return claimed->powf(x, y);
++  }
++  return Round(std::pow(double{x}, double{y}));
++}
++
++}  // namespace base::apostate::math
+diff --git a/base/apostate/claimed_math.h b/base/apostate/claimed_math.h
+new file mode 100644
+index 0000000..e652b92
+--- /dev/null
++++ b/base/apostate/claimed_math.h
+@@ -0,0 +1,59 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_APOSTATE_CLAIMED_MATH_H_
++#define BASE_APOSTATE_CLAIMED_MATH_H_
++
++#include "base/base_export.h"
++
++// The functions of the C library whose results a page can read: CSS, SVG,
++// DOMMatrix, canvas and pointer events use them. The C libraries of Windows,
++// Linux and macOS round a few results in a hundred another way, and a page can
++// tell the systems apart by that.
++//
++// For a profile that claims another system than the computer's, these give the
++// last bit that Chrome has on the claimed system. Otherwise they are the
++// functions of the C library.
++namespace base::apostate::math {
++
++// Whether these are the functions of another system than the computer's.
++BASE_EXPORT bool IsOfAnotherSystem();
++
++template <typename T>
++struct SineAndCosine {
++  T sine;
++  T cosine;
++};
++
++// Code that needs both must ask for both. For sin(x) and cos(x) side by side
++// the compiler calls a function of its own on macOS, whose results have other
++// last bits.
++BASE_EXPORT SineAndCosine<double> SinAndCos(double x);
++BASE_EXPORT SineAndCosine<float> SinAndCos(float x);
++
++BASE_EXPORT double Sin(double x);
++BASE_EXPORT double Tan(double x);
++BASE_EXPORT double Asin(double x);
++BASE_EXPORT double Acos(double x);
++BASE_EXPORT double Atan(double x);
++BASE_EXPORT double Atan2(double y, double x);
++BASE_EXPORT double Exp(double x);
++BASE_EXPORT double Log(double x);
++BASE_EXPORT double Log2(double x);
++BASE_EXPORT double Hypot(double x, double y);
++
++BASE_EXPORT float Tan(float x);
++BASE_EXPORT float Asin(float x);
++BASE_EXPORT float Acos(float x);
++BASE_EXPORT float Atan(float x);
++BASE_EXPORT float Atan2(float y, float x);
++BASE_EXPORT float Exp(float x);
++BASE_EXPORT float Log(float x);
++BASE_EXPORT float Log2(float x);
++BASE_EXPORT float Hypot(float x, float y);
++BASE_EXPORT float Pow(float x, float y);
++
++}  // namespace base::apostate::math
++
++#endif  // BASE_APOSTATE_CLAIMED_MATH_H_
+diff --git a/base/apostate/claimed_math_apple.cc b/base/apostate/claimed_math_apple.cc
+new file mode 100644
+index 0000000..d48f493
+--- /dev/null
++++ b/base/apostate/claimed_math_apple.cc
+@@ -0,0 +1,1431 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++// The functions of the C library of macOS on an Apple chip.
++
++#include <algorithm>
++#include <array>
++#include <bit>
++#include <cmath>
++#include <utility>
++
++#include "base/apostate/claimed_math_internal.h"
++
++#pragma STDC FP_CONTRACT OFF
++
++namespace base::apostate::math {
++
++namespace {
++
++constexpr double kHalfPi = 0x1.921fb54442d18p+0;
++constexpr double kHalfPiRest = 0x1.1a62633145c07p-54;
++
++constexpr auto kSin = std::to_array<double>({
++    0x1.5d8fd1fd19ccdp-33,
++    -0x1.ae5e5a9291f5dp-26,
++    0x1.71de3567d48a1p-19,
++    -0x1.a01a019bfdf03p-13,
++    0x1.111111110f7d0p-7,
++    -0x1.5555555555548p-3,
++});
++
++constexpr auto kCos = std::to_array<double>({
++    -0x1.8fa49a0861a9bp-37,
++    0x1.1ee9d7b4e3f05p-29,
++    -0x1.27e4f7eac4bc6p-22,
++    0x1.a01a019c844f5p-16,
++    -0x1.6c16c16c14f91p-10,
++    0x1.555555555554bp-5,
++    -0x1.0000000000000p-1,
++});
++
++// The bits of 1/pi.
++constexpr auto kOneOverPi = std::to_array<uint64_t>({
++    0x0000000000000000, 0x517cc1b727220a94, 0xfe13abe8fa9a6ee0,
++    0x6db14acc9e21c820, 0xff28b1d5ef5de2b0, 0xdb92371d2126e970,
++    0x0324977504e8c90e, 0x7f0ef58e5894d39f, 0x74411afa975da242,
++    0x74ce38135a2fbf20, 0x9cc8eb1cc1a99cfa, 0x4e422fc5defc941d,
++    0x8ffc4bffef02cc07, 0xf79788c5ad05368f, 0xb69b3f6793e584db,
++    0xa7a31fb34f2ff516, 0xba93dd63f5f2f8bd, 0x9e839cfbc5294975,
++    0x35fdafd88fc6ae84,
++});
++
++constexpr auto kAsin = std::to_array<double>({
++    0x1.036813a32683dp-5,
++    -0x1.03e23c29bea05p-6,
++    0x1.3c1e11fadf3bfp-6,
++    0x1.b18a981ad46e5p-8,
++    0x1.8e14135547bb9p-7,
++    0x1.c71986b9cc17ep-7,
++    0x1.1c6a65f51a9f2p-6,
++    0x1.6e8a0f27f87e2p-6,
++    0x1.f1c72b02273fdp-6,
++    0x1.6db6db469a3ecp-5,
++    0x1.3333333367712p-4,
++    0x1.55555555553d1p-3,
++});
++
++constexpr auto kAsinNearOne = std::to_array<double>({
++    -0x1.96a54345fba36p-17,
++    0x1.1237515adbe1ap-13,
++    -0x1.5f673b87be906p-11,
++    0x1.1f355490991e8p-9,
++    -0x1.551cf57cf534bp-8,
++    0x1.40b1e002b9fedp-7,
++    -0x1.00d00dbcdcd24p-6,
++    0x1.78a41eaa0a83ep-6,
++    -0x1.0fe896e15227bp-5,
++    0x1.9f0e3d3944f91p-5,
++    -0x1.6ca67147357d8p-4,
++    0x1.b77fdafad0fc7p-3,
++});
++
++constexpr auto kAcos = std::to_array<double>({
++    0x1.3fb59550c32c6p-6,
++    0x1.3247de513273fp-8,
++    0x1.a2bb96b7a9a27p-7,
++    0x1.c3b748342976ep-7,
++    0x1.1c951a069c364p-6,
++    0x1.6e8769bc3cc51p-6,
++    0x1.f1c7452fc3c22p-6,
++    0x1.6db6daf9e68ccp-5,
++    0x1.33333333dd551p-4,
++    0x1.5555555554f7dp-3,
++});
++
++constexpr auto kAcosMiddle = std::to_array<double>({
++    0x1.6ed2e902f3321p-3,
++    -0x1.7cc5c41dc4d17p-2,
++    0x1.a96b55af07319p-2,
++    -0x1.0b2b89e9a0155p-2,
++    0x1.11ada9fdcafeep-3,
++    -0x1.9903713a9edb1p-6,
++    0x1.ae64e0ba95f92p-6,
++    0x1.5694f21873452p-6,
++    0x1.f487f82c10e4cp-6,
++    0x1.6d9be2b774268p-5,
++    0x1.3333d167d72acp-4,
++    0x1.555553b0bf834p-3,
++});
++
++constexpr auto kAcosNearOne = std::to_array<double>({
++    -0x1.0b930081a7021p-16,
++    0x1.6afe1a4c8d680p-13,
++    -0x1.d29684a4dbb2ep-11,
++    0x1.7db25aac9ff95p-9,
++    -0x1.c59eacc8789cfp-8,
++    0x1.ac501bff82c7fp-7,
++    -0x1.5c3d9c3b1d6a7p-6,
++    0x1.09088dea5a941p-5,
++    -0x1.9cb1ed2332914p-5,
++    0x1.6c609ab6ca660p-4,
++    -0x1.b77afa2b16541p-3,
++});
++
++constexpr auto kAcosNearMinusOne = std::to_array<double>({
++    0x1.183f42cd7c67dp-16,
++    0x1.78bbe82eecf3ap-13,
++    0x1.e0176f0fe6d68p-11,
++    0x1.85a242113be25p-9,
++    0x1.cbd21c17d0ac6p-8,
++    0x1.afb184a1c7e2ep-7,
++    0x1.5d8d8a7514918p-6,
++    0x1.09656752cdb57p-5,
++    0x1.9cd5bdbcf0e69p-5,
++    0x1.6c6531de3c9a2p-4,
++    0x1.b77b5441ad6c0p-3,
++    0x1.921fa9ef1a025p+0,
++});
++
++constexpr auto kAtan = std::to_array<double>({
++    0x1.4a9f5c4724056p-7,
++    -0x1.c0eb85f543412p-6,
++    0x1.56cdb5d887934p-5,
++    -0x1.a38cf590469ecp-5,
++    0x1.dfe7b9674ae37p-5,
++    -0x1.10f31279ec05dp-4,
++    0x1.3b113f18ac049p-4,
++    -0x1.745cf51795b21p-4,
++    0x1.c71c7096c2725p-4,
++    -0x1.2492492179ca3p-3,
++    0x1.99999999918d8p-3,
++    -0x1.555555555551bp-2,
++});
++
++constexpr auto kAtan1 = std::to_array<double>({
++    0x1.10f3e20f6a2e2p-8,
++    -0x1.d88d31abc3ae5p-7,
++    0x1.950e69dcdd967p-7,
++    0x1.ff3b7c531aa4ap-8,
++    -0x1.09bc0ab7f914cp-5,
++    0x1.094966be2b531p-5,
++    0x1.a759263f377f2p-7,
++    -0x1.519e110f61b54p-4,
++    0x1.a1247ca5d9475p-4,
++    0x1.5d0b7e9e69054p-6,
++    -0x1.4af2b78215a1bp-2,
++    0x1.702e05c0b8155p-1,
++    0x1.1e00babdefed0p-1,
++});
++
++constexpr auto kAtan2 = std::to_array<double>({
++    0x1.ca7cde5de9bd7p-14,
++    -0x1.265ef51b17db7p-8,
++    0x1.152311b180e6cp-7,
++    -0x1.ac1645739e676p-8,
++    -0x1.91f7e2a7a338fp-8,
++    0x1.c90e92ac8d86cp-6,
++    -0x1.63b543effa4efp-5,
++    0x1.59bc93f81895ap-6,
++    0x1.41b15e5e8dcd0p-4,
++    -0x1.1f6a8499714a2p-2,
++    0x1.21fb781196ac3p-1,
++    0x1.700a7c580ea7ep-1,
++});
++
++constexpr auto kAtan3 = std::to_array<double>({
++    -0x1.883d8959134b3p-12,
++    0x1.a89224ff69018p-11,
++    -0x1.0120e602f6336p-10,
++    0x1.cbd49da316282p-13,
++    0x1.2fcdacdd6e5b5p-9,
++    -0x1.c0b993a09ce31p-8,
++    0x1.73a9328786665p-7,
++    -0x1.2b01fc60cc37ap-7,
++    -0x1.bc317394714b7p-7,
++    0x1.3fd2b9f586a67p-4,
++    -0x1.ac97826d58470p-3,
++    0x1.b1b1b1b1b1b3dp-2,
++    0x1.b96e5a78c5c40p-1,
++});
++
++constexpr auto kAtan4 = std::to_array<double>({
++    0x1.0280537f097f3p-15,
++    0x1.b4e30d1ba3819p-14,
++    -0x1.e4eef429eb680p-12,
++    0x1.25bad4d85cbe1p-10,
++    -0x1.f4ac1342182d2p-10,
++    0x1.dfaa5e77b7375p-10,
++    0x1.13a254d6e5b7cp-9,
++    -0x1.135a0938ec462p-6,
++    0x1.c963c83985742p-5,
++    -0x1.22d719c06115ep-3,
++    0x1.3b13b13b13b0cp-2,
++    0x1.f730bd281f69dp-1,
++});
++
++constexpr auto kAtan5 = std::to_array<double>({
++    0x1.00b6a460ac05dp-14,
++    -0x1.3045b70e93129p-13,
++    0x1.10f884eac0e0ap-12,
++    -0x1.2b9ad13db35a8p-12,
++    -0x1.3182219e21362p-12,
++    0x1.8cb82a74e0699p-9,
++    -0x1.881ec3d15241fp-7,
++    0x1.2b090aad5f9dcp-5,
++    -0x1.8ad3c44f10dc3p-4,
++    0x1.d59ae78c11c49p-3,
++    0x1.124a85750fb5cp+0,
++});
++
++constexpr auto kAtanOfInverse = std::to_array<double>({
++    -0x1.83dafda7bd3fdp-7,
++    0x1.007733e06ceb3p-5,
++    -0x1.81d33e401836dp-5,
++    0x1.d78252fa69c1cp-5,
++    -0x1.104146b1a1ae8p-4,
++    0x1.3afd7a0e6eb75p-4,
++    -0x1.745b7f2d72663p-4,
++    0x1.c71c5edfed480p-4,
++    -0x1.249248e1422e3p-3,
++    0x1.999999989ebcap-3,
++    -0x1.5555555554a51p-2,
++});
++
++struct Turn {
++  double tangent;
++  double angle;
++  double angle_rest;
++};
++constexpr auto kTurns = std::to_array<Turn>({
++    {0.5, 0x1.dac6705600000p-2, 0x1.bb4f68adfc88cp-38},
++    {0.25, 0x1.f5b75f92c0000p-3, 0x1.01bac55b71e7cp-40},
++    {0.125, 0x1.fd5ba9aac0000p-4, 0x1.7b6e32c89798ap-43},
++});
++
++// 2^(i/128), and the rest of i/128 in 128 steps.
++constexpr auto kPowers = std::to_array<double>({
++    0x1.0000000000000p+0, 0,
++    0x1.0163da9fb3335p+0, 0x1.3a4bc88ab6f0bp-46,
++    0x1.02c9a3e778060p+0, 0x1.5448c4f3a3faap-45,
++    0x1.04315e86e7f84p+0, 0x1.0cea8d139df85p-45,
++    0x1.059b0d3158574p+0, 0x1.4ca556a1b2fa8p-47,
++    0x1.0706b29ddf6ddp+0, 0x1.173b2871f2217p-45,
++    0x1.0874518759bc8p+0, 0x1.87a10f84f53b7p-50,
++    0x1.09e3ecac6f383p+0, 0x1.801b99f4f5b18p-47,
++    0x1.0b5586cf9890fp+0, 0x1.106d9ba253401p-46,
++    0x1.0cc922b7247f7p+0, 0x1.6269675ff4e35p-47,
++    0x1.0e3ec32d3d1a2p+0, 0x1.62d2d983e6844p-52,
++    0x1.0fb66affed31ap+0, 0x1.4935522e05558p-45,
++    0x1.11301d0125b50p+0, 0x1.bdebf5fb67959p-46,
++    0x1.12abdc06c31cbp+0, 0x1.5245852cc8960p-45,
++    0x1.1429aaea92ddfp+0, 0x1.df748a567f8dap-46,
++    0x1.15a98c8a58e51p+0, 0x1.846f8d141b1d0p-48,
++    0x1.172b83c7d517ap+0, 0x1.24349c9dfc205p-45,
++    0x1.18af9388c8de9p+0, 0x1.ee14f25e66832p-46,
++    0x1.1a35beb6fcb75p+0, 0x1.3dd2c819e0908p-47,
++    0x1.1bbe084045cd3p+0, 0x1.92b6b9f4c306ap-46,
++    0x1.1d4873168b9aap+0, 0x1.36c3949dfc34ep-46,
++    0x1.1ed5022fcd91cp+0, 0x1.db25aa6565c95p-46,
++    0x1.2063b88628cd6p+0, 0x1.3118ae698d206p-47,
++    0x1.21f49917ddc96p+0, 0x1.7c551db68456fp-48,
++    0x1.2387a6e756238p+0, 0x1.045c6a6d3eecbp-46,
++    0x1.251ce4fb2a63fp+0, 0x1.0db2bd14acf32p-47,
++    0x1.26b4565e27cddp+0, 0x1.77bf4b6a48214p-48,
++    0x1.284dfe1f56380p+0, 0x1.77f3dc394bd27p-46,
++    0x1.29e9df51fdee1p+0, 0x1.b5d8e0885ab1bp-48,
++    0x1.2b87fd0dad98fp+0, 0x1.390730108bc38p-45,
++    0x1.2d285a6e4030bp+0, 0x1.3a1fee8c9225cp-47,
++    0x1.2ecafa93e2f56p+0, 0x1.5b2c9eff60911p-49,
++    0x1.306fe0a31b715p+0, 0x1.bd9046b69ea24p-48,
++    0x1.32170fc4cd831p+0, 0x1.00e3e54fb7d75p-47,
++    0x1.33c08b26416ffp+0, 0x1.6fc3180aac683p-47,
++    0x1.356c55f929ff0p+0, 0x1.e07c0017dfc4ap-46,
++    0x1.371a7373aa9cap+0, 0x1.8cb357ddac301p-46,
++    0x1.38cae6d05d865p+0, 0x1.3ba556658c94dp-46,
++    0x1.3a7db34e59ff6p+0, 0x1.12ee4dbdbae86p-45,
++    0x1.3c32dc313a8e4p+0, 0x1.345c8212d2278p-46,
++    0x1.3dea64c123422p+0, 0x1.f31b9fb32e2e4p-48,
++    0x1.3fa4504ac801bp+0, 0x1.7378cb7144a8ap-46,
++    0x1.4160a21f72e29p+0, 0x1.1d4e28014ce07p-45,
++    0x1.431f5d950a896p+0, 0x1.f7ec78b0a541ap-46,
++    0x1.44e086061892dp+0, 0x1.bf96ee8afb9fbp-52,
++    0x1.46a41ed1d0057p+0, 0x1.0283b91b051a3p-46,
++    0x1.486a2b5c13cd0p+0, 0x1.637bd8150db7dp-49,
++    0x1.4a32af0d7d3dep+0, 0x1.cd9f521d33a36p-47,
++    0x1.4bfdad5362a27p+0, 0x1.04715f70da237p-48,
++    0x1.4dcb299fddd0dp+0, 0x1.b942d586961a7p-47,
++    0x1.4f9b2769d2ca6p+0, 0x1.7d36cccde36a5p-46,
++    0x1.516daa2cf6641p+0, 0x1.a6a7e10f26745p-46,
++    0x1.5342b569d4f81p+0, 0x1.e59e8ae6a99dep-46,
++    0x1.551a4ca5d920ep+0, 0x1.ab0010b956f3fp-46,
++    0x1.56f4736b527dap+0, 0x1.bb5c29f573dd8p-47,
++    0x1.58d12d497c7fdp+0, 0x1.3e81d7478cc39p-48,
++    0x1.5ab07dd485429p+0, 0x1.7a560f05eeddbp-47,
++    0x1.5c9268a5946b7p+0, 0x1.dfa723ae1bf17p-53,
++    0x1.5e76f15ad2148p+0, 0x1.d2407ce0f6433p-47,
++    0x1.605e1b976dc08p+0, 0x1.71eb321c101b5p-46,
++    0x1.6247eb03a5584p+0, 0x1.72ffea320da87p-46,
++    0x1.6434634ccc31fp+0, 0x1.9d919a952ca95p-46,
++    0x1.6623882552224p+0, 0x1.2b620c0998aacp-46,
++    0x1.68155d44ca973p+0, 0x1.0a350f225390ep-50,
++    0x1.6a09e667f3bccp+0, 0x1.26e8d1ea7de88p-46,
++    0x1.6c012750bdabep+0, 0x1.e1e012931967dp-46,
++    0x1.6dfb23c651a2ep+0, 0x1.e8b028d2e51bbp-46,
++    0x1.6ff7df9519483p+0, 0x1.a098f71bcc9b0p-46,
++    0x1.71f75e8ec5f73p+0, 0x1.b984227e443e3p-46,
++    0x1.73f9a48a58173p+0, 0x1.7807bd5e512c0p-46,
++    0x1.75feb564267c8p+0, 0x1.7a16a40378bdbp-46,
++    0x1.780694fde5d3fp+0, 0x1.7f77c42eaf147p-47,
++    0x1.7a11473eb0186p+0, 0x1.a5b034b27b244p-46,
++    0x1.7c1ed0130c132p+0, 0x1.e308095c8fab2p-47,
++    0x1.7e2f336cf4e62p+0, 0x1.fa03bd08bcda3p-50,
++    0x1.80427543e1a11p+0, 0x1.5df63c009a845p-46,
++    0x1.82589994cce12p+0, 0x1.0964d359847c9p-46,
++    0x1.8471a4623c7acp+0, 0x1.8857d98c4418dp-46,
++    0x1.868d99b4492ecp+0, 0x1.e78c3e7b184a0p-47,
++    0x1.88ac7d98a6699p+0, 0x1.80f72957b0484p-47,
++    0x1.8ace5422aa0dbp+0, 0x1.56f6cd720fba3p-47,
++    0x1.8cf3216b5448bp+0, 0x1.bd0cf46f2f2b2p-46,
++    0x1.8f1ae99157736p+0, 0x1.42bc69235780fp-48,
++    0x1.9145b0b91ffc5p+0, 0x1.f715c3d56cd59p-47,
++    0x1.93737b0cdc5e4p+0, 0x1.bf4d1acf902dbp-46,
++    0x1.95a44cbc8520ep+0, 0x1.a991ae1b50822p-46,
++    0x1.97d829fde4e4fp+0, 0x1.f9bcff58b04aap-47,
++    0x1.9a0f170ca07b9p+0, 0x1.4f656fe0ffb05p-46,
++    0x1.9c49182a3f090p+0, 0x1.984806660caa6p-49,
++    0x1.9e86319e32323p+0, 0x1.582eb35cac3f3p-49,
++    0x1.a0c667b5de564p+0, 0x1.3c8ba7b0b1398p-46,
++    0x1.a309bec4a2d33p+0, 0x1.38e88295250efp-47,
++    0x1.a5503b23e255cp+0, 0x1.e84e556f025f4p-47,
++    0x1.a799e1330b358p+0, 0x1.83bde4707301ap-47,
++    0x1.a9e6b5579fdbfp+0, 0x1.d72d3f1e40a93p-48,
++    0x1.ac36bbfd3f379p+0, 0x1.4cacf4c4b05e2p-46,
++    0x1.ae89f995ad3adp+0, 0x1.445b6038d7018p-47,
++    0x1.b0e07298db665p+0, 0x1.ed34583749cd0p-47,
++    0x1.b33a2b84f15fap+0, 0x1.a2c7497c16670p-46,
++    0x1.b59728de55939p+0, 0x1.e0244cd9df3b7p-47,
++    0x1.b7f76f2fb5e46p+0, 0x1.89f65d4b96070p-46,
++    0x1.ba5b030a10649p+0, 0x1.b9006b1da3a39p-47,
++    0x1.bcc1e904bc1d2p+0, 0x1.e4bb29d39c3a3p-49,
++    0x1.bf2c25bd71e08p+0, 0x1.b4338a23cfc57p-47,
++    0x1.c199bdd85529cp+0, 0x1.c08f260a0042ap-49,
++    0x1.c40ab5fffd07ap+0, 0x1.647d6355e9b74p-47,
++    0x1.c67f12e57d14bp+0, 0x1.e1e92a1c04f0dp-48,
++    0x1.c8f6d9406e7b5p+0, 0x1.c920234dbf34dp-50,
++    0x1.cb720dcef9069p+0, 0x1.0e49a8304ef1fp-49,
++    0x1.cdf0b555dc3f9p+0, 0x1.39e87e388d84ep-46,
++    0x1.d072d4a07897bp+0, 0x1.c0ae7070a6c51p-47,
++    0x1.d2f87080d89f1p+0, 0x1.b7531d7fbf731p-47,
++    0x1.d5818dcfba487p+0, 0x1.dc682d68358e2p-49,
++    0x1.d80e316c98397p+0, 0x1.256cea656ebcdp-46,
++    0x1.da9e603db3285p+0, 0x1.5e51917091778p-47,
++    0x1.dd321f301b460p+0, 0x1.d2ec7bfc90fd9p-48,
++    0x1.dfc97337b9b5ep+0, 0x1.1d72cedf8d91cp-46,
++    0x1.e264614f5a128p+0, 0x1.ed88162f63e73p-47,
++    0x1.e502ee78b3ff6p+0, 0x1.de1319abb2ae2p-49,
++    0x1.e7a51fbc74c83p+0, 0x1.c86cfb6cd46e4p-48,
++    0x1.ea4afa2a490d9p+0, 0x1.926f89159b0a1p-47,
++    0x1.ecf482d8e67f0p+0, 0x1.a89ed8a4d4206p-47,
++    0x1.efa1bee615a27p+0, 0x1.63124664aaf80p-47,
++    0x1.f252b376bba97p+0, 0x1.d19790d732ab4p-48,
++    0x1.f50765b6e4540p+0, 0x1.309e68da0499fp-47,
++    0x1.f7bfdad9cbe13p+0, 0x1.91ff9e4e92cf9p-47,
++    0x1.fa7c1819e90d8p+0, 0x1.0fa4931906b80p-48,
++    0x1.fd3c22b8f71f1p+0, 0x1.b71923d729650p-51,
++});
++
++constexpr auto kLogTail = std::to_array<double>({
++    -0x1.7b47c30037039p-3,
++    0x1.249449239443dp-3,
++    0x1.9de61616cdf2bp+0,
++    0x1.609d14c7ee9bep+0,
++    0x1.ab7d4f0547db7p+0,
++    -0x1.3f6ab6ec10818p+0,
++});
++
++// 1/m, and ln(m) in two parts.
++constexpr auto kLogTable = std::to_array<double>({
++    0x1.0000000000000p+0,
++    0,
++    0,
++    0x1.fc07f00000000p-1,
++    0x1.fe02b00000000p-8,
++    0x1.ac419e43f0ddap-30,
++    0x1.f81f800000000p-1,
++    0x1.fc0b100000000p-7,
++    -0x1.3c0fe070c179fp-29,
++    0x1.f446600000000p-1,
++    0x1.7b90f00000000p-6,
++    -0x1.e0a8ed755c02fp-28,
++    0x1.f07c200000000p-1,
++    0x1.f829900000000p-6,
++    0x1.cf0670099f1a3p-31,
++    0x1.ecc0800000000p-1,
++    0x1.39e8300000000p-5,
++    -0x1.1804f1815c244p-27,
++    0x1.e913200000000p-1,
++    0x1.7745300000000p-5,
++    0x1.d8cb9231189c5p-27,
++    0x1.e573b00000000p-1,
++    0x1.b42da00000000p-5,
++    -0x1.773457c1ebb72p-28,
++    0x1.e1e1e00000000p-1,
++    0x1.f0a3300000000p-5,
++    -0x1.ff74e2ccf4146p-28,
++    0x1.de5d700000000p-1,
++    0x1.1653600000000p-4,
++    -0x1.5c84ae979dea4p-32,
++    0x1.dae6000000000p-1,
++    0x1.341dc00000000p-4,
++    -0x1.a79098bdb544ap-26,
++    0x1.d77b600000000p-1,
++    0x1.51b0a00000000p-4,
++    0x1.f061c61692f7ap-28,
++    0x1.d41d400000000p-1,
++    0x1.6f0d400000000p-4,
++    -0x1.d46a50d1906c4p-26,
++    0x1.d0cb600000000p-1,
++    0x1.8c34200000000p-4,
++    -0x1.39cbaba14cd62p-29,
++    0x1.cd85700000000p-1,
++    0x1.a926900000000p-4,
++    0x1.a4adde564f46dp-28,
++    0x1.ca4b300000000p-1,
++    0x1.c5e5500000000p-4,
++    -0x1.0290e2e1a8a7ap-26,
++    0x1.c71c700000000p-1,
++    0x1.e270800000000p-4,
++    0x1.b8abcd97a7ab7p-26,
++    0x1.c3f8f00000000p-1,
++    0x1.fec9100000000p-4,
++    0x1.076faaeca8b94p-26,
++    0x1.c0e0700000000p-1,
++    0x1.0d77f00000000p-3,
++    -0x1.ccbdc69665a24p-25,
++    0x1.bdd2c00000000p-1,
++    0x1.1b72900000000p-3,
++    -0x1.2b424f6f5c1b2p-25,
++    0x1.bacf900000000p-1,
++    0x1.2955300000000p-3,
++    0x1.607fd51d3017cp-25,
++    0x1.b7d6c00000000p-1,
++    0x1.371fd00000000p-3,
++    0x1.007a42e0ef3dfp-25,
++    0x1.b4e8200000000p-1,
++    0x1.44d2a00000000p-3,
++    0x1.996fe04cfa0c4p-28,
++    0x1.b203600000000p-1,
++    0x1.526e700000000p-3,
++    0x1.3a1b5a0a2e63dp-27,
++    0x1.af28700000000p-1,
++    0x1.5ff2f00000000p-3,
++    0x1.853cab1e438a4p-26,
++    0x1.ac57000000000p-1,
++    0x1.6d61000000000p-3,
++    0x1.9c67497235528p-25,
++    0x1.a98ef00000000p-1,
++    0x1.7ab8b00000000p-3,
++    -0x1.6f791d6f20a52p-26,
++    0x1.a6d0200000000p-1,
++    0x1.87f9f00000000p-3,
++    -0x1.2b7cd059bf998p-25,
++    0x1.a41a400000000p-1,
++    0x1.9525b00000000p-3,
++    0x1.cf456f476415bp-27,
++    0x1.a16d400000000p-1,
++    0x1.a23bc00000000p-3,
++    -0x1.d4a98e6c8eefap-35,
++    0x1.9ec8f00000000p-1,
++    0x1.af3c700000000p-3,
++    0x1.f406219ec6157p-26,
++    0x1.9c2d100000000p-1,
++    0x1.bc28800000000p-3,
++    -0x1.e93868cb00b40p-30,
++    0x1.9999a00000000p-1,
++    0x1.c8ff600000000p-3,
++    -0x1.c32b0ef29f269p-26,
++    0x1.970e500000000p-1,
++    0x1.d5c2100000000p-3,
++    0x1.0d3eee5e6e443p-25,
++    0x1.948b100000000p-1,
++    0x1.e270700000000p-3,
++    0x1.78abcb9ba7aa2p-25,
++    0x1.920fb00000000p-1,
++    0x1.ef0af00000000p-3,
++    0x1.0f716d7a48746p-25,
++    0x1.8f9c200000000p-1,
++    0x1.fb91600000000p-3,
++    0x1.6af219d46a30bp-26,
++    0x1.8d30200000000p-1,
++    0x1.0402400000000p-2,
++    0x1.b2d34bb56b68fp-24,
++    0x1.8acb900000000p-1,
++    0x1.0a32500000000p-2,
++    0x1.4e721dfbee7fap-27,
++    0x1.886e600000000p-1,
++    0x1.1058c00000000p-2,
++    -0x1.728da8f33b032p-25,
++    0x1.8618600000000p-1,
++    0x1.1675d00000000p-2,
++    -0x1.45459d1fc6323p-26,
++    0x1.83c9700000000p-1,
++    0x1.1c89a00000000p-2,
++    0x1.5a674bc6f457ap-28,
++    0x1.8181800000000p-1,
++    0x1.2294200000000p-2,
++    0x1.de7bcc2d1214dp-25,
++    0x1.7f40600000000p-1,
++    0x1.2895a00000000p-2,
++    0x1.7bd0d47bd6926p-27,
++    0x1.7d05f00000000p-1,
++    0x1.2e8e300000000p-2,
++    0x1.ab84788a70ba1p-24,
++    0x1.7ad2200000000p-1,
++    0x1.347de00000000p-2,
++    -0x1.359e0a9aa6ea6p-24,
++    0x1.78a4d00000000p-1,
++    0x1.3a64b00000000p-2,
++    -0x1.4b5b3cdc6edd8p-29,
++    0x1.767dd00000000p-1,
++    0x1.4043000000000p-2,
++    0x1.d4354086e85f7p-25,
++    0x1.745d100000000p-1,
++    0x1.4618d00000000p-2,
++    0x1.0e30f13e8af2fp-29,
++    0x1.7242800000000p-1,
++    0x1.4be6100000000p-2,
++    -0x1.511072e494b13p-27,
++    0x1.702e000000000p-1,
++    0x1.51aaf00000000p-2,
++    -0x1.e348174bd8c5bp-24,
++    0x1.6e1f700000000p-1,
++    0x1.5767800000000p-2,
++    0x1.0d1574add28d3p-24,
++    0x1.6c16c00000000p-1,
++    0x1.5d1be00000000p-2,
++    -0x1.4fec2b5ee4b93p-31,
++    0x1.6a13d00000000p-1,
++    0x1.62c8200000000p-2,
++    0x1.bae720753dba9p-24,
++    0x1.6816800000000p-1,
++    0x1.686c800000000p-2,
++    0x1.7a6c533b110b5p-24,
++    0x1.661ec00000000p-1,
++    0x1.6e09000000000p-2,
++    -0x1.2ea2da539f1bfp-25,
++    0x1.642c800000000p-1,
++    0x1.739d900000000p-2,
++    -0x1.2885bf2c630bdp-27,
++    0x1.623fa00000000p-1,
++    0x1.792a700000000p-2,
++    -0x1.208ad3040f74dp-24,
++    0x1.6058100000000p-1,
++    0x1.7eaf900000000p-2,
++    0x1.4e0ac89f92ea8p-24,
++    0x1.5e75c00000000p-1,
++    0x1.842d100000000p-2,
++    0x1.43d18d2927070p-27,
++    0x1.5c98800000000p-1,
++    0x1.89a3400000000p-2,
++    0x1.b050b6ad69f0dp-28,
++    0x1.5ac0500000000p-1,
++    0x1.8f12000000000p-2,
++    -0x1.e64cd1630ef47p-25,
++    0x1.58ed200000000p-1,
++    0x1.9479500000000p-2,
++    -0x1.4f7ba18d16c8cp-24,
++    0x1.571ed00000000p-1,
++    0x1.99d9600000000p-2,
++    0x1.a8bf0c3f5d585p-25,
++    0x1.5555500000000p-1,
++    -0x1.2696100000000p-2,
++    -0x1.134d992783696p-26,
++    0x1.5390900000000p-1,
++    -0x1.2144500000000p-2,
++    0x1.bbc5229784364p-24,
++    0x1.51d0800000000p-1,
++    -0x1.1bf9a00000000p-2,
++    0x1.7296522c89570p-24,
++    0x1.5015000000000p-1,
++    -0x1.16b5d00000000p-2,
++    0x1.d14c12b299048p-24,
++    0x1.4e5e100000000p-1,
++    -0x1.1179000000000p-2,
++    0x1.b760771887184p-24,
++    0x1.4cab900000000p-1,
++    -0x1.0c42f00000000p-2,
++    0x1.24f50ab07466ep-25,
++    0x1.4afd700000000p-1,
++    -0x1.0713a00000000p-2,
++    0x1.decaa928322d9p-24,
++    0x1.4953a00000000p-1,
++    -0x1.01eaf00000000p-2,
++    0x1.4764e6ae23044p-24,
++    0x1.47ae100000000p-1,
++    -0x1.f991b00000000p-3,
++    0x1.4d313e5a09b79p-25,
++    0x1.460cc00000000p-1,
++    -0x1.ef5af00000000p-3,
++    -0x1.1373f8077bb84p-25,
++    0x1.446f800000000p-1,
++    -0x1.e530c00000000p-3,
++    -0x1.ff9c2748484a3p-25,
++    0x1.42d6600000000p-1,
++    -0x1.db13d00000000p-3,
++    0x1.f95bbd0655f6fp-26,
++    0x1.4141400000000p-1,
++    -0x1.d103700000000p-3,
++    -0x1.c99578ed6061ep-25,
++    0x1.3fb0100000000p-1,
++    -0x1.c6ffa00000000p-3,
++    -0x1.77806732e3237p-26,
++    0x1.3e22d00000000p-1,
++    -0x1.bd08900000000p-3,
++    0x1.7c42a2bf10fedp-27,
++    0x1.3c99600000000p-1,
++    -0x1.b31db00000000p-3,
++    0x1.6290dc716311bp-25,
++    0x1.3b13b00000000p-1,
++    -0x1.a93ed00000000p-3,
++    0x1.0dd4997243510p-25,
++    0x1.3991c00000000p-1,
++    -0x1.9f6c300000000p-3,
++    0x1.8f76adfeca7cdp-27,
++    0x1.3813800000000p-1,
++    -0x1.95a5a00000000p-3,
++    -0x1.73dc04fc8a158p-25,
++    0x1.3698e00000000p-1,
++    -0x1.8beb000000000p-3,
++    -0x1.d9c7f39955aaep-26,
++    0x1.3521d00000000p-1,
++    -0x1.823c200000000p-3,
++    0x1.eab971091232dp-25,
++    0x1.33ae400000000p-1,
++    -0x1.7898b00000000p-3,
++    -0x1.2a223679ef009p-26,
++    0x1.323e300000000p-1,
++    -0x1.6f01100000000p-3,
++    0x1.922a64158e0c6p-25,
++    0x1.30d1900000000p-1,
++    -0x1.6574f00000000p-3,
++    0x1.25cfb3193a69ep-25,
++    0x1.2f68500000000p-1,
++    -0x1.5bf4200000000p-3,
++    -0x1.5aa1d50fdc4dcp-26,
++    0x1.2e02600000000p-1,
++    -0x1.527e800000000p-3,
++    0x1.ad7935301700fp-25,
++    0x1.2c9fb00000000p-1,
++    -0x1.4913b00000000p-3,
++    -0x1.cccec47f79263p-25,
++    0x1.2b40500000000p-1,
++    -0x1.3fb4800000000p-3,
++    0x1.1336e105b0885p-26,
++    0x1.29e4100000000p-1,
++    -0x1.365fc00000000p-3,
++    0x1.bfa9c4b741671p-25,
++    0x1.288b000000000p-1,
++    -0x1.2d16100000000p-3,
++    0x1.cde5fc18a4cddp-25,
++    0x1.2735100000000p-1,
++    -0x1.23d7300000000p-3,
++    -0x1.a49be40a47badp-27,
++    0x1.25e2200000000p-1,
++    -0x1.1aa2800000000p-3,
++    -0x1.b88fb7238dab1p-25,
++    0x1.2492500000000p-1,
++    -0x1.1179200000000p-3,
++    0x1.f760921086a1dp-25,
++    0x1.2345600000000p-1,
++    -0x1.0859500000000p-3,
++    -0x1.9678bc3621ce2p-25,
++    0x1.21fb800000000p-1,
++    -0x1.fe89800000000p-4,
++    -0x1.cedde72caa542p-27,
++    0x1.20b4700000000p-1,
++    -0x1.ec73900000000p-4,
++    0x1.67af78e5a2c07p-27,
++    0x1.1f70400000000p-1,
++    -0x1.da72000000000p-4,
++    -0x1.8e10b8893e565p-26,
++    0x1.1e2ef00000000p-1,
++    -0x1.c885500000000p-4,
++    0x1.390ee9645ca3cp-26,
++    0x1.1cf0700000000p-1,
++    -0x1.b6acd00000000p-4,
++    -0x1.6d6a834f00afep-27,
++    0x1.1bb4a00000000p-1,
++    -0x1.a4e7300000000p-4,
++    0x1.7d3929695b9c2p-26,
++    0x1.1a7b900000000p-1,
++    -0x1.9335900000000p-4,
++    0x1.15362cba90d0bp-27,
++    0x1.1945400000000p-1,
++    -0x1.8198500000000p-4,
++    -0x1.bd0326a07078dp-26,
++    0x1.1811800000000p-1,
++    -0x1.700d200000000p-4,
++    -0x1.5d580c1e8d9efp-29,
++    0x1.16e0700000000p-1,
++    -0x1.5e96100000000p-4,
++    -0x1.d977a96fd4b35p-28,
++    0x1.15b1e00000000p-1,
++    -0x1.4d30c00000000p-4,
++    0x1.16fc839d147d2p-27,
++    0x1.1485f00000000p-1,
++    -0x1.3bdf500000000p-4,
++    0x1.41708f82856a0p-27,
++    0x1.135c800000000p-1,
++    -0x1.2aa0400000000p-4,
++    0x1.6ee3a36dd15e9p-26,
++    0x1.1235900000000p-1,
++    -0x1.1973d00000000p-4,
++    -0x1.051951794557ep-26,
++    0x1.1111100000000p-1,
++    -0x1.0859800000000p-4,
++    0x1.298719e5dd716p-26,
++    0x1.0fef000000000p-1,
++    -0x1.eea3000000000p-5,
++    0x1.ffca44227ca4ep-28,
++    0x1.0ecf500000000p-1,
++    -0x1.ccb6700000000p-5,
++    -0x1.bbb144f0c5eb6p-30,
++    0x1.0db2100000000p-1,
++    -0x1.aaefd00000000p-5,
++    -0x1.87d7b098d4926p-28,
++    0x1.0c97100000000p-1,
++    -0x1.894a100000000p-5,
++    0x1.ad818d332cbe8p-27,
++    0x1.0b7e700000000p-1,
++    -0x1.67c9700000000p-5,
++    -0x1.4b52e7bd04186p-27,
++    0x1.0a68100000000p-1,
++    -0x1.466ae00000000p-5,
++    0x1.af4871e9cdd7ap-27,
++    0x1.0953f00000000p-1,
++    -0x1.252ec00000000p-5,
++    -0x1.3e3431b66b143p-27,
++    0x1.0842100000000p-1,
++    -0x1.0415d00000000p-5,
++    0x1.d862efee3fa36p-27,
++    0x1.0732600000000p-1,
++    -0x1.c63d000000000p-6,
++    -0x1.b052a8a631fbbp-28,
++    0x1.0624e00000000p-1,
++    -0x1.8493000000000p-6,
++    -0x1.4645dcf45db83p-29,
++    0x1.0519800000000p-1,
++    -0x1.432ab00000000p-6,
++    -0x1.2cc06204e64b7p-29,
++    0x1.0410400000000p-1,
++    -0x1.0205200000000p-6,
++    -0x1.624d591d27c39p-28,
++    0x1.0309200000000p-1,
++    -0x1.8246e00000000p-7,
++    0x1.71decb9779881p-29,
++    0x1.0204100000000p-1,
++    -0x1.0105400000000p-7,
++    -0x1.d61f9984b78c6p-29,
++    0x1.0101000000000p-1,
++    -0x1.007f500000000p-8,
++    -0x1.65620cd5f950ep-30,
++    0x1.0000000000000p-1,
++    0,
++    0,
++});
++
++constexpr auto kLog2Tail = std::to_array<double>({
++    -0x1.1197c976768fap-2,
++    0x1.a61a454f2c198p-3,
++    0x1.9de61616cdf2bp+0,
++    0x1.609d14c7ee9bep+0,
++    0x1.ab7d4f0547db7p+0,
++    -0x1.3f6ab6ec10818p+0,
++});
++
++// 1/m and log2(m).
++constexpr auto kLog2Table = std::to_array<double>({
++    0x1.0000000000000p+0, 0,
++    0x1.fc07f01fbf2f8p-1, 0x1.6fe50b6f6a796p-7,
++    0x1.f81f81f8271f1p-1, 0x1.6e79685ac8265p-6,
++    0x1.f44659e4b066ap-1, 0x1.11cd1d5011e6cp-5,
++    0x1.f07c1f07d1862p-1, 0x1.6bad37577cdd3p-5,
++    0x1.ecc07b30242bep-1, 0x1.c4dfab9029ce9p-5,
++    0x1.e9131abf02f18p-1, 0x1.0eb389fa90e92p-4,
++    0x1.e573ac901370ep-1, 0x1.3aa2fdd303ca7p-4,
++    0x1.e1e1e1e1ea60dp-1, 0x1.663f6fac29027p-4,
++    0x1.de5d6e3f7d1fcp-1, 0x1.918a16e4ee9c6p-4,
++    0x1.dae6076b9258dp-1, 0x1.bc84240b2284bp-4,
++    0x1.d77b654b875b4p-1, 0x1.e72ec117c0c78p-4,
++    0x1.d41d41d412575p-1, 0x1.08c588cdec84ap-3,
++    0x1.d0cb58f6fa9f7p-1, 0x1.1dcd1974f5f15p-3,
++    0x1.cd8568902a484p-1, 0x1.32ae9e27ed85bp-3,
++    0x1.ca4b3055e00a5p-1, 0x1.476a9f989a162p-3,
++    0x1.c71c71c70f96ep-1, 0x1.5c01a3a010dd7p-3,
++    0x1.c3f8f01c4f8e7p-1, 0x1.70742d4e87934p-3,
++    0x1.c0e070382101dp-1, 0x1.84c2bd02cfa24p-3,
++    0x1.bdd2b8994ad73p-1, 0x1.98edd077a2186p-3,
++    0x1.bacf914c254afp-1, 0x1.acf5e2db0e9dep-3,
++    0x1.b7d6c3dda7372p-1, 0x1.c0db6cdd7a0abp-3,
++    0x1.b4e81b4e7482ep-1, 0x1.d49ee4c37ed36p-3,
++    0x1.b2036406d4a9fp-1, 0x1.e840be7490cafp-3,
++    0x1.af286bca1e09fp-1, 0x1.fbc16b9011514p-3,
++    0x1.ac5701ac624ffp-1, 0x1.0790adbadc027p-2,
++    0x1.a98ef606a9dbfp-1, 0x1.11307dad24218p-2,
++    0x1.a6d01a6d0cf5bp-1, 0x1.1ac05b28f7844p-2,
++    0x1.a41a41a41297dp-1, 0x1.24407ab0fb668p-2,
++    0x1.a16d3f97978e2p-1, 0x1.2db10fc508256p-2,
++    0x1.9ec8e95105ecap-1, 0x1.37124cea434fcp-2,
++    0x1.9c2d14ee3ab1ep-1, 0x1.406463b1e759ap-2,
++    0x1.999999998b16fp-1, 0x1.49a784bd060e8p-2,
++    0x1.970e4f80d8959p-1, 0x1.52dbdfc49a08bp-2,
++    0x1.948b0fcd65c4ap-1, 0x1.5c01a39fddb95p-2,
++    0x1.920fb49d11a21p-1, 0x1.6518fe466ae00p-2,
++    0x1.8f9c18f9c4c0fp-1, 0x1.6e221cd9c5005p-2,
++    0x1.8d3018d30b20ap-1, 0x1.771d2ba7cc15cp-2,
++    0x1.8acb90f6c0b26p-1, 0x1.800a56315c472p-2,
++    0x1.886e5f0abc008p-1, 0x1.88e9c72e076e1p-2,
++    0x1.861861860d371p-1, 0x1.91bba8921bb9cp-2,
++    0x1.83c977ab21aafp-1, 0x1.9a802392094a6p-2,
++    0x1.81818181771e6p-1, 0x1.a33760a81dd34p-2,
++    0x1.7f405fd01bdcdp-1, 0x1.abe18797e2e2dp-2,
++    0x1.7d05f417dd809p-1, 0x1.b47ebf7355417p-2,
++    0x1.7ad2208e1241dp-1, 0x1.bd0f2e9e6b856p-2,
++    0x1.78a4c81793167p-1, 0x1.c592fad2733c7p-2,
++    0x1.767dce4349badp-1, 0x1.ce0a4923a8fc7p-2,
++    0x1.745d1745df36fp-1, 0x1.d6753e02f8097p-2,
++    0x1.724287f47a28bp-1, 0x1.ded3fd43f2908p-2,
++    0x1.702e05c0a9328p-1, 0x1.e726aa1eb10edp-2,
++    0x1.6e1f76b42a623p-1, 0x1.ef6d6732b2dcap-2,
++    0x1.6c16c16c19bf9p-1, 0x1.f7a8568ca4484p-2,
++    0x1.6a13cd1531cf1p-1, 0x1.ffd799a855cf4p-2,
++    0x1.68168168170b4p-1, 0x1.03fda8b9787d3p-1,
++    0x1.661ec6a506afcp-1, 0x1.0809cf280ebbcp-1,
++    0x1.642c8590c06b4p-1, 0x1.0c10500d45f16p-1,
++    0x1.623fa77016a2dp-1, 0x1.10113b153b863p-1,
++    0x1.6058160586486p-1, 0x1.140c9faa140b1p-1,
++    0x1.5e75bb8cf19b1p-1, 0x1.18028cf74ab00p-1,
++    0x1.5c9882b93331fp-1, 0x1.1bf311e95865bp-1,
++    0x1.5ac056b011752p-1, 0x1.1fde3d30f10cbp-1,
++    0x1.58ed23081846ap-1, 0x1.23c41d426caa7p-1,
++    0x1.571ed3c5098ccp-1, 0x1.27a4c058569ddp-1,
++    0x1.55555555565b2p-1, -0x1.a8ff97181512fp-2,
++    0x1.5390948f399d4p-1, -0x1.a152f14277ff1p-2,
++    0x1.51d07eae25f1ep-1, -0x1.99b072a9429c1p-2,
++    0x1.501501501d17ep-1, -0x1.9218009271615p-2,
++    0x1.4e5e0a72eb123p-1, -0x1.8a8980abe49adp-2,
++    0x1.4cab8872698d7p-1, -0x1.8304d90c52c58p-2,
++    0x1.4afd6a052aff3p-1, -0x1.7b89f02cee5ecp-2,
++    0x1.49539e3b34f8cp-1, -0x1.7418acebe2beap-2,
++    0x1.47ae147ae2fd2p-1, -0x1.6cb0f6866442dp-2,
++    0x1.460cbc7f5ccd6p-1, -0x1.6552b499855efp-2,
++    0x1.446f865628c84p-1, -0x1.5dfdcf1ed4d52p-2,
++    0x1.42d6625d4b75dp-1, -0x1.56b22e6b39c3cp-2,
++    0x1.414141413acbep-1, -0x1.4f6fbb2ccea65p-2,
++    0x1.3fb013fb10bf6p-1, -0x1.48365e69a518ap-2,
++    0x1.3e22cbce4861ep-1, -0x1.4106017c34a9bp-2,
++    0x1.3c995a47bf67dp-1, -0x1.39de8e156fb77p-2,
++    0x1.3b13b13b1ac72p-1, -0x1.32bfee37301f7p-2,
++    0x1.3991c2c18b343p-1, -0x1.2baa0c34cd651p-2,
++    0x1.381381380a51ep-1, -0x1.249cd2b1115bep-2,
++    0x1.3698df3ddab8dp-1, -0x1.1d982c9d372bcp-2,
++    0x1.3521cfb2c1f3ap-1, -0x1.169c053670ce7p-2,
++    0x1.33ae45b5824dap-1, -0x1.0fa848046a76cp-2,
++    0x1.323e34a2bfc50p-1, -0x1.08bce0d9a6a96p-2,
++    0x1.30d1901305e86p-1, -0x1.01d9bbcf83449p-2,
++    0x1.2f684bda0ad76p-1, -0x1.f5fd8a9014cc3p-3,
++    0x1.2e025c04be197p-1, -0x1.e857d3d39c862p-3,
++    0x1.2c9fb4d803821p-1, -0x1.dac22d3daded7p-3,
++    0x1.2b404ad012844p-1, -0x1.cd3c712d2f38fp-3,
++    0x1.29e4129e3a3efp-1, -0x1.bfc67a7fbaaf8p-3,
++    0x1.288b012885e4bp-1, -0x1.b2602497a2474p-3,
++    0x1.27350b88209acp-1, -0x1.a5094b55602c6p-3,
++    0x1.25e22707fdd29p-1, -0x1.97c1cb1355b29p-3,
++    0x1.249249249dbc3p-1, -0x1.8a8980ac6f736p-3,
++    0x1.23456789b7d34p-1, -0x1.7d60496d75a4ep-3,
++    0x1.21fb781227c5ap-1, -0x1.7046031ccc0b5p-3,
++    0x1.20b470c6767e7p-1, -0x1.633a8bf3fee9fp-3,
++    0x1.1f7047dc01f7dp-1, -0x1.563dc29f565bbp-3,
++    0x1.1e2ef3b3ee1dfp-1, -0x1.494f863b037cap-3,
++    0x1.1cf06ada36398p-1, -0x1.3c6fb65160ac7p-3,
++    0x1.1bb4a4046540ep-1, -0x1.2f9e32d55c34ep-3,
++    0x1.1a7b9611b19bcp-1, -0x1.22dadc2b1aabfp-3,
++    0x1.19453808bda4bp-1, -0x1.16259317ea230p-3,
++    0x1.181181180a9e7p-1, -0x1.097e38ce17c11p-3,
++    0x1.16e068941d23bp-1, -0x1.f9c95dc0fb8bfp-4,
++    0x1.15b1e5f74bdc8p-1, -0x1.e0b1ae8ea3d3ap-4,
++    0x1.1485f0e0a8a1fp-1, -0x1.c7b528b6b579dp-4,
++    0x1.135c811359e80p-1, -0x1.aed391ab2eb45p-4,
++    0x1.12358e75c730ep-1, -0x1.960caf99bcba4p-4,
++    0x1.111111110e212p-1, -0x1.7d60496cbc247p-4,
++    0x1.0fef010ffe27bp-1, -0x1.64ce26c1b0524p-4,
++    0x1.0ecf56be648dap-1, -0x1.4c560fe618ce8p-4,
++    0x1.0db20a8902fefp-1, -0x1.33f7cde28c840p-4,
++    0x1.0c9714fbbf1a4p-1, -0x1.1bb32a5ec5767p-4,
++    0x1.0b7e6ec24fe5ap-1, -0x1.0387efbbcc4a6p-4,
++    0x1.0a6810a681e3ap-1, -0x1.d6ebd1f224645p-5,
++    0x1.0953f3901f778p-1, -0x1.a6f9c37a742a9p-5,
++    0x1.0842108426a0dp-1, -0x1.77394c9e8fd24p-5,
++    0x1.073260a483935p-1, -0x1.47aa07362ea75p-5,
++    0x1.0624dd2f26f2dp-1, -0x1.184b8e4e82535p-5,
++    0x1.05197f7d7f0bep-1, -0x1.d23afc4d3f731p-6,
++    0x1.0410410417bc2p-1, -0x1.743ee8649b454p-6,
++    0x1.03091b51fd99cp-1, -0x1.16a21e236104ep-6,
++    0x1.0204081026480p-1, -0x1.72c7ba2547e55p-7,
++    0x1.01010100f7d9fp-1, -0x1.720d9bf98115bp-8,
++    0x1.0000000000000p-1, 0,
++});
++
++struct Mac {
++  // The sine of r + rest in [-pi/4, pi/4].
++  ALWAYS_INLINE static double SinPart(double r, double rest) {
++    const double x = r + rest;
++    const double z = x * x;
++    return Fma(x, z * Polynomial(kSin, z), rest) + r;
++  }
++  // The cosine of a number with the square z.
++  ALWAYS_INLINE static double CosPart(double z) {
++    return Fma(z, Polynomial(kCos, z), 1.0);
++  }
++  ALWAYS_INLINE static double Square(const Reduced& a) {
++    const double product = a.r * a.rest;
++    return Fma(a.r, a.r, product + product);
++  }
++
++  // Up to here three parts of pi/2 are enough.
++  static constexpr double kFewTurns = 0x1.000013be57a40p+19;
++
++  ALWAYS_INLINE static Reduced ReduceFewTurns(double x) {
++    constexpr double kShift = 0x1.8p52;
++    const double n = (x * 0x1.45f306dc9c883p-1 + kShift) - kShift;
++    const double a = x - n * 0x1.921fb54440000p+0;
++    const double b = n * 0x1.68c234c4c0000p-39;
++    const double c = n * 0x1.98a2e03707345p-77;
++    const double r = a - b;
++    return {r, ((a - r) - b) - c, static_cast<int>(n) & 3};
++  }
++
++  // |x| 2/pi = n + (-1)^negative m 2^-(shift + 66), and |quadrant| = n
++  // modulo 4.
++  struct Turns {
++    uint64_t m;
++    int shift;
++    int quadrant;
++    bool negative;
++  };
++  ALWAYS_INLINE static Turns ReduceManyTurns(double x) {
++    const int exponent = Exponent(x) - 1023;
++    const size_t word = static_cast<size_t>(exponent / 64);
++    const int bit = exponent % 64;
++    const uint64_t f = kSignBit | Bits(x) << 11;
++    std::array<uint64_t, 3> w;
++    for (size_t i = 0; i < 3; i++) {
++      w[i] = kOneOverPi[word + i];
++      if (bit) {
++        w[i] = w[i] << bit | kOneOverPi[word + i + 1] >> (64 - bit);
++      }
++    }
++    const unsigned __int128 product =
++        static_cast<unsigned __int128>(w[1]) * f + Upper(w[2], f);
++    uint64_t low = static_cast<uint64_t>(product);
++    uint64_t high = static_cast<uint64_t>(product >> 64) + w[0] * f;
++    const bool negative = (high >> 61) & 1;
++    const int quadrant = static_cast<int>(((high >> 61) + 1) >> 1) & 3;
++    if (negative) {
++      high = ~high;
++      low = ~low;
++    }
++    high = high << 3 >> 3;
++    const int shift = std::countl_zero(high);
++    return {high << shift | low >> (64 - shift), shift, quadrant, negative};
++  }
++  ALWAYS_INLINE static uint64_t Upper(uint64_t a, uint64_t b) {
++    return static_cast<uint64_t>((static_cast<unsigned __int128>(a) * b) >> 64);
++  }
++  // pi/4 m, and v 2^-(61 + shift).
++  ALWAYS_INLINE static uint64_t Angle(const Turns& a) {
++    return Upper(0xc90fdaa22168c235, a.m);
++  }
++  ALWAYS_INLINE static double Scaled(uint64_t v, int shift) {
++    return Double(Bits(static_cast<double>(v) * 0x1p-61) -
++                  (static_cast<uint64_t>(shift) << 52));
++  }
++  ALWAYS_INLINE static double SinOfTurns(const Turns& a) {
++    const uint64_t v = Angle(a);
++    const double x = Scaled(v, a.shift);
++    const double z = x * x;
++    return Fma(x, z * Polynomial(kSin, z),
++               Scaled(v & 0x0000ffffffffffff, a.shift)) +
++           Scaled(v & 0xffff000000000000, a.shift);
++  }
++  ALWAYS_INLINE static double CosOfTurns(const Turns& a) {
++    const uint64_t v = Angle(a);
++    return CosPart(Scaled(Upper(v, v), 2 * a.shift - 3));
++  }
++
++  // __sincos_stret() adds the small part of a small number in a step of its
++  // own.
++  ALWAYS_INLINE static double SinOf(double x, bool with_cosine) {
++    const double ax = std::abs(x);
++    if (ax <= kHalfPi / 2) {
++      return with_cosine ? SinPart(x, 0) : SinPart(0, x);
++    }
++    if (ax < kFewTurns) {
++      const Reduced a = ReduceFewTurns(x);
++      return NegateIf(a.quadrant & 2, a.quadrant & 1 ? CosPart(Square(a))
++                                                     : SinPart(a.r, a.rest));
++    }
++    const Turns a = ReduceManyTurns(ax);
++    const bool negative = (x < 0) != (a.quadrant >= 2);
++    return a.quadrant & 1 ? NegateIf(negative, CosOfTurns(a))
++                          : NegateIf(negative != a.negative, SinOfTurns(a));
++  }
++
++  ALWAYS_INLINE static double Sin(double x) { return SinOf(x, false); }
++
++  ALWAYS_INLINE static double Cos(double x) {
++    const double ax = std::abs(x);
++    if (ax <= kHalfPi / 2) {
++      return CosPart(ax * ax);
++    }
++    if (ax < kFewTurns) {
++      const Reduced a = ReduceFewTurns(ax);
++      return NegateIf(
++          a.quadrant == 1 || a.quadrant == 2,
++          a.quadrant & 1 ? SinPart(a.r, a.rest) : CosPart(Square(a)));
++    }
++    const Turns a = ReduceManyTurns(ax);
++    return a.quadrant & 1
++               ? NegateIf((a.quadrant == 1) != a.negative, SinOfTurns(a))
++               : NegateIf(a.quadrant == 2, CosOfTurns(a));
++  }
++
++  ALWAYS_INLINE static SineAndCosine<double> SinAndCos(double x) {
++    return {SinOf(x, true), Cos(x)};
++  }
++
++  ALWAYS_INLINE static double Tan(double x) {
++    const double ax = std::abs(x);
++    double r = x;
++    bool inverse = false;
++    bool negative = false;
++    if (ax >= kFewTurns) {
++      const Turns a = ReduceManyTurns(ax);
++      r = Scaled(Angle(a), a.shift);
++      inverse = a.quadrant & 1;
++      negative = ((x < 0) != inverse) != a.negative;
++    } else if (ax >= kHalfPi / 2) {
++      const Reduced a = ReduceFewTurns(x);
++      r = a.r + a.rest;
++      inverse = a.quadrant & 1;
++      negative = inverse;
++    }
++    const double z = r * r;
++    const double sine = NegateIf(negative, Fma(r, z * Polynomial(kSin, z), r));
++    const double cosine = CosPart(z);
++    return inverse ? cosine / sine : sine / cosine;
++  }
++
++  // The square root of y is root + rest.
++  struct Root {
++    double root;
++    double rest;
++  };
++  ALWAYS_INLINE static Root SquareRoot(double y) {
++    const double r = 1.0 / std::sqrt(y);
++    const double t = y * r;
++    const double e = Fma(r, y, -t);
++    const double d = (t * -0.5) * Fma(r, e, Fma(r, t, -1.0));
++    const double root = t + d;
++    return {root, e + (d + (t - root))};
++  }
++
++  ALWAYS_INLINE static double AsinNearOne(double x) {
++    constexpr double kA = -0x1.921fb31e97d96p+0;
++    constexpr double kB = 0x1.eab77149ad27cp-54;
++    const double p = x * Polynomial(kAsinNearOne, x);
++    const Root y = SquareRoot(1.0 - x);
++    const double q = p + kA;
++    const double q_rest = (p + (kA - q)) + kB;
++    const double m = y.root * q;
++    const double m_rest =
++        Fma(y.rest, q, Fma(y.root, q_rest, Fma(y.root, q, -m)));
++    const double sum = m + kHalfPi;
++    return sum + (((m + (kHalfPi - sum)) + m_rest) + kHalfPiRest);
++  }
++
++  ALWAYS_INLINE static double Asin(double x) {
++    const double ax = std::abs(x);
++    if (ax > 0.5) {
++      return NegateIf(x < 0, AsinNearOne(ax));
++    }
++    if (ax <= 0x1.7137449123ef5p-26) {
++      return x;
++    }
++    const double z = x * x;
++    return Fma(z * Polynomial(kAsin, z), x, x);
++  }
++
++  ALWAYS_INLINE static double Acos(double x) {
++    if (x < -0x1.3333333333333p-1) {
++      constexpr double kPi = 2 * kHalfPi;
++      const double p = std::sqrt(x + 1.0) * Polynomial(kAcosNearMinusOne, x);
++      const double d = kPi - p;
++      return d + (((kPi - d) - p) + 2 * kHalfPiRest);
++    }
++    if (x > 0x1.3333333333333p-1) {
++      constexpr double kA = 0x1.921fa926d2f24p+0;
++      constexpr double kB = 0x1.b4a23d0ecbb40p-59;
++      const double p = x * Polynomial(kAcosNearOne, x);
++      const Root y = SquareRoot(1.0 - x);
++      const double q = p + kA;
++      const double q_rest = (p + (kA - q)) + kB;
++      return Fma(y.root, q, Fma(y.root, q_rest, y.rest * q));
++    }
++    const double z = x * x;
++    if (std::abs(x) > 0x1.999999999999ap-2) {
++      const double p = x * (z * Polynomial(kAcosMiddle, z));
++      const double sum = x + p;
++      const double d = kHalfPi - sum;
++      return d + ((((sum - x) - p) + ((kHalfPi - d) - sum)) + kHalfPiRest);
++    }
++    if (std::abs(x) <= 0x1.8d313198a2e03p-53) {
++      return kHalfPi;
++    }
++    return kHalfPi - Fma(z * Polynomial(kAcos, z), x, x);
++  }
++
++  ALWAYS_INLINE static double Atan(double x) {
++    const double ax = std::abs(x);
++    double angle;
++    if (ax >= 0x1p+53) {
++      angle = kHalfPi;
++    } else if (ax > 2) {
++      const double r = 1.0 / ax;
++      const double z = r * r;
++      angle = (kHalfPiRest - Fma(z * Polynomial(kAtanOfInverse, z), r, r)) +
++              kHalfPi;
++    } else if (ax > 0x1.aaaaaaaaaaaabp+0) {
++      angle = Polynomial(kAtan5, ax - 0x1.d555555461337p+0);
++    } else if (ax > 0x1.5555555555555p+0) {
++      angle = Polynomial(kAtan4, ax - 0x1.8000000000003p+0);
++    } else if (ax > 1) {
++      angle = Polynomial(kAtan3, ax - 0x1.2aaaaaaaaaa96p+0);
++    } else if (ax > 0.75) {
++      angle = Polynomial(kAtan2, ax - 0x1.c0000000f4213p-1);
++    } else if (ax > 0.5) {
++      angle = Polynomial(kAtan1, ax - 0x1.4000000000027p-1);
++    } else if (ax > 0x1.d12ed0af1a27fp-27) {
++      const double z = ax * ax;
++      angle = Fma(z * Polynomial(kAtan, z), ax, ax);
++    } else {
++      angle = ax;
++    }
++    return NegateIf(x < 0, angle);
++  }
++
++  ALWAYS_INLINE static double Atan2(double y, double x) {
++    double sign = y < 0 ? -1.0 : 1.0;
++    // The angle so far is a + a_rest.
++    double a = 0;
++    double a_rest = 0;
++    double over = std::abs(y);
++    double under = std::abs(x);
++    if (x < 0) {
++      a = Fma(sign, 0x1.921fb54440000p+1, a);
++      a_rest = Fma(sign, 0x1.68c234c4c6629p-38, a_rest);
++      sign = -sign;
++    }
++    if (over == under) {
++      a = Fma(sign, 0x1.921fb54440000p-1, a);
++      a_rest = Fma(sign, 0x1.68c234c4c6629p-40, a_rest);
++      return a_rest + a;
++    }
++    if (under < over) {
++      a = Fma(sign, 0x1.921fb54440000p+0, a);
++      a_rest = Fma(sign, 0x1.68c234c4c6629p-39, a_rest);
++      sign = -sign;
++      std::swap(over, under);
++    }
++    // Turn by the angles with the tangents 1/2, 1/4 and 1/8.
++    double under_rest = 0;
++    for (const Turn& turn : kTurns) {
++      if (over < under * turn.tangent) {
++        continue;
++      }
++      const double sum = Fma(over, turn.tangent, under);
++      under_rest = under_rest + Fma(over, turn.tangent, under - sum);
++      over = Fma(under, -turn.tangent, over);
++      under = sum;
++      a = Fma(sign, turn.angle, a);
++      a_rest = Fma(sign, turn.angle_rest, a_rest);
++    }
++    const int gap = Exponent(under) - Exponent(over);
++    over = sign * over;
++    const double q = over / under;
++    if (gap > 30) {
++      if (gap > 60 && a != 0) {
++        return a_rest + a;
++      }
++      const double tiny = q * 0x1p+128;
++      if (tiny != 0) {
++        a_rest = Fma(Fma(tiny, -0x1p-64, tiny), 0x1p-128, a_rest);
++      }
++      return a_rest + a;
++    }
++    const double z = q * q;
++    const double q_rest = Fma(-under_rest, q, Fma(-q, under, over)) / under;
++    const double t = z * -0x1.555555555548fp-2;
++    const double c = t + 1.0;
++    const double c_rest = (t + (1.0 - c)) + -0x1.027f9f7e28f03p-59;
++    const double m = q * c;
++    const double m_rest = Fma(q_rest, c, Fma(q, c_rest, Fma(q, c, -m)));
++    const double p =
++        q * 0x1.2c93f48b79173p-4 *
++        (Fma(z + 0x1.b594d97787601p-1, z, 0x1.9e459e5bf3b17p+0) * z) *
++        (Fma(z + -0x1.0bd56e27c9fd4p+1, z, 0x1.af261ae1512b6p+0) * z);
++    const double sum = a + m;
++    return sum + ((m + (a - sum)) + ((a_rest + p) + m_rest));
++  }
++
++  ALWAYS_INLINE static double Exp(double x) {
++    const double y = x * 0x1.71547652b82fep+7;
++    const double n = std::floor(y);
++    const double f = y - n;
++    const double y_rest =
++        Fma(x, 0x1.777d0ffda0d24p-49, -Fma(-x, 0x1.71547652b82fep+7, y));
++    const int k = static_cast<int>(n);
++    const size_t entry = 2 * (k & 127);
++    const double power = kPowers[entry];
++    const double g = f + (kPowers[entry + 1] + y_rest);
++    const double q = g * 0x1.5e52272e0eaecp-45 *
++                     Fma(g, f + 0x1.ef1584af17ecdp+9, 0x1.4ffde7cc02cf4p+18) *
++                     Fma(g, f + -0x1.13b4d4879e55ep+6, 0x1.8b31b87eb8904p+18);
++    return Double(Bits(Fma(q, power, power)) +
++                  (static_cast<uint64_t>(k >> 7) << 52));
++  }
++
++  // x = m 2^exponent, and |entry| is the number m in 128 steps.
++  struct Parts {
++    double m;
++    int exponent;
++    size_t entry;
++  };
++  ALWAYS_INLINE static Parts Split(double x) {
++    const uint64_t fraction = Bits(x) & kFractionBits;
++    // One more from 1.5 on.
++    const int64_t exponent =
++        static_cast<int64_t>(Bits(x) + 0xc018100000000000) >> 52;
++    return {Double(fraction | kOneBits), static_cast<int>(exponent),
++            static_cast<size_t>((fraction + 0x100000000000) >> 45)};
++  }
++  ALWAYS_INLINE static double LogTail(const std::array<double, 6>& p,
++                                      double r) {
++    return r * r * Fma(r, p[1], p[0]) * Fma(r, r + p[3], p[2]) *
++           Fma(r, r + p[5], p[4]);
++  }
++
++  ALWAYS_INLINE static double Log(double x) {
++    const Parts parts = Split(x);
++    const double inverse = kLogTable[3 * parts.entry];
++    const double log = kLogTable[3 * parts.entry + 1];
++    const double log_rest = kLogTable[3 * parts.entry + 2];
++    const double r = Fma(parts.m, inverse, -1.0);
++    const double tail = LogTail(kLogTail, r);
++    if (parts.exponent) {
++      const double k = parts.exponent;
++      return Fma(k, 0x1.62e42f0000000p-1, log) +
++             (r + (Fma(k, 0x1.df473de6af279p-26, log_rest) + tail));
++    }
++    const double p = inverse * parts.m;
++    const double d = p - 1.0;
++    const double head = Double(Bits(d) & 0xfffffffff8000000);
++    return (head + log) +
++           (((Fma(inverse, parts.m, -p) + (d - head)) + log_rest) + tail);
++  }
++
++  ALWAYS_INLINE static double Log2(double x) {
++    const Parts parts = Split(x);
++    const double inverse = kLog2Table[2 * parts.entry];
++    const double log = kLog2Table[2 * parts.entry + 1];
++    const double r = Fma(parts.m, inverse, -1.0);
++    const double tail = LogTail(kLog2Tail, r);
++    if (parts.exponent) {
++      const double head = Double(Bits(log) & 0xfffffffff8000000);
++      return (parts.exponent + head) +
++             Fma(r, 0x1.71547652b82fep+0, (log - head) + tail);
++    }
++    constexpr double kA = 0x1.7154760000000p+0;
++    constexpr double kB = 0x1.4ae0bf85ddf44p-26;
++    const double p = inverse * parts.m;
++    const double d = p - 1.0;
++    const double head = Double(Bits(r) & 0xfffffffff8000000);
++    const double m = head * kA;
++    const double sum = log + m;
++    return ((Fma(Fma(inverse, parts.m, -p) + (d - head), kA, r * kB) +
++             (m - (sum - log))) +
++            tail) +
++           sum;
++  }
++
++  ALWAYS_INLINE static double Hypot(double x, double y) {
++    const double a = std::max(std::abs(x), std::abs(y));
++    double b = std::min(std::abs(x), std::abs(y));
++    if (Exponent(a) - Exponent(b) > 27) {
++      b = 0;
++    }
++    return std::sqrt(Fma(b, b, a * a));
++  }
++
++  ALWAYS_INLINE static float Tanf(float x) {
++    const double y = x;
++    if (std::abs(x) < 0x1.921fb6p-1f) {
++      if (std::abs(x) < 0x1p-12f) {
++        return x;
++      }
++      const double z = y * y;
++      const double z2 = z * z;
++      const double high =
++          Fma(z2, 0x1.fe5da804efbdcp-9,
++              Fma(z, 0x1.1e9c887f6c8a1p-10, 0x1.487da95c9f173p-7));
++      const double middle = Fma(z, 0x1.61eb51f86747cp-6, 0x1.ba586a7f44ae7p-5);
++      const double low =
++          Fma(z2, middle, Fma(z, 0x1.1110746e09b07p-3, 0x1.555555d8d8930p-2));
++      return static_cast<float>(Fma(y, z * Fma(z2 * z2, high, low), y));
++    }
++    constexpr double kShift = 0x1.8p52;
++    const double turns = y * 0x1.45f306e000000p-1;
++    const double n = (turns + kShift) - kShift;
++    const double r = Fma(y, -0x1.b1bbead603d8bp-32, turns - n);
++    const double z = r * r;
++    const double p = r * Fma(z, 0x1.51d4a014005d8p+2, 0x1.e91f74c2eeaabp+1) *
++                     Fma(z, z + -0x1.609394a49adf1p-2, 0x1.81ba4203c502dp-1);
++    const double q = Fma(z, z + -0x1.88f856cde0b64p+0, 0x1.db0d5be6b368bp-1) *
++                     Fma(z, z + 0x1.d3764811481d2p-1, 0x1.2d17a5cc6b70bp-1);
++    return static_cast<float>(static_cast<int>(n) & 1 ? -1.0 / (p * q) : p * q);
++  }
++
++  // The four factors of atan(x) / x with the squares z of x.
++  ALWAYS_INLINE static std::array<double, 4> AtanFactors(double z) {
++    return {Fma(z, z + 0x1.2609372076e2cp+1, 0x1.38f4c070b63c1p+1),
++            Fma(z, z + 0x1.53db49b9fcf6bp-6, 0x1.e4fa479729042p+1),
++            Fma(z, z + -0x1.792d5bf17c0bcp+1, 0x1.5e43168d7c2b6p+2),
++            Fma(z, z + -0x1.3e370146726b3p+2, 0x1.ae0fb08f2dc00p+2)};
++  }
++  static constexpr double kAtanFactor = 0x1.80bc0fe23203dp-9;
++
++  ALWAYS_INLINE static double AtanOfQuotient(double q) {
++    const std::array<double, 4> f = AtanFactors(q * q);
++    return f[0] * f[1] * kAtanFactor * (f[2] * f[3] * q);
++  }
++
++  ALWAYS_INLINE static float Atan2f(float y, float x) {
++    const double over = y;
++    const double under = x;
++    double angle;
++    if (std::abs(y) == std::abs(x)) {
++      angle = std::copysign(x > 0 ? kHalfPi / 2 : 1.5 * kHalfPi, y);
++    } else if (std::abs(y) > std::abs(x)) {
++      angle = std::copysign(kHalfPi, y) - AtanOfQuotient(under / over);
++    } else {
++      const double q = over / under;
++      if (x > 0) {
++        angle = AtanOfQuotient(q);
++      } else if (std::abs(q) < 0x1p-22) {
++        return std::copysign(0x1.921fb4p+1f, y);
++      } else {
++        angle = AtanOfQuotient(q) + std::copysign(2 * kHalfPi, y);
++      }
++    }
++    return static_cast<float>(angle);
++  }
++
++  ALWAYS_INLINE static float Powf(float x, float y) {
++    const uint32_t bits = std::bit_cast<uint32_t>(x);
++    const uint32_t offset = bits - 0x3f338000;
++    const uint32_t i = offset >> 16 & 127;
++    const uint32_t exponent = offset & 0xff800000;
++    const double z = std::bit_cast<float>(bits - exponent);
++    // log2(x), in steps of 1/128.
++    const double c = i < 76 ? (180 + i) / 256.0 : (52 + i) / 128.0;
++    const double r = Fma(z, 1.0 / c, -1.0);
++    const double steps =
++        (static_cast<int32_t>(exponent) >> 16) + (c == 1 ? 0 : Log2(c) * 128);
++    const double tail =
++        Fma(Fma(r, -0x1.71559dca827ebp+5, 0x1.ec71c53b3b1e8p+5), r * r,
++            Fma(r, -0x1.715476529654cp+6, 0x1.71547652aef42p+7));
++    const double power = y * Fma(tail, r, steps);
++    // 2^(power / 128)
++    const double n = std::round(power);
++    const double rest = power - n;
++    const int k = static_cast<int>(n);
++    const size_t entry = static_cast<size_t>(k & 127) * 2;
++    const double root = Fma(kPowers[entry] * kPowers[entry + 1],
++                            0x1.62e42fefa39efp-8, kPowers[entry]);
++    const double scale =
++        Double(Bits(root) + (static_cast<uint64_t>(k >> 7) << 52));
++    return static_cast<float>(
++        Fma(Fma(0x1.ebfbdff30d656p-17, rest, 0x1.62e4453e10daep-8) * rest,
++            scale, scale));
++  }
++};
++
++}  // namespace
++
++const Library& MacLibrary() {
++  return LibraryOf<Mac>();
++}
++
++}  // namespace base::apostate::math
+diff --git a/base/apostate/claimed_math_glibc.cc b/base/apostate/claimed_math_glibc.cc
+new file mode 100644
+index 0000000..2b5cc8c
+--- /dev/null
++++ b/base/apostate/claimed_math_glibc.cc
+@@ -0,0 +1,607 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++// The functions of the C library of Linux on a processor with FMA3. exp(),
++// log(), log2(), sinf(), cosf() and powf() are those of Arm's
++// optimized-routines (Copyright (c) 2017-2020 Arm Limited,
++// SPDX-License-Identifier: MIT OR Apache-2.0 WITH LLVM-exception). The other
++// trigonometric functions round correctly, as glibc does for 998 of 1,000
++// numbers.
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "base/apostate/claimed_math_internal.h"
++
++#pragma STDC FP_CONTRACT OFF
++
++namespace base::apostate::math {
++
++namespace {
++
++constexpr double kHalfPi = 0x1.921fb54442d18p+0;
++
++// A number as the sum of two.
++struct Two {
++  double head;
++  double tail;
++};
++ALWAYS_INLINE Two Sum(double a, double b) {
++  const double s = a + b;
++  const double t = s - a;
++  return {s, (a - (s - t)) + (b - t)};
++}
++// The same, for |a| >= |b|.
++ALWAYS_INLINE Two Normalized(double a, double b) {
++  const double s = a + b;
++  return {s, b - (s - a)};
++}
++ALWAYS_INLINE Two operator+(Two a, Two b) {
++  Two s = Sum(a.head, b.head);
++  const Two t = Sum(a.tail, b.tail);
++  s = Normalized(s.head, s.tail + t.head);
++  return Normalized(s.head, s.tail + t.tail);
++}
++ALWAYS_INLINE Two operator-(Two a) {
++  return {-a.head, -a.tail};
++}
++ALWAYS_INLINE Two operator*(Two a, Two b) {
++  const double p = a.head * b.head;
++  const double rest = Fma(a.head, b.head, -p);
++  return Normalized(p, rest + (a.head * b.tail + a.tail * b.head));
++}
++ALWAYS_INLINE Two operator*(Two a, double b) {
++  return a * Two{b, 0};
++}
++
++// clang-format off
++// -1 / 11!, 1 / 9!, ... -1 / 3!, and the next ones in one number each.
++constexpr auto kSin = std::to_array<Two>({
++    {-0x1.ae64567f544e4p-26, 0x1.c062e06d1f209p-80},
++    {0x1.71de3a556c734p-19, -0x1.c154f8ddc6cp-73},
++    {-0x1.a01a01a01a01ap-13, -0x1.a01a01a01a01ap-73},
++    {0x1.1111111111111p-7, 0x1.1111111111111p-63},
++    {-0x1.5555555555555p-3, -0x1.5555555555555p-57},
++});
++constexpr auto kSinRest = std::to_array<double>({
++    0x1.3f3ccdd165fa9p-84, -0x1.761b41316381ap-75, 0x1.71b8ef6dcf572p-66,
++    -0x1.2f49b46814157p-57, 0x1.952c77030ad4ap-49, -0x1.ae7f3e733b81fp-41,
++    0x1.6124613a86d09p-33,
++});
++// 1 / 12!, -1 / 10!, ... -1 / 2!
++constexpr auto kCos = std::to_array<Two>({
++    {0x1.1eed8eff8d898p-29, -0x1.2aec959e14c06p-83},
++    {-0x1.27e4fb7789f5cp-22, -0x1.cbbc05b4fa99ap-76},
++    {0x1.a01a01a01a01ap-16, 0x1.a01a01a01a01ap-76},
++    {-0x1.6c16c16c16c17p-10, 0x1.f49f49f49f49fp-65},
++    {0x1.5555555555555p-5, 0x1.5555555555555p-59},
++    {-0x1p-1, 0},
++});
++constexpr auto kCosRest = std::to_array<double>({
++    -0x1.88e85fc6a4e5ap-89, 0x1.f2cf01972f578p-80, -0x1.0ce396db7f853p-70,
++    0x1.e542ba4020225p-62, -0x1.6827863b97d97p-53, 0x1.ae7f3e733b81fp-45,
++    -0x1.93974a8c07c9dp-37,
++});
++// 2^(i / 128) without its exponent.
++constexpr auto kPower = std::to_array<uint64_t>({
++    0x3ff0000000000000, 0x3feff63da9fb3335, 0x3fefec9a3e778061,
++    0x3fefe315e86e7f85, 0x3fefd9b0d3158574, 0x3fefd06b29ddf6de,
++    0x3fefc74518759bc8, 0x3fefbe3ecac6f383, 0x3fefb5586cf9890f,
++    0x3fefac922b7247f7, 0x3fefa3ec32d3d1a2, 0x3fef9b66affed31b,
++    0x3fef9301d0125b51, 0x3fef8abdc06c31cc, 0x3fef829aaea92de0,
++    0x3fef7a98c8a58e51, 0x3fef72b83c7d517b, 0x3fef6af9388c8dea,
++    0x3fef635beb6fcb75, 0x3fef5be084045cd4, 0x3fef54873168b9aa,
++    0x3fef4d5022fcd91d, 0x3fef463b88628cd6, 0x3fef3f49917ddc96,
++    0x3fef387a6e756238, 0x3fef31ce4fb2a63f, 0x3fef2b4565e27cdd,
++    0x3fef24dfe1f56381, 0x3fef1e9df51fdee1, 0x3fef187fd0dad990,
++    0x3fef1285a6e4030b, 0x3fef0cafa93e2f56, 0x3fef06fe0a31b715,
++    0x3fef0170fc4cd831, 0x3feefc08b26416ff, 0x3feef6c55f929ff1,
++    0x3feef1a7373aa9cb, 0x3feeecae6d05d866, 0x3feee7db34e59ff7,
++    0x3feee32dc313a8e5, 0x3feedea64c123422, 0x3feeda4504ac801c,
++    0x3feed60a21f72e2a, 0x3feed1f5d950a897, 0x3feece086061892d,
++    0x3feeca41ed1d0057, 0x3feec6a2b5c13cd0, 0x3feec32af0d7d3de,
++    0x3feebfdad5362a27, 0x3feebcb299fddd0d, 0x3feeb9b2769d2ca7,
++    0x3feeb6daa2cf6642, 0x3feeb42b569d4f82, 0x3feeb1a4ca5d920f,
++    0x3feeaf4736b527da, 0x3feead12d497c7fd, 0x3feeab07dd485429,
++    0x3feea9268a5946b7, 0x3feea76f15ad2148, 0x3feea5e1b976dc09,
++    0x3feea47eb03a5585, 0x3feea34634ccc320, 0x3feea23882552225,
++    0x3feea155d44ca973, 0x3feea09e667f3bcd, 0x3feea012750bdabf,
++    0x3fee9fb23c651a2f, 0x3fee9f7df9519484, 0x3fee9f75e8ec5f74,
++    0x3fee9f9a48a58174, 0x3fee9feb564267c9, 0x3feea0694fde5d3f,
++    0x3feea11473eb0187, 0x3feea1ed0130c132, 0x3feea2f336cf4e62,
++    0x3feea427543e1a12, 0x3feea589994cce13, 0x3feea71a4623c7ad,
++    0x3feea8d99b4492ed, 0x3feeaac7d98a6699, 0x3feeace5422aa0db,
++    0x3feeaf3216b5448c, 0x3feeb1ae99157736, 0x3feeb45b0b91ffc6,
++    0x3feeb737b0cdc5e5, 0x3feeba44cbc8520f, 0x3feebd829fde4e50,
++    0x3feec0f170ca07ba, 0x3feec49182a3f090, 0x3feec86319e32323,
++    0x3feecc667b5de565, 0x3feed09bec4a2d33, 0x3feed503b23e255d,
++    0x3feed99e1330b358, 0x3feede6b5579fdbf, 0x3feee36bbfd3f37a,
++    0x3feee89f995ad3ad, 0x3feeee07298db666, 0x3feef3a2b84f15fb,
++    0x3feef9728de5593a, 0x3feeff76f2fb5e47, 0x3fef05b030a1064a,
++    0x3fef0c1e904bc1d2, 0x3fef12c25bd71e09, 0x3fef199bdd85529c,
++    0x3fef20ab5fffd07a, 0x3fef27f12e57d14b, 0x3fef2f6d9406e7b5,
++    0x3fef3720dcef9069, 0x3fef3f0b555dc3fa, 0x3fef472d4a07897c,
++    0x3fef4f87080d89f2, 0x3fef5818dcfba487, 0x3fef60e316c98398,
++    0x3fef69e603db3285, 0x3fef7321f301b460, 0x3fef7c97337b9b5f,
++    0x3fef864614f5a129, 0x3fef902ee78b3ff6, 0x3fef9a51fbc74c83,
++    0x3fefa4afa2a490da, 0x3fefaf482d8e67f1, 0x3fefba1bee615a27,
++    0x3fefc52b376bba97, 0x3fefd0765b6e4540, 0x3fefdbfdad9cbe14,
++    0x3fefe7c1819e90d8, 0x3feff3c22b8f71f1,
++});
++constexpr auto kPowerRest = std::to_array<double>({
++    0, 0x1.b3b4f1a88bf6ep-54, -0x1.160139cd8dc5dp-56, -0x1.05e7a108766d1p-54,
++    0x1.cd2523567f613p-55, -0x1.bce8023f98efap-55, 0x1.0f74e61e6c861p-57,
++    0x1.0a3e45b33d399p-54, 0x1.79aa65d837b6dp-54, 0x1.eb51a92fdeffcp-55,
++    0x1.ebe3d702f9cd1p-60, -0x1.a033489906e0bp-57, -0x1.556522a2fbd0ep-54,
++    -0x1.080ef8c4eea55p-58, -0x1.1c923b9d5f416p-54, 0x1.0d3e3e95c55afp-55,
++    -0x1.01b15eaa59348p-55, -0x1.f1ff055de323dp-55, 0x1.b898c3f1353bfp-55,
++    -0x1.6d99c7611eb26p-54, 0x1.aecf73e3a2f6p-54, -0x1.fe782cb86389dp-55,
++    0x1.a6f4144a6c38dp-55, 0x1.07a05b0e4047dp-55, 0x1.68efde3a8a894p-54,
++    0x1.75e18f274487dp-55, 0x1.0472b981fe7f2p-55, -0x1.6b87b3f71085ep-54,
++    0x1.2f7e16d09ab31p-55, -0x1.d219b1a6fbffap-60, 0x1.b3782720c0ab4p-55,
++    0x1.e149289cecb8fp-57, 0x1.34d754db0abb6p-55, 0x1.64201e2ac744cp-55,
++    0x1.fdd395dd3f84ap-55, -0x1.6a3803b8e5b04p-55, -0x1.24aedcc4b5068p-54,
++    -0x1.907f81b512d8ep-54, -0x1.1d1e83e9436d2p-56, -0x1.91919b3ce1b15p-54,
++    0x1.59f48a72a4c6dp-55, -0x1.312607a28698ap-54, -0x1.8a78f4817895bp-58,
++    -0x1.c2c9b67499a1bp-56, 0x1.363ed60c2ac11p-59, 0x1.666093b0664efp-54,
++    0x1.ecce1daa10379p-57, 0x1.3ff8e3f0f123p-54, 0x1.690cebb7aafbp-56,
++    0x1.31dbdeb54e077p-54, -0x1.f94340071a38ep-55, -0x1.7deccdc93a349p-55,
++    -0x1.8dec6bd0f385fp-56, -0x1.61246ec7b5cf6p-55, 0x1.3350518fdd78ep-54,
++    0x1.b98b72f8a9b05p-56, 0x1.063e1e21c5409p-54, 0x1.4c7855019c6eap-60,
++    0x1.432e62b64c035p-54, -0x1.ce44a6199769fp-55, -0x1.c33c53bef4da8p-55,
++    -0x1.45378892be9aep-55, -0x1.3cedd78565858p-54, 0x1.710aa807e1964p-58,
++    -0x1.3b3efbf5e2228p-54, -0x1.a12ad8734b982p-57, -0x1.367efb86da9eep-57,
++    -0x1.0dc3d54e08851p-55, -0x1.81f647e5a3ecfp-56, -0x1.6ee4ac08b7dbp-55,
++    -0x1.619321e55e68ap-55, 0x1.09ccb5e09d4d3p-54, -0x1.b32dcb94da51dp-56,
++    0x1.4ecfd5467c06bp-54, 0x1.5ebe1abd66c55p-57, -0x1.8a1c52fb3cf42p-55,
++    -0x1.369b6f13b3734p-54, -0x1.05e843a19ff1ep-55, -0x1.4d450d872576ep-54,
++    0x1.0ad675b0e8ap-54, 0x1.db72fc1f0eab4p-55, -0x1.5b6609cc5e7ffp-57,
++    0x1.bf68359f35f44p-56, -0x1.3091fa71e3d83p-54, -0x1.da9b88b6c1e29p-58,
++    -0x1.c23f97c90b959p-57, -0x1.2434322f4f9aap-54, -0x1.5ca6cd7668e4bp-55,
++    0x1.1affc2b91ce27p-56, 0x1.dd235e10a73bbp-57, -0x1.7c50422622263p-55,
++    0x1.b1c86e3e231d5p-55, -0x1.1bbd1d3bcbb15p-54, 0x1.0cc319cee31d2p-54,
++    0x1.469846e735ab3p-55, -0x1.2dfcd978e9db4p-55, 0x1.c1a7792cb3387p-55,
++    -0x1.07b8f4ad1d9fap-54, -0x1.5c3d956dcaebap-58, -0x1.0a40e3da6f64p-54,
++    -0x1.8d6f438ad9334p-57, -0x1.1eee26b588a35p-54, 0x1.4ffd70a5fddcdp-56,
++    -0x1.1bdfbfa9298acp-54, 0x1.36eae30af0cb3p-56, 0x1.ee3325c9ffd94p-55,
++    0x1.4e08fd10959acp-55, 0x1.3cdaf384e1a67p-57, 0x1.76b2c6c921968p-57,
++    -0x1.08a1883ccb5d2p-55, -0x1.fad5d3ffffa6fp-55, -0x1.00dae3875a949p-54,
++    0x1.4a385a63d07a7p-56, -0x1.2919e2040220fp-55, 0x1.e5a50d5c192acp-55,
++    0x1.43a59ac016b4bp-55, -0x1.2d52107b43e1fp-55, -0x1.92ab93b470dc9p-55,
++    0x1.4b604603a88d3p-56, 0x1.3c5ec519d7271p-55, -0x1.ff7128fd391fp-55,
++    -0x1.dae98e223747dp-55, 0x1.ec3bc41aa2008p-55, 0x1.42b94c3a9eb32p-55,
++    0x1.a64a931d185eep-55, -0x1.e37bae43be3edp-55, 0x1.7893b4d91cd9dp-56,
++    0x1.305c14160cc89p-58,
++});
++constexpr auto kLogInverse = std::to_array<double>({
++    0x1.734f0c3e0de9fp0, 0x1.713786a2ce91fp0, 0x1.6f26008fab5ap0,
++    0x1.6d1a61f138c7dp0, 0x1.6b1490bc5b4d1p0, 0x1.69147332f0cbap0,
++    0x1.6719f18224223p0, 0x1.6524f99a51ed9p0, 0x1.63356aa8f24c4p0,
++    0x1.614b36b9ddc14p0, 0x1.5f66452c65c4cp0, 0x1.5d867b5912c4fp0,
++    0x1.5babccb5b90dep0, 0x1.59d61f2d91a78p0, 0x1.5805612465687p0,
++    0x1.56397cee76bd3p0, 0x1.54725e2a77f93p0, 0x1.52aff42064583p0,
++    0x1.50f22dbb2bddfp0, 0x1.4f38f4734ded7p0, 0x1.4d843cfde284p0,
++    0x1.4bd3ec078a3c8p0, 0x1.4a27fc3e0258ap0, 0x1.4880524d48434p0,
++    0x1.46dce1b192d0bp0, 0x1.453d9d3391854p0, 0x1.43a2744b4845ap0,
++    0x1.420b54115f8fbp0, 0x1.40782da3ef4b1p0, 0x1.3ee8f5d57fe8fp0,
++    0x1.3d5d9a00b4ce9p0, 0x1.3bd60c010c12bp0, 0x1.3a5242b75dab8p0,
++    0x1.38d22cd9fd002p0, 0x1.3755bc5847a1cp0, 0x1.35dce49ad36e2p0,
++    0x1.34679984dd44p0, 0x1.32f5cceffcb24p0, 0x1.3187775a10d49p0,
++    0x1.301c8373e399p0, 0x1.2eb4ebb95f841p0, 0x1.2d50a0219a9d1p0,
++    0x1.2bef9a8b7fd2ap0, 0x1.2a91c7a0c1babp0, 0x1.293726014b53p0,
++    0x1.27dfa5757a1f5p0, 0x1.268b39b1d3bbfp0, 0x1.2539d838ff5bdp0,
++    0x1.23eb7aac9083bp0, 0x1.22a012ba940b6p0, 0x1.2157996cc4132p0,
++    0x1.201201dd2fc9bp0, 0x1.1ecf4494d480bp0, 0x1.1d8f5528f6569p0,
++    0x1.1c52311577e7cp0, 0x1.1b17c74cb26e9p0, 0x1.19e010c2c1ab6p0,
++    0x1.18ab07bb670bdp0, 0x1.1778a25efbcb6p0, 0x1.1648d354c31dap0,
++    0x1.151b990275fddp0, 0x1.13f0ea432d24cp0, 0x1.12c8b7210f9dap0,
++    0x1.11a3028ecb531p0, 0x1.107fbda8434afp0, 0x1.0f5ee0f4e6bb3p0,
++    0x1.0e4065d2a9fcep0, 0x1.0d244632ca521p0, 0x1.0c0a77ce2981ap0,
++    0x1.0af2f83c636d1p0, 0x1.09ddb98a01339p0, 0x1.08cabaf52e7dfp0,
++    0x1.07b9f2f4e28fbp0, 0x1.06ab58c358f19p0, 0x1.059eea5ecf92cp0,
++    0x1.04949cdd12c9p0, 0x1.038c6c6f0ada9p0, 0x1.02865137932a9p0,
++    0x1.0182427ea7348p0, 0x1.008040614b195p0, 0x1.fe01ff726fa1ap-1,
++    0x1.fa11cc261ea74p-1, 0x1.f6310b081992ep-1, 0x1.f25f63ceeadcdp-1,
++    0x1.ee9c8039113e7p-1, 0x1.eae8078cbb1abp-1, 0x1.e741aa29d0c9bp-1,
++    0x1.e3a91830a99b5p-1, 0x1.e01e009609a56p-1, 0x1.dca01e577bb98p-1,
++    0x1.d92f20b7c9103p-1, 0x1.d5cac66fb5ccep-1, 0x1.d272caa5ede9dp-1,
++    0x1.cf26e3e6b2ccdp-1, 0x1.cbe6da2a77902p-1, 0x1.c8b266d37086dp-1,
++    0x1.c5894bd5d5804p-1, 0x1.c26b533bb9f8cp-1, 0x1.bf583eeece73fp-1,
++    0x1.bc4fd75db96c1p-1, 0x1.b951e0c864a28p-1, 0x1.b65e2c5ef3e2cp-1,
++    0x1.b374867c9888bp-1, 0x1.b094b211d304ap-1, 0x1.adbe885f2ef7ep-1,
++    0x1.aaf1d31603da2p-1, 0x1.a82e63fd358a7p-1, 0x1.a5740ef09738bp-1,
++    0x1.a2c2a90ab4b27p-1, 0x1.a01a01393f2d1p-1, 0x1.9d79f24db3c1bp-1,
++    0x1.9ae2505c7b19p-1, 0x1.9852ef297ce2fp-1, 0x1.95cbaeea44b75p-1,
++    0x1.934c69de74838p-1, 0x1.90d4f2f6752e6p-1, 0x1.8e6528effd79dp-1,
++    0x1.8bfce9fcc007cp-1, 0x1.899c0dabec30ep-1, 0x1.87427aa2317fbp-1,
++    0x1.84f00acb39a08p-1, 0x1.82a49e8653e55p-1, 0x1.8060195f4026p-1,
++    0x1.7e22563e0a329p-1, 0x1.7beb377dcb5adp-1, 0x1.79baa679725c2p-1,
++    0x1.77907f2170657p-1, 0x1.756cadbd6130cp-1,
++});
++constexpr auto kLogOf = std::to_array<double>({
++    -0x1.7cc7f79e69p-2, -0x1.76feec20dp-2, -0x1.713e31351ep-2,
++    -0x1.6b85b382878p-2, -0x1.65d55908078p-2, -0x1.602d07618p-2,
++    -0x1.5a8ca86909p-2, -0x1.54f4356035p-2, -0x1.4f637c36b4p-2,
++    -0x1.49da7fda85p-2, -0x1.445923989a8p-2, -0x1.3edf439b0b8p-2,
++    -0x1.396ce448f7p-2, -0x1.3401e17bdap-2, -0x1.2e9e2ef468p-2,
++    -0x1.2941b3830ep-2, -0x1.23ec58cda88p-2, -0x1.1e9e129279p-2,
++    -0x1.1956d2b48f8p-2, -0x1.141679ab9f8p-2, -0x1.0edd094ef98p-2,
++    -0x1.09aa518db1p-2, -0x1.047e65263b8p-2, -0x1.feb224586fp-3,
++    -0x1.f474a7517bp-3, -0x1.ea4443d103p-3, -0x1.e020d44e9bp-3,
++    -0x1.d60a22977fp-3, -0x1.cc00104959p-3, -0x1.c202956891p-3,
++    -0x1.b81178d811p-3, -0x1.ae2c9ccd3dp-3, -0x1.a45402e129p-3,
++    -0x1.9a877681dfp-3, -0x1.90c6d69483p-3, -0x1.87120a645cp-3,
++    -0x1.7d68fb4143p-3, -0x1.73cb83c627p-3, -0x1.6a39a9b376p-3,
++    -0x1.60b3154b7ap-3, -0x1.5737d76243p-3, -0x1.4dc7b8fc23p-3,
++    -0x1.4462c51d2p-3, -0x1.3b08abc83p-3, -0x1.31b996b49p-3, -0x1.2875490a44p-3,
++    -0x1.1f3b9f879ap-3, -0x1.160c8252cap-3, -0x1.0ce7f57f72p-3,
++    -0x1.03cdc49feap-3, -0x1.f57bdbc4b8p-4, -0x1.e370896404p-4,
++    -0x1.d17983ef94p-4, -0x1.bf9674ed8ap-4, -0x1.adc79202f6p-4,
++    -0x1.9c0c3e7288p-4, -0x1.8a646b372cp-4, -0x1.78d01b3acp-4,
++    -0x1.674f14538p-4, -0x1.55e0e6d878p-4, -0x1.4485cdea1ep-4,
++    -0x1.333d94d6aap-4, -0x1.22079f8c56p-4, -0x1.10e4698622p-4,
++    -0x1.ffa6c6ad2p-5, -0x1.dda8d4a774p-5, -0x1.bbcece485p-5,
++    -0x1.9a1894012cp-5, -0x1.788583302cp-5, -0x1.5715e67d68p-5,
++    -0x1.35c8a49658p-5, -0x1.149e364154p-5, -0x1.e72c082eb8p-6,
++    -0x1.a55f152528p-6, -0x1.63d62cf818p-6, -0x1.228fb8caap-6,
++    -0x1.c317b20f9p-7, -0x1.419355daap-7, -0x1.81203c2ecp-8, -0x1.004097924p-9,
++    0x1.feff3849p-9, 0x1.7dc41353dp-7, 0x1.3cea3c4c28p-6, 0x1.b9fc11489p-6,
++    0x1.1b0d8ce11p-5, 0x1.58a5bd001cp-5, 0x1.95c8340d88p-5, 0x1.d276aef578p-5,
++    0x1.07598e598cp-4, 0x1.253f5e30d2p-4, 0x1.42edd8b38p-4, 0x1.606598757cp-4,
++    0x1.7da76356ap-4, 0x1.9ab434e1c6p-4, 0x1.b78c7bb0d6p-4, 0x1.d431332e72p-4,
++    0x1.f0a3171de6p-4, 0x1.067152b914p-3, 0x1.147858292bp-3, 0x1.2266ecdca3p-3,
++    0x1.303d7a6c55p-3, 0x1.3dfc33c331p-3, 0x1.4ba366b7a8p-3, 0x1.5933928d1fp-3,
++    0x1.66acd2418fp-3, 0x1.740f8ec669p-3, 0x1.815c0f51afp-3, 0x1.8e92954f68p-3,
++    0x1.9bb3602f84p-3, 0x1.a8bed1c2cp-3, 0x1.b5b515c01dp-3, 0x1.c2967ccbccp-3,
++    0x1.cf635d5486p-3, 0x1.dc1bd3446cp-3, 0x1.e8c01b8cfep-3, 0x1.f5509c0179p-3,
++    0x1.00e6c121fb8p-2, 0x1.071b80e93dp-2, 0x1.0d46b9e867p-2, 0x1.13687334bdp-2,
++    0x1.1980d672348p-2, 0x1.1f8ffe0cc8p-2, 0x1.2595fd76368p-2,
++    0x1.2b9300914a8p-2, 0x1.3187210436p-2, 0x1.377266dec18p-2,
++    0x1.3d54ffbaf3p-2, 0x1.432eee32fep-2,
++});
++constexpr auto kLogNear = std::to_array<double>({
++    0x1.5555555555577p-2, -0x1.ffffffffffdcbp-3, 0x1.999999995dd0cp-3,
++    -0x1.55555556745a7p-3, 0x1.24924a344de3p-3, -0x1.fffffa4423d65p-4,
++    0x1.c7184282ad6cap-4, -0x1.999eb43b068ffp-4, 0x1.78182f7afd085p-4,
++    -0x1.5521375d145cdp-4,
++});
++constexpr auto kLog2Inverse = std::to_array<double>({
++    0x1.724286bb1acf8p0, 0x1.6e1f766d2cca1p0, 0x1.6a13d0e30d48ap0,
++    0x1.661ec32d06c85p0, 0x1.623fa951198f8p0, 0x1.5e75ba4cf026cp0,
++    0x1.5ac055a214fb8p0, 0x1.571ed0f166e1ep0, 0x1.53909590bf835p0,
++    0x1.5014fed61adddp0, 0x1.4cab88e487bdp0, 0x1.49539b4334feep0,
++    0x1.460cbdfafd569p0, 0x1.42d664ee4b953p0, 0x1.3fb01111dd8a6p0,
++    0x1.3c995b70c5836p0, 0x1.3991c4ab6fd4ap0, 0x1.3698e0ce099b5p0,
++    0x1.33ae48213e7b2p0, 0x1.30d191985bdb1p0, 0x1.2e025cab271d7p0,
++    0x1.2b404cf13cd82p0, 0x1.288b02c7ccb5p0, 0x1.25e2263944de5p0,
++    0x1.234563d8615b1p0, 0x1.20b46e33eaf38p0, 0x1.1e2eefdcda3ddp0,
++    0x1.1bb4a580b393p0, 0x1.19453847f22p0, 0x1.16e06c0d5d73cp0,
++    0x1.1485f47b7e4c2p0, 0x1.12358ad0085d1p0, 0x1.0fef00f532227p0,
++    0x1.0db2077d03a8fp0, 0x1.0b7e6d65980d9p0, 0x1.0953efe7b408dp0,
++    0x1.07325cac53b83p0, 0x1.05197e40d1b5cp0, 0x1.03091c1208ea2p0,
++    0x1.0101025b37e21p0, 0x1.fc07ef9caa76bp-1, 0x1.f4465d3f6f184p-1,
++    0x1.ecc079f84107fp-1, 0x1.e573a99975ae8p-1, 0x1.de5d6f0bd3de6p-1,
++    0x1.d77b681ff38b3p-1, 0x1.d0cb5724de943p-1, 0x1.ca4b2dc0e7563p-1,
++    0x1.c3f8ee8d6cb51p-1, 0x1.bdd2b4f020c4cp-1, 0x1.b7d6c006015cap-1,
++    0x1.b20366e2e338fp-1, 0x1.ac57026295039p-1, 0x1.a6d01bc2731ddp-1,
++    0x1.a16d3bc3ff18bp-1, 0x1.9c2d14967feadp-1, 0x1.970e4f47c9902p-1,
++    0x1.920fb3982bcf2p-1, 0x1.8d30187f759f1p-1, 0x1.886e5ebb9f66dp-1,
++    0x1.83c97b658b994p-1, 0x1.7f405ffc61022p-1, 0x1.7ad22181415cap-1,
++    0x1.767dcf99eff8cp-1,
++});
++constexpr auto kLog2Of = std::to_array<double>({
++    -0x1.1095feecdbp-1, -0x1.08494bd76dp-1, -0x1.00143aee8f8p-1,
++    -0x1.efec5360b4p-2, -0x1.dfdd91ab7ep-2, -0x1.cffae0cc79p-2,
++    -0x1.c043811fdap-2, -0x1.b0b67323aep-2, -0x1.a152f5a2dbp-2,
++    -0x1.9217f5af86p-2, -0x1.8304db0719p-2, -0x1.74189f9a9ep-2,
++    -0x1.6552bb5199p-2, -0x1.56b23a29b1p-2, -0x1.483650f5fap-2,
++    -0x1.39de937f6ap-2, -0x1.2baa1538d6p-2, -0x1.1d98340ca4p-2,
++    -0x1.0fa853a40ep-2, -0x1.01d9c32e73p-2, -0x1.e857da2fa6p-3,
++    -0x1.cd3c8633d8p-3, -0x1.b26034c14ap-3, -0x1.97c1c2f4fep-3,
++    -0x1.7d6023f8p-3, -0x1.633a71a05ep-3, -0x1.494f5e957p-3, -0x1.2f9e424e0ap-3,
++    -0x1.162595afdcp-3, -0x1.f9c9a75bd8p-4, -0x1.c7b575bf9cp-4,
++    -0x1.960c60ff48p-4, -0x1.64ce247b6p-4, -0x1.33f78b2014p-4,
++    -0x1.0387d1a42cp-4, -0x1.a6f9208b5p-5, -0x1.47a954f77p-5, -0x1.d23a8c50cp-6,
++    -0x1.16a262978p-6, -0x1.720f8d8e8p-8, 0x1.6fe53b15p-7, 0x1.11ccce10f8p-5,
++    0x1.c4dfc8c8b8p-5, 0x1.3aa321e574p-4, 0x1.918a0d08b8p-4, 0x1.e72e9da044p-4,
++    0x1.1dcd2507f6p-3, 0x1.476ab03deap-3, 0x1.7074377e22p-3, 0x1.98ede8ba94p-3,
++    0x1.c0db86ad2ep-3, 0x1.e840aafceep-3, 0x1.0790ab4678p-2, 0x1.1ac056801cp-2,
++    0x1.2db11d4feep-2, 0x1.406464ec58p-2, 0x1.52dbe093afp-2, 0x1.651902050dp-2,
++    0x1.771d2cdeafp-2, 0x1.88e9c857d9p-2, 0x1.9a80155e16p-2, 0x1.abe186ed3dp-2,
++    0x1.bd0f2aea0ep-2, 0x1.ce0a43dbf4p-2,
++});
++constexpr auto kLog2Near = std::to_array<double>({
++    -0x1.71547652b82fep-1, 0x1.ec709dc3a03f7p-2, -0x1.71547652b7c3fp-2,
++    0x1.2776c50f05be4p-2, -0x1.ec709dd768fe5p-3, 0x1.a61761ec4e736p-3,
++    -0x1.7153fbc64a79bp-3, 0x1.484d154f01b4ap-3, -0x1.289e4a72c383cp-3,
++    0x1.0b32f285aee66p-3,
++});
++constexpr auto kLog2 = std::to_array<double>({
++    -0x1.71547652b8339p-1, 0x1.ec709dc3a04bep-2, -0x1.7154764702ffbp-2,
++    0x1.2776c50034c48p-2, -0x1.ec7b328ea92bcp-3, 0x1.a6225e117f92ep-3,
++});
++// clang-format on
++
++// 1/c and log2(c) for powf().
++struct ShortLog {
++  double inverse;
++  double log;
++};
++constexpr auto kShortLog = std::to_array<ShortLog>({
++    {0x1.661ec79f8f3bep+0, -0x1.efec65b963019p-2},
++    {0x1.571ed4aaf883dp+0, -0x1.b0b6832d4fca4p-2},
++    {0x1.49539f0f010bp+0, -0x1.7418b0a1fb77bp-2},
++    {0x1.3c995b0b80385p+0, -0x1.39de91a6dcf7bp-2},
++    {0x1.30d190c8864a5p+0, -0x1.01d9bf3f2b631p-2},
++    {0x1.25e227b0b8eap+0, -0x1.97c1d1b3b7afp-3},
++    {0x1.1bb4a4a1a343fp+0, -0x1.2f9e393af3c9fp-3},
++    {0x1.12358f08ae5bap+0, -0x1.960cbbf788d5cp-4},
++    {0x1.0953f419900a7p+0, -0x1.a6f9db6475fcep-5},
++    {0x1p+0, 0},
++    {0x1.e608cfd9a47acp-1, 0x1.338ca9f24f53dp-4},
++    {0x1.ca4b31f026aap-1, 0x1.476a9543891bap-3},
++    {0x1.b2036576afce6p-1, 0x1.e840b4ac4e4d2p-3},
++    {0x1.9c2d163a1aa2dp-1, 0x1.40645f0c6651cp-2},
++    {0x1.886e6037841edp-1, 0x1.88e9c2c1b9ff8p-2},
++    {0x1.767dcf5534862p-1, 0x1.ce0a44eb17bccp-2},
++});
++
++struct Linux {
++  struct SineAndCosineInTwo {
++    Two sine;
++    Two cosine;
++  };
++
++  // Twice as exact as the result.
++  ALWAYS_INLINE static SineAndCosineInTwo Exactly(double x) {
++    const double ax = std::abs(x);
++    Reduced a = {ax, 0, 0};
++    if (ax > 0x1.921fb54442d18p-1) {
++      a = ReduceByHalfPi(ax);
++    }
++    const Two r = Normalized(a.r, a.rest);
++    const Two z = r * r;
++    double rest = Polynomial(kSinRest, z.head) * z.head;
++    Two sine = Normalized(kSin[0].head, kSin[0].tail + rest);
++    for (size_t i = 1; i < kSin.size(); i++) {
++      sine = kSin[i] + sine * z;
++    }
++    sine = r + sine * z * r;
++    rest = Polynomial(kCosRest, z.head) * z.head;
++    Two cosine = Normalized(kCos[0].head, kCos[0].tail + rest);
++    for (size_t i = 1; i < kCos.size(); i++) {
++      cosine = kCos[i] + cosine * z;
++    }
++    cosine = Two{1, 0} + cosine * z;
++    if (a.quadrant & 1) {
++      std::swap(sine, cosine);
++    }
++    return {(x < 0) != (a.quadrant >= 2) ? -sine : sine,
++            a.quadrant == 1 || a.quadrant == 2 ? -cosine : cosine};
++  }
++
++  ALWAYS_INLINE static double Sin(double x) {
++    return std::abs(x) < 0x1p-27 ? x : Exactly(x).sine.head;
++  }
++
++  ALWAYS_INLINE static SineAndCosine<double> SinAndCos(double x) {
++    const SineAndCosineInTwo a = Exactly(x);
++    return {std::abs(x) < 0x1p-27 ? x : a.sine.head, a.cosine.head};
++  }
++
++  ALWAYS_INLINE static double Tan(double x) {
++    if (std::abs(x) < 0x1p-27) {
++      return x;
++    }
++    const SineAndCosineInTwo a = Exactly(x);
++    const double q = a.sine.head / a.cosine.head;
++    return q + (a.sine + -(a.cosine * q)).head / a.cosine.head;
++  }
++
++  // The inverse functions: one step of Newton's method from the result of
++  // another library, which is wrong by one bit at most.
++  ALWAYS_INLINE static double Asin(double x) {
++    const double y = std::asin(x);
++    if (std::abs(x) < 0x1p-27) {
++      return y;
++    }
++    const SineAndCosineInTwo a = Exactly(y);
++    return y + (Two{x, 0} + -a.sine).head / a.cosine.head;
++  }
++
++  ALWAYS_INLINE static double Acos(double x) {
++    const double y = std::acos(x);
++    const SineAndCosineInTwo a = Exactly(y);
++    return y + (a.cosine + Two{-x, 0}).head / a.sine.head;
++  }
++
++  ALWAYS_INLINE static double Atan(double x) {
++    const double y = std::atan(x);
++    if (std::abs(x) < 0x1p-27 || std::abs(x) > 0x1p54) {
++      return y;
++    }
++    const SineAndCosineInTwo a = Exactly(y);
++    return y +
++           (a.cosine * x + -a.sine).head / (a.cosine.head + x * a.sine.head);
++  }
++
++  ALWAYS_INLINE static double Atan2(double y, double x) {
++    const double angle = std::atan2(y, x);
++    const SineAndCosineInTwo a = Exactly(angle);
++    return angle + (a.cosine * y + -(a.sine * x)).head /
++                       (a.cosine.head * x + a.sine.head * y);
++  }
++
++  ALWAYS_INLINE static double Exp(double x) {
++    if (std::abs(x) < 0x1p-54) {
++      return 1.0 + x;
++    }
++    constexpr double kShift = 0x1.8p52;
++    const double shifted = Fma(x, 0x1.71547652b82fep7, kShift);
++    const uint64_t k = Bits(shifted);
++    const double n = shifted - kShift;
++    const double r =
++        Fma(n, -0x1.cf79abc9e3b3ap-47, Fma(n, -0x1.62e42fefap-8, x));
++    const uint64_t i = k & 127;
++    const double scale = Double(kPower[i] + (k << 45));
++    const double square = r * r;
++    double p = Fma(Fma(0x1.555555555543cp-3, r, 0x1.ffffffffffdbdp-2), square,
++                   r + kPowerRest[i]);
++    p = Fma(square * square, Fma(0x1.1111167a4d017p-7, r, 0x1.55555cf172b91p-5),
++            p);
++    return Fma(p, scale, scale);
++  }
++
++  ALWAYS_INLINE static double Log(double x) {
++    if (x >= 0.9375 && x < 0x1.109p0) {
++      const double r = x - 1.0;
++      const double square = r * r;
++      const double cube = r * square;
++      const auto three = [&](size_t i) {
++        return Fma(kLogNear[i + 2], square,
++                   Fma(kLogNear[i + 1], r, kLogNear[i]));
++      };
++      double p = Fma(kLogNear[9], cube, three(6));
++      p = Fma(p, cube, three(3));
++      p = Fma(p, cube, three(0));
++      const double head = Fma(-r, 0x1p27, Fma(r, 0x1p27, r));
++      const double tail = r - head;
++      const double w = head * head;
++      const double high = Fma(w, -0.5, r);
++      const double low = Fma(-0.5 * tail, r + head, Fma(w, -0.5, r - high));
++      return high + Fma(p, cube, low);
++    }
++    const uint64_t offset = Bits(x) - 0x3fe6000000000000;
++    const size_t i = offset >> 45 & 127;
++    const double k = static_cast<double>(static_cast<int64_t>(offset) >> 52);
++    const double z = Double(Bits(x) - (offset & ~kFractionBits));
++    const double r = Fma(z, kLogInverse[i], -1.0);
++    const double w = Fma(0x1.62e42fefa38p-1, k, kLogOf[i]);
++    const double high = w + r;
++    const double low = Fma(0x1.ef35793c7673p-45, k, (w - high) + r);
++    const double square = r * r;
++    double p = Fma(-0x1.55575e506c89fp-3, r, 0x1.999b324f10111p-3);
++    p = Fma(p, square, Fma(-0x1.fffffffeb459p-3, r, 0x1.555555551305bp-2));
++    return Fma(r * square, p, Fma(-0x1.0000000000001p-1, square, low)) + high;
++  }
++
++  ALWAYS_INLINE static double Log2(double x) {
++    // 1 / ln(2)
++    constexpr double kHead = 0x1.71547652p0;
++    constexpr double kRest = 0x1.705fc2eefa2p-33;
++    if (x >= 0x1.ea4afp-1 && x < 0x1.0b5594p0) {
++      const double r = x - 1.0;
++      const double high = kHead * r;
++      const double low = Fma(kRest, r, Fma(kHead, r, -high));
++      const double square = r * r;
++      const double fourth = square * square;
++      const auto two = [&](size_t i) {
++        return Fma(kLog2Near[i + 1], r, kLog2Near[i]);
++      };
++      const double y = Fma(two(0), square, high);
++      const double p =
++          Fma(Fma(two(8), square, two(6)), fourth, Fma(two(4), square, two(2)));
++      return y + Fma(p, fourth, Fma(two(0), square, high - y) + low);
++    }
++    const uint64_t offset = Bits(x) - 0x3fe6000000000000;
++    const size_t i = offset >> 46 & 63;
++    const double k = static_cast<double>(static_cast<int64_t>(offset) >> 52);
++    const double z = Double(Bits(x) - (offset & ~kFractionBits));
++    const double r = Fma(z, kLog2Inverse[i], -1.0);
++    const double t = kHead * r;
++    const double t_rest = Fma(kRest, r, Fma(kHead, r, -t));
++    const double whole = k + kLog2Of[i];
++    const double high = whole + t;
++    const double low = ((whole - high) + t) + t_rest;
++    const double square = r * r;
++    const auto two = [&](size_t j) { return Fma(kLog2[j + 1], r, kLog2[j]); };
++    const double p = Fma(two(4), square * square, Fma(two(2), square, two(0)));
++    return Fma(square, p, low) + high;
++  }
++
++  ALWAYS_INLINE static double Hypot(double x, double y) {
++    const double a = std::max(std::abs(x), std::abs(y));
++    const double b = std::min(std::abs(x), std::abs(y));
++    const double root = std::sqrt(a * a + b * b);
++    double t;
++    double u;
++    if (root <= 2.0 * b) {
++      const double delta = root - b;
++      t = a * (2.0 * delta - a);
++      u = (delta - 2.0 * (a - b)) * delta;
++    } else {
++      const double delta = root - a;
++      t = 2.0 * delta * (a - 2.0 * b);
++      u = (4.0 * delta - b) * b + delta * delta;
++    }
++    return root - (t + u) / (2.0 * root);
++  }
++
++  // The sine and the cosine of r in [-pi/4, pi/4], good enough for a float.
++  ALWAYS_INLINE static double ShortSin(double r) {
++    const double z = r * r;
++    const double cube = r * z;
++    return Fma(cube * z, Fma(z, -0x1.994eb3774cf24p-13, 0x1.1107605230bc4p-7),
++               Fma(cube, -0x1.555545995a603p-3, r));
++  }
++  ALWAYS_INLINE static double ShortCos(double r) {
++    const double z = r * r;
++    const double fourth = z * z;
++    return Fma(
++        fourth * z, Fma(z, 0x1.99343027bf8c3p-16, -0x1.6c087e89a359dp-10),
++        Fma(fourth, 0x1.55553e1068f19p-5, Fma(z, -0x1.ffffffd0c621cp-2, 1.0)));
++  }
++  ALWAYS_INLINE static SineAndCosine<float> SinAndCosf(float x) {
++    // The comparison is one of the upper bits.
++    if (std::abs(x) < 0x1.9p-1f) {
++      if (std::abs(x) < 0x1p-12f) {
++        return {x, 1};
++      }
++      return {static_cast<float>(ShortSin(x)), static_cast<float>(ShortCos(x))};
++    }
++    const int n =
++        (static_cast<int>(x * 0x1.45f306dc9c883p+23) + 0x800000) >> 24;
++    const double r = Fma(-n, kHalfPi, x);
++    const double sine = n & 1 ? ShortCos(r) : ShortSin(r);
++    const double cosine = n & 1 ? ShortSin(r) : ShortCos(r);
++    return {static_cast<float>(NegateIf(n & 2, sine)),
++            static_cast<float>(NegateIf((n + 1) & 2, cosine))};
++  }
++
++  ALWAYS_INLINE static float Powf(float x, float y) {
++    const uint32_t bits = std::bit_cast<uint32_t>(x);
++    const uint32_t offset = bits - 0x3f330000;
++    const size_t i = offset >> 19 & 15;
++    const uint32_t exponent = offset & 0xff800000;
++    const double z = std::bit_cast<float>(bits - exponent);
++    // log2(x)
++    const double r = Fma(z, kShortLog[i].inverse, -1.0);
++    const double square = r * r;
++    const double q =
++        Fma(Fma(0x1.ec70a6ca7baddp-2, r, -0x1.7154748bef6c8p-1), square,
++            Fma(0x1.71547652ab82bp0, r,
++                kShortLog[i].log + (static_cast<int32_t>(exponent) >> 23)));
++    const double log = Fma(Fma(0x1.27616c9496e0bp-2, r, -0x1.71969a075c67ap-2),
++                           square * square, q);
++    // 2^(y log2(x)), in steps of 1/32
++    constexpr double kShift = 0x1.8p+47;
++    const double power = y * log;
++    const double shifted = power + kShift;
++    const uint64_t n = Bits(shifted);
++    const double rest = power - (shifted - kShift);
++    const double scale = Double(kPower[4 * (n & 31)] + (n << 47));
++    const double p = Fma(Fma(0x1.c6af84b912394p-5, rest, 0x1.ebfce50fac4f3p-3),
++                         rest * rest, Fma(0x1.62e42ff0c52d6p-1, rest, 1.0));
++    return static_cast<float>(p * scale);
++  }
++};
++
++}  // namespace
++
++const Library& LinuxLibrary() {
++  return LibraryOf<Linux>();
++}
++
++}  // namespace base::apostate::math
+diff --git a/base/apostate/claimed_math_internal.h b/base/apostate/claimed_math_internal.h
+new file mode 100644
+index 0000000..beda8da
+--- /dev/null
++++ b/base/apostate/claimed_math_internal.h
+@@ -0,0 +1,244 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_APOSTATE_CLAIMED_MATH_INTERNAL_H_
++#define BASE_APOSTATE_CLAIMED_MATH_INTERNAL_H_
++
++#include <array>
++#include <bit>
++#include <cmath>
++#include <cstdint>
++
++#include "base/apostate/claimed_math.h"
++#include "base/compiler_specific.h"
++#include "base/cpu.h"
++#include "build/build_config.h"
++
++// Every Fma() is one rounding and every other operation has its own, in the
++// order that the libraries have. A compiler that joins or splits one changes
++// last bits.
++#pragma STDC FP_CONTRACT OFF
++
++namespace base::apostate::math {
++
++// The functions of one library, each for the numbers that claimed_math.cc hands
++// to it.
++struct Library {
++  double (*sin)(double);
++  SineAndCosine<double> (*sin_and_cos)(double);
++  double (*tan)(double);
++  double (*asin)(double);
++  double (*acos)(double);
++  double (*atan)(double);
++  double (*atan2)(double, double);
++  double (*exp)(double);
++  double (*log)(double);
++  double (*log2)(double);
++  double (*hypot)(double, double);
++  // Null where 9,997 of 10,000 results are those with double precision,
++  // rounded.
++  SineAndCosine<float> (*sin_and_cosf)(float) = nullptr;
++  float (*tanf)(float) = nullptr;
++  float (*atan2f)(float, float) = nullptr;
++  float (*powf)(float, float) = nullptr;
++};
++
++const Library& WindowsLibrary();
++const Library& MacLibrary();
++const Library& LinuxLibrary();
++
++inline constexpr uint64_t kSignBit = 0x8000000000000000;
++inline constexpr uint64_t kOneBits = 0x3ff0000000000000;
++inline constexpr uint64_t kFractionBits = 0x000fffffffffffff;
++
++ALWAYS_INLINE uint64_t Bits(double x) {
++  return std::bit_cast<uint64_t>(x);
++}
++ALWAYS_INLINE double Double(uint64_t bits) {
++  return std::bit_cast<double>(bits);
++}
++ALWAYS_INLINE int Exponent(double x) {
++  return static_cast<int>(Bits(x) >> 52) & 0x7ff;
++}
++ALWAYS_INLINE double Fma(double a, double b, double c) {
++  return __builtin_fma(a, b, c);
++}
++// |x| without the lower half of its bits.
++ALWAYS_INLINE double Head(double x) {
++  return Double(Bits(x) & 0xffffffff00000000);
++}
++ALWAYS_INLINE double NegateIf(bool negate, double x) {
++  return Double(Bits(x) ^ (negate ? kSignBit : 0));
++}
++
++// a[0] x^(n-1) + ... + a[n-1]
++template <size_t n>
++ALWAYS_INLINE double Polynomial(const std::array<double, n>& a, double x) {
++  double sum = a[0];
++  for (size_t i = 1; i < n; i++) {
++    sum = Fma(sum, x, a[i]);
++  }
++  return sum;
++}
++
++// |x| = n pi/2 + r + rest, and |quadrant| = n modulo 4.
++struct Reduced {
++  double r;
++  double rest;
++  int quadrant;
++};
++
++// 2/pi, from its lowest byte.
++// clang-format off
++inline constexpr auto kTwoOverPi = std::to_array<uint8_t>({
++    0xe0, 0xf1, 0x1b, 0xc1, 0x0c, 0x58, 0x21, 0x74, 0x35, 0x7e, 0xc4, 0x7e,
++    0xed, 0xaf, 0xa9, 0x4b, 0x4a, 0x29, 0xde, 0xe7, 0x1c, 0xf4, 0xec, 0xc5,
++    0x97, 0xaf, 0x1f, 0xeb, 0x9e, 0xd4, 0xb5, 0xa8, 0x7f, 0x79, 0x9a, 0xfd,
++    0x18, 0x3d, 0xdd, 0x26, 0x2c, 0x9f, 0x3c, 0xfb, 0xd9, 0xb4, 0x7d, 0xb4,
++    0x29, 0x68, 0x2d, 0x46, 0xbc, 0xbc, 0x3f, 0x60, 0x16, 0x78, 0xff, 0x5f,
++    0xe2, 0x7f, 0xec, 0xa0, 0xe4, 0xf7, 0x2e, 0x7e, 0x11, 0x72, 0xd2, 0xe7,
++    0x4c, 0x0d, 0xe6, 0x58, 0x47, 0xe6, 0x04, 0xf9, 0x7d, 0xd1, 0x9a, 0xc0,
++    0x71, 0xa6, 0x13, 0x12, 0xed, 0xba, 0xd4, 0xd7, 0x08, 0xa2, 0xfb, 0x9c,
++    0xa6, 0xc4, 0x72, 0xac, 0x77, 0xf8, 0x73, 0x48, 0x46, 0x27, 0xa8, 0xbb,
++    0x24, 0x19, 0x80, 0x4b, 0x37, 0x09, 0xe9, 0xb8, 0x91, 0xdc, 0x86, 0x15,
++    0xef, 0x7a, 0xaf, 0x8e, 0x45, 0xf9, 0x07, 0x41, 0x0e, 0xf1, 0x64, 0x56,
++    0x8a, 0x6d, 0x03, 0x77, 0xd3, 0xd4, 0x47, 0x5f, 0x9d, 0xf0, 0xa7, 0x54,
++    0x10, 0x39, 0xb9, 0x0d, 0xe6, 0x8b, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
++    0x00, 0x00,
++});
++// clang-format on
++
++ALWAYS_INLINE uint64_t EightBytesOfTwoOverPi(size_t at) {
++  uint64_t word = 0;
++  for (size_t i = 8; i-- > 0;) {
++    word = word << 8 | kTwoOverPi[at + i];
++  }
++  return word;
++}
++
++// The reduction of the C library of Windows, for x > 0.
++ALWAYS_INLINE Reduced ReduceByHalfPi(double x) {
++  if (x < 2e7) {
++    // Boldo, Daumas and Li.
++    constexpr double kShift = 0x1.8p52;
++    const double z = Fma(x, 0x1.45f306dc9c883p-1, kShift) - kShift;
++    const double u = Fma(-z, 0x1.921fb54442d18p0, x);
++    const double p1 = z * 0x1.1a62633145cp-54;
++    const double p2 = Fma(z, 0x1.1a62633145cp-54, -p1);
++    const double t1 = u - p1;
++    const double t2 = (u - t1) - p1;
++    const double r = Fma(-z, 0x1.1a62633145cp-54, u);
++    const double rest = (t1 - r) + t2 - p2;
++    return {r, Fma(-z, 0x1.b839a252049cp-104, rest), static_cast<int>(z) & 3};
++  }
++  // Payne and Hanek, with 192 bits of 2/pi.
++  const int exponent = Exponent(x) - 1023;
++  const size_t at = static_cast<size_t>(134 - exponent / 8);
++  const uint64_t m = (Bits(x) & kFractionBits) | (kFractionBits + 1);
++  unsigned __int128 product =
++      static_cast<unsigned __int128>(EightBytesOfTwoOverPi(at)) * m;
++  uint64_t low = static_cast<uint64_t>(product);
++  product = static_cast<unsigned __int128>(EightBytesOfTwoOverPi(at + 8)) * m +
++            static_cast<uint64_t>(product >> 64);
++  uint64_t middle = static_cast<uint64_t>(product);
++  uint64_t high =
++      static_cast<uint64_t>(product >> 64) + EightBytesOfTwoOverPi(at + 16) * m;
++  const int bit = exponent % 8;
++  int quadrant = static_cast<int>(high >> (54 - bit));
++  const bool negative = (high >> (53 - bit)) & 1;
++  if (negative) {
++    high = ~high;
++    middle = ~middle;
++    low = ~low;
++    quadrant++;
++  }
++  const int above = bit + 10;
++  high = high << above >> above;
++  int e = above - 64;
++  if (!high) {
++    high = middle;
++    middle = low;
++    low = 0;
++    e -= 64;
++  }
++  const int top = 63 - std::countl_zero(high);
++  e += top;
++  if (const int shift = top - 52; shift > 0) {
++    middle = middle >> shift | high << (64 - shift);
++    high >>= shift;
++  } else if (shift < 0) {
++    high = high << -shift | middle >> (64 + shift);
++    middle = middle << -shift | low >> (64 + shift);
++  }
++  const uint64_t sign = negative ? kSignBit : 0;
++  const double hi = Double((high & kFractionBits) | sign |
++                           static_cast<uint64_t>(e + 1023) << 52);
++  const int gap = std::countl_zero(middle) + 1;
++  const double lo = Double((gap >= 64 ? 0 : middle << gap) >> 12 | sign |
++                           static_cast<uint64_t>(e + 1023 - gap - 52) << 52);
++  const double hi_head = Double(Bits(hi) & 0xfffffffff8000000);
++  const double hi_tail = hi - hi_head;
++  const double c = hi * 0x1.921fb54442d18p0;
++  double rest = hi_head * 0x1.921fb5p0 - c;
++  rest = Fma(hi_tail, 0x1.921fb5p0, rest);
++  rest = Fma(hi_head, 0x1.110b46p-26, rest);
++  rest = Fma(hi_tail, 0x1.110b46p-26, rest);
++  rest = rest + Fma(hi, 0x1.1a62633145c06p-54, lo * 0x1.921fb54442d18p0);
++  const double r = c + rest;
++  return {r, (c - r) + rest, quadrant & 3};
++}
++
++// The same function with the instructions of FMA3 for __builtin_fma(), which
++// is a call into the C library without them.
++template <auto function, typename Result, typename... Arguments>
++#if defined(ARCH_CPU_X86_64)
++__attribute__((target("fma")))
++#endif
++Result WithFma3(Arguments... arguments) {
++  return function(arguments...);
++}
++template <bool fma3, auto function, typename Result, typename... Arguments>
++constexpr auto Version(Result (*)(Arguments...)) {
++  return fma3 ? &WithFma3<function, Result, Arguments...> : function;
++}
++
++template <typename T, bool fma3>
++constexpr Library MakeLibrary() {
++#define VERSION(name) Version<fma3, &T::name>(&T::name)
++  Library library = {VERSION(Sin),   VERSION(SinAndCos), VERSION(Tan),
++                     VERSION(Asin),  VERSION(Acos),      VERSION(Atan),
++                     VERSION(Atan2), VERSION(Exp),       VERSION(Log),
++                     VERSION(Log2),  VERSION(Hypot)};
++  if constexpr (requires { &T::SinAndCosf; }) {
++    library.sin_and_cosf = VERSION(SinAndCosf);
++  }
++  if constexpr (requires { &T::Tanf; }) {
++    library.tanf = VERSION(Tanf);
++  }
++  if constexpr (requires { &T::Atan2f; }) {
++    library.atan2f = VERSION(Atan2f);
++  }
++  if constexpr (requires { &T::Powf; }) {
++    library.powf = VERSION(Powf);
++  }
++#undef VERSION
++  return library;
++}
++
++// The functions of |T|.
++template <typename T>
++const Library& LibraryOf() {
++#if defined(ARCH_CPU_X86_64)
++  static constexpr Library kWithFma3 = MakeLibrary<T, true>();
++  if (CPU::GetInstanceNoAllocation().has_fma3()) {
++    return kWithFma3;
++  }
++#endif
++  static constexpr Library kPlain = MakeLibrary<T, false>();
++  return kPlain;
++}
++
++}  // namespace base::apostate::math
++
++#endif  // BASE_APOSTATE_CLAIMED_MATH_INTERNAL_H_
+diff --git a/base/apostate/claimed_math_ucrt.cc b/base/apostate/claimed_math_ucrt.cc
+new file mode 100644
+index 0000000..3f832b1
+--- /dev/null
++++ b/base/apostate/claimed_math_ucrt.cc
+@@ -0,0 +1,779 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++// The functions of the C library of Windows on a processor with FMA3. Most are
++// those of AMD's math library (https://github.com/amd/win-libm, Copyright (c)
++// 2002-2019 Advanced Micro Devices, Inc., MIT License).
++
++#include <algorithm>
++#include <cmath>
++#include <utility>
++
++#include "base/apostate/claimed_math_internal.h"
++
++#pragma STDC FP_CONTRACT OFF
++
++namespace base::apostate::math {
++
++namespace {
++
++constexpr double kHalfPi = 0x1.921fb54442d18p0;
++constexpr double kHalfPiRest = 0x1.1a62633145c07p-54;
++
++// clang-format off
++constexpr auto kSinTail = std::to_array<double>({
++    0x1.5e0b2f9a43bb8p-33, -0x1.ae600b42fdfa7p-26, 0x1.71de3796cde01p-19,
++    -0x1.a01a019e83e5cp-13, 0x1.1111111110bb3p-7,
++});
++constexpr double kSinCube = -0x1.5555555555555p-3;
++constexpr auto kCos = std::to_array<double>({
++    -0x1.907db47258aa7p-37, 0x1.1eeb690382eecp-29, -0x1.27e4fa17f667bp-22,
++    0x1.a01a019f4ec91p-16, -0x1.6c16c16c16967p-10, 0x1.5555555555555p-5,
++});
++constexpr auto kTanTop = std::to_array<double>({
++    0x1.d5daf289c385ap-13, -0x1.77c24c7569abbp-6, 0x1.7d50f6638564ap-2,
++});
++constexpr auto kTanBottom = std::to_array<double>({
++    -0x1.e7517ef6d98f8p-13, 0x1.ab0f4f80a0acfp-6, -0x1.08046499eb90fp-1,
++    0x1.1dfcb8caa40b8p0,
++});
++constexpr auto kAsinTop = std::to_array<double>({
++    0x1.951665d321061p-15, 0x1.1e5f887a62135p-10, -0x1.c28d390c2969p-5,
++    0x1.1a2bec1b7ef59p-2, -0x1.c7b297e269eacp-2, 0x1.d1e4180029834p-3,
++});
++constexpr auto kAsinBottom = std::to_array<double>({
++    0x1.b1a422982ce76p-4, -0x1.e324ab418f78dp-1, 0x1.62021571dccfcp1,
++    -0x1.a4646f903cdeap1, 0x1.5d6b12001f228p0,
++});
++constexpr auto kAtanTop = std::to_array<double>({
++    0x1.2a75ce41b9f87p-13, 0x1.f2d2116f053f2p-6, 0x1.c3de43db425cp-3,
++    0x1.ca6be4c993b3cp-2, 0x1.12bcb0a9169f3p-2,
++});
++constexpr auto kAtanBottom = std::to_array<double>({
++    0x1.3f197f1e85ed9p-5, 0x1.b2cb05bf9beffp-2, 0x1.699c644c48d2ep0,
++    0x1.d372a17cdf5ap0, 0x1.9c1b08fda1eecp-1,
++});
++constexpr auto kExp = std::to_array<double>({
++    0x1.6c16c16c16c17p-10, 0x1.1111111111111p-7, 0x1.5555555555555p-5,
++    0x1.5555555555555p-3, 0x1p-1,
++});
++constexpr auto kLogNear = std::to_array<double>({
++    0x1.c8034c85dfffp-12, 0x1.2492307f1519fp-9, 0x1.9999999bac6d4p-7,
++    0x1.55555555554e6p-4,
++});
++// atan(i / 256) from i = 16 on.
++constexpr auto kAtanHead = std::to_array<double>({
++    0x1.ff55bp-5, 0x1.0f99ep-4, 0x1.1f86dp-4, 0x1.2f719p-4, 0x1.3f59fp-4,
++    0x1.4f3fdp-4, 0x1.5f232p-4, 0x1.6f03bp-4, 0x1.7ee18p-4, 0x1.8ebc5p-4,
++    0x1.9e941p-4, 0x1.ae68ap-4, 0x1.be39ep-4, 0x1.ce07cp-4, 0x1.ddd21p-4,
++    0x1.ed98cp-4, 0x1.fd5bap-4, 0x1.068d5p-3, 0x1.0e6adp-3, 0x1.16465p-3,
++    0x1.1e1fap-3, 0x1.25f6ep-3, 0x1.2dcbdp-3, 0x1.359e8p-3, 0x1.3d6eep-3,
++    0x1.453cep-3, 0x1.4d087p-3, 0x1.54d18p-3, 0x1.5c981p-3, 0x1.645bfp-3,
++    0x1.6c1d4p-3, 0x1.73dbdp-3, 0x1.7b97bp-3, 0x1.8350bp-3, 0x1.8b06ep-3,
++    0x1.92ba3p-3, 0x1.9a6a8p-3, 0x1.a217ep-3, 0x1.a9c23p-3, 0x1.b1696p-3,
++    0x1.b90d7p-3, 0x1.c0ae5p-3, 0x1.c84bfp-3, 0x1.cfe65p-3, 0x1.d77d5p-3,
++    0x1.df11p-3, 0x1.e6a14p-3, 0x1.ee2e1p-3, 0x1.f5b75p-3, 0x1.fd3d1p-3,
++    0x1.025fap-2, 0x1.061eep-2, 0x1.09dc5p-2, 0x1.0d97ep-2, 0x1.1151ap-2,
++    0x1.15097p-2, 0x1.18bf5p-2, 0x1.1c735p-2, 0x1.20255p-2, 0x1.23d56p-2,
++    0x1.27837p-2, 0x1.2b2f7p-2, 0x1.2ed98p-2, 0x1.32818p-2, 0x1.36277p-2,
++    0x1.39cb4p-2, 0x1.3d6d1p-2, 0x1.410cbp-2, 0x1.44aa4p-2, 0x1.4845ap-2,
++    0x1.4bdeep-2, 0x1.4f75fp-2, 0x1.530adp-2, 0x1.569d8p-2, 0x1.5a2ep-2,
++    0x1.5dbc3p-2, 0x1.61484p-2, 0x1.64d1fp-2, 0x1.68597p-2, 0x1.6bdeap-2,
++    0x1.6f619p-2, 0x1.72e22p-2, 0x1.76607p-2, 0x1.79dc6p-2, 0x1.7d56p-2,
++    0x1.80cd4p-2, 0x1.84422p-2, 0x1.87b4bp-2, 0x1.8b24dp-2, 0x1.8e929p-2,
++    0x1.91fdep-2, 0x1.9566dp-2, 0x1.98cd5p-2, 0x1.9c316p-2, 0x1.9f93p-2,
++    0x1.a2f23p-2, 0x1.a64eep-2, 0x1.a9a92p-2, 0x1.ad00fp-2, 0x1.b0564p-2,
++    0x1.b3a91p-2, 0x1.b6f96p-2, 0x1.ba473p-2, 0x1.bd928p-2, 0x1.c0db4p-2,
++    0x1.c4219p-2, 0x1.c7655p-2, 0x1.caa68p-2, 0x1.cde53p-2, 0x1.d1215p-2,
++    0x1.d45aep-2, 0x1.d791fp-2, 0x1.dac67p-2, 0x1.ddf85p-2, 0x1.e127bp-2,
++    0x1.e4548p-2, 0x1.e77ebp-2, 0x1.eaa65p-2, 0x1.edcb6p-2, 0x1.f0edep-2,
++    0x1.f40ddp-2, 0x1.f72b2p-2, 0x1.fa45dp-2, 0x1.fd5ep-2, 0x1.0039cp-1,
++    0x1.01c34p-1, 0x1.034b7p-1, 0x1.04d25p-1, 0x1.0657ep-1, 0x1.07dc3p-1,
++    0x1.095f3p-1, 0x1.0ae0ep-1, 0x1.0c614p-1, 0x1.0de05p-1, 0x1.0f5e2p-1,
++    0x1.10daap-1, 0x1.1255dp-1, 0x1.13cfbp-1, 0x1.15485p-1, 0x1.16bfap-1,
++    0x1.1835ap-1, 0x1.19aa5p-1, 0x1.1b1dcp-1, 0x1.1c8fep-1, 0x1.1e00bp-1,
++    0x1.1f704p-1, 0x1.20de8p-1, 0x1.224b7p-1, 0x1.23b71p-1, 0x1.25217p-1,
++    0x1.268a9p-1, 0x1.27f26p-1, 0x1.2958ep-1, 0x1.2abe2p-1, 0x1.2c221p-1,
++    0x1.2d84cp-1, 0x1.2ee62p-1, 0x1.30464p-1, 0x1.31a52p-1, 0x1.3302bp-1,
++    0x1.345fp-1, 0x1.35bap-1, 0x1.3713dp-1, 0x1.386c5p-1, 0x1.39c39p-1,
++    0x1.3b198p-1, 0x1.3c6e4p-1, 0x1.3dc1cp-1, 0x1.3f13fp-1, 0x1.4064fp-1,
++    0x1.41b4ap-1, 0x1.43032p-1, 0x1.44506p-1, 0x1.459c6p-1, 0x1.46e72p-1,
++    0x1.4830ap-1, 0x1.4978fp-1, 0x1.4acp-1, 0x1.4c05ep-1, 0x1.4d4a8p-1,
++    0x1.4e8dep-1, 0x1.4fd01p-1, 0x1.5111p-1, 0x1.5250cp-1, 0x1.538f5p-1,
++    0x1.54ccap-1, 0x1.5608dp-1, 0x1.5743cp-1, 0x1.587d8p-1, 0x1.59b6p-1,
++    0x1.5aed6p-1, 0x1.5c239p-1, 0x1.5d589p-1, 0x1.5e8c6p-1, 0x1.5fbfp-1,
++    0x1.60f08p-1, 0x1.6220dp-1, 0x1.634ffp-1, 0x1.647dep-1, 0x1.65aabp-1,
++    0x1.66d66p-1, 0x1.6800ep-1, 0x1.692a4p-1, 0x1.6a527p-1, 0x1.6b798p-1,
++    0x1.6c9f7p-1, 0x1.6dc44p-1, 0x1.6ee7fp-1, 0x1.700a7p-1, 0x1.712bep-1,
++    0x1.724c3p-1, 0x1.736b6p-1, 0x1.74897p-1, 0x1.75a67p-1, 0x1.76c24p-1,
++    0x1.77dd1p-1, 0x1.78f6bp-1, 0x1.7a0f4p-1, 0x1.7b26cp-1, 0x1.7c3d3p-1,
++    0x1.7d528p-1, 0x1.7e66cp-1, 0x1.7f79ep-1, 0x1.808cp-1, 0x1.819dp-1,
++    0x1.82adp-1, 0x1.83bbep-1, 0x1.84c9cp-1, 0x1.85d69p-1, 0x1.86e25p-1,
++    0x1.87edp-1, 0x1.88f6bp-1, 0x1.89ff5p-1, 0x1.8b06fp-1, 0x1.8c0d9p-1,
++    0x1.8d132p-1, 0x1.8e17ap-1, 0x1.8f1b3p-1, 0x1.901dbp-1, 0x1.911f3p-1,
++    0x1.921fbp-1,
++});
++constexpr auto kAtanRest = std::to_array<double>({
++    0x1.6e59fbd38db2cp-26, 0x1.4e3aa54dedf96p-25, 0x1.7e105ab1bda88p-25,
++    0x1.8c5254d013fdp-27, 0x1.cf8ab3ad6267p-29, 0x1.9dca4bec80468p-26,
++    0x1.3f4b5ec98a8dap-26, 0x1.b9d49619d81fep-25, 0x1.3017887460934p-27,
++    0x1.11e3eca0b9944p-26, 0x1.4f3f73c5a332ep-26, 0x1.c71c8ae0e00a6p-26,
++    0x1.7cde0f86fbdc7p-25, 0x1.70f328c889c72p-26, 0x1.c07ae9b994efep-26,
++    0x1.0c8021d7b1698p-27, 0x1.35585edb8cb22p-25, 0x1.0842567b30e96p-24,
++    0x1.99e811031472ep-24, 0x1.041821416bceep-25, 0x1.f6086e4dc96f4p-24,
++    0x1.71a535c5f1b58p-27, 0x1.65f743fe63ca1p-24, 0x1.dbd733472d014p-24,
++    0x1.d18cc4d8b0d1dp-24, 0x1.8c12553c8fb29p-24, 0x1.53b49e2e8f991p-24,
++    0x1.7422ae148c141p-24, 0x1.e3ec269df56a8p-27, 0x1.ff6754e7e0ac9p-24,
++    0x1.131267b1b5aadp-24, 0x1.d14fa403a94bcp-24, 0x1.2f396c089a3d8p-25,
++    0x1.c731d78fa95bbp-24, 0x1.c50f385177399p-24, 0x1.f41409c6f2c2p-25,
++    0x1.d2d90c4c39ecp-24, 0x1.80420696f2106p-25, 0x1.b40327943a2e8p-27,
++    0x1.5d35e02f3d2a2p-25, 0x1.4a498288117bp-25, 0x1.35da119afb324p-25,
++    0x1.14e85cdb9a908p-24, 0x1.38754e5547b9ap-25, 0x1.be40ae6ce3246p-24,
++    0x1.0c993b3bea7e7p-24, 0x1.1d2dd89ac3359p-24, 0x1.1476603332c46p-25,
++    0x1.f25901bac55b7p-24, 0x1.f881b7c826e28p-24, 0x1.441996d698d2p-24,
++    0x1.407ac521ea089p-23, 0x1.2fb0c6c4b1723p-23, 0x1.ca135966a3e18p-23,
++    0x1.b1218e4d646e4p-25, 0x1.d4e72a350d288p-25, 0x1.4617e2f04c329p-23,
++    0x1.096ec41e8265p-25, 0x1.9f91f25773e6ep-24, 0x1.59c0820f1d674p-25,
++    0x1.02bf7a2df1064p-25, 0x1.fb36bfc40508fp-23, 0x1.ea08f3f8dc892p-24,
++    0x1.3ed6254656a0ep-24, 0x1.b83f5e5e69c58p-25, 0x1.d6ec2af768592p-23,
++    0x1.493889a226f94p-25, 0x1.5ad8fa65279bap-23, 0x1.b615784d45434p-25,
++    0x1.09a184368f145p-23, 0x1.61a2439b0d91cp-24, 0x1.ce1a65e39a978p-24,
++    0x1.32a39a93b6a66p-23, 0x1.1c3699af804e7p-23, 0x1.75e0f4e44ede8p-26,
++    0x1.f77ced1a7a83bp-23, 0x1.84e7f0cb1b5p-29, 0x1.ec6b838b02dfep-23,
++    0x1.3ebf4dfbeda87p-23, 0x1.9397aed9cb475p-23, 0x1.07937bc239c54p-24,
++    0x1.aa754553131b6p-23, 0x1.4a05d407c45dcp-24, 0x1.132231a206ddp-23,
++    0x1.2d8ecfdd69c88p-24, 0x1.a852c74218606p-24, 0x1.71bf2baeebb5p-23,
++    0x1.83d7db749182p-27, 0x1.ca50d92b6da14p-25, 0x1.6f5cde8530298p-26,
++    0x1.f34319891074p-24, 0x1.0e8d241ccd80ap-24, 0x1.1535ac619e6c8p-24,
++    0x1.7316041c36cd2p-24, 0x1.985a000637d8ep-24, 0x1.f2f29858c0a68p-25,
++    0x1.879847f96d909p-23, 0x1.ab3d319e12e42p-23, 0x1.5088162dfc4c2p-24,
++    0x1.05749a1cd9d8cp-25, 0x1.da65c6c6b8618p-26, 0x1.739bf7df1ad64p-25,
++    0x1.bc31252aa334p-25, 0x1.e528191ad3aa8p-26, 0x1.929d93df19f18p-23,
++    0x1.ff11eb693a08p-26, 0x1.55ae3f145a3ap-27, 0x1.cbcd8c6c0ca82p-24,
++    0x1.0cb04d425d304p-24, 0x1.9adfcab5be678p-24, 0x1.93d90c5662508p-23,
++    0x1.68489bd35ff4p-24, 0x1.586ed3da2b7ep-28, 0x1.7604d2e850eeep-23,
++    0x1.ac1d12bfb53d8p-24, 0x1.9b3d46827474p-28, 0x1.fc5d68d10e53cp-24,
++    0x1.8f9e51884becbp-23, 0x1.a87f0869c06d1p-23, 0x1.31e7279f685fap-23,
++    0x1.6a8282f9719bp-27, 0x1.0d2724a8a44ep-25, 0x1.a60524b11ad4ep-23,
++    0x1.75fdf832750fp-26, 0x1.cf06902e4cd36p-23, 0x1.e82422d4f6d1p-25,
++    0x1.24a091063e6cp-26, 0x1.8a1a172dc6f38p-24, 0x1.29b6619f8a92dp-22,
++    0x1.9274d9c1b70c8p-24, 0x1.0c34b1fbb793p-26, 0x1.639866c20eb5p-25,
++    0x1.6d6d0f6832e9ep-23, 0x1.af54def99f25ep-22, 0x1.16cfc52a00262p-22,
++    0x1.dcc1e83569c32p-23, 0x1.37f7a551ed425p-22, 0x1.f6360adc98887p-22,
++    0x1.2c6ec8d35a2c1p-22, 0x1.bd44df84cb036p-23, 0x1.117cf826e310ep-22,
++    0x1.ca533f332cfc9p-22, 0x1.0f208509dbc2ep-22, 0x1.cd07d93c945dep-23,
++    0x1.57bdfd67e6d72p-22, 0x1.aab89c516c658p-24, 0x1.3e823b1a1b8ap-25,
++    0x1.307464a9d6d3cp-23, 0x1.c5993cd438843p-22, 0x1.ba2fca02ab554p-22,
++    0x1.01a5b6983a268p-23, 0x1.273d1b350efc8p-25, 0x1.64c238c37b0c6p-23,
++    0x1.aded07370a3p-25, 0x1.78091197eb47ep-23, 0x1.4b0f245e0dabcp-24,
++    0x1.080d9794e2eafp-22, 0x1.d4ec242b60c76p-23, 0x1.221d2f940caap-27,
++    0x1.cdbc42b2bba5cp-24, 0x1.cce37bb44084p-25, 0x1.6c1d999cf1ddp-22,
++    0x1.bed8a07eb087p-26, 0x1.69ed88f490e3cp-24, 0x1.cd41719b73efp-25,
++    0x1.cbc4ac95b41b7p-22, 0x1.238f1b890f5d7p-22, 0x1.50c4282259cc4p-24,
++    0x1.713d2de87b3e2p-22, 0x1.1d5a7d2255276p-23, 0x1.c0dfd48227ac1p-22,
++    0x1.1c964dab76753p-22, 0x1.6de56d5704496p-23, 0x1.4aeb71fd19968p-23,
++    0x1.fbf91c57b1918p-23, 0x1.d6bef7fbe5d9ap-22, 0x1.464d3dc249066p-22,
++    0x1.638e2ec4d9073p-22, 0x1.16f4a7247ea7cp-24, 0x1.1a0a740f1d44p-28,
++    0x1.6edbb0114a33cp-23, 0x1.dbee8bf1d513cp-24, 0x1.5b8bdb0248f73p-22,
++    0x1.7de3d3f5eac64p-22, 0x1.ee24187ae448ap-23, 0x1.e06c591ec5192p-22,
++    0x1.4e3861a332738p-24, 0x1.a9599dcc2bfe4p-24, 0x1.f732fbad43468p-25,
++    0x1.eb9f573b727d9p-22, 0x1.8b212a2eb9897p-22, 0x1.384884c167215p-22,
++    0x1.0e2d363020051p-22, 0x1.2820879fbd022p-22, 0x1.a1ab9893e4b3p-22,
++    0x1.2d1b817a24478p-23, 0x1.15d7b8ded4878p-25, 0x1.8968f9db3a5e4p-24,
++    0x1.71c4171fe135fp-22, 0x1.6d80f605d0d8cp-22, 0x1.c91f04369159p-24,
++    0x1.39f8a15fce2b2p-23, 0x1.55beda9d94b8p-27, 0x1.b12c15d60949ap-23,
++    0x1.24167b312bfe3p-22, 0x1.0ab8633070277p-22, 0x1.54554ebbc80eep-23,
++    0x1.0204aef5a4bb8p-25, 0x1.8af08c679cf2cp-22, 0x1.0852a330ae6c8p-22,
++    0x1.6d3eb9ec32916p-23, 0x1.685cb7fcbbafep-23, 0x1.1f751c1e0bd95p-22,
++    0x1.705b1b0f7256p-26, 0x1.b98d8d808ca92p-22, 0x1.2ea22c75cc98p-25,
++    0x1.7aba62bca035p-22, 0x1.d73833442278cp-22, 0x1.5a5ca1fb18bf9p-22,
++    0x1.1a6092b6ecf28p-25, 0x1.44fd049aac104p-24, 0x1.c114fd8df518p-29,
++    0x1.5972f130feae5p-22, 0x1.ca034a55fe198p-24, 0x1.6e2b149990227p-22,
++    0x1.b00000294592cp-24, 0x1.8b9bdc442620ep-22, 0x1.d94fdfabf3e4ep-23,
++    0x1.5db30b145ad9ap-23, 0x1.e3e1eb95022bp-23, 0x1.d5b8b45442bd6p-22,
++    0x1.7a046231ecd2ep-22, 0x1.feafe3ef55232p-22, 0x1.839e7bfd78267p-22,
++    0x1.45cf49d6fa9p-25, 0x1.be3132b27f38p-27, 0x1.533980bb84f9fp-22,
++    0x1.889e2ce3ba39p-26, 0x1.f7778c3ad0cc8p-24, 0x1.46660cec4eba2p-23,
++    0x1.5110b4611a626p-23,
++});
++// 2^(i / 64)
++constexpr auto kPowerHead = std::to_array<double>({
++    0x1p0, 0x1.02c9a3p0, 0x1.059b0dp0, 0x1.087451p0, 0x1.0b5586p0, 0x1.0e3ec3p0,
++    0x1.11301dp0, 0x1.1429aap0, 0x1.172b83p0, 0x1.1a35bep0, 0x1.1d4873p0,
++    0x1.2063b8p0, 0x1.2387a6p0, 0x1.26b456p0, 0x1.29e9dfp0, 0x1.2d285ap0,
++    0x1.306fep0, 0x1.33c08bp0, 0x1.371a73p0, 0x1.3a7db3p0, 0x1.3dea64p0,
++    0x1.4160a2p0, 0x1.44e086p0, 0x1.486a2bp0, 0x1.4bfdadp0, 0x1.4f9b27p0,
++    0x1.5342b5p0, 0x1.56f473p0, 0x1.5ab07dp0, 0x1.5e76f1p0, 0x1.6247ebp0,
++    0x1.662388p0, 0x1.6a09e6p0, 0x1.6dfb23p0, 0x1.71f75ep0, 0x1.75feb5p0,
++    0x1.7a1147p0, 0x1.7e2f33p0, 0x1.825899p0, 0x1.868d99p0, 0x1.8ace54p0,
++    0x1.8f1ae9p0, 0x1.93737bp0, 0x1.97d829p0, 0x1.9c4918p0, 0x1.a0c667p0,
++    0x1.a5503bp0, 0x1.a9e6b5p0, 0x1.ae89f9p0, 0x1.b33a2bp0, 0x1.b7f76fp0,
++    0x1.bcc1e9p0, 0x1.c199bdp0, 0x1.c67f12p0, 0x1.cb720dp0, 0x1.d072d4p0,
++    0x1.d5818dp0, 0x1.da9e6p0, 0x1.dfc973p0, 0x1.e502eep0, 0x1.ea4afap0,
++    0x1.efa1bep0, 0x1.f50765p0, 0x1.fa7c18p0,
++});
++constexpr auto kPowerRest = std::to_array<double>({
++    0, 0x1.cef00c1dcdef9p-25, 0x1.8ac2ba1d73e2ap-27, 0x1.0eb37901186bep-25,
++    0x1.9f3121ec53172p-25, 0x1.69e8d10103a17p-27, 0x1.25b50a4ebbf1ap-32,
++    0x1.d525bbf668203p-25, 0x1.8faa2f5b9bef9p-25, 0x1.6df96ea796d31p-25,
++    0x1.68b9aa7805b8p-28, 0x1.0c519ac771dd6p-25, 0x1.ceac470cd83f5p-25,
++    0x1.789f37495e99cp-26, 0x1.47f7b84b09745p-26, 0x1.b900c2d002475p-26,
++    0x1.4636e2a5bd1abp-25, 0x1.320b7fa64e43p-27, 0x1.ceaa72a9c5154p-26,
++    0x1.3967fdba86f24p-26, 0x1.82468446b6824p-25, 0x1.f72e29f84325bp-28,
++    0x1.8624b40c4dbdp-30, 0x1.704f3404f068ep-26, 0x1.4d8a89c750e5ep-26,
++    0x1.a74b29ab4cf62p-26, 0x1.a753e077c2a0fp-26, 0x1.ad49f699bb2cp-26,
++    0x1.a90a852b1926p-25, 0x1.6b48521ba6f93p-26, 0x1.d2ac258f87d03p-31,
++    0x1.2a91124893ecfp-27, 0x1.9fcef32422cbep-26, 0x1.8ca345de441c5p-25,
++    0x1.1d8bee7ba46e1p-25, 0x1.9099f22fdba6ap-26, 0x1.f580c36bea881p-27,
++    0x1.b3d398841740ap-26, 0x1.2999c25159f11p-25, 0x1.68925d901c83bp-25,
++    0x1.15506dadd3e2ap-27, 0x1.22aee6c57304ep-25, 0x1.9b8bc9e8a0387p-29,
++    0x1.fbc9c9f173d24p-25, 0x1.51f8480e3e235p-27, 0x1.6bbcac96535b5p-25,
++    0x1.1f12ae45a1224p-27, 0x1.5e7f6fd0fac9p-26, 0x1.2b5a75abd0e69p-25,
++    0x1.09e2bf5ed7fa1p-25, 0x1.7daf237553d84p-27, 0x1.2f074891ee83dp-30,
++    0x1.b0aa538444196p-25, 0x1.cafa29694426fp-25, 0x1.9df20d22a0797p-25,
++    0x1.40f12f71a1e45p-25, 0x1.9f7490e4bb40bp-25, 0x1.ed9942b84600dp-27,
++    0x1.bdcdaf5cb4656p-27, 0x1.e2cffd89cf44cp-26, 0x1.52486cc2c7b9dp-27,
++    0x1.cc2b44eee3fa4p-25, 0x1.6dc8a80ce9f09p-25, 0x1.9e90d82e90a7ep-28,
++});
++// log(1 + i / 256)
++constexpr auto kLogHead = std::to_array<double>({
++    0, 0x1.ff00aap-9, 0x1.fe02a6p-8, 0x1.7dc475p-7, 0x1.fc0a8bp-7,
++    0x1.3cea44p-6, 0x1.7b91bp-6, 0x1.b9fc02p-6, 0x1.f829bp-6, 0x1.1b0d98p-5,
++    0x1.39e87bp-5, 0x1.58a5bap-5, 0x1.77458fp-5, 0x1.95c83p-5, 0x1.b42dd7p-5,
++    0x1.d276b8p-5, 0x1.f0a30cp-5, 0x1.075983p-4, 0x1.16536ep-4, 0x1.253f62p-4,
++    0x1.341d79p-4, 0x1.42edcbp-4, 0x1.51b073p-4, 0x1.60658ap-4, 0x1.6f0d28p-4,
++    0x1.7da766p-4, 0x1.8c345dp-4, 0x1.9ab424p-4, 0x1.a926d3p-4, 0x1.b78c82p-4,
++    0x1.c5e548p-4, 0x1.d4313dp-4, 0x1.e27076p-4, 0x1.f0a30cp-4, 0x1.fec913p-4,
++    0x1.067151p-3, 0x1.0d77e7p-3, 0x1.147858p-3, 0x1.1b72adp-3, 0x1.2266f1p-3,
++    0x1.29552fp-3, 0x1.303d71p-3, 0x1.371fc2p-3, 0x1.3dfc2bp-3, 0x1.44d2b6p-3,
++    0x1.4ba36fp-3, 0x1.526e5ep-3, 0x1.59338dp-3, 0x1.5ff307p-3, 0x1.66acd4p-3,
++    0x1.6d60fep-3, 0x1.740f8fp-3, 0x1.7ab89p-3, 0x1.815c0ap-3, 0x1.87fa06p-3,
++    0x1.8e928dp-3, 0x1.9525a9p-3, 0x1.9bb362p-3, 0x1.a23bc1p-3, 0x1.a8becfp-3,
++    0x1.af3c94p-3, 0x1.b5b519p-3, 0x1.bc2867p-3, 0x1.c29685p-3, 0x1.c8ff7cp-3,
++    0x1.cf6354p-3, 0x1.d5c216p-3, 0x1.dc1bcap-3, 0x1.e27076p-3, 0x1.e8c025p-3,
++    0x1.ef0adcp-3, 0x1.f550a5p-3, 0x1.fb9186p-3, 0x1.00e6c4p-2, 0x1.040259p-2,
++    0x1.071b85p-2, 0x1.0a324ep-2, 0x1.0d46b5p-2, 0x1.1058bfp-2, 0x1.13687p-2,
++    0x1.1675cap-2, 0x1.1980d2p-2, 0x1.1c898cp-2, 0x1.1f8ff9p-2, 0x1.22941fp-2,
++    0x1.259601p-2, 0x1.2895a1p-2, 0x1.2b9303p-2, 0x1.2e8e2bp-2, 0x1.31871cp-2,
++    0x1.347dd9p-2, 0x1.377266p-2, 0x1.3a64c5p-2, 0x1.3d54fap-2, 0x1.404308p-2,
++    0x1.432ef2p-2, 0x1.4618bcp-2, 0x1.490068p-2, 0x1.4be5f9p-2, 0x1.4ec973p-2,
++    0x1.51aad8p-2, 0x1.548a2cp-2, 0x1.576771p-2, 0x1.5a42abp-2, 0x1.5d1bdbp-2,
++    0x1.5ff307p-2, 0x1.62c82fp-2, 0x1.659b57p-2, 0x1.686c81p-2, 0x1.6b3bb2p-2,
++    0x1.6e08eap-2, 0x1.70d42ep-2, 0x1.739d7fp-2, 0x1.7664e1p-2, 0x1.792a55p-2,
++    0x1.7bedep-2, 0x1.7eaf83p-2, 0x1.816f41p-2, 0x1.842d1dp-2, 0x1.86e919p-2,
++    0x1.89a338p-2, 0x1.8c5b7cp-2, 0x1.8f11e8p-2, 0x1.91c67ep-2, 0x1.947941p-2,
++    0x1.972a34p-2, 0x1.99d958p-2, 0x1.9c86bp-2, 0x1.9f323ep-2, 0x1.a1dc06p-2,
++    0x1.a48409p-2, 0x1.a72a49p-2, 0x1.a9cec9p-2, 0x1.ac718cp-2, 0x1.af1293p-2,
++    0x1.b1b1ep-2, 0x1.b44f77p-2, 0x1.b6eb59p-2, 0x1.b98589p-2, 0x1.bc1e08p-2,
++    0x1.beb4d9p-2, 0x1.c149ffp-2, 0x1.c3dd7ap-2, 0x1.c66f4ep-2, 0x1.c8ff7cp-2,
++    0x1.cb8e07p-2, 0x1.ce1afp-2, 0x1.d0a63ap-2, 0x1.d32fe7p-2, 0x1.d5b7f9p-2,
++    0x1.d83e72p-2, 0x1.dac353p-2, 0x1.dd46ap-2, 0x1.dfc859p-2, 0x1.e24881p-2,
++    0x1.e4c71ap-2, 0x1.e74426p-2, 0x1.e9bfa6p-2, 0x1.ec399dp-2, 0x1.eeb20cp-2,
++    0x1.f128f5p-2, 0x1.f39e5bp-2, 0x1.f6123fp-2, 0x1.f884a3p-2, 0x1.faf588p-2,
++    0x1.fd64f2p-2, 0x1.ffd2ep-2, 0x1.011fabp-1, 0x1.02552ap-1, 0x1.0389eep-1,
++    0x1.04bdf9p-1, 0x1.05f14bp-1, 0x1.0723e5p-1, 0x1.0855c8p-1, 0x1.0986f4p-1,
++    0x1.0ab76bp-1, 0x1.0be72ep-1, 0x1.0d163cp-1, 0x1.0e4498p-1, 0x1.0f7241p-1,
++    0x1.109f39p-1, 0x1.11cb81p-1, 0x1.12f719p-1, 0x1.142202p-1, 0x1.154c3dp-1,
++    0x1.1675cap-1, 0x1.179eabp-1, 0x1.18c6ep-1, 0x1.19ee6bp-1, 0x1.1b154bp-1,
++    0x1.1c3b81p-1, 0x1.1d610fp-1, 0x1.1e85f5p-1, 0x1.1faa34p-1, 0x1.20cdcdp-1,
++    0x1.21f0bfp-1, 0x1.23130dp-1, 0x1.2434b6p-1, 0x1.2555bcp-1, 0x1.26762p-1,
++    0x1.2795e1p-1, 0x1.28b5p-1, 0x1.29d37fp-1, 0x1.2af15fp-1, 0x1.2c0e9ep-1,
++    0x1.2d2b4p-1, 0x1.2e4743p-1, 0x1.2f62a9p-1, 0x1.307d73p-1, 0x1.3197ap-1,
++    0x1.32b133p-1, 0x1.33ca2bp-1, 0x1.34e289p-1, 0x1.35fa4ep-1, 0x1.37117bp-1,
++    0x1.38280fp-1, 0x1.393e0dp-1, 0x1.3a5373p-1, 0x1.3b6844p-1, 0x1.3c7c7fp-1,
++    0x1.3d9026p-1, 0x1.3ea339p-1, 0x1.3fb5b8p-1, 0x1.40c7a4p-1, 0x1.41d8fep-1,
++    0x1.42e9c6p-1, 0x1.43f9fep-1, 0x1.4509a5p-1, 0x1.4618bcp-1, 0x1.472743p-1,
++    0x1.48353dp-1, 0x1.4942a8p-1, 0x1.4a4f85p-1, 0x1.4b5bd6p-1, 0x1.4c679ap-1,
++    0x1.4d72d3p-1, 0x1.4e7d81p-1, 0x1.4f87a3p-1, 0x1.50913cp-1, 0x1.519a4cp-1,
++    0x1.52a2d2p-1, 0x1.53aadp-1, 0x1.54b246p-1, 0x1.55b935p-1, 0x1.56bf9dp-1,
++    0x1.57c57fp-1, 0x1.58cadbp-1, 0x1.59cfb2p-1, 0x1.5ad404p-1, 0x1.5bd7d3p-1,
++    0x1.5cdb1dp-1, 0x1.5ddde5p-1, 0x1.5ee02ap-1, 0x1.5fe1edp-1, 0x1.60e32fp-1,
++    0x1.61e3efp-1, 0x1.62e42ep-1,
++});
++constexpr auto kLogRest = std::to_array<double>({
++    0, 0x1.5885e0250435ap-36, 0x1.620cf11f86ed2p-33, 0x1.f0214edba4a25p-32,
++    0x1.f807c79f3db4ep-36, 0x1.a352ba779a52bp-33, 0x1.f56c46aa49fd5p-32,
++    0x1.ebe465fef5196p-32, 0x1.cf0660099f1f8p-31, 0x1.247b2ff85945dp-30,
++    0x1.3fd7abf5202b6p-30, 0x1.f91c9a918d51ep-30, 0x1.8cb73f118d3cap-31,
++    0x1.d91c7d6fad074p-30, 0x1.1971bec28d14cp-33, 0x1.5b616a423c78ap-30,
++    0x1.162a6617cc971p-37, 0x1.66391c4c06d29p-30, 0x1.d46f5c1d0c4b8p-29,
++    0x1.e14282df1f6d3p-29, 0x1.86f47424a660dp-30, 0x1.d4c8de077753ep-29,
++    0x1.e0c307ed24f1cp-29, 0x1.26ea18763bdd3p-29, 0x1.5cad69737c933p-29,
++    0x1.af62599088901p-29, 0x1.8c66c83d6b2dp-30, 0x1.880ceb36fb30fp-30,
++    0x1.495aac6ca17a4p-29, 0x1.761db4210878cp-29, 0x1.eb78e862bac2fp-29,
++    0x1.9b2cd75790dd9p-30, 0x1.c55e5cbd3d50fp-29, 0x1.162a6617cc971p-36,
++    0x1.dbeabaaa2e519p-32, 0x1.652cb7150c647p-30, 0x1.9a11cb2cd2ee2p-28,
++    0x1.19d0ab1a28813p-29, 0x1.4bd9e80a41811p-29, 0x1.214b596faa3dfp-28,
++    0x1.03fea46980bb8p-28, 0x1.1c8ffa5fd28c7p-28, 0x1.e8f743bcd96c5p-35,
++    0x1.d98c5395315c6p-32, 0x1.996fa3ccfa7b2p-28, 0x1.cd2af2ad13037p-30,
++    0x1.d0da1bd17200ep-30, 0x1.330410ba68b75p-28, 0x1.4f27a790e7c41p-32,
++    0x1.3956a86f6ff1bp-30, 0x1.c6748723551d9p-29, 0x1.500de9326cdfcp-29,
++    0x1.086c848df1b59p-30, 0x1.4357ead6836ffp-31, 0x1.4832442408024p-29,
++    0x1.d10da8154b13dp-28, 0x1.9e8ad68ec826p-28, 0x1.cfbf706abaf18p-28,
++    0x1.fc56ac6326e23p-28, 0x1.9105e3185cf21p-28, 0x1.d017fe5b19ccp-28,
++    0x1.d1f6b48dd13fep-28, 0x1.0b63358a7e73ap-29, 0x1.63063028c211cp-29,
++    0x1.e6a6886b0976p-29, 0x1.c138bb891cd03p-28, 0x1.69f7722b7221ap-28,
++    0x1.57d8fac1a628cp-32, 0x1.c55e5cbd3d50fp-28, 0x1.552d2ff48fe2ep-30,
++    0x1.7b8b26ca431bcp-28, 0x1.92decdc1c5f6dp-29, 0x1.abc7c551aaa8cp-28,
++    0x1.6b540731a354bp-28, 0x1.2d341036b89efp-28, 0x1.f9ab21a3a2e0fp-27,
++    0x1.39c871afb9fbdp-29, 0x1.e6add2c81f64p-28, 0x1.35c95aa313f41p-27,
++    0x1.49d4582f6cc53p-29, 0x1.7574c1c07398fp-27, 0x1.ba846dece9e8dp-27,
++    0x1.6999fafbc68e7p-30, 0x1.c9145e51b0103p-27, 0x1.79ef2cb44850ap-27,
++    0x1.beec73de11275p-31, 0x1.ef4351af5a498p-29, 0x1.5713a493b4a5p-27,
++    0x1.5c23a61385992p-27, 0x1.2a88309f57299p-27, 0x1.530faa9ac8acep-27,
++    0x1.5fec2d792a758p-29, 0x1.5a517a71cbcd7p-28, 0x1.707dc3e1cd9a3p-28,
++    0x1.a1a9f8ef43049p-28, 0x1.409d0276b3674p-27, 0x1.0e2f613e85bd9p-29,
++    0x1.0027433001e5fp-32, 0x1.5dde2836d3265p-28, 0x1.300134d7aaf04p-29,
++    0x1.cb7e0b42724f5p-28, 0x1.d6e93167e6308p-29, 0x1.d1569b1526adbp-28,
++    0x1.e99fc338a1a41p-31, 0x1.eb01394a11b1cp-27, 0x1.4f27a790e7c41p-31,
++    0x1.5ce3ca97b7af9p-29, 0x1.81f0f940ed857p-29, 0x1.d36295d88857cp-27,
++    0x1.1aca1ec4af526p-29, 0x1.45743c7182726p-27, 0x1.3c491aead337ep-29,
++    0x1.aef401a738931p-28, 0x1.1cede76092a29p-29, 0x1.fba8f44f82bb4p-27,
++    0x1.46f5f7f3c3e1ap-27, 0x1.7055f86c9674bp-27, 0x1.b41a92b6b6e1ap-27,
++    0x1.43d162e927628p-27, 0x1.466174013f9b1p-27, 0x1.b05096ad69c62p-28,
++    0x1.0b169150faa58p-27, 0x1.cd98b1df85da7p-28, 0x1.68b507b0f8fa8p-27,
++    0x1.8422df57499bap-27, 0x1.1351586970274p-30, 0x1.17e08acba92eep-30,
++    0x1.6e04314dd0229p-29, 0x1.97f3097e56d1ap-27, 0x1.356e655901286p-28,
++    0x1.cb761457f94d6p-31, 0x1.9af67a85a9dacp-28, 0x1.53410931a909fp-27,
++    0x1.2c587206058f5p-29, 0x1.23bc358899c22p-29, 0x1.d7bf8b6d223cbp-27,
++    0x1.7991ec5197ddbp-27, 0x1.a79e6bb3a9219p-27, 0x1.a4c43ed663ec5p-28,
++    0x1.61b5a1484f438p-27, 0x1.b4e36f7ef0c3ap-27, 0x1.15f026acd0d1bp-30,
++    0x1.f36b535cecf05p-28, 0x1.ffb7fbf3eb5c6p-29, 0x1.e6a6886b0976p-28,
++    0x1.135eb27f5bbc3p-28, 0x1.70be7d6f6fa57p-27, 0x1.ce43cc84ab338p-27,
++    0x1.c01d7aac3bd91p-27, 0x1.5c58d0796106p-27, 0x1.628bcf941456ep-28,
++    0x1.c58b2a8461cd2p-27, 0x1.3071282fb989ap-28, 0x1.20dab6a80f09cp-27,
++    0x1.4f8d84c397b1ep-27, 0x1.0d0ee08599e48p-27, 0x1.d68787e37da36p-30,
++    0x1.66187d591bafcp-28, 0x1.2346600bae772p-29, 0x1.90377d0d61b8ep-28,
++    0x1.f5e0dd966b907p-27, 0x1.9023cb79a00e2p-27, 0x1.4e05158c28ad8p-27,
++    0x1.bfa7b08b18ae4p-28, 0x1.ef1e63db35f67p-27, 0x1.ec2ae39493d4fp-31,
++    0x1.0afe930ab2fap-27, 0x1.25ff8a1810dd4p-29, 0x1.69743fb1a71a5p-27,
++    0x1.f9cc676785571p-26, 0x1.b524da4cbf982p-26, 0x1.a4c8b381535b8p-26,
++    0x1.839be809caf2cp-26, 0x1.0968a1cb82c13p-26, 0x1.eae6a41723fb5p-26,
++    0x1.d9c29a380a4dbp-26, 0x1.094aa0ada625ep-27, 0x1.973ad6fc108cap-26,
++    0x1.747322fdbab97p-27, 0x1.93692fa9d4221p-26, 0x1.c5a992dfbc7d9p-26,
++    0x1.e1f33e102387ap-27, 0x1.64fbef14c048cp-27, 0x1.490f513ca5e3bp-27,
++    0x1.7a6af4d4c799dp-28, 0x1.7574c1c07398fp-26, 0x1.7b133417f8c1cp-26,
++    0x1.feb9e0c176514p-26, 0x1.19f25bb3172f7p-27, 0x1.5f68a7bbfb852p-27,
++    0x1.ee278497929f1p-26, 0x1.ccee006109d58p-26, 0x1.ce081a07bd8b3p-26,
++    0x1.70e12981817b8p-26, 0x1.92ab6d93503dp-29, 0x1.8cb7dd7c3b61ep-26,
++    0x1.efafd0a0b78dap-27, 0x1.e907267c4288ep-26, 0x1.d31ef96780875p-26,
++    0x1.3430dfcd2ad5p-29, 0x1.44d88d75bc1f9p-28, 0x1.bec0f055e04fcp-26,
++    0x1.d85611590b9adp-26, 0x1.320568e583229p-32, 0x1.a891d1772f538p-26,
++    0x1.2edc9dabba74dp-29, 0x1.b9009a1015086p-27, 0x1.2a12a8c5b1a19p-26,
++    0x1.a7885f0fdac85p-28, 0x1.f4ffcd43ac691p-26, 0x1.2243ae2640aadp-26,
++    0x1.46513299035d3p-26, 0x1.b39c3a62dd725p-26, 0x1.ba6dd40049f51p-26,
++    0x1.51d1ed7177409p-27, 0x1.cb0f2fd7f5216p-26, 0x1.ab150cd4e2213p-28,
++    0x1.cfd7bf3193844p-26, 0x1.3fff8455f1dbdp-26, 0x1.fee640b905fc9p-26,
++    0x1.4e2adf548084cp-26, 0x1.b597adc1ecdd2p-28, 0x1.345bd096d3a75p-27,
++    0x1.101b9d2453c8bp-26, 0x1.08ce55cc8c979p-26, 0x1.bbf017e595f71p-26,
++    0x1.7ce733bd393dcp-28, 0x1.33bb0a503f8a1p-29, 0x1.0e2f613e85bd9p-28,
++    0x1.e67555a635b3cp-26, 0x1.ea88df73d5e8bp-29, 0x1.d17e03bda18a8p-28,
++    0x1.b607d76044f7ep-26, 0x1.2adc4e71bc2fcp-26, 0x1.f99dc7362d1d9p-26,
++    0x1.473fa008e6a6ap-26, 0x1.b75bb09cb0985p-29, 0x1.ea04dd10b9abap-26,
++    0x1.802d0d6979674p-26, 0x1.74688ccd99094p-30, 0x1.96f16abb9df22p-27,
++    0x1.6e66df2aa374fp-27, 0x1.e66525ea4550ap-27, 0x1.2d02f34f20cbdp-27,
++    0x1.6cfce65047188p-27, 0x1.9b78c842d58b8p-28, 0x1.735e624c24bc9p-27,
++    0x1.7eba1f7dd1adfp-27, 0x1.86b3e59f65355p-26, 0x1.ce38e637f1b4dp-30,
++    0x1.8d82ec919edc7p-26, 0x1.c52648ddcfa37p-27, 0x1.2482ceae1ac12p-26,
++    0x1.5a312311aba4fp-26, 0x1.11e236329f225p-27, 0x1.b48c8cd2f246cp-26,
++    0x1.efa39ef35793cp-25,
++});
++// log(1 + i / 64), with a shorter head.
++constexpr auto kLog2Head = std::to_array<double>({
++    0, 0x1.fc0a8p-7, 0x1.f8298p-6, 0x1.77458p-5, 0x1.f0a3p-5, 0x1.341d7p-4,
++    0x1.6f0d2p-4, 0x1.a926dp-4, 0x1.e2707p-4, 0x1.0d77ep-3, 0x1.295528p-3,
++    0x1.44d2bp-3, 0x1.5ff3p-3, 0x1.7ab89p-3, 0x1.9525a8p-3, 0x1.af3c9p-3,
++    0x1.c8ff78p-3, 0x1.e2707p-3, 0x1.fb918p-3, 0x1.0a324cp-2, 0x1.1675c8p-2,
++    0x1.22941cp-2, 0x1.2e8e28p-2, 0x1.3a64c4p-2, 0x1.4618bcp-2, 0x1.51aad8p-2,
++    0x1.5d1bd8p-2, 0x1.686c8p-2, 0x1.739d7cp-2, 0x1.7eaf8p-2, 0x1.89a338p-2,
++    0x1.94794p-2, 0x1.9f323cp-2, 0x1.a9cec8p-2, 0x1.b44f74p-2, 0x1.beb4d8p-2,
++    0x1.c8ff7cp-2, 0x1.d32fe4p-2, 0x1.dd46ap-2, 0x1.e74424p-2, 0x1.f128f4p-2,
++    0x1.faf588p-2, 0x1.02552ap-1, 0x1.0723e4p-1, 0x1.0be72ep-1, 0x1.109f38p-1,
++    0x1.154c3cp-1, 0x1.19ee6ap-1, 0x1.1e85f4p-1, 0x1.23130cp-1, 0x1.2795ep-1,
++    0x1.2c0e9ep-1, 0x1.307d72p-1, 0x1.34e288p-1, 0x1.393e0cp-1, 0x1.3d9026p-1,
++    0x1.41d8fep-1, 0x1.4618bcp-1, 0x1.4a4f84p-1, 0x1.4e7d8p-1, 0x1.52a2d2p-1,
++    0x1.56bf9cp-1, 0x1.5ad404p-1, 0x1.5ee02ap-1, 0x1.62e42ep-1,
++});
++constexpr auto kLog2Rest = std::to_array<double>({
++    0, 0x1.61f807c79f3dbp-28, 0x1.873c1980267c8p-25, 0x1.ec65b9f88c69ep-26,
++    0x1.8022c54cc2f99p-26, 0x1.2c37a3a12533p-25, 0x1.15cad69737c93p-25,
++    0x1.d256ab1b285e9p-27, 0x1.b8abcb97a7aa2p-26, 0x1.f34239659a5dcp-25,
++    0x1.e07fd48d30177p-25, 0x1.b32df4799f4f6p-25, 0x1.c29e4f4f21cf8p-25,
++    0x1.086c848df1b59p-30, 0x1.cf456b476413p-27, 0x1.3a02ffcb63398p-25,
++    0x1.1e6a6886b0976p-25, 0x1.b8abcb97a7aa2p-25, 0x1.b578f8aa35552p-25,
++    0x1.139c871afb9fcp-25, 0x1.5d5d30701ce64p-25, 0x1.de7bcb2d12142p-25,
++    0x1.d708e984e1664p-25, 0x1.56945e9c72f36p-26, 0x1.0e2f613e85bdap-29,
++    0x1.cb7e0b42724f6p-28, 0x1.fac04e52846c7p-25, 0x1.e9b14aec442bep-26,
++    0x1.b5de8034e7126p-25, 0x1.dc157e1b259d3p-25, 0x1.b05096ad69c62p-28,
++    0x1.c2116faba4cddp-26, 0x1.65fcc25f95b47p-25, 0x1.a9a08498d485p-26,
++    0x1.de647b1465f77p-25, 0x1.da71b7bf7861dp-26, 0x1.e6a6886b0976p-28,
++    0x1.f0075eab0ef64p-25, 0x1.3071282fb989bp-28, 0x1.0eb43c3f1bed2p-25,
++    0x1.faf06ecb35c84p-26, 0x1.ef1e63db35f68p-27, 0x1.69743fb1a71a5p-27,
++    0x1.c1cdf404e5796p-25, 0x1.094aa0ada625ep-27, 0x1.e2d4c96fde3ecp-25,
++    0x1.2f4d5e9a98f34p-25, 0x1.467c96ecc5cbep-25, 0x1.e7040d03dec5ap-25,
++    0x1.7bebf4282de36p-25, 0x1.289b11aeb783fp-25, 0x1.a891d1772f538p-26,
++    0x1.34f10be1fb591p-25, 0x1.d9ce1d316eb93p-25, 0x1.3562a19a9c442p-25,
++    0x1.4e2adf548084cp-26, 0x1.08ce55cc8c97ap-26, 0x1.0e2f613e85bdap-28,
++    0x1.db03ebb0227bfp-25, 0x1.1b75bb09cb098p-25, 0x1.96f16abb9df22p-27,
++    0x1.5b3f399411c62p-25, 0x1.86b3e59f65355p-26, 0x1.2482ceae1ac12p-26,
++    0x1.efa39ef35793cp-25,
++});
++// clang-format on
++
++struct Windows {
++  // The sine and the cosine of r + rest in [-pi/4, pi/4].
++  ALWAYS_INLINE static double SinPart(double r, double rest) {
++    const double z = r * r;
++    const double p = Polynomial(kSinTail, z);
++    const double cube = r * z;
++    const double t = z * (0.5 * rest - cube * p) - rest;
++    return r - Fma(-cube, kSinCube, t);
++  }
++  ALWAYS_INLINE static double CosPart(double r, double rest) {
++    const double z = r * r;
++    const double half = z * 0.5;
++    const double t = 1.0 - half;
++    const double e = Fma(-r, rest, (1.0 - t) - half);
++    return Fma(Polynomial(kCos, z), z * z, e) + t;
++  }
++
++  ALWAYS_INLINE static double Sin(double x) {
++    const double ax = std::abs(x);
++    if (ax < 0x1.921fb54442d18p-1) {
++      if (ax >= 0x1p-13) {
++        const double z = x * x;
++        return Fma(x * z, Fma(Polynomial(kSinTail, z), z, kSinCube), x);
++      }
++      return ax >= 0x1p-27 ? Fma(-(x * x * x), 0x1.5555555555555p-3, x) : x;
++    }
++    const Reduced a = ReduceByHalfPi(ax);
++    return NegateIf((x < 0) != (a.quadrant >= 2), a.quadrant & 1
++                                                      ? CosPart(a.r, a.rest)
++                                                      : SinPart(a.r, a.rest));
++  }
++
++  ALWAYS_INLINE static double Cos(double x) {
++    const double ax = std::abs(x);
++    if (ax <= 0x1.921fb54442d18p-1) {
++      if (ax >= 0x1p-13) {
++        const double z = x * x;
++        return Fma(Fma(Polynomial(kCos, z), z, -0.5), z, 1.0);
++      }
++      return ax >= 0x1p-27 ? Fma(-(x * 0.5), x, 1.0) : 1.0;
++    }
++    const Reduced a = ReduceByHalfPi(ax);
++    return NegateIf(
++        a.quadrant == 1 || a.quadrant == 2,
++        a.quadrant & 1 ? SinPart(a.r, a.rest) : CosPart(a.r, a.rest));
++  }
++
++  ALWAYS_INLINE static SineAndCosine<double> SinAndCos(double x) {
++    return {Sin(x), Cos(x)};
++  }
++
++  ALWAYS_INLINE static double Tan(double x) {
++    constexpr double kLimit = 0x1.5c28f5c28f5c3p-1;
++    constexpr double kQuarterPi = 0x1.921fb54442d18p-1;
++    constexpr double kQuarterPiRest = 0x1.1a62633145c06p-55;
++    Reduced a = {x, 0, 0};
++    const bool reduced = std::abs(x) >= kQuarterPi;
++    if (reduced) {
++      a = ReduceByHalfPi(std::abs(x));
++    }
++    // Near pi/4: tan(pi/4 - y) = 2 / (1 + tan(y)) - 1
++    double near = 0;
++    if (a.r > kLimit) {
++      near = 1;
++      a.r = (kQuarterPi - a.r) + (kQuarterPiRest - a.rest);
++      a.rest = 0;
++    } else if (a.r < -kLimit) {
++      near = -1;
++      a.r = (kQuarterPi + a.r) + (kQuarterPiRest + a.rest);
++      a.rest = 0;
++    }
++    const double z = Fma(a.rest * a.r, 2.0, a.r * a.r);
++    const double p = Polynomial(kTanTop, z);
++    const double q = Polynomial(kTanBottom, z);
++    double t;
++    double tail = 0;
++    if (reduced) {
++      tail = Fma(p / q * z, a.r, a.rest);
++      t = a.r + tail;
++    } else {
++      t = Fma(a.r, p / q * z, a.r);
++    }
++    if (near != 0) {
++      t = a.quadrant & 1 ? Fma(t / (t - 1.0), 2.0, -1.0) * near
++                         : Fma(-(t / (t + 1.0)), 2.0, 1.0) * near;
++    } else if (a.quadrant & 1) {
++      // -1 / t
++      const double head = Head(t);
++      const double rest = tail - (head - a.r);
++      const double inverse = -1.0 / t;
++      const double inverse_head = Head(inverse);
++      t = Fma(Fma(rest, inverse_head, Fma(head, inverse_head, 1.0)), inverse,
++              inverse_head);
++    }
++    return NegateIf(reduced && x < 0, t);
++  }
++
++  // asin(sqrt(z)) / sqrt(z) - 1 on [0, 1/4]
++  ALWAYS_INLINE static double AsinPart(double z) {
++    return Polynomial(kAsinTop, z) * z / Polynomial(kAsinBottom, z);
++  }
++
++  ALWAYS_INLINE static double Asin(double x) {
++    const double y = std::abs(x);
++    if (y < 0x1p-28) {
++      return x;
++    }
++    double angle;
++    if (y >= 0.5) {
++      const double z = (1.0 - y) * 0.5;
++      const double root = std::sqrt(z);
++      const double part = AsinPart(z);
++      const double head = Head(root);
++      const double tail = Fma(-head, head, z) / (head + root);
++      const double p = Fma(part, root + root, -(kHalfPiRest - (tail + tail)));
++      angle = kHalfPi / 2 - (p - (kHalfPi / 2 - (head + head)));
++    } else {
++      angle = Fma(AsinPart(y * y), y, y);
++    }
++    return NegateIf(x < 0, angle);
++  }
++
++  ALWAYS_INLINE static double Acos(double x) {
++    const double y = std::abs(x);
++    if (y < 0x1p-56) {
++      return kHalfPi;
++    }
++    if (y < 0.5) {
++      return kHalfPi - (x - Fma(-AsinPart(y * y), x, kHalfPiRest));
++    }
++    const double z = (1.0 - y) * 0.5;
++    const double root = std::sqrt(z);
++    const double part = AsinPart(z);
++    if (x < 0) {
++      const double half = Fma(part, root, -kHalfPiRest) + root;
++      return kHalfPi * 2 - (half + half);
++    }
++    const double head = Head(root);
++    const double tail = Fma(-head, head, z) / (head + root);
++    return Fma(part, root + root, tail + tail) + (head + head);
++  }
++
++  ALWAYS_INLINE static double Atan(double x) {
++    const double y = std::abs(x);
++    double t = y;
++    double angle = 0;
++    double rest = 0;
++    if (y > 2.4375) {
++      if (y > 0x1.0dcp62) {
++        return NegateIf(x < 0, kHalfPi);
++      }
++      t = -1.0 / y;
++      angle = kHalfPi;
++      rest = 0x1.1a62633145c06p-54;
++    } else if (y > 1.1875) {
++      t = (y - 1.5) / Fma(1.5, y, 1.0);
++      angle = 0x1.f730bd281f69bp-1;
++      rest = 0x1.007887af0cbbcp-56;
++    } else if (y > 0.6875) {
++      t = (y - 1.0) / (y + 1.0);
++      angle = kHalfPi / 2;
++      rest = 0x1.1a62633145c06p-55;
++    } else if (y > 0.4375) {
++      t = ((y + y) - 1.0) / (y + 2.0);
++      angle = 0x1.dac670561bb4fp-2;
++      rest = 0x1.a2b7f222f65ep-56;
++    }
++    const double z = t * t;
++    const double p = Polynomial(kAtanTop, z) * (z * t);
++    const double q = Polynomial(kAtanBottom, z);
++    return NegateIf(x < 0, angle - ((p / q - rest) - t));
++  }
++
++  ALWAYS_INLINE static double Atan2(double y, double x) {
++    double u = std::abs(x);
++    double v = std::abs(y);
++    const int difference = Exponent(v) - Exponent(u);
++    if (difference > 56) {
++      return NegateIf(y < 0, kHalfPi);
++    }
++    if (difference < -28 && x > 0) {
++      return y / u;
++    }
++    if (difference < -56) {
++      return NegateIf(y < 0, kHalfPi * 2);
++    }
++    const bool swap = u < v;
++    if (swap) {
++      std::swap(u, v);
++    }
++    // atan(v / u) = angle + rest
++    const double quotient = v / u;
++    double angle = 0;
++    double rest = quotient;
++    if (quotient > 0.0625) {
++      const int index = static_cast<int>(Fma(256, quotient, 0.5));
++      const double c = index * 0x1p-8;
++      const double scale =
++          Double(static_cast<uint64_t>(2046 - Exponent(u)) << 52);
++      u *= scale;
++      v *= scale;
++      const double head = Double(Bits(u) & 0xfffffffff8000000);
++      const double r = Fma(-c, u - head, Fma(-head, c, v)) / Fma(v, c, u);
++      const double z = r * r;
++      const double p = Fma(-0x1.99992b9802d7dp-3, z, 0x1.5555555550877p-2) * z;
++      const size_t entry = static_cast<size_t>(index - 16);
++      angle = kAtanHead[entry];
++      rest = Fma(-r, p, kAtanRest[entry] + r);
++    } else if (quotient >= 1e-8) {
++      const double z = quotient * quotient;
++      const double u_head = Head(u);
++      const double head = Head(quotient);
++      const double t = Fma(-u, quotient - head,
++                           Fma(-head, u - u_head, Fma(-u_head, head, v)));
++      double p = Fma(-0x1.70c3192d751c2p-4, z, 0x1.c718839b8c4ebp-4);
++      p = Fma(-p, z, 0x1.2492482bd6be1p-3);
++      p = Fma(-p, z, 0x1.99999999643a3p-3);
++      p = Fma(-p, z, 0x1.5555555555538p-2);
++      rest = Fma(-(z * quotient), p, t / u) + quotient;
++    }
++    if (swap) {
++      angle = kHalfPi - angle;
++      rest = kHalfPiRest - rest;
++    }
++    if (x < 0) {
++      angle = 0x1.921fb5p1 - angle;
++      rest = 0x1.110b4611a6263p-25 - rest;
++    }
++    return NegateIf(y < 0, angle + rest);
++  }
++
++  ALWAYS_INLINE static double Exp(double x) {
++    if (std::abs(x) <= 0x1p-26) {
++      return x + 1.0;
++    }
++    const int n = static_cast<int>(x * 0x1.71547652b82fep6);
++    const double r = Fma(n, -0x1.62e42fefap-7, x) + n * -0x1.cf79abc9e3b39p-46;
++    double p = Polynomial(kExp, r);
++    p = Fma(r * r, p, r);
++    const size_t j = static_cast<size_t>(n & 63);
++    const double power =
++        p * (kPowerHead[j] + kPowerRest[j]) + kPowerRest[j] + kPowerHead[j];
++    return Double(Bits(power) + (static_cast<uint64_t>(int64_t{n >> 6}) << 52));
++  }
++
++  ALWAYS_INLINE static double Log(double x) {
++    if (std::abs(x - 1.0) < 0.0625) {
++      const double r = x - 1.0;
++      double u = r / (2.0 + r);
++      const double correction = r * u;
++      u = u + u;
++      const double z = u * u;
++      const double cube = z * u;
++      const double a = Fma(kLogNear[2], z, kLogNear[3]) * cube;
++      const double b = Fma(kLogNear[0], z, kLogNear[1]);
++      return r + (Fma(b, cube * cube * u, a) - correction);
++    }
++    const uint64_t bits = Bits(x);
++    const double e = Exponent(x) - 1023;
++    // The nearest of 256 parts.
++    const uint64_t part = ((bits & kFractionBits) + 0x80000000000) >> 44;
++    const double half = Double((bits & kFractionBits) | 0x3fe0000000000000);
++    const double r = (Double(part << 44 | 0x3fe0000000000000) - half) *
++                     (512.0 / static_cast<double>(part + 256));
++    const double square = r * r;
++    const double high =
++        Polynomial<3>({0x1.5555555555555p-3, 0x1.999999999999ap-3, 0.25}, r);
++    double p = Fma(Fma(0x1.5555555555555p-2, r, 0.5), square, r);
++    p = Fma(high, square * square, p);
++    return Fma(e, 0x1.62e42ep-1, kLogHead[part]) +
++           (kLogRest[part] + Fma(0x1.efa39ef35793cp-25, e, -p));
++  }
++
++  ALWAYS_INLINE static double Log2(double x) {
++    // 1 / ln(2)
++    constexpr double kHead = 0x1.71544p0;
++    constexpr double kRest = 0x1.b295c17f0bbbep-19;
++    if (x >= 0x1.e0faap-1 && x <= 0x1.1082cp0) {
++      const double r = x - 1.0;
++      const double head = Head(r);
++      double u = r / (r + 2.0);
++      const double correction = u * r;
++      u = u + u;
++      const double z = u * u;
++      double p =
++          ((z * kLogNear[0] + kLogNear[1]) * z + kLogNear[2]) * z + kLogNear[3];
++      p = (p * (z * u) - correction) + (r - head);
++      return ((p * kRest + head * kRest) + p * kHead) + head * kHead;
++    }
++    const uint64_t bits = Bits(x);
++    const double f = Double((bits & kFractionBits) | 0x3fe0000000000000);
++    const uint64_t index = (bits >> 46 & 63) + (bits >> 45 & 1);
++    const double c = static_cast<double>(index + 64) * 0x1p-7;
++    const double d = f - c;
++    const double u = d / (d * 0.5 + c);
++    const double z = u * u;
++    double p = (z * 0x1.249423bd94741p-9 + 0x1.9999999865edep-7) * z +
++               0x1.5555555555557p-4;
++    p = p * z * u;
++    const double head = kLog2Head[index];
++    const double whole = Exponent(x) - 1023 + head * kHead;
++    p = (p + u) + kLog2Rest[index];
++    return whole + ((p * kRest + head * kRest) + p * kHead);
++  }
++
++  ALWAYS_INLINE static double Hypot(double x, double y) {
++    return std::sqrt(x * x + y * y);
++  }
++
++  // The sine and the cosine of r in [-pi/4, pi/4], good enough for a float.
++  ALWAYS_INLINE static double ShortSin(double r) {
++    const double z = r * r;
++    return Fma(Polynomial<4>({0x1.71de3a556c734p-19, -0x1.a01a01a01a01ap-13,
++                              0x1.1111111111111p-7, -0x1.5555555555555p-3},
++                             z),
++               r * z, r);
++  }
++  ALWAYS_INLINE static double ShortCos(double r) {
++    const double z = r * r;
++    return Fma(Polynomial<4>({-0x1.27e4fb7789f5cp-22, 0x1.a01a01a01a019p-16,
++                              -0x1.6c16c16c16c16p-10, 0x1.5555555555555p-5},
++                             z),
++               z * z, 1.0 - z * 0.5);
++  }
++  ALWAYS_INLINE static SineAndCosine<float> SinAndCosf(float x) {
++    const double y = x;
++    const double ay = std::abs(y);
++    if (ay < 0x1p-13) {
++      return {x, 1};
++    }
++    double sine;
++    double cosine;
++    if (ay > kHalfPi / 2) {
++      const int n = static_cast<int>(Fma(ay, 0x1.45f306dc9c883p-1, 0.5));
++      const double r = Fma(-n, 0x1.921fb544p+0, ay) - n * 0x1.0b4611a626331p-34;
++      sine = n & 1 ? ShortCos(r) : ShortSin(r);
++      sine = NegateIf((x < 0) != ((n & 2) != 0), sine);
++      cosine = NegateIf((n + 1) & 2, n & 1 ? ShortSin(r) : ShortCos(r));
++    } else if (ay >= 0x1p-7) {
++      sine = ShortSin(y);
++      cosine = ShortCos(y);
++    } else {
++      sine = Fma(-(y * y * y), 0x1.5555555555555p-3, y);
++      cosine = Fma(-(y * 0.5), y, 1.0);
++    }
++    return {static_cast<float>(sine), static_cast<float>(cosine)};
++  }
++};
++
++}  // namespace
++
++const Library& WindowsLibrary() {
++  return LibraryOf<Windows>();
++}
++
++}  // namespace base::apostate::math
+diff --git a/third_party/blink/renderer/core/css/css_math_expression_node.cc b/third_party/blink/renderer/core/css/css_math_expression_node.cc
+index 5ec66ba..3ccd1c0 100644
+--- a/third_party/blink/renderer/core/css/css_math_expression_node.cc
++++ b/third_party/blink/renderer/core/css/css_math_expression_node.cc
+@@ -36,6 +36,7 @@
+ #include <numeric>
+ #include <tuple>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/enum_set.h"
+ #include "base/memory/values_equivalent.h"
+@@ -2149,7 +2150,7 @@ CSSMathExpressionNode* CSSMathExpressionOperation::CreateExponentialFunction(
+             CSSMathType());
+       }
+       double a = ValueAsNumber(operands[0], error);
+-      value = std::exp(a);
++      value = base::apostate::math::Exp(a);
+       break;
+     }
+     default:
+@@ -3744,7 +3745,7 @@ double CSSMathExpressionOperation::EvaluateOperator(
+     }
+     case CSSMathOperator::kExp: {
+       DCHECK_EQ(operands.size(), 1u);
+-      return std::exp(operands.front());
++      return base::apostate::math::Exp(operands.front());
+     }
+     case CSSMathOperator::kLog: {
+       DCHECK_GE(operands.size(), 1u);
+diff --git a/third_party/blink/renderer/core/css/cssom/css_skew.cc b/third_party/blink/renderer/core/css/cssom/css_skew.cc
+index aa02470..709e7e1 100644
+--- a/third_party/blink/renderer/core/css/cssom/css_skew.cc
++++ b/third_party/blink/renderer/core/css/cssom/css_skew.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/css/cssom/css_skew.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "third_party/blink/renderer/core/css/css_function_value.h"
+ #include "third_party/blink/renderer/core/css/css_primitive_value.h"
+ #include "third_party/blink/renderer/core/css/cssom/css_numeric_value.h"
+@@ -71,8 +72,8 @@ DOMMatrix* CSSSkew::toMatrix(ExceptionState&) const {
+   DCHECK(ax);
+   DCHECK(ay);
+   DOMMatrix* result = DOMMatrix::Create();
+-  result->setM12(std::tan(ay->value()));
+-  result->setM21(std::tan(ax->value()));
++  result->setM12(base::apostate::math::Tan(ay->value()));
++  result->setM21(base::apostate::math::Tan(ax->value()));
+   return result;
+ }
+ 
+diff --git a/third_party/blink/renderer/core/events/pointer_event_util.cc b/third_party/blink/renderer/core/events/pointer_event_util.cc
+index e738202..50060b0 100644
+--- a/third_party/blink/renderer/core/events/pointer_event_util.cc
++++ b/third_party/blink/renderer/core/events/pointer_event_util.cc
+@@ -7,6 +7,7 @@
+ #include <cmath>
+ #include <numbers>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+ 
+@@ -42,9 +43,10 @@ double PointerEventUtil::AzimuthFromTilt(double tilt_x_degrees,
+          abs(tilt_x_degrees) != 90 && abs(tilt_y_degrees) != 90);
+   const double tilt_x_radians = base::DegToRad(tilt_x_degrees);
+   const double tilt_y_radians = base::DegToRad(tilt_y_degrees);
+-  const double tan_x = tan(tilt_x_radians);
+-  const double tan_y = tan(tilt_y_radians);
+-  double azimuth_radians = atan2(tan_y, tan_x);
++  // AliasMode (0267)
++  const double tan_x = base::apostate::math::Tan(tilt_x_radians);
++  const double tan_y = base::apostate::math::Tan(tilt_y_radians);
++  double azimuth_radians = base::apostate::math::Atan2(tan_y, tan_x);
+   azimuth_radians = (azimuth_radians >= 0) ? azimuth_radians
+                                            : (azimuth_radians + kTwoPiDouble);
+ 
+@@ -71,8 +73,9 @@ double PointerEventUtil::AltitudeFromTilt(double tilt_x_degrees,
+     return kPiOverTwoDouble - abs(tilt_x_radians);
+   }
+ 
+-  return atan(1.0 /
+-              sqrt(pow(tan(tilt_x_radians), 2) + pow(tan(tilt_y_radians), 2)));
++  return base::apostate::math::Atan(
++      1.0 / sqrt(pow(base::apostate::math::Tan(tilt_x_radians), 2) +
++                 pow(base::apostate::math::Tan(tilt_y_radians), 2)));
+ }
+ 
+ // static
+diff --git a/third_party/blink/renderer/core/geometry/dom_matrix.cc b/third_party/blink/renderer/core/geometry/dom_matrix.cc
+index ae3a5a5..ea616b9 100644
+--- a/third_party/blink/renderer/core/geometry/dom_matrix.cc
++++ b/third_party/blink/renderer/core/geometry/dom_matrix.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/geometry/dom_matrix.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_dom_matrix_init.h"
+ #include "third_party/blink/renderer/bindings/core/v8/v8_union_string_unrestricteddoublesequence.h"
+@@ -242,7 +243,7 @@ DOMMatrix* DOMMatrix::rotateSelf(double rot_x, double rot_y, double rot_z) {
+ }
+ 
+ DOMMatrix* DOMMatrix::rotateFromVectorSelf(double x, double y) {
+-  matrix_.Rotate(base::RadToDeg(atan2(y, x)));
++  matrix_.Rotate(base::RadToDeg(base::apostate::math::Atan2(y, x)));
+   return this;
+ }
+ 
+diff --git a/third_party/blink/renderer/core/svg/svg_path_parser.cc b/third_party/blink/renderer/core/svg/svg_path_parser.cc
+index e26f155..1ec648c 100644
+--- a/third_party/blink/renderer/core/svg/svg_path_parser.cc
++++ b/third_party/blink/renderer/core/svg/svg_path_parser.cc
+@@ -23,6 +23,7 @@
+ 
+ #include "third_party/blink/renderer/core/svg/svg_path_parser.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/notreached.h"
+ #include "third_party/blink/renderer/core/svg/svg_path_consumer.h"
+ #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
+@@ -249,13 +250,15 @@ bool SVGPathNormalizer::DecomposeArcToCubic(
+     float start_theta = theta1 + i * theta_arc / segments;
+     float end_theta = theta1 + (i + 1) * theta_arc / segments;
+ 
+-    float t = (8 / 6.f) * tanf(0.25f * (end_theta - start_theta));
++    // AliasMode (0267)
++    float t = (8 / 6.f) *
++              base::apostate::math::Tan(0.25f * (end_theta - start_theta));
+     if (!std::isfinite(t))
+       return false;
+-    float sin_start_theta = sinf(start_theta);
+-    float cos_start_theta = cosf(start_theta);
+-    float sin_end_theta = sinf(end_theta);
+-    float cos_end_theta = cosf(end_theta);
++    const auto [sin_start_theta, cos_start_theta] =
++        base::apostate::math::SinAndCos(start_theta);
++    const auto [sin_end_theta, cos_end_theta] =
++        base::apostate::math::SinAndCos(end_theta);
+ 
+     point1 = gfx::PointF(cos_start_theta - t * sin_start_theta,
+                          sin_start_theta + t * cos_start_theta);
+diff --git a/third_party/blink/renderer/core/svg/svg_transform.cc b/third_party/blink/renderer/core/svg/svg_transform.cc
+index a43ffe5..d00baf4 100644
+--- a/third_party/blink/renderer/core/svg/svg_transform.cc
++++ b/third_party/blink/renderer/core/svg/svg_transform.cc
+@@ -20,6 +20,7 @@
+ 
+ #include "third_party/blink/renderer/core/svg/svg_transform.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+ #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
+@@ -136,8 +137,8 @@ const char* TransformTypePrefixForParsing(SVGTransformType type) {
+ gfx::PointF DecomposeRotationCenter(const AffineTransform& matrix,
+                                     float angle) {
+   const double angle_in_rad = base::DegToRad(angle);
+-  const double cos_angle = std::cos(angle_in_rad);
+-  const double sin_angle = std::sin(angle_in_rad);
++  const auto [sin_angle, cos_angle] =
++      base::apostate::math::SinAndCos(angle_in_rad);
+   if (cos_angle == 1)
+     return gfx::PointF();
+   // Solve for the point <cx, cy> from a matrix on the form:
+diff --git a/third_party/blink/renderer/platform/geometry/calculation_expression_node.cc b/third_party/blink/renderer/platform/geometry/calculation_expression_node.cc
+index c28ad85..7d94ad3 100644
+--- a/third_party/blink/renderer/platform/geometry/calculation_expression_node.cc
++++ b/third_party/blink/renderer/platform/geometry/calculation_expression_node.cc
+@@ -382,7 +382,7 @@ CalculationExpressionOperationNode::CreateSimplified(
+             EvaluateSignFunction(value));
+       } else if (op == CalculationOperator::kExp) {
+         return MakeGarbageCollected<CalculationExpressionNumberNode>(
+-            std::exp(value));
++            base::apostate::math::Exp(value));
+       } else if (op == CalculationOperator::kSqrt) {
+         return MakeGarbageCollected<CalculationExpressionNumberNode>(
+             std::sqrt(value));
+@@ -600,7 +600,7 @@ float CalculationExpressionOperationNode::Evaluate(
+       if (operator_ == CalculationOperator::kAbs) {
+         return std::abs(value);
+       } else if (operator_ == CalculationOperator::kExp) {
+-        return std::exp(value);
++        return base::apostate::math::Exp(value);
+       } else if (operator_ == CalculationOperator::kSign) {
+         return EvaluateSignFunction(value);
+       } else {
+diff --git a/third_party/blink/renderer/platform/geometry/math_functions.h b/third_party/blink/renderer/platform/geometry/math_functions.h
+index a8e08d8..e03f068 100644
+--- a/third_party/blink/renderer/platform/geometry/math_functions.h
++++ b/third_party/blink/renderer/platform/geometry/math_functions.h
+@@ -14,12 +14,14 @@
+ #include <type_traits>
+ #include <utility>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/notreached.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/geometry/progress_clamping.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/blink/renderer/platform/runtime_enabled_features.h"
+ #include "ui/gfx/geometry/sin_cos_degrees.h"
++#include "v8/include/v8-claimed-pow.h"
+ 
+ namespace blink {
+ 
+@@ -109,7 +111,7 @@ T TanDegrees(T degrees) {
+   }
+   // Slow path for non-table cases.
+   T x = base::DegToRad(degrees);
+-  return std::tan(x);
++  return base::apostate::math::Tan(x);  // AliasMode (0267), as below
+ }
+ 
+ }  // namespace
+@@ -158,23 +160,24 @@ ValueType EvaluateTrigonometricFunction(
+       return TanDegrees(a);
+     }
+     case OperatorType::kAsin: {
+-      ValueType value = base::RadToDeg(std::asin(a));
++      ValueType value = base::RadToDeg(base::apostate::math::Asin(a));
+       DCHECK(value >= -90 && value <= 90 || std::isnan(value));
+       return value;
+     }
+     case OperatorType::kAcos: {
+-      ValueType value = base::RadToDeg(std::acos(a));
++      ValueType value = base::RadToDeg(base::apostate::math::Acos(a));
+       DCHECK(value >= 0 && value <= 180 || std::isnan(value));
+       return value;
+     }
+     case OperatorType::kAtan: {
+-      ValueType value = base::RadToDeg(std::atan(a));
++      ValueType value = base::RadToDeg(base::apostate::math::Atan(a));
+       DCHECK(value >= -90 && value <= 90 || std::isnan(value));
+       return value;
+     }
+     case OperatorType::kAtan2: {
+       DCHECK(b.has_value());
+-      ValueType value = base::RadToDeg(std::atan2(a, b.value()));
++      ValueType value =
++          base::RadToDeg(base::apostate::math::Atan2(a, b.value()));
+       DCHECK(value >= -180 && value <= 180 || std::isnan(value));
+       return value;
+     }
+@@ -331,9 +334,9 @@ ValueType EvaluateLogFunction(ValueType a, std::optional<ValueType> b) {
+     return 0;
+   }
+   if (b) {
+-    return std::log2(a) / std::log2(*b);
++    return base::apostate::math::Log2(a) / base::apostate::math::Log2(*b);
+   }
+-  return std::log(a);
++  return base::apostate::math::Log(a);
+ }
+ 
+ template <typename ValueType>
+@@ -348,7 +351,11 @@ ValueType EvaluatePowFunction(ValueType a, ValueType b) {
+   if (std::abs(a) == 1 && std::isinf(b)) {
+     return std::numeric_limits<ValueType>::quiet_NaN();
+   }
+-  return std::pow(a, b);
++  if constexpr (std::is_same_v<ValueType, double>) {
++    return v8::PowOfClaimedSystem(a, b);
++  } else {
++    return base::apostate::math::Pow(a, b);
++  }
+ }
+ 
+ // An iteration of evaluation for the hypot() function. `a` is the result of
+@@ -362,7 +369,7 @@ ValueType EvaluateHypotIteration(ValueType a, ValueType b) {
+   if (std::isnan(a) || std::isnan(b)) {
+     return std::numeric_limits<ValueType>::quiet_NaN();
+   }
+-  return std::hypot(a, b);
++  return base::apostate::math::Hypot(a, b);
+ }
+ 
+ // https://drafts.csswg.org/css-values-5/#random-evaluation
+diff --git a/third_party/blink/renderer/platform/transforms/affine_transform.cc b/third_party/blink/renderer/platform/transforms/affine_transform.cc
+index e4550b6..fadcb44 100644
+--- a/third_party/blink/renderer/platform/transforms/affine_transform.cc
++++ b/third_party/blink/renderer/platform/transforms/affine_transform.cc
+@@ -27,6 +27,7 @@
+ 
+ #include "third_party/blink/renderer/platform/transforms/affine_transform.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+ #include "third_party/blink/renderer/platform/wtf/text/format.h"
+@@ -46,6 +47,8 @@
+ 
+ namespace blink {
+ 
++using base::apostate::math::Tan;  // AliasMode (0267)
++
+ double AffineTransform::XScaleSquared() const {
+   return transform_[0] * transform_[0] + transform_[1] * transform_[1];
+ }
+@@ -130,8 +133,7 @@ AffineTransform& AffineTransform::Rotate(double a) {
+ }
+ 
+ AffineTransform& AffineTransform::RotateRadians(double a) {
+-  double cos_angle = cos(a);
+-  double sin_angle = sin(a);
++  const auto [sin_angle, cos_angle] = base::apostate::math::SinAndCos(a);
+   AffineTransform rot(cos_angle, sin_angle, -sin_angle, cos_angle, 0, 0);
+ 
+   PreConcat(rot);
+@@ -162,7 +164,7 @@ AffineTransform& AffineTransform::ScaleNonUniform(double sx, double sy) {
+ }
+ 
+ AffineTransform& AffineTransform::RotateFromVector(double x, double y) {
+-  return RotateRadians(atan2(y, x));
++  return RotateRadians(base::apostate::math::Atan2(y, x));
+ }
+ 
+ AffineTransform& AffineTransform::FlipX() {
+@@ -186,15 +188,15 @@ AffineTransform& AffineTransform::Shear(double sx, double sy) {
+ }
+ 
+ AffineTransform& AffineTransform::Skew(double angle_x, double angle_y) {
+-  return Shear(tan(base::DegToRad(angle_x)), tan(base::DegToRad(angle_y)));
++  return Shear(Tan(base::DegToRad(angle_x)), Tan(base::DegToRad(angle_y)));
+ }
+ 
+ AffineTransform& AffineTransform::SkewX(double angle) {
+-  return Shear(tan(base::DegToRad(angle)), 0);
++  return Shear(Tan(base::DegToRad(angle)), 0);
+ }
+ 
+ AffineTransform& AffineTransform::SkewY(double angle) {
+-  return Shear(0, tan(base::DegToRad(angle)));
++  return Shear(0, Tan(base::DegToRad(angle)));
+ }
+ 
+ gfx::PointF AffineTransform::MapPoint(const gfx::PointF& point) const {
+diff --git a/third_party/blink/renderer/platform/transforms/affine_transform.h b/third_party/blink/renderer/platform/transforms/affine_transform.h
+index 87a77b6..8bcefd6 100644
+--- a/third_party/blink/renderer/platform/transforms/affine_transform.h
++++ b/third_party/blink/renderer/platform/transforms/affine_transform.h
+@@ -29,6 +29,7 @@
+ 
+ #include <string.h>  // for memcpy
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/platform_export.h"
+ #include "third_party/blink/renderer/platform/wtf/allocator/allocator.h"
+@@ -159,11 +160,14 @@ class PLATFORM_EXPORT AffineTransform {
+     return result;
+   }
+ 
+-  [[nodiscard]] static constexpr AffineTransform MakeSkewX(double angle) {
+-    return AffineTransform(1, 0, std::tan(base::DegToRad(angle)), 1, 0, 0);
++  // AliasMode (0267)
++  [[nodiscard]] static AffineTransform MakeSkewX(double angle) {
++    return AffineTransform(
++        1, 0, base::apostate::math::Tan(base::DegToRad(angle)), 1, 0, 0);
+   }
+-  [[nodiscard]] static constexpr AffineTransform MakeSkewY(double angle) {
+-    return AffineTransform(1, std::tan(base::DegToRad(angle)), 0, 1, 0, 0);
++  [[nodiscard]] static AffineTransform MakeSkewY(double angle) {
++    return AffineTransform(1, base::apostate::math::Tan(base::DegToRad(angle)),
++                           0, 1, 0, 0);
+   }
+   [[nodiscard]] static constexpr AffineTransform Translation(double x,
+                                                              double y) {
+diff --git a/third_party/blink/renderer/platform/transforms/rotation.cc b/third_party/blink/renderer/platform/transforms/rotation.cc
+index 870402d..c210ca7 100644
+--- a/third_party/blink/renderer/platform/transforms/rotation.cc
++++ b/third_party/blink/renderer/platform/transforms/rotation.cc
+@@ -21,6 +21,7 @@
+ 
+ #include "third_party/blink/renderer/platform/transforms/rotation.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/geometry/blend.h"
+ #include "ui/gfx/geometry/quaternion.h"
+@@ -50,7 +51,8 @@ gfx::Vector3dF NormalizeAxis(gfx::Vector3dF axis) {
+ 
+ Rotation ComputeRotation(Quaternion q) {
+   double cos_half_angle = q.w();
+-  double interpolated_angle = base::RadToDeg(2 * std::acos(cos_half_angle));
++  double interpolated_angle =
++      base::RadToDeg(2 * base::apostate::math::Acos(cos_half_angle));
+   gfx::Vector3dF interpolated_axis =
+       NormalizeAxis(gfx::Vector3dF(q.x(), q.y(), q.z()));
+   return Rotation(interpolated_axis, interpolated_angle);
+diff --git a/ui/gfx/color_conversions.cc b/ui/gfx/color_conversions.cc
+index aaa3909..e2b4ef1 100644
+--- a/ui/gfx/color_conversions.cc
++++ b/ui/gfx/color_conversions.cc
+@@ -8,6 +8,7 @@
+ #include <numeric>
+ #include <tuple>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/compiler_specific.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "skia/ext/skcms_ext.h"
+@@ -26,12 +27,16 @@ constexpr float kD50_x = 0.9642f;
+ constexpr float kD50_y = 1.0f;
+ constexpr float kD50_z = 0.8251f;
+ 
++// AliasMode (0267)
++using base::apostate::math::Atan2;
++using base::apostate::math::Pow;
++
+ // Power function extended to all real numbers by point symmetry.
+ float powExt(float x, float p) {
+   if (x < 0) {
+-    return -powf(-x, p);
++    return -Pow(-x, p);
+   } else {
+-    return powf(x, p);
++    return Pow(x, p);
+   }
+ }
+ 
+@@ -100,7 +105,7 @@ std::tuple<float, float, float> XYZD50ToLab(float x, float y, float z) {
+     if (t <= delta_limit)
+       return (841.0f / 108.0f) * t + (16.0f / 116.0f);
+     else
+-      return std::pow(t, 1.0f / 3.0f);
++      return Pow(t, 1.0f / 3.0f);
+   };
+ 
+   x = LabTransferFunction(x / kD50_x);
+@@ -263,12 +268,13 @@ std::tuple<float, float, float> XYZD50ToOklab(float x, float y, float z) {
+ }
+ 
+ std::tuple<float, float, float> LchToLab(float l, float c, float h) {
+-  return std::make_tuple(l, c * std::cos(base::DegToRad(h)),
+-                         c * std::sin(base::DegToRad(h)));
++  const auto [sine, cosine] =
++      base::apostate::math::SinAndCos(base::DegToRad(h));
++  return std::make_tuple(l, c * cosine, c * sine);
+ }
+ std::tuple<float, float, float> LabToLch(float l, float a, float b) {
+   return std::make_tuple(l, std::sqrt(a * a + b * b),
+-                         base::RadToDeg(atan2f(b, a)));
++                         base::RadToDeg(Atan2(b, a)));
+ }
+ 
+ std::tuple<float, float, float> SRGBToSRGBLegacy(float r, float g, float b) {
+diff --git a/ui/gfx/geometry/matrix44.cc b/ui/gfx/geometry/matrix44.cc
+index 4b8336c..bf32e57 100644
+--- a/ui/gfx/geometry/matrix44.cc
++++ b/ui/gfx/geometry/matrix44.cc
+@@ -9,6 +9,7 @@
+ #include <type_traits>
+ #include <utility>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "base/containers/span_writer.h"
+@@ -546,11 +547,13 @@ std::optional<DecomposedTransform> Matrix44::Decompose2d() const {
+   // sin(R) = 2*z*w
+   // But sin(2a) = 2 sin(a) cos(a)
+   // sin(R) = 2 sin(R/2) cos(R/2) = 2*z*w ==> w = cos(R/2)
+-  double angle = std::atan2(m12, m11);
++  double angle = base::apostate::math::Atan2(m12, m11);
++  const auto [sin_half, cos_half] =
++      base::apostate::math::SinAndCos(0.5 * angle);
+   decomp.quaternion.set_x(0);
+   decomp.quaternion.set_y(0);
+-  decomp.quaternion.set_z(std::sin(0.5 * angle));
+-  decomp.quaternion.set_w(std::cos(0.5 * angle));
++  decomp.quaternion.set_z(sin_half);
++  decomp.quaternion.set_w(cos_half);
+ 
+   return decomp;
+ }
+diff --git a/ui/gfx/geometry/quaternion.cc b/ui/gfx/geometry/quaternion.cc
+index 56e4d78..84e5c7d 100644
+--- a/ui/gfx/geometry/quaternion.cc
++++ b/ui/gfx/geometry/quaternion.cc
+@@ -8,6 +8,7 @@
+ #include <cmath>
+ #include <numbers>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/strings/stringprintf.h"
+ #include "ui/gfx/geometry/vector3d_f.h"
+ 
+@@ -29,11 +30,11 @@ Quaternion::Quaternion(const Vector3dF& axis, double theta) {
+   normalized.InvScale(length);
+ 
+   theta *= 0.5;
+-  double s = sin(theta);
++  const auto [s, c] = base::apostate::math::SinAndCos(theta);
+   x_ = normalized.x() * s;
+   y_ = normalized.y() * s;
+   z_ = normalized.z() * s;
+-  w_ = cos(theta);
++  w_ = c;
+ }
+ 
+ Quaternion::Quaternion(const Vector3dF& from, const Vector3dF& to) {
+@@ -64,8 +65,9 @@ Quaternion Quaternion::FromAxisAngle(double x,
+   if (std::abs(length) < kEpsilon)
+     return Quaternion(0, 0, 0, 1);
+ 
+-  double scale = std::sin(0.5 * angle) / length;
+-  return Quaternion(scale * x, scale * y, scale * z, std::cos(0.5 * angle));
++  const auto [s, c] = base::apostate::math::SinAndCos(0.5 * angle);
++  double scale = s / length;
++  return Quaternion(scale * x, scale * y, scale * z, c);
+ }
+ 
+ // Adapted from https://www.euclideanspace.com/maths/algebra/realNormedAlgebra/
+@@ -95,10 +97,11 @@ Quaternion Quaternion::Slerp(const Quaternion& to, double t) const {
+     return *this;
+   }
+ 
+-  double half_angle = std::acos(cos_half_angle);
++  double half_angle = base::apostate::math::Acos(cos_half_angle);
+ 
+-  double scaleA = std::sin((1 - t) * half_angle) / sin_half_angle;
+-  double scaleB = std::sin(t * half_angle) / sin_half_angle;
++  double scaleA =
++      base::apostate::math::Sin((1 - t) * half_angle) / sin_half_angle;
++  double scaleB = base::apostate::math::Sin(t * half_angle) / sin_half_angle;
+ 
+   return (scaleA * from) + (scaleB * to);
+ }
+diff --git a/ui/gfx/geometry/sin_cos_degrees.h b/ui/gfx/geometry/sin_cos_degrees.h
+index 4f41ed4..5a6f632 100644
+--- a/ui/gfx/geometry/sin_cos_degrees.h
++++ b/ui/gfx/geometry/sin_cos_degrees.h
+@@ -12,6 +12,7 @@
+ #include <numbers>
+ #include <utility>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ 
+ namespace gfx {
+@@ -77,8 +78,7 @@ inline SinCos SinCosDegrees(double degrees) {
+     }
+ 
+     double rad = base::DegToRad(degrees);
+-    double s = std::sin(rad);
+-    double c = std::cos(rad);
++    auto [s, c] = base::apostate::math::SinAndCos(rad);  // AliasMode (0267)
+ 
+     // 45..135 and -135..-45 can be moved into the opposite areas
+     // simply by flipping the x and y axis (in conjunction with
+@@ -106,7 +106,8 @@ inline SinCos SinCosDegrees(double degrees) {
+   // Slow path for extreme cases.
+   degrees = std::fmod(degrees, 360.0);
+   double rad = base::DegToRad(degrees);
+-  return SinCos{std::sin(rad), std::cos(rad)};
++  const auto [s, c] = base::apostate::math::SinAndCos(rad);
++  return SinCos{s, c};
+ }
+ 
+ }  // namespace gfx
+diff --git a/ui/gfx/geometry/transform.cc b/ui/gfx/geometry/transform.cc
+index 6c0f8d9..54b79dd 100644
+--- a/ui/gfx/geometry/transform.cc
++++ b/ui/gfx/geometry/transform.cc
+@@ -7,6 +7,7 @@
+ #include <array>
+ #include <ostream>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/check_op.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+@@ -35,7 +36,7 @@ namespace {
+ const double kEpsilon = std::numeric_limits<float>::epsilon();
+ 
+ double TanDegrees(double degrees) {
+-  return std::tan(base::DegToRad(degrees));
++  return base::apostate::math::Tan(base::DegToRad(degrees));
+ }
+ 
+ inline bool ApproximatelyZero(double x, double tolerance) {
+diff --git a/ui/gfx/geometry/vector2d_f.cc b/ui/gfx/geometry/vector2d_f.cc
+index 5208139..f57bade 100644
+--- a/ui/gfx/geometry/vector2d_f.cc
++++ b/ui/gfx/geometry/vector2d_f.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <cmath>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/trace_event/typed_macros.h"
+ #include "build/build_config.h"
+@@ -71,14 +72,17 @@ Vector2dF ScaleVector2d(const Vector2dF& v, float x_scale, float y_scale) {
+ }
+ 
+ float Vector2dF::SlopeAngleRadians() const {
+-#if BUILDFLAG(IS_APPLE)
++#if !BUILDFLAG(IS_APPLE)
++  // AliasMode (0267): a claimed Mac has the function with double precision, and
++  // the result of a claimed Windows or Linux is the same with both.
++  if (!base::apostate::math::IsOfAnotherSystem()) {
++    return atan2f(y_, x_);
++  }
++#endif
+   // atan2f(...) returns less accurate results on Mac.
+   // 3.1415925 vs. 3.14159274 for atan2f(0, -50) as an example.
+-  return static_cast<float>(
+-      atan2(static_cast<double>(y_), static_cast<double>(x_)));
+-#else
+-  return atan2f(y_, x_);
+-#endif
++  return static_cast<float>(base::apostate::math::Atan2(
++      static_cast<double>(y_), static_cast<double>(x_)));
+ }
+ 
+ }  // namespace gfx
+diff --git a/v8/include/v8-claimed-pow.h b/v8/include/v8-claimed-pow.h
+index bb4ffbe..f3521c0 100644
+--- a/v8/include/v8-claimed-pow.h
++++ b/v8/include/v8-claimed-pow.h
+@@ -19,6 +19,9 @@ enum class MathPowSystem { kWindows, kMacWithAppleChip, kLinux };
+  */
+ V8_EXPORT void UseMathPowOf(MathPowSystem system);
+ 
++/** |x| to the power of |y| as in that system, for pow() of CSS (0267). */
++V8_EXPORT double PowOfClaimedSystem(double x, double y);
++
+ }  // namespace v8
+ 
+ #endif  // INCLUDE_V8_CLAIMED_POW_H_
+diff --git a/v8/src/numbers/claimed-pow.cc b/v8/src/numbers/claimed-pow.cc
+index f150633..a58e65c 100644
+--- a/v8/src/numbers/claimed-pow.cc
++++ b/v8/src/numbers/claimed-pow.cc
+@@ -829,4 +829,9 @@ void UseMathPowOf(MathPowSystem system) {
+   }
+ }
+ 
++double PowOfClaimedSystem(double x, double y) {
++  using internal::math::g_claimed_pow;
++  return g_claimed_pow ? g_claimed_pow(x, y) : std::pow(x, y);
++}
++
+ }  // namespace v8
