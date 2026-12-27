@@ -1,4 +1,4 @@
-"""The compressed textures that a claimed card lists work on every computer (0262).
+"""A claimed card lists its own WebGL extensions, and the compressed textures among them work, on every computer (0052, 0262).
 
 An Apple chip and an Intel card on Linux read the textures of phones: ASTC, ETC1 and ETC2. The cards of most PCs do
 not, and there the browser decodes them. The pictures and the errors are those of stock Chrome 160 on an Apple chip.
@@ -8,9 +8,11 @@ Google Chrome runs the tests too when CHROME_BIN names one, or google-chrome is 
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -24,6 +26,9 @@ CARDS = {
     "windows-d3d11-nvidia-0947761dfbe9": False,
 }
 PHONES = {"WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_etc", "WEBGL_compressed_texture_etc1"}
+# Drawing in software lacks these, and Chrome 160 lists one more than the captured Chrome 152.
+SOFTWARE_LACKS = {"EXT_disjoint_timer_query", "EXT_disjoint_timer_query_webgl2", "WEBGL_provoking_vertex"}
+NEWER = {"WEBGL_shader_pixel_local_storage"}
 
 ASTC, ETC, PUNCH = "4220755ffb97853a0747cb68fd39dc00", "4a4a2ef000000013", "4b286ef200000013"
 ALPHA, EAC = "c051000000000000", "8042000000000fff"
@@ -157,6 +162,19 @@ def picture(name: str, width: int = 8, height: int = 4, empty: bool = False) -> 
     *_, pixels, colours, zeros = FORMATS[name]
     named = [bytes.fromhex(colour) for colour in colours.split()]
     return [value for y in range(height) for x in range(width) for value in (bytes.fromhex(zeros) if empty or x > 3 else named[int(pixels[y * 4 + x])])]
+
+
+def test_a_claimed_card_lists_the_extensions_that_were_measured_on_it(seen, record):
+    card, answers = seen
+    if not card:
+        pytest.skip("a claimed card only")
+    path = Path(__file__).resolve().parents[1] / "corpus" / "anchors" / f"{card}.json"
+    measured = json.loads(path.read_text(encoding="utf-8"))["capability_cluster"]
+    for kind, row in answers.items():
+        own, listed = set(measured["webgl1" if kind == "webgl" else kind]["extensions"]), set(row["listed"])
+        record[kind] = [sorted(own - listed), sorted(listed - own)]
+        # Fingerprint Pro reports a Windows profile without KHR_parallel_shader_compile as tampered with.
+        assert own - listed <= SOFTWARE_LACKS and listed - own <= NEWER, kind
 
 
 def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record):

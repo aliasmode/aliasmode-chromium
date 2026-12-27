@@ -11,7 +11,7 @@ calling one would fail. Extensions the profile does not claim are
 removed.
 
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 3d2946d19c..c5294980ca 100644
+index 3d2946d19c..a2cb871c86 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -25,7 +25,9 @@
@@ -59,7 +59,7 @@ index 3d2946d19c..c5294980ca 100644
 +  //                                    a page that polls it would never see a
 +  //                                    program finish. Unnecessary anyway on
 +  //                                    the deployment target: patch 0052
-+  //                                    enables it natively on Linux
++  //                                    enables it natively on desktop
 +  //                                    SwiftShader.
 +  static constexpr std::array<std::string_view, 5> kServableWithoutDriver = {
 +      "EXT_render_snorm", "EXT_texture_norm16", "WEBGL_blend_func_extended",
