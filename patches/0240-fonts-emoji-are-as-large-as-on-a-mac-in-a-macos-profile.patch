@@ -18,12 +18,12 @@ index 0b855cb..854999e 100644
      ascent = os2.U16(74);
      descent = os2.U16(76);
    }
--  if (ascent > 0 && descent > 0) {
+-  if (ascent > 0 && descent >= 0) {
 +  // The line of the emoji of macOS follows their pictures, see Fontations.
 +  const bool emoji =
 +      system == System::kMac &&
 +      face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
-+  if (ascent > 0 && descent > 0 && !emoji) {
++  if (ascent > 0 && descent >= 0 && !emoji) {
      metrics.fAscent = -scaled(ascent);
      metrics.fDescent = scaled(descent);
      metrics.fLeading =
