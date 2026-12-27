@@ -26,10 +26,10 @@ index a90f4e386a..badb335c19 100644
  
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.cc b/gpu/command_buffer/service/decoded_webgpu_textures.cc
 new file mode 100644
-index 0000000000..7f7ab8c2bf
+index 0000000000..2e86274c21
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.cc
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,372 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -197,9 +197,11 @@ index 0000000000..7f7ab8c2bf
 +  std::vector<WGPUTextureFormat> view_formats(page_formats.begin(),
 +                                              page_formats.end());
 +  for (WGPUTextureFormat& format : view_formats) {
-+    if (const std::optional<StoredFormat> view = FindStoredFormat(format)) {
-+      format = view->format;
++    const std::optional<StoredFormat> view = FindStoredFormat(format);
++    if (!view) {
++      return procs.deviceCreateTexture(device, &descriptor);
 +    }
++    format = view->format;
 +  }
 +  WGPUTextureDescriptor decoded = descriptor;
 +  decoded.format = stored.format;
@@ -222,13 +224,17 @@ index 0000000000..7f7ab8c2bf
 +    WGPUTexture texture,
 +    const WGPUTextureViewDescriptor* descriptor) const {
 +  const DawnProcTable& procs = dawn::native::GetProcs();
-+  if (!descriptor || !textures_.contains(texture)) {
++  const auto it = textures_.find(texture);
++  if (!descriptor || it == textures_.end()) {
 +    return procs.textureCreateView(texture, descriptor);
 +  }
 +  WGPUTextureViewDescriptor decoded = *descriptor;
-+  if (const std::optional<StoredFormat> view =
-+          FindStoredFormat(descriptor->format)) {
-+    decoded.format = view->format;
++  if (descriptor->format != WGPUTextureFormat_Undefined) {
++    // A view in a format that is not compressed is an error. The compressed
++    // format, which the decoded texture has not, makes it one.
++    const std::optional<StoredFormat> view =
++        FindStoredFormat(descriptor->format);
++    decoded.format = view ? view->format : it->second.format;
 +  }
 +  return procs.textureCreateView(texture, &decoded);
 +}
@@ -257,12 +263,12 @@ index 0000000000..7f7ab8c2bf
 +                                  const WGPUExtent3D* size) const {
 +  const DawnProcTable& procs = dawn::native::GetProcs();
 +  const auto it = textures_.find(destination->texture);
-+  const uint32_t images = size->depthOrArrayLayers;
-+  if (it == textures_.end() || !size->width || !size->height || !images) {
++  if (it == textures_.end()) {
 +    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
 +    return;
 +  }
 +  const Texture& texture = it->second;
++  const uint32_t images = size->depthOrArrayLayers;
 +  const StoredFormat stored = *FindStoredFormat(texture.format);
 +  const uint32_t all_images =
 +      texture.dimension == WGPUTextureDimension_3D
@@ -281,8 +287,14 @@ index 0000000000..7f7ab8c2bf
 +  const uint32_t image_rows = has_image_rows ? layout->rowsPerImage : rows;
 +  const base::CheckedNumeric<size_t> image_pitch =
 +      base::CheckMul(row_pitch, image_rows);
++  base::CheckedNumeric<size_t> needed = 0;
++  if (images) {
++    needed = image_pitch * (images - 1);
++    if (rows) {
++      needed += base::CheckMul(row_pitch, rows - 1) + row_bytes;
++    }
++  }
 +  size_t offset = 0;
-+  size_t last_image = 0;
 +  size_t end = 0;
 +  // Dawn's rules for a compressed texture. The decoded one would take numbers
 +  // that break them, and without bytes of its own for every block a short write
@@ -299,14 +311,22 @@ index 0000000000..7f7ab8c2bf
 +      (!has_image_rows && images > 1) || row_pitch < row_bytes ||
 +      image_rows < rows ||
 +      !base::CheckedNumeric<size_t>(layout->offset).AssignIfValid(&offset) ||
-+      !(image_pitch * (images - 1) + offset).AssignIfValid(&last_image) ||
-+      !(base::CheckMul(row_pitch, rows - 1) + last_image + row_bytes)
-+           .AssignIfValid(&end) ||
-+      end > data_size) {
++      !(needed + offset).AssignIfValid(&end) || end > data_size) {
 +    // No texture has this level, so the page gets its error in any case.
 +    WGPUTexelCopyTextureInfo nowhere = *destination;
 +    nowhere.mipLevel = WGPU_MIP_LEVEL_COUNT_UNDEFINED;
 +    procs.queueWriteTexture(queue, &nowhere, data, data_size, layout, size);
++    return;
++  }
++  if (!rows || !columns || !images) {
++    // Dawn still checks the texture. The page's layout is one of blocks.
++    constexpr WGPUTexelCopyBufferLayout kNoLayout = {
++        .offset = 0,
++        .bytesPerRow = WGPU_COPY_STRIDE_UNDEFINED,
++        .rowsPerImage = WGPU_COPY_STRIDE_UNDEFINED};
++    constexpr WGPUExtent3D kNothing = {0, 0, 0};
++    procs.queueWriteTexture(queue, destination, data, data_size, &kNoLayout,
++                            &kNothing);
 +    return;
 +  }
 +
