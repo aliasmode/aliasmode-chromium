@@ -293,10 +293,10 @@ index 0000000..e652b92
 +#endif  // BASE_APOSTATE_CLAIMED_MATH_H_
 diff --git a/base/apostate/claimed_math_apple.cc b/base/apostate/claimed_math_apple.cc
 new file mode 100644
-index 0000000..d48f493
+index 0000000..71d8b32
 --- /dev/null
 +++ b/base/apostate/claimed_math_apple.cc
-@@ -0,0 +1,1431 @@
+@@ -0,0 +1,1456 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -1626,6 +1626,31 @@ index 0000000..d48f493
 +      b = 0;
 +    }
 +    return std::sqrt(Fma(b, b, a * a));
++  }
++
++  // For |x| < 120. A compiler for macOS makes one call of sin(x) and cos(x), to
++  // a function that rounds another way than each of them.
++  ALWAYS_INLINE static SineAndCosine<float> SinAndCosf(float x) {
++    if (std::abs(x) < 0x1p-12f) {
++      return {x, 1};
++    }
++    const double turns = x * 0x1.45f306dc9c883p-1;
++    const double n = std::nearbyint(turns);
++    const double r = turns - n;
++    const double z = r * r;
++    const double sine =
++        r * 0x1.4bc899499342cp-13 *
++        Fma(z, z + -0x1.c3d3ee4f8713fp+3, 0x1.44921a30f0d80p+5) *
++        Fma(z, z + -0x1.ef09ab49e3a5bp+3, 0x1.e97264e36bd93p+7);
++    const double cosine =
++        0x1.d9c364e9721d5p-11 *
++        Fma(z, z + -0x1.0bc0396540c13p+3, 0x1.d78212789bc11p+2) *
++        Fma(z, z + -0x1.d6f5ade6c8c37p+3, 0x1.2c6b9c7f88fa0p+7);
++    const int quadrant = static_cast<int>(n);
++    const float s = static_cast<float>(NegateIf(quadrant & 2, sine));
++    const float c = static_cast<float>(NegateIf(quadrant & 2, cosine));
++    return quadrant & 1 ? SineAndCosine<float>{c, -s}
++                        : SineAndCosine<float>{s, c};
 +  }
 +
 +  ALWAYS_INLINE static float Tanf(float x) {
