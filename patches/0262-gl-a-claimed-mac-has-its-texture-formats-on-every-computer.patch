@@ -941,10 +941,10 @@ index 07b356d184..ad3a6ab8cd 100644
      bool compressedBaseMipLevelMultipleOfFour = false;
  
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 5d9c8dab9b..9cc381c041 100644
+index 9be79d1082..70354398ef 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
-@@ -189,6 +189,16 @@ void ApplyProfileIntegerCaps(Caps *caps)
+@@ -200,6 +200,16 @@ void ApplyProfileIntegerCaps(Caps *caps)
          }
      }
  
@@ -961,7 +961,7 @@ index 5d9c8dab9b..9cc381c041 100644
      int64_t blockSize = 0;
      if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
      {
-@@ -4747,6 +4757,34 @@ void Context::initCaps()
+@@ -4758,6 +4768,34 @@ void Context::initCaps()
  
      bool disableProgramBinary = mDisplay->getFrontendFeatures().disableProgramBinary.enabled;
  
@@ -996,7 +996,7 @@ index 5d9c8dab9b..9cc381c041 100644
      // If we're capturing application calls for replay, apply some feature limits to increase
      // portability of the trace.
      if (getShareGroup()->getFrameCaptureShared()->enabled() ||
-@@ -4967,6 +5005,12 @@ void Context::updateCaps()
+@@ -4978,6 +5016,12 @@ void Context::updateCaps()
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);

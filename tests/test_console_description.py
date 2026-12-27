@@ -171,6 +171,7 @@ def ours(binary, pytestconfig):
         fingerprint="42", geoip=False, locale=harness.LOCALE, timezone=harness.TIMEZONE,
         headless=not pytestconfig.getoption("--headed"), binary_path=binary,
     )
+    browser.new_page()  # With a window, the browser ends with its last page.
     yield browser
     browser.close()
 

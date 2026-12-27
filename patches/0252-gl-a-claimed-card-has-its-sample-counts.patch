@@ -13,7 +13,7 @@ sample is a picture without multisampling where the card has no such
 count, and RENDERBUFFER_SAMPLES gives the count the page asked for.
 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 5f5925fc3a..5d9c8dab9b 100644
+index d3b1f5a54a..9be79d1082 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
 @@ -27,6 +27,7 @@
@@ -56,7 +56,7 @@ index 5f5925fc3a..5d9c8dab9b 100644
  void ApplyProfileIntegerCaps(Caps *caps)
  {
      ApplyProfilePointSizeCaps(caps);
-@@ -4927,6 +4953,17 @@ void Context::updateCaps()
+@@ -4938,6 +4964,17 @@ void Context::updateCaps()
      int64_t profileMaxSamples       = 0;
      const bool profileLimitsSamples = GetProfileIntegerCap("MAX_SAMPLES", &profileMaxSamples);
  
@@ -74,7 +74,7 @@ index 5f5925fc3a..5d9c8dab9b 100644
      for (GLenum sizedInternalFormat : GetAllSizedInternalFormats())
      {
          TextureCaps formatCaps = mImplementation->getNativeTextureCaps().get(sizedInternalFormat);
-@@ -4970,7 +5007,11 @@ void Context::updateCaps()
+@@ -4981,7 +5018,11 @@ void Context::updateCaps()
              // AliasMode (0187): no format supports a count above the claimed
              // MAX_SAMPLES, so a renderbuffer above it is refused as on the
              // claimed device.
