@@ -1,7 +1,8 @@
 """What the browser claims it also does: limits are enforced, and answers are the ones Chrome gives.
 
 A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit,
-uniform block or pixel is refused (0187). A pixel has as many samples as the claimed card lists (0252). WebCodecs offers no software HEVC decoder, because Chrome has
+uniform block or pixel is refused (0187). A pixel has as many samples as the claimed card lists (0252). A page
+that refuses slow drawing gets a context, because the claimed card is fast (0268). WebCodecs offers no software HEVC decoder, because Chrome has
 none, and decodes no HEVC that it calls unsupported (0182). A sound that a page computes gives the same
 number in every profile, as in every Chrome. The request for a page names the pixel ratio that the page
 reads (0219).
@@ -199,6 +200,17 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
         pytest.skip("no WebGL on this host")
     for name, (limit, at_the_limit, above_it) in limits.items():
         assert at_the_limit and not above_it, (name, limit)
+
+
+@pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
+def test_a_page_that_refuses_slow_drawing_gets_a_context(server, binary, record, platform):
+    """Started without the switches of Playwright, which allow slow drawing."""
+    seen = harness.read_page(server, binary, "software.html", ["--fingerprint=42", f"--fingerprint-platform={platform}",
+                             *(["--ignore-gpu-blocklist"] if sys.platform == "win32" else [])])
+    record.update(renderer=seen["renderer"], context=seen["slow"])
+    if not seen["renderer"]:
+        pytest.skip("no WebGL on this host")
+    assert seen["slow"]
 
 
 def test_a_pixel_has_the_sample_counts_of_the_claimed_card(answers, record, request):

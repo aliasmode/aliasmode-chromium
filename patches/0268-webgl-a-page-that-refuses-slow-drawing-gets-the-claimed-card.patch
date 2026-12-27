@@ -1,0 +1,58 @@
+Subject: [PATCH] webgl: a page that refuses slow drawing gets the claimed card
+
+A page that creates a WebGL context with failIfMajorPerformanceCaveat gets none
+where SwiftShader or Direct3D's software renderer (WARP) draws. On a computer
+without a graphics driver that also happened to a profile that claims a card:
+the page read the name of a fast card, and no context when it asked for a fast
+one.
+
+Such a profile now gets its context. A profile that claims no card, or a
+software renderer, is refused as in stock Chrome.
+
+diff --git a/gpu/ipc/service/gles2_command_buffer_stub.cc b/gpu/ipc/service/gles2_command_buffer_stub.cc
+index 41b7b4d..564e6a1 100644
+--- a/gpu/ipc/service/gles2_command_buffer_stub.cc
++++ b/gpu/ipc/service/gles2_command_buffer_stub.cc
+@@ -5,8 +5,10 @@
+ #include "gpu/ipc/service/gles2_command_buffer_stub.h"
+ 
+ #include <memory>
++#include <string>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/hash/hash.h"
+@@ -53,6 +55,22 @@
+ 
+ namespace gpu {
+ 
++namespace {
++
++// AliasMode (0268): whether the profile claims a graphics card, which draws
++// fast for all that a page can know.
++bool ProfileClaimsGraphicsCard() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->gpu_renderer()) {
++    return false;
++  }
++  const std::string& renderer = *profile->gpu_renderer();
++  return renderer.find("SwiftShader") == std::string::npos &&
++         renderer.find("Microsoft Basic Render Driver") == std::string::npos;
++}
++
++}  // namespace
++
+ GLES2CommandBufferStub::GLES2CommandBufferStub(
+     GpuChannel* channel,
+     const mojom::CreateCommandBufferParams& init_params,
+@@ -121,7 +139,7 @@ gpu::ContextResult GLES2CommandBufferStub::Initialize(
+         (useANGLE == gl::kANGLEImplementationSwiftShaderForWebGLName ||
+          useANGLE == gl::kANGLEImplementationD3D11WarpForWebGLName);
+ 
+-    if (is_software_webgl) {
++    if (is_software_webgl && !ProfileClaimsGraphicsCard()) {
+       LOG(ERROR) << "ContextResult::kFatalFailure: "
+                     "fail_if_major_perf_caveat + software gl";
+       return gpu::ContextResult::kFatalFailure;
