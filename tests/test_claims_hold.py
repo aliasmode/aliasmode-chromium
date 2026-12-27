@@ -1,7 +1,7 @@
 """What the browser claims it also does: limits are enforced, and answers are the ones Chrome gives.
 
-A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit,
-uniform block or pixel is refused (0187). A pixel has as many samples as the claimed card lists (0252). A page
+A WebGL limit a page reads is where the browser stops: one more varying, fragment uniform, texture unit, texel
+of offset, uniform block or pixel is refused, and a shader has the same numbers as constants (0187). A pixel has as many samples as the claimed card lists (0252). A page
 that refuses slow drawing gets a context, because the claimed card is fast (0268). WebCodecs offers no software HEVC decoder, because Chrome has
 none, and decodes no HEVC that it calls unsupported (0182). A sound that a page computes gives the same
 number in every profile, as in every Chrome. The request for a page names the pixel ratio that the page
@@ -20,7 +20,7 @@ PROBE = """async () => {
     const out = {limits: {}};
     const gl = document.createElement('canvas').getContext('webgl2');
     if (gl) {
-        const links = (vertex, fragment) => {
+        const linked = (vertex, fragment) => {
             const program = gl.createProgram();
             for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]]) {
                 const shader = gl.createShader(type);
@@ -28,8 +28,9 @@ PROBE = """async () => {
                 gl.compileShader(shader); gl.attachShader(program, shader);
             }
             gl.linkProgram(program);
-            return gl.getProgramParameter(program, gl.LINK_STATUS);
+            return program;
         };
+        const links = (vertex, fragment) => gl.getProgramParameter(linked(vertex, fragment), gl.LINK_STATUS);
         const varyings = (count) => {
             const names = Array.from({length: count}, (_, i) => `v${i}`);
             return links(names.map((n) => `out vec4 ${n};`).join('') + `void main() { ${names.map((n, i) => `${n} = vec4(${i}.);`).join('')} gl_Position = vec4(0.); }`,
@@ -46,6 +47,9 @@ PROBE = """async () => {
         const holds = (size, make) => { while (gl.getError()) {} make(size); return gl.getError() === gl.NO_ERROR; };
         const texture = (width) => { gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); };
         const buffer = (width) => { gl.bindRenderbuffer(gl.RENDERBUFFER, gl.createRenderbuffer()); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, width, 1); };
+        const offset = (texels) => inFragment(['uniform sampler2D s;', `textureOffset(s, vec2(0.), ivec2(${texels}, 0))`]);
+        const sampler = linked('void main() { gl_Position = vec4(0.); }', 'uniform sampler2D s; out vec4 c; void main() { c = texture(s, vec2(0.)); }');
+        const unit = (number) => { gl.useProgram(sampler); gl.uniform1i(gl.getUniformLocation(sampler, 's'), number); };
         for (const [name, test] of [
             ['MAX_VARYING_VECTORS', varyings],
             ['MAX_FRAGMENT_UNIFORM_VECTORS', uniforms],
@@ -54,12 +58,25 @@ PROBE = """async () => {
             ['MAX_TEXTURE_IMAGE_UNITS', (count) => inFragment(textures(count))],
             ['MAX_VERTEX_UNIFORM_BLOCKS', (count) => inVertex(blocks(count))],
             ['MAX_FRAGMENT_UNIFORM_BLOCKS', (count) => inFragment(blocks(count))],
+            ['MAX_COMBINED_TEXTURE_IMAGE_UNITS', (count) => holds(count - 1, unit)],
+            ['MIN_PROGRAM_TEXEL_OFFSET', offset],
+            ['MAX_PROGRAM_TEXEL_OFFSET', offset],
             ['MAX_TEXTURE_SIZE', (size) => holds(size, texture)],
             ['MAX_RENDERBUFFER_SIZE', (size) => holds(size, buffer)],
         ]) {
             const limit = gl.getParameter(gl[name]);
-            out.limits[name] = [limit, test(limit), test(limit + 1)];
+            out.limits[name] = [limit, test(limit), test(limit + Math.sign(limit))];
         }
+        // An array has an element when the shader's constant is the number that the page reads.
+        out.constants = [
+            ['VertexAttribs', 'MAX_VERTEX_ATTRIBS'], ['VertexUniformVectors', 'MAX_VERTEX_UNIFORM_VECTORS'],
+            ['VertexOutputVectors', 'MAX_VERTEX_OUTPUT_COMPONENTS', 4], ['FragmentInputVectors', 'MAX_FRAGMENT_INPUT_COMPONENTS', 4],
+            ['VertexTextureImageUnits', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS'], ['CombinedTextureImageUnits', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS'],
+            ['TextureImageUnits', 'MAX_TEXTURE_IMAGE_UNITS'], ['FragmentUniformVectors', 'MAX_FRAGMENT_UNIFORM_VECTORS'],
+            ['DrawBuffers', 'MAX_DRAW_BUFFERS'], ['ProgramTexelOffset', 'MAX_PROGRAM_TEXEL_OFFSET'],
+        ].filter(([name, limit, components = 1]) => !links('void main() { gl_Position = vec4(0.); }',
+            `out vec4 c; void main() { float a[gl_Max${name} == ${gl.getParameter(gl[limit]) / components} ? 1 : 0]; a[0] = 1.; c = vec4(a[0]); }`))
+            .map(([name]) => `gl_Max${name}`);
         // How many samples a pixel of each format may have, and a square drawn with each of the counts.
         const samples = (format) => [...gl.getInternalformatParameter(gl.RENDERBUFFER, gl[format], gl.SAMPLES)];
         const framebuffer = (count) => {
@@ -200,6 +217,7 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
         pytest.skip("no WebGL on this host")
     for name, (limit, at_the_limit, above_it) in limits.items():
         assert at_the_limit and not above_it, (name, limit)
+    assert answers["without"]["constants"] == []
 
 
 @pytest.mark.parametrize("platform", ["windows", "macos", "linux"])
