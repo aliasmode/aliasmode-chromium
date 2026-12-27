@@ -470,7 +470,7 @@ index 0000000000..f8fca3f8f4
 +
 +#endif  // GPU_COMMAND_BUFFER_SERVICE_DECODED_WEBGPU_TEXTURES_H_
 diff --git a/gpu/command_buffer/service/webgpu_decoder_impl.cc b/gpu/command_buffer/service/webgpu_decoder_impl.cc
-index a79a4e93ed..eac8e4c88e 100644
+index a79a4e93ed..c482f89559 100644
 --- a/gpu/command_buffer/service/webgpu_decoder_impl.cc
 +++ b/gpu/command_buffer/service/webgpu_decoder_impl.cc
 @@ -46,6 +46,7 @@
@@ -514,7 +514,16 @@ index a79a4e93ed..eac8e4c88e 100644
    // synchronous request in which the wire server reads the new device's
    // features and limits. `limits` chains to `compat_limits` when the page sent
    // them, so it is built in place and never copied.
-@@ -1462,6 +1474,44 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
+@@ -1251,6 +1263,8 @@ class WebGPUDecoderImpl final : public WebGPUDecoder {
+   struct DeviceMetadata {
+     wgpu::AdapterType adapterType;
+     wgpu::BackendType backendType;
++    // The claimed features that the page required and the adapter lacks.
++    std::vector<wgpu::FeatureName> claimedFeatures;
+   };
+   struct DeviceHash {
+     size_t operator()(const wgpu::Device& device) const {
+@@ -1462,6 +1476,44 @@ WebGPUDecoderImpl::WebGPUDecoderImpl(
          std::forward<decltype(args)>(args)...);
    };
  
@@ -559,7 +568,7 @@ index a79a4e93ed..eac8e4c88e 100644
    wire_server_ = DawnWireServer::Create(
        wire_serializer_.get(), memory_transfer_service_.get(), wire_procs);
  
-@@ -1698,32 +1748,31 @@ WGPUBool WebGPUDecoderImpl::AdapterHasFeatureImpl(WGPUAdapter adapter,
+@@ -1698,32 +1750,31 @@ WGPUBool WebGPUDecoderImpl::AdapterHasFeatureImpl(WGPUAdapter adapter,
    if (!IsFeatureExposed(static_cast<wgpu::FeatureName>(feature))) {
      return false;
    }
@@ -607,7 +616,7 @@ index a79a4e93ed..eac8e4c88e 100644
      }
    }
    const size_t count = exposed_features.size();
-@@ -1759,7 +1808,7 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetLimitsImpl(WGPUAdapter adapter,
+@@ -1759,7 +1810,7 @@ WGPUStatus WebGPUDecoderImpl::AdapterGetLimitsImpl(WGPUAdapter adapter,
    const WGPUStatus status =
        dawn::native::GetProcs().adapterGetLimits(adapter, limits);
    const auto* profile = base::apostate::Profile::Get();
@@ -616,7 +625,7 @@ index a79a4e93ed..eac8e4c88e 100644
      ServeClaimedLimits(profile->webgpu_limits(),
                         *reinterpret_cast<wgpu::Limits*>(limits));
    }
-@@ -1809,7 +1858,10 @@ WGPUStatus WebGPUDecoderImpl::DeviceGetLimitsImpl(WGPUDevice device,
+@@ -1809,7 +1860,10 @@ WGPUStatus WebGPUDecoderImpl::DeviceGetLimitsImpl(WGPUDevice device,
                                                    WGPULimits* limits) {
    const WGPUStatus status =
        dawn::native::GetProcs().deviceGetLimits(device, limits);
@@ -628,7 +637,7 @@ index a79a4e93ed..eac8e4c88e 100644
      ReportRequestedLimits(claimed_device_request_->limits,
                            *reinterpret_cast<wgpu::Limits*>(limits));
    }
-@@ -1866,18 +1918,18 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
+@@ -1866,18 +1920,18 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
      }
    }
  
@@ -651,7 +660,19 @@ index a79a4e93ed..eac8e4c88e 100644
          return false;
        }
        claimed.features.push_back(feature);
-@@ -2100,13 +2152,50 @@ bool WebGPUDecoderImpl::use_blocklist() const {
+@@ -2080,7 +2134,10 @@ WGPUFuture WebGPUDecoderImpl::RequestDeviceImpl(
+           adapter_obj.GetInfo(&info);
+           known_device_metadata_.emplace(
+               std::move(device_copy),
+-              DeviceMetadata{info.adapterType, info.backendType});
++              DeviceMetadata{info.adapterType, info.backendType,
++                             claimed_device_request_
++                                 ? claimed_device_request_->features
++                                 : std::vector<wgpu::FeatureName>()});
+         }
+       });
+   // The callback must have been called synchronously. We could allow async
+@@ -2100,13 +2157,52 @@ bool WebGPUDecoderImpl::use_blocklist() const {
  
  const std::set<std::string>* WebGPUDecoderImpl::ClaimedFeatures() const {
    const auto* profile = base::apostate::Profile::Get();
@@ -691,8 +712,10 @@ index a79a4e93ed..eac8e4c88e 100644
 +  const DawnProcTable& procs = dawn::native::GetProcs();
 +  const std::optional<wgpu::FeatureName> feature =
 +      DecodedWebGPUTextures::RequiredFeature(*descriptor);
-+  if (feature && AddsClaimedFeature(*feature) &&
-+      !procs.deviceHasFeature(device, static_cast<WGPUFeatureName>(*feature))) {
++  const auto it = known_device_metadata_.find(wgpu::Device(device));
++  // Without the feature Dawn refuses the texture, as on the claimed card.
++  if (feature && it != known_device_metadata_.end() &&
++      std::ranges::contains(it->second.claimedFeatures, *feature)) {
 +    return decoded_textures_.Create(
 +        device, *descriptor,
 +        procs.deviceHasFeature(device,
