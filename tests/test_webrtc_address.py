@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -18,11 +19,12 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import pytest
 
@@ -41,6 +43,27 @@ HIDDEN = ["udp 2113937151 NAME P typ host network-cost 999",
 SHOWN = ["udp 2122260223 HOST P typ host network-id 1",
          f"udp 1686052607 {GIVEN} P typ srflx raddr HOST rport P network-id 1",
          "tcp 1518280447 HOST 9 typ host tcptype active network-id 1"]
+
+#: Without the requests that Chrome makes at its start, as under Playwright. They would read the proxy setting before the page.
+#: A page without an address may not post to this computer unless the last switch allows it.
+NO_REQUESTS = ["--disable-extensions", "--disable-sync", "--enable-features=SkipListAccountsWithoutGaiaCookies",
+               "--disable-features=AimEnabled,PreconnectToSearch,LocalNetworkAccessChecks"]
+#: Its host candidates, one call after the other.
+FOUR_CALLS = """<!doctype html><script type="module">
+const seen = [];
+for (let call = 0; call < 4; call++) {
+  const connection = new RTCPeerConnection({iceServers: [{urls: "STUN"}]});
+  const gathered = new Promise(resolve => connection.onicecandidate = ({candidate}) => {
+    if (candidate?.type === "host" && candidate.protocol === "udp") seen.push(candidate.candidate);
+    if (!candidate) resolve();
+  });
+  connection.createDataChannel("");
+  await connection.setLocalDescription();
+  await gathered;
+  connection.close();
+}
+await fetch("REPORT", {method: "POST", mode: "no-cors", body: JSON.stringify({seen})});
+</script>"""
 
 
 def own_address() -> str:
@@ -113,7 +136,8 @@ class Network:
             each.close()
 
 
-def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path | None = None) -> SimpleNamespace:
+def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path | None = None,
+        page: str | None = None) -> SimpleNamespace:
     try:
         network = Network()
     except OSError as error:
@@ -142,7 +166,11 @@ def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path |
         query["turn"] = "turn:192.0.2.9:3478?transport=tcp"
     if harness._sandbox_unavailable():
         command.append("--no-sandbox")
-    command.append(f"{server.origin}/webrtc-address.html?{urlencode(query)}")
+    if page:
+        page = page.replace("STUN", network.stun_url).replace("REPORT", f"{server.origin}/?token={token}")
+        command.append("data:text/html," + quote(page))
+    else:
+        command.append(f"{server.origin}/webrtc-address.html?{urlencode(query)}")
     if trace:
         # -D: strace is a child, so ending the process ends the browser.
         command = ["strace", "-D", "-f", "-qq", "-s", "2048", "-e", "trace=sendto,sendmsg,sendmmsg",
@@ -300,6 +328,25 @@ def test_two_connections_of_a_page_connect(launch):
         # A check that comes in before the other side's candidate makes one of its own, which Chrome shows without the address.
         remote = connected["pair"]["remote"]
         assert " typ host" in remote or " redacted-ip.invalid " in remote, connected["pair"]
+
+
+@pytest.mark.parametrize("claim", ["windows", "macos", "linux", "google-chrome"])
+def test_a_page_without_an_address(server, binary, claim):
+    """It can make a call before any request has read the proxy setting, which stays behind the proxy too. The port of
+    each call is one that the claimed system gives out: the next one on Windows, a random one elsewhere."""
+    chrome = claim == "google-chrome"
+    if chrome:
+        binary = os.environ.get("CHROME_BIN") or shutil.which("google-chrome")
+        if not binary:
+            pytest.skip("no Google Chrome: set CHROME_BIN")
+        claim = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    launched = run(server, [*([binary] if chrome else [*ours(binary), f"--fingerprint-platform={claim}"]), *NO_REQUESTS], set(),
+                   proxy=not chrome, page=FOUR_CALLS)
+    ports = [int(candidate.split()[5]) for candidate in launched.result["seen"]]
+    assert len(ports) == 4 and (launched.network.stun_requests > 0) == chrome
+    assert all(port in (range(32768, 61000) if claim == "linux" else range(49152, 65536)) for port in ports), ports
+    in_turn = all(0 < (after - before) % 16384 <= 64 for before, after in itertools.pairwise(ports))
+    assert in_turn == (claim == "windows"), ports
 
 
 @pytest.mark.skipif(not shutil.which("strace"), reason="no strace")

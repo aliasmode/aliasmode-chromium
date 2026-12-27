@@ -7,6 +7,8 @@ direct. With a proxy that cannot carry datagrams, such as HTTP, HTTPS,
 SOCKS4, a multi-hop chain, a PAC script or the system resolver, or a
 SOCKS5 proxy that refuses UDP, WebRTC creates no UDP socket and the page
 gets no UDP candidate. The browser logs each refusal with its reason.
+A page without an address, such as about:blank, can make a call before any
+request has fetched the proxy configuration, so the decision fetches it.
 Rewriting candidate text alone leaves packets arriving from the host's
 real IP, which any peer can read.
 
@@ -1378,7 +1380,7 @@ index 15fd2d0386..7044d9820c 100644
  
    P2PSocket(const P2PSocket&) = delete;
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index 3f1ff92b95..bfde8ca8b6 100644
+index 3f1ff92b95..18d43ba676 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
 @@ -10,6 +10,8 @@
@@ -1424,7 +1426,7 @@ index 3f1ff92b95..bfde8ca8b6 100644
  #include "services/network/proxy_resolving_client_socket_factory.h"
  #include "services/network/public/cpp/p2p_param_traits.h"
  #include "services/network/throttling/throttling_controller.h"
-@@ -63,6 +75,177 @@ const int kMaxSimultaneousSockets = 3000;
+@@ -63,6 +75,181 @@ const int kMaxSimultaneousSockets = 3000;
  const size_t kMinRtcpHeaderLength = 8;
  const size_t kDtlsRecordHeaderLength = 13;
  
@@ -1530,13 +1532,17 @@ index 3f1ff92b95..bfde8ca8b6 100644
 +    // determined here rather than one that can be shown to be direct.
 +    return UdpEgress::kBlocked;
 +  }
++  // The service fetches its configuration for the first request, and a page
++  // without an address, such as about:blank, can make a call before that one.
++  if (!configured->fetched_config().has_value()) {
++    configured->ForceReloadProxyConfig();
++  }
 +  const std::optional<net::ProxyConfigWithAnnotation>& config =
 +      configured->config().has_value() ? configured->config()
 +                                       : configured->fetched_config();
 +  if (!config.has_value()) {
-+    // No configuration has been applied yet, which is the state of a context
-+    // that was never given one.
-+    return UdpEgress::kDirect;
++    // The browser has not sent it yet, so it can still name a proxy.
++    return UdpEgress::kBlocked;
 +  }
 +  if (config->value().HasAutomaticSettings()) {
 +    // A PAC script or WPAD answers per URL, and a peer connection has none.
@@ -1602,7 +1608,7 @@ index 3f1ff92b95..bfde8ca8b6 100644
  bool IsDtlsPacket(base::span<const uint8_t> data) {
    return data.size() >= kDtlsRecordHeaderLength &&
           (data[0] > 19 && data[0] < 64);
-@@ -508,11 +691,48 @@ void P2PSocketManager::CreateSocket(
+@@ -508,11 +695,48 @@ void P2PSocketManager::CreateSocket(
      }
    }
  

@@ -186,7 +186,7 @@ index b776b78705..20979e2227 100644
    IPEndPoint proxy_endpoint_;
    IPEndPoint relay_endpoint_;
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index bfde8ca8b6..d1b09eb631 100644
+index 18d43ba676..422139a0b0 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
 @@ -86,12 +86,10 @@ constexpr char kWebRtcUdpDirectValue[] = "direct";
@@ -206,7 +206,7 @@ index bfde8ca8b6..d1b09eb631 100644
  
  // Annotates the SOCKS5 control connection of a relayed WebRTC UDP socket: the
  // greeting, the optional RFC 1929 sub-negotiation and the UDP ASSOCIATE
-@@ -520,6 +518,24 @@ net::NetworkInterfaceList P2PSocketManager::DoGetNetworkList() {
+@@ -524,6 +522,24 @@ net::NetworkInterfaceList P2PSocketManager::DoGetNetworkList() {
  
  void P2PSocketManager::DoGetDefaultLocalAddresses(
      net::NetworkInterfaceList list) {
@@ -231,7 +231,7 @@ index bfde8ca8b6..d1b09eb631 100644
    DefaultLocalAddresses* default_local_addresses = new DefaultLocalAddresses();
    GetDefaultLocalAddress(
        AF_INET,
-@@ -611,8 +627,95 @@ void P2PSocketManager::SendNetworkList(
+@@ -615,8 +631,95 @@ void P2PSocketManager::SendNetworkList(
      const net::NetworkInterfaceList& list,
      net::IPAddress default_ipv4_local_address,
      net::IPAddress default_ipv6_local_address) {
@@ -328,7 +328,7 @@ index bfde8ca8b6..d1b09eb631 100644
  }
  
  void P2PSocketManager::StartNetworkNotifications(
-@@ -699,7 +802,7 @@ void P2PSocketManager::CreateSocket(
+@@ -703,7 +806,7 @@ void P2PSocketManager::CreateSocket(
        udp_socket_factory;
    if (type == P2P_SOCKET_UDP) {
      net::HostPortPair proxy;
