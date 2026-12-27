@@ -117,7 +117,7 @@ MATHEMATICS_OF = {
                 "svg": "d75e1f66", "pointer": "7261b51a", "hue": "ee91b516", "polar": "4737371e"},
     "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
               "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
-              "svg": "1788a0d3", "pointer": "ea4f5767"},
+              "svg": "1788a0d3", "pointer": "ea4f5767", "hue": "92075542", "polar": "9fbd56e7"},
     "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
               "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
               "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a"},
