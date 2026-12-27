@@ -116,7 +116,7 @@ MATHEMATICS = """async () => {
   // Fingerprint Pro reads this one.
   box.style.width = "calc(1px * sin(66911823500 * (36781 / -0.55 * cos(-30780.497322536891))))"; result.known = box.style.width;
   // The power function of Windows does not give the nearest number here.
-  result.power = color("color(from rgb(8 48 33) srgb-linear rem(r * 16384, 1) rem(g * 16384, 1) rem(b * 16384, 1))").slice(19, -1);
+  result.power = color("color(from rgb(8 48 33) srgb-linear rem(r * 16384, 1) rem(g * 16384, 1) rem(b * 16384, 1))").slice(18, -1);
   result.architecture = (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture;
   return result;
 }"""
