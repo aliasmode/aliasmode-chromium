@@ -1043,10 +1043,10 @@ index cd7376d348..c43781f5f5 100644
    AndroidCharacterFallbackCache android_character_fallback_cache_;
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index fb728517b8..664e4ba57a 100644
+index e1ce927fc6..43c82dd88c 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -303,7 +303,6 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -324,7 +324,6 @@ void FontMetrics::AscentDescentWithHacks(
  #endif
    }
  
@@ -1054,7 +1054,7 @@ index fb728517b8..664e4ba57a 100644
    // We are preserving this ascent hack to match Safari's ascent adjustment
    // in their SimpleFontDataMac.mm, for details see crbug.com/445830.
    // We need to adjust Times, Helvetica, and Courier to closely match the
-@@ -311,13 +310,14 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -332,13 +331,14 @@ void FontMetrics::AscentDescentWithHacks(
    // web standard. The AppKit adjustment of 20% is too big and is
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
@@ -1647,6 +1647,26 @@ index 0dea006f66..d77b907a26 100644
  };
  
  template <bool kUseHarfRust>
+diff --git a/third_party/blink/renderer/platform/fonts/simple_font_data.cc b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
+index 5a7f1f5179..ba068cfe44 100644
+--- a/third_party/blink/renderer/platform/fonts/simple_font_data.cc
++++ b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
+@@ -555,6 +555,15 @@ float SimpleFontData::WidthForGlyph(Glyph glyph) const {
+ 
+   static_assert(sizeof(glyph) == 2, "Glyph id should not be truncated.");
+ 
++#if !BUILDFLAG(IS_APPLE)
++  // AliasMode: Core Text has the width of a glyph, as for the unit `ch` or a
++  // text field, without the tracking that HarfBuzz gives to text.
++  if (FontMetrics::ClaimedSystem() == FontMetrics::System::kMac) {
++    SkFont font = font_;
++    font.setLinearMetrics(false);
++    return SkFontGetWidthForGlyph(font, glyph);
++  }
++#endif
+   return SkFontGetWidthForGlyph(font_, glyph);
+ }
+ 
 diff --git a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc b/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
 index 76e60f8556..90e6ab626a 100644
 --- a/third_party/blink/renderer/platform/fonts/skia/font_cache_skia.cc
@@ -1784,10 +1804,10 @@ index dd8f660c4f..ab4496e81a 100644
    bool use_anti_alias = style_.use_anti_alias;
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 3b1d0b5cc1..40a39aae98 100644
+index dd17f535d1..1b5ec3e7e2 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -525,6 +525,31 @@ void SkTypeface_Fontations::onCharsToGlyphs(SkSpan<const SkUnichar> chars,
+@@ -554,6 +554,31 @@ void SkTypeface_Fontations::onCharsToGlyphs(SkSpan<const SkUnichar> chars,
                                                 chars.size()};
      fontations_ffi::lookup_glyph_or_zero(*fBridgeFontRef, *fMappingIndex,
                                           codepointSlice, toSlice(glyphs));
@@ -1819,7 +1839,7 @@ index 3b1d0b5cc1..40a39aae98 100644
  }
  int SkTypeface_Fontations::onCountGlyphs() const {
      return fontations_ffi::num_glyphs(*fBridgeFontRef);
-@@ -617,6 +642,50 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
+@@ -646,6 +671,50 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
      return new SkrifaLocalizedStrings(fontations_ffi::get_localized_strings(*fBridgeFontRef));
  }
  
@@ -1870,16 +1890,16 @@ index 3b1d0b5cc1..40a39aae98 100644
  class SkFontationsScalerContext : public SkScalerContext {
  public:
      SkFontationsScalerContext(const SkTypeface_Fontations& realTypeface,
-@@ -654,6 +723,8 @@ public:
+@@ -683,6 +752,8 @@ public:
              if (fLibrary == SkFontationsLibrary::kDirectWrite) {
                  fDirectWrite = direct_write_mode(realTypeface, fRec, fScale.y(),
                                                   fSimulatedBold > 0);
-+            } else {
++            } else if (this->isLinearMetrics()) {
 +                fTracking = core_text_tracking(realTypeface, fScale.y());
              }
              if (!fExactOutlines || fDirectWrite.fBitmaps) {
                  fHintingInstance = fontations_ffi::make_mono_hinting_instance(
-@@ -841,7 +912,8 @@ public:
+@@ -870,7 +941,8 @@ public:
              return units > 0 ? EmojiSquare(fScale.y()).width() : 0;
          }
          if (fLibrary == SkFontationsLibrary::kCoreText) {
@@ -1889,11 +1909,12 @@ index 3b1d0b5cc1..40a39aae98 100644
          }
          // The bold of DirectWrite makes a glyph wider, but not one without an outline, as a space.
          const bool bold = fSimulatedBold > 0 && units > 0 &&
-@@ -1562,6 +1634,8 @@ private:
+@@ -1610,6 +1682,9 @@ private:
      DirectWriteMode fDirectWrite;
      // The font of the emoji of macOS, see EmojiSquare.
      bool fCoreTextEmoji = false;
-+    // See core_text_tracking().
++    // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
++    // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
 +    float fTracking = 0;
      bool fDoLinearMetrics = false;
      // Keeping the path extraction target buffers around significantly avoids

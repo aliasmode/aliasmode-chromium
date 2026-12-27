@@ -33,12 +33,34 @@ CHARACTERS = {
     "\u0e01": "Tahoma", "\uac00": "Malgun Gothic", "\u0915": "Nirmala UI", "\u1000": "Myanmar Text",
     "\u13a0": "Gadugi", "\u1200": "Ebrima", "\ua000": "Microsoft Yi Baiti", "\u2654": "Segoe UI Symbol",
 }
-READ = """([same, characters]) => {
+# 1000ex, 1000cap, 1000ch, 1000ic and 100lh: numbers in steps of 1/64 px, in whole pixels for a font with small bitmaps,
+# without a descent, and between the masters of a variable font, which only Windows 11 has.
+UNITS = {
+    "italic 13.3333px Arial": [6911.359, 9540.531, 7413.5, 13333.297, 1500],
+    "9px 'MS Gothic'": [4007.813, 6011.719, 5000, 10000, 900],
+    "15px 'MS PGothic'": [6972.656, 10019.531, 8000, 15000, 1500],
+    "16px Marlett": [8000, 11195.313, 16000, 16000, 1600],
+    **({} if WINDOWS else {"italic 9px 'Sitka Banner'": [3888, 5512, 4564, 9000, 1100]}),
+}
+# The whole pixels of single letters where a font has small bitmaps.
+LETTERS = {
+    "13px 'MS Gothic'": {"0": 7, "水": 14}, "15px 'MS PGothic'": {" ": 5, "0": 8, "H": 10},
+    "13px 'MS PGothic'": {"ｱ": 7, "Ａ": 9}, "13px 'Cambria Math'": {"Q": 9}, "bold 17.5px SimSun": {" ": 10, "水": 18},
+}
+READ = """([same, characters, units, letters]) => {
   const text = document.createElement("canvas").getContext("2d");
   const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
-  const r = { same: {}, characters: {} };
+  const r = { same: {}, characters: {}, units: {}, letters: {} };
   for (const [one, other] of Object.entries(same)) r.same[one] = [wide(one, "Hamburgefonstiv 0123"), wide(other, "Hamburgefonstiv 0123")];
   for (const [letter, font] of Object.entries(characters)) r.characters[letter] = [wide("100px 'Times New Roman'", letter), wide(`100px '${font}'`, letter)];
+  for (const [font, widths] of Object.entries(letters)) r.letters[font] = Object.fromEntries(Object.keys(widths).map((letter) => [letter, wide(font, letter)]));
+  for (const font of units) {
+    const box = document.body.appendChild(document.createElement("div"));
+    box.style.font = font;
+    box.innerHTML = ["1000ex", "1000cap", "1000ch", "1000ic", "100lh"].map((width) => `<p style="position:absolute;width:${width}"></p>`).join("");
+    r.units[font] = [...box.children].map((part) => part.getBoundingClientRect().width);
+    box.remove();
+  }
   // The bold that Windows makes itself is a fiftieth of an em wider.
   r.bold = ["", "bold "].map((style) => wide(`${style}1000px 'MS Gothic'`, "x"));
   return r;
@@ -68,12 +90,15 @@ def page(binary, server, tmp_path):
 
 
 def test_a_font_answers_as_on_windows(page, record):
-    record.update(page.evaluate(READ, [SAME, CHARACTERS]))
+    record.update(page.evaluate(READ, [SAME, CHARACTERS, list(UNITS), LETTERS]))
     for one, (width, other) in record["same"].items():
         assert width == pytest.approx(other, abs=0.01), f"{one} is not {SAME[one]}"
     for letter, (width, other) in record["characters"].items():
         assert width == pytest.approx(other, abs=0.01), f"U+{ord(letter):04X} is not from {CHARACTERS[letter]}"
     assert record["bold"] == pytest.approx([500, 519.53], abs=0.01)
+    assert record["letters"] == LETTERS
+    for font, widths in UNITS.items():
+        assert record["units"][font] == pytest.approx(widths, abs=0.02), font
 
 
 def test_a_font_is_local_under_its_full_names(page, record):

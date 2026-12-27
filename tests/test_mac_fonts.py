@@ -51,10 +51,14 @@ LINES = {"100px Arial": 115, "100px Times": 115, "100px Helvetica": 115, "100px 
          "100px 'PingFang SC'": 140, "100px system-ui": 118, "16px 'Myanmar Sangam MN'": 22}
 # A line above and below its baseline, where one of the two ends in a half: only a CFF font rounds it up.
 HALVES = {"15px 'PT Sans'": [13, 4], "20px AppleGothic": [18, 6], "100px Herculanum": [79, 21], "15px SignPainter": [11, 3]}
-READ = """([same, unlisted, characters, system, lines, halves]) => {
+# 1000ex, 1000cap, 1000ch and 1000ic. Core Text has no tracking in the width of one glyph, two thirds of the ascent for a
+# font without an "x", and no capitals in a font that says -1.
+UNITS = {"italic 16px system-ui": [8421.875, 11273.438, 10078.125, 16000], "9px 'PingFang SC'": [4653.125, 7740, 5286.594, 9000],
+         "16px 'Al Nile'": [8848, 11792, 7296, 16000], "16px 'Corsiva Hebrew'": [8000, 0, 6398.438, 16000]}
+READ = """([same, unlisted, characters, system, lines, halves, units]) => {
   const text = document.createElement("canvas").getContext("2d");
   const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
-  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, halves: {}, hyphen: {} };
+  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, halves: {}, hyphen: {}, units: {} };
   for (const [one, other] of Object.entries(same)) r.same[one] = [one, other].map((font) => wide(font, "Hamburgefonstiv 0123"));
   for (const name of unlisted) r.unlisted[name] = [name, "No Such Font"].map((family) => wide(`100px '${family}'`, "Hamburgefonstiv 0123"));
   for (const [base, letters] of Object.entries(characters)) for (const [letter, font] of Object.entries(letters))
@@ -72,6 +76,13 @@ READ = """([same, unlisted, characters, system, lines, halves]) => {
     text.font = font;
     const box = text.measureText("x");
     r.halves[font] = [box.fontBoundingBoxAscent, box.fontBoundingBoxDescent];
+  }
+  for (const font of units) {
+    const box = document.body.appendChild(document.createElement("div"));
+    box.style.font = font;
+    box.innerHTML = ["1000ex", "1000cap", "1000ch", "1000ic"].map((width) => `<p style="position:absolute;width:${width}"></p>`).join("");
+    r.units[font] = [...box.children].map((part) => part.getBoundingClientRect().width);
+    box.remove();
   }
   // Arial has no hyphen but the minus of the keyboard.
   for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
@@ -103,7 +114,7 @@ def page(binary, server, tmp_path):
 
 
 def test_a_font_answers_as_on_a_mac(page, record):
-    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES), list(HALVES)]))
+    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES), list(HALVES), list(UNITS)]))
     for one, (width, other) in record["same"].items():
         assert width == pytest.approx(other, abs=0.01), f"{one} is not {SAME[one]}"
     for name, (width, other) in record["unlisted"].items():
@@ -116,6 +127,9 @@ def test_a_font_answers_as_on_a_mac(page, record):
     assert record["system"] == pytest.approx(SYSTEM, abs=0.01)
     assert record["lines"] == pytest.approx(LINES, abs=0.01)
     assert record["halves"] == HALVES
+    for font, widths in UNITS.items():
+        # The top of an "x" in a variable font is rounded to 1/64 of a font unit here.
+        assert record["units"][font] == pytest.approx(widths, abs=0.2), font
 
 
 def test_a_font_is_local_under_its_full_names(page, record):

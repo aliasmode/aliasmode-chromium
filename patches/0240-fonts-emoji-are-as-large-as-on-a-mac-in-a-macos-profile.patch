@@ -11,27 +11,27 @@ The font of the emoji now follows these rules where Fontations works by
 those of CoreText, for the width, the box, the picture and the line.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 583548b098..fb728517b8 100644
+index 4fcb0583d6..e1ce927fc6 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -157,7 +157,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+@@ -165,7 +165,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
      ascent = os2.U16(74);
      descent = os2.U16(76);
    }
--  if (ascent > 0 && descent > 0) {
+-  if (ascent > 0 && descent >= 0) {
 +  // The line of the emoji of macOS follows their pictures, see Fontations.
 +  const bool emoji =
 +      system == System::kMac &&
 +      face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
-+  if (ascent > 0 && descent > 0 && !emoji) {
++  if (ascent > 0 && descent >= 0 && !emoji) {
      metrics.fAscent = -scaled(ascent);
      metrics.fDescent = scaled(descent);
      metrics.fLeading =
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 6c05c8eb71..3b1d0b5cc1 100644
+index 8ee8358d3a..dd17f535d1 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -288,6 +288,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+@@ -310,6 +310,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
      return mode;
  }
  
@@ -55,7 +55,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
  }  // namespace
  
  void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library) {
-@@ -624,6 +641,10 @@ public:
+@@ -653,6 +670,10 @@ public:
                  SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
  
          fDoLinearMetrics = this->isLinearMetrics();
@@ -66,7 +66,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
  
          if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
              SkMask::kBW_Format != fRec.fMaskFormat) {
-@@ -816,6 +837,9 @@ public:
+@@ -845,6 +866,9 @@ public:
      float exactAdvance(SkGlyphID glyphId) {
          float units = fontations_ffi::unhinted_advance_width_or_zero(
                  *fBridgeFontRef, fUnitsPerEm, *fBridgeNormalizedCoords, glyphId);
@@ -76,7 +76,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
          if (fLibrary == SkFontationsLibrary::kCoreText) {
              return static_cast<float>(static_cast<double>(units) * fScale.y() / fUnitsPerEm);
          }
-@@ -999,6 +1023,17 @@ protected:
+@@ -1047,6 +1071,17 @@ protected:
                      return mx;
                  }
                  bounds = SkRect::Make(img->imageInfo().bounds());
@@ -94,7 +94,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
              } else if (fontations_ffi::has_alpha_mask(*bitmap_glyph)) {
                  mx.maskFormat = SkMask::kA8_Format;
  
-@@ -1264,6 +1299,16 @@ protected:
+@@ -1312,6 +1347,16 @@ protected:
          canvas.translate(-glyph.left(), -glyph.top());
  
          canvas.clear(SK_ColorTRANSPARENT);
@@ -111,7 +111,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
          canvas.concat(fRemainingMatrix);
  
          if (this->isSubpixel()) {
-@@ -1294,7 +1339,6 @@ protected:
+@@ -1342,7 +1387,6 @@ protected:
              canvas.scale(-1, 1);
          }
  
@@ -119,7 +119,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
          canvas.drawImage(srcImage, 0, 0, sampling);
      }
  
-@@ -1486,6 +1530,15 @@ protected:
+@@ -1534,6 +1578,15 @@ protected:
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutPositionIsValid_Flag);
          setMetric(out_metrics->fStrikeoutThickness, metrics.strikeout_thickness,
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutThicknessIsValid_Flag);
@@ -135,7 +135,7 @@ index 6c05c8eb71..3b1d0b5cc1 100644
      }
  
  private:
-@@ -1507,6 +1560,8 @@ private:
+@@ -1555,6 +1608,8 @@ private:
      // Paths and widths come from the design units, as those of DirectWrite and CoreText.
      bool fExactOutlines = false;
      DirectWriteMode fDirectWrite;
