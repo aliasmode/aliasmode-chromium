@@ -2618,17 +2618,19 @@ index 0000000000..beda8da81e
 +#endif  // BASE_APOSTATE_CLAIMED_MATH_INTERNAL_H_
 diff --git a/base/apostate/claimed_math_ucrt.cc b/base/apostate/claimed_math_ucrt.cc
 new file mode 100644
-index 0000000000..3f832b1a6b
+index 0000000000..d14a27bd5a
 --- /dev/null
 +++ b/base/apostate/claimed_math_ucrt.cc
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,839 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
 +
 +// The functions of the C library of Windows on a processor with FMA3. Most are
 +// those of AMD's math library (https://github.com/amd/win-libm, Copyright (c)
-+// 2002-2019 Advanced Micro Devices, Inc., MIT License).
++// 2002-2019 Advanced Micro Devices, Inc., MIT License). Tanf() and Powf() are
++// those of its next version (https://github.com/amd/aocl-libm-ose, Copyright
++// (C) 2008-2022 Advanced Micro Devices, Inc., BSD 3-Clause License).
 +
 +#include <algorithm>
 +#include <cmath>
@@ -3290,6 +3292,21 @@ index 0000000000..3f832b1a6b
 +    return Double(Bits(power) + (static_cast<uint64_t>(int64_t{n >> 6}) << 52));
 +  }
 +
++  // x = 2^e (1 + part / 256) (1 - r)
++  struct Part {
++    double e;
++    size_t part;
++    double r;
++  };
++  ALWAYS_INLINE static Part NearestPart(double x) {
++    const uint64_t fraction = Bits(x) & kFractionBits;
++    const uint64_t part = (fraction + 0x80000000000) >> 44;
++    const double r = (Double(part << 44 | 0x3fe0000000000000) -
++                      Double(fraction | 0x3fe0000000000000)) *
++                     (512.0 / static_cast<double>(part + 256));
++    return {static_cast<double>(Exponent(x) - 1023), static_cast<size_t>(part),
++            r};
++  }
 +  ALWAYS_INLINE static double Log(double x) {
 +    if (std::abs(x - 1.0) < 0.0625) {
 +      const double r = x - 1.0;
@@ -3302,13 +3319,7 @@ index 0000000000..3f832b1a6b
 +      const double b = Fma(kLogNear[0], z, kLogNear[1]);
 +      return r + (Fma(b, cube * cube * u, a) - correction);
 +    }
-+    const uint64_t bits = Bits(x);
-+    const double e = Exponent(x) - 1023;
-+    // The nearest of 256 parts.
-+    const uint64_t part = ((bits & kFractionBits) + 0x80000000000) >> 44;
-+    const double half = Double((bits & kFractionBits) | 0x3fe0000000000000);
-+    const double r = (Double(part << 44 | 0x3fe0000000000000) - half) *
-+                     (512.0 / static_cast<double>(part + 256));
++    const auto [e, part, r] = NearestPart(x);
 +    const double square = r * r;
 +    const double high =
 +        Polynomial<3>({0x1.5555555555555p-3, 0x1.999999999999ap-3, 0.25}, r);
@@ -3369,6 +3380,15 @@ index 0000000000..3f832b1a6b
 +                             z),
 +               z * z, 1.0 - z * 0.5);
 +  }
++  struct Short {
++    double r;
++    int n;
++  };
++  // x = n pi/2 + r, for x > pi/4.
++  ALWAYS_INLINE static Short ShortReduced(double x) {
++    const int n = static_cast<int>(Fma(x, 0x1.45f306dc9c883p-1, 0.5));
++    return {Fma(-n, 0x1.921fb544p+0, x) - n * 0x1.0b4611a626331p-34, n};
++  }
 +  ALWAYS_INLINE static SineAndCosine<float> SinAndCosf(float x) {
 +    const double y = x;
 +    const double ay = std::abs(y);
@@ -3378,8 +3398,7 @@ index 0000000000..3f832b1a6b
 +    double sine;
 +    double cosine;
 +    if (ay > kHalfPi / 2) {
-+      const int n = static_cast<int>(Fma(ay, 0x1.45f306dc9c883p-1, 0.5));
-+      const double r = Fma(-n, 0x1.921fb544p+0, ay) - n * 0x1.0b4611a626331p-34;
++      const auto [r, n] = ShortReduced(ay);
 +      sine = n & 1 ? ShortCos(r) : ShortSin(r);
 +      sine = NegateIf((x < 0) != ((n & 2) != 0), sine);
 +      cosine = NegateIf((n + 1) & 2, n & 1 ? ShortSin(r) : ShortCos(r));
@@ -3391,6 +3410,47 @@ index 0000000000..3f832b1a6b
 +      cosine = Fma(-(y * 0.5), y, 1.0);
 +    }
 +    return {static_cast<float>(sine), static_cast<float>(cosine)};
++  }
++  ALWAYS_INLINE static float Tanf(float x) {
++    const double ax = std::abs(double{x});
++    const auto [r, n] = ax > kHalfPi / 2 ? ShortReduced(ax) : Short{ax, 0};
++    const double z = r * r;
++    const double tangent =
++        Fma(z * r,
++            Fma(-0x1.19dba6efd6aadp-6, z, 0x1.8a8b0da56cb17p-2) /
++                Polynomial<3>({0x1.2e29003c692d9p-6, -0x1.07266d7b3511bp-1,
++                               0x1.27e84a3e73a2ep+0},
++                              z),
++            r);
++    return static_cast<float>(
++        NegateIf(std::signbit(x), n & 1 ? -1.0 / tangent : tangent));
++  }
++  ALWAYS_INLINE static float Powf(float x, float y) {
++    double r = double{x} - 1.0;
++    double log;
++    if (std::abs(r) < 0.0625) {
++      double u = r / (r + 2.0);
++      const double correction = u * r;
++      u = u + u;
++      const double z = u * u;
++      const double cube = u * z;
++      log = r + (z * z * cube * (z * kLogNear[0] + kLogNear[1]) +
++                 cube * (z * kLogNear[2] + kLogNear[3]) - correction);
++    } else {
++      const auto [e, part, rest] = NearestPart(x);
++      log = e * 0x1.62e42fefa39efp-1 + (kLogHead[part] + kLogRest[part]) -
++            rest * Fma(Fma(0x1.5555555555555p-2, rest, 0.5), rest, 1.0);
++    }
++    const double power = log * y;
++    constexpr double kShift = 0x1.8p52;
++    const double n = (power * 0x1.71547652b82fep6 + kShift) - kShift;
++    r = Fma(-n, 0x1.62e42fefa39efp-7, power);
++    r = r * Fma(Fma(0x1.5555555555555p-3, r, 0.5), r, 1.0);
++    const int64_t m = static_cast<int64_t>(n);
++    const size_t j = static_cast<size_t>(m & 63);
++    const double scale = kPowerHead[j] + kPowerRest[j];
++    return static_cast<float>(Double(Bits(Fma(r, scale, scale)) +
++                                     (static_cast<uint64_t>(m >> 6) << 52)));
 +  }
 +};
 +
