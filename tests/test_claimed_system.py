@@ -115,6 +115,8 @@ MATHEMATICS = """async () => {
   }
   // Fingerprint Pro reads this one.
   box.style.width = "calc(1px * sin(66911823500 * (36781 / -0.55 * cos(-30780.497322536891))))"; result.known = box.style.width;
+  // The power function of Windows does not give the nearest number here.
+  result.power = color("color(from rgb(8 48 33) srgb-linear rem(r * 16384, 1) rem(g * 16384, 1) rem(b * 16384, 1))").slice(19, -1);
   result.architecture = (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture;
   return result;
 }"""
@@ -122,14 +124,14 @@ MATHEMATICS_OF = {
     "windows": {"known": "calc(-0.34202px)", "sin": "4e55e9a5", "cos": "fd6c5ec3", "tan": "f007be75", "exp": "1263560c", "hypot": "6aa68e71",
                 "asin": "6f0835a9", "acos": "8c10d320", "atan": "41490b76", "rotate": "80166262", "skew": "644fdfe0", "canvas": "b481c7cc",
                 "svg": "d75e1f66", "line": "32fbefdf", "letters": "212bb645", "pointer": "7261b51a", "hue": "ee91b516",
-                "polar": "4737371e", "spaces": "0bc346d5"},
+                "polar": "4737371e", "spaces": "0bc346d5", "power": "0.783966 0.259064 0.176239"},
     "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
               "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
               "svg": "1788a0d3", "line": "22206c02", "letters": "82a7abb1", "pointer": "ea4f5767", "hue": "92075542",
-              "polar": "9fbd56e7", "spaces": "fe2bf47b"},
+              "polar": "9fbd56e7", "spaces": "fe2bf47b", "power": "0.783958 0.259064 0.17627"},
     "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
               "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
-              "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a", "spaces": "f79c046a"},
+              "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a", "spaces": "f79c046a", "power": "0.783958 0.259064 0.17627"},
 }
 # The bits of a NaN that a page computes in every way it can, and of one that it wrote itself.
 NAN = """async () => {
