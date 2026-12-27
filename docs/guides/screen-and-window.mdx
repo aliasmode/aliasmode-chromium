@@ -167,7 +167,7 @@ That output is from an Apple silicon Mac. In a `linux/amd64` container the same 
 
 ## Set the screen size
 
-`--fingerprint-screen-width` and `--fingerprint-screen-height` set the screen in CSS pixels, from 1 to 65535. The seed still picks everything else, and the browser works out the available area from the size you set.
+`--fingerprint-screen-width` and `--fingerprint-screen-height` set the screen in CSS pixels, from 1 to 65535. The seed still picks everything else, and the browser works out the available area from the size you set. With [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue), `devicePixelRatio` is one with which a display of that size is sold: 1920x1080 is not shown at 1.25, which would be a display of 2400x1350 pixels.
 
 <CodeGroup>
 ```python Python

@@ -567,6 +567,18 @@ class CompositionTests(unittest.TestCase):
                     self.assertEqual(first["profile"].get(section), profile.get(section), section)
         self.assertLessEqual({"gen-12lp", "turing", "blackwell"}, architectures)
 
+    def test_gpu_catalogue_2_gives_a_windows_profile_the_fonts_of_its_language(self) -> None:
+        """Mirror of patch 0270: Windows installs the supplemental fonts of a language with the language."""
+        for locale, language in (("en-US", None), ("ko-KR", "korean"), ("ja-JP,ja,en", "japanese"),
+                                 ("zh-CN", "chinese-simplified"), ("zh-HK", "chinese-traditional"),
+                                 ("he-IL", "hebrew"), ("hi-IN", "south-asian"), ("km-KH", "other-scripts")):
+            for seed in range(12):
+                config = dict(BASE_CONFIG, fingerprint=f"language-{seed}", fingerprint_locale=locale)
+                first, second = (set(resolver.resolve_with_diagnostics(dict(config, gpu_catalogue=table))
+                                     ["diagnostics"]["axes"]["font_packs"]["options"]) for table in (1, 2))
+                own = {f"windows-{language}-supplemental"} if language else set()
+                self.assertEqual(first | own, second, (locale, seed))
+
     def test_gpu_catalogue_2_counts_the_memory_the_host_was_sold_with(self) -> None:
         """Mirror of patch 0251: a PC with 32 GB reports 31.8, and stock Chrome reads 32 there."""
         gib = 1024 ** 3

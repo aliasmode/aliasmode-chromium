@@ -1,4 +1,5 @@
 """The browser draws the GPU, the CPU threads and the memory the tables in this repository give, from both GPU tables.
+With the second one a Windows profile has the fonts of its language too, and a claimed screen is a display that is sold.
 
 A build that compiled older tables than the ones here fails: the switch for the second table then stops the
 browser at start, or a seed names another GPU.
@@ -48,3 +49,35 @@ def test_the_browser_draws_the_gpu_of_the_table(binary, record, platform, catalo
     got = {seed: rows for seed, (_, rows) in drawn.items()}
     record.update(drawn=got)
     assert got == wanted
+
+
+@pytest.mark.parametrize("locale", ["en-US", "ko-KR", "ja-JP", "zh-CN", "zh-TW,zh", "th-TH", "he-IL", "ar-EG"])
+def test_a_windows_profile_has_the_fonts_of_its_language(binary, record, locale):
+    launch = harness.Launch(persona="windows", seed="7", locale=locale, args=["--fingerprint-gpu-catalogue=2"])
+    text = harness.explain(binary, launch)
+    record["drawn"] = re.findall(r"^font_packs/(\S+)", text, re.M)
+    assert record["drawn"] == profile_resolver.resolve_with_diagnostics({
+        "fingerprint": "7", "fingerprint_platform": "windows", "fingerprint_locale": locale, "gpu_catalogue": 2,
+    })["diagnostics"]["axes"]["font_packs"]["options"]
+
+
+@pytest.mark.parametrize("platform, width, height, wanted", [
+    ("windows", 3440, 1440, {1}),
+    ("windows", 1440, 960, {1.5}),  # 2160x1440 pixels
+    ("macos", 3440, 1440, {1}),
+    ("macos", 1920, 1080, {1, 2}),
+    ("macos", 1470, 956, {2}),  # a MacBook scales its picture
+])
+def test_a_claimed_screen_is_a_display_that_is_sold(binary, record, platform, width, height, wanted):
+    panels = {option["id"]: option["value"]["screen"]["device_pixel_ratio"]
+              for panel in profile_resolver.load_dispersion()["panel"]["option_sets"] for option in panel["options"]}
+    args = ["--fingerprint-gpu-catalogue=2", f"--fingerprint-screen-width={width}", f"--fingerprint-screen-height={height}"]
+
+    def ratio(seed):
+        text = harness.explain(binary, harness.Launch(persona=platform, seed=seed, args=args))
+        rows = dict(re.findall(r"^(panel|screen.device_pixel_ratio)\s+\S+\s+\S+\s+(\S+)", text, re.M))
+        return float(rows.get("screen.device_pixel_ratio", panels[rows["panel"]]))
+
+    with ThreadPoolExecutor(4) as pool:
+        record["ratios"] = dict(zip(SEEDS, pool.map(ratio, SEEDS)))
+    assert set(record["ratios"].values()) == wanted

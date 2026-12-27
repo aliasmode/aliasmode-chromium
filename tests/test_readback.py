@@ -70,8 +70,8 @@ def test_readback_is_exact_with_noise(persona_seed, probes, record):
 # routes it keeps exact where the renderer process rasterises the canvas: a canvas a page asks for
 # with willReadFrequently, and every canvas on a host with no GPU. A GPU rasteriser draws a canvas
 # circle and an SVG one with different code, and stock Chrome differs there too.
-EVERY_CANVAS = ("svgGradients", "twoStarts", "circleInside", "svgInside", "readToDataURL", "readToBlob", "readImageBitmap", "readOffscreen",
-                "readConvertToBlob", "readCaptureStream")
+EVERY_CANVAS = ("svgGradients", "twoStarts", "circleInside", "svgInside", "gradientOutside", "readToDataURL", "readToBlob",
+                "readImageBitmap", "readOffscreen", "readConvertToBlob", "readCaptureStream")
 
 # On a Linux host with no GPU the renderer process rasterises every 2D canvas. With these switches
 # a GPU process rasterises the ordinary canvas, on SwiftShader, so the route through the serialiser

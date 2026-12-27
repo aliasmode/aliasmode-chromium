@@ -1,0 +1,135 @@
+Subject: [PATCH] compose: a Windows profile has the fonts of its language
+
+Windows installs the supplemental fonts of a language together with that
+language: a Chinese Windows has SimHei and KaiTi, a Korean one Batang and Gulim.
+The seed drew each of these packs in one profile of ten whatever its language
+was, so most Chinese profiles on a Chinese computer hid the fonts that every
+such computer has.
+
+Under --fingerprint-gpu-catalogue=2 a profile has the pack of the language that
+--fingerprint-locale names. The other packs follow the seed as before, and a
+page still sees only fonts that the computer has.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 89f8a0e851..c00274250f 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -36,6 +36,7 @@
+ #include "base/notreached.h"
+ #include "base/process/process.h"
+ #include "base/rand_util.h"
++#include "base/strings/strcat.h"
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
+@@ -1066,6 +1067,38 @@ bool SubsetIncluded(uint64_t value, uint32_t percent) {
+   return ScaleToRange(value, 100) < percent;
+ }
+ 
++// AliasMode (0270): whether Windows installs this font pack with the language.
++bool WindowsAddsPackForLanguage(std::string_view pack, std::string_view tag) {
++  const std::string_view language = tag.substr(0, tag.find('-'));
++  if (language == "zh") {
++    const bool traditional = tag.ends_with("-TW") || tag.ends_with("-HK") ||
++                             tag.ends_with("-MO") ||
++                             tag.find("-Hant") != std::string_view::npos;
++    return pack == (traditional ? "windows-chinese-traditional-supplemental"
++                                : "windows-chinese-simplified-supplemental");
++  }
++  static constexpr struct {
++    std::string_view pack;
++    std::string_view languages;
++  } kPacks[] = {
++      {"windows-japanese-supplemental", " ja "},
++      {"windows-korean-supplemental", " ko "},
++      {"windows-thai-supplemental", " th "},
++      {"windows-hebrew-supplemental", " he iw "},
++      {"windows-arabic-supplemental", " ar ckb fa ku prs ps sd ug ur "},
++      {"windows-south-asian-supplemental",
++       " as bn gu hi kn kok ml mr ne or pa sa si ta te "},
++      {"windows-other-scripts-supplemental", " am chr iu km lo syr ti "},
++  };
++  for (const auto& entry : kPacks) {
++    if (entry.pack == pack) {
++      return entry.languages.find(StrCat({" ", language, " "})) !=
++             std::string_view::npos;
++    }
++  }
++  return false;
++}
++
+ // ---------------------------------------------------------------------------
+ // Composition
+ // ---------------------------------------------------------------------------
+@@ -1792,9 +1825,13 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+     for (const DispersionOption* option : outcome.options) {
+       bool take = true;
+       if (option->pack_kind != PackKind::kCore) {
+-        take = SubsetIncluded(
+-            High64(Draw(composition.root, axis.label, optional_index + 1)),
+-            option->weight);
++        take =
++            SubsetIncluded(
++                High64(Draw(composition.root, axis.label, optional_index + 1)),
++                option->weight) ||
++            (request.gpu_catalogue == 2 &&
++             WindowsAddsPackForLanguage(
++                 option->id, ComposedLocaleTag(request.overrides.locale)));
+         ++optional_index;
+       }
+       if (!take) {
+diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+index 9f58e057a2..73ebd5a1c6 100644
+--- a/base/apostate/compose_unittest.cc
++++ b/base/apostate/compose_unittest.cc
+@@ -1156,6 +1156,50 @@ TEST(ApostateComposeTest, CorePacksAlwaysLandAndOptionalPacksUnionIntoThem) {
+   EXPECT_NE("(absent)", ChosenId(*composition, "font_packs/core"));
+ }
+ 
++// Windows installs the fonts of a language with the language.
++TEST(ApostateComposeTest, AWindowsProfileHasTheFontsOfItsLanguage) {
++  constexpr DispersionOption kOptions[] = {
++      {"core", 100, "catalogue-value", "", PackKind::kCore, nullptr,
++       R"({"fonts":{"enumeration_allowlist":["Arial"]}})"},
++      {"windows-korean-supplemental", 0, "catalogue-value", "",
++       PackKind::kOptional, nullptr,
++       R"({"fonts":{"enumeration_allowlist":["Batang"]}})"},
++      {"windows-chinese-simplified-supplemental", 0, "catalogue-value", "",
++       PackKind::kOptional, nullptr,
++       R"({"fonts":{"enumeration_allowlist":["SimHei"]}})"},
++      {"windows-chinese-traditional-supplemental", 0, "catalogue-value", "",
++       PackKind::kOptional, nullptr,
++       R"({"fonts":{"enumeration_allowlist":["MingLiU"]}})"},
++  };
++  const DispersionOptionSet sets[] = {
++      {{}, span<const DispersionOption>(kOptions)}};
++  DispersionAxis axis = kFontAxis;
++  axis.option_sets = span<const DispersionOptionSet>(sets);
++  const DispersionAxis axes[] = {axis};
++  const auto fonts = [&](const std::string& locale, int table) {
++    ComposeRequest request = RequestFor("language-seed", axes, CapableHost());
++    request.gpu_catalogue = table;
++    request.overrides.locale = locale;
++    const std::optional<Composition> composition = Compose(request);
++    std::string names;
++    if (composition) {
++      for (const Value& family :
++           *composition->profile.FindDict("fonts")->FindList(
++               "enumeration_allowlist")) {
++        names += family.GetString() + " ";
++      }
++    }
++    return names;
++  };
++  EXPECT_EQ("Arial Batang ", fonts("ko-KR", 2));
++  EXPECT_EQ("Arial SimHei ", fonts("zh-CN", 2));
++  EXPECT_EQ("Arial MingLiU ", fonts("zh-TW,zh", 2));
++  EXPECT_EQ("Arial ", fonts("en-US", 2));
++  EXPECT_EQ("Arial ", fonts("", 2));
++  // The first GPU table keeps what it had.
++  EXPECT_EQ("Arial ", fonts("ko-KR", 1));
++}
++
+ // The seed draws the pixel ratio with a panel of its own size. A claimed size
+ // keeps it only where such a display is sold.
+ TEST(ApostateComposeTest, AClaimedScreenIsADisplayThatIsSold) {
