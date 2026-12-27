@@ -28,6 +28,8 @@ Now, with the switch and no egress in either address family:
   until the page has the permission. It allows no datagram, as before.
 - The server-reflexive candidate has the port of the host candidate, and an
   IPv6 STUN server gives none for an IPv4 address.
+- That port is one the claimed system gives out: the next one on Windows, a
+  random one of its range on macOS and Linux.
 - A TCP socket, which goes through the proxy, reports the address of that
   network. WebRTC closes a TCP connection whose local address is on another
   network, and gives the address in the error event of a TURN server.
@@ -546,10 +548,26 @@ index bc6187d..e526bb8 100644
  
  // Candidate for ICE based connection discovery.
 diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-index aa0d882..2f47a09 100644
+index aa0d882..d372cff 100644
 --- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
 +++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
-@@ -201,11 +201,11 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {
+@@ -11,6 +11,7 @@
+ #include "p2p/client/basic_port_allocator.h"
+ 
+ #include <algorithm>
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
+ #include <functional>
+@@ -58,6 +59,7 @@
+ #if defined(WEBRTC_CHROMIUM_BUILD)
+ #include "api/transport/stun.h"
+ #include "api/units/timestamp.h"
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
+ #include "base/no_destructor.h"
+ #include "base/rand_util.h"
+@@ -201,11 +203,11 @@ std::optional<IPAddress> SyntheticReflexiveAddress() {
  }
  
  // A UDP socket that never sends. It is bound from the start, answers a
@@ -566,7 +584,7 @@ index aa0d882..2f47a09 100644
  //
  // A datagram to another such socket of this process is handed over in memory:
  // two peer connections of one page connect to each other in stock Chrome
-@@ -250,6 +250,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -250,6 +252,7 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
               const AsyncSocketPacketOptions& options) override {
      const uint8_t* bytes = static_cast<const uint8_t*>(data);
      if (size >= kStunHeaderSize && stun_servers_.count(address) &&
@@ -574,7 +592,7 @@ index aa0d882..2f47a09 100644
          ((bytes[0] << 8) | bytes[1]) == STUN_BINDING_REQUEST &&
          ((uint32_t{bytes[4]} << 24) | (uint32_t{bytes[5]} << 16) |
           (uint32_t{bytes[6]} << 8) | uint32_t{bytes[7]}) == kStunMagicCookie) {
-@@ -302,11 +303,9 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
+@@ -302,11 +305,9 @@ class SyntheticUdpSocket : public AsyncPacketSocket {
    }
  
    // Whether a peer that sends to `address` means this socket: its host
@@ -588,7 +606,37 @@ index aa0d882..2f47a09 100644
    }
  
    // Hands the datagram to the socket at `address`, if this process has one. It
-@@ -1677,12 +1676,15 @@ void AllocationSequence::CreateUDPPorts() {
+@@ -387,14 +388,23 @@ bool NeverResolves(absl::string_view hostname) {
+   return false;
+ }
+ 
+-// A local port in the allocator's range, or in the ephemeral range Windows
+-// and macOS bind in when it sets none.
++// A local port in the allocator's range, or one that the claimed system would
++// give out when it sets none: a random one on macOS and Linux, and on Windows
++// the next one, or the one after it when another program was faster.
+ int SyntheticLocalPort(int min_port, int max_port) {
+-  if (min_port <= 0 || max_port < min_port) {
+-    min_port = 49152;
+-    max_port = 65535;
++  if (min_port > 0 && max_port >= min_port) {
++    return base::RandIntInclusive(min_port, max_port);
+   }
+-  return base::RandIntInclusive(min_port, max_port);
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && profile->ua_platform() == "Linux") {
++    return base::RandIntInclusive(32768, 60999);
++  }
++  if (!profile || profile->ua_platform() != "Windows") {
++    return base::RandIntInclusive(49152, 65535);
++  }
++  static std::atomic<int> last = base::RandIntInclusive(0, 16383);
++  const int step = base::RandIntInclusive(0, 7) == 0 ? 2 : 1;
++  return 49152 + (last.fetch_add(step) + step) % 16384;
+ }
+ #endif  // defined(WEBRTC_CHROMIUM_BUILD)
+ 
+@@ -1677,12 +1687,15 @@ void AllocationSequence::CreateUDPPorts() {
    // flags alone do not say the latter: a peer connection built before the
    // renderer learned the proxy's egress has UDP enabled in them. A page then
    // sees no UDP candidate, which no real host on that address shows. Only in
@@ -607,7 +655,7 @@ index aa0d882..2f47a09 100644
        !absl::c_any_of(session_->ports_,
                        [this](const BasicPortAllocatorSession::PortData& p) {
                          return !p.pruned() && p.port()->Network() == network_ &&
-@@ -1717,14 +1719,15 @@ void AllocationSequence::CreateUDPPorts() {
+@@ -1717,14 +1730,15 @@ void AllocationSequence::CreateUDPPorts() {
                                           &default_address)) {
        machine_address = default_address;
      }

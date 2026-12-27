@@ -7,6 +7,8 @@ direct. With a proxy that cannot carry datagrams, such as HTTP, HTTPS,
 SOCKS4, a multi-hop chain, a PAC script or the system resolver, or a
 SOCKS5 proxy that refuses UDP, WebRTC creates no UDP socket and the page
 gets no UDP candidate. The browser logs each refusal with its reason.
+A page without an address, such as about:blank, can make a call before any
+request has fetched the proxy configuration, so the decision fetches it.
 Rewriting candidate text alone leaves packets arriving from the host's
 real IP, which any peer can read.
 
@@ -1378,10 +1380,10 @@ index 4c0398c7eb..335174284f 100644
  
    P2PSocket(const P2PSocket&) = delete;
 diff --git a/services/network/p2p/socket_manager.cc b/services/network/p2p/socket_manager.cc
-index 3a814c12d1..8f0b649770 100644
+index ecebfc3..470ece1 100644
 --- a/services/network/p2p/socket_manager.cc
 +++ b/services/network/p2p/socket_manager.cc
-@@ -9,6 +9,8 @@
+@@ -10,6 +10,8 @@
  #include <optional>
  #include <utility>
  
@@ -1390,7 +1392,7 @@ index 3a814c12d1..8f0b649770 100644
  #include "base/feature_list.h"
  #include "base/functional/bind.h"
  #include "base/memory/raw_ptr.h"
-@@ -16,22 +18,32 @@
+@@ -17,22 +19,32 @@
  #include "base/task/thread_pool.h"
  #include "net/base/address_family.h"
  #include "net/base/address_list.h"
@@ -1423,7 +1425,7 @@ index 3a814c12d1..8f0b649770 100644
  #include "services/network/proxy_resolving_client_socket_factory.h"
  #include "services/network/public/cpp/p2p_param_traits.h"
  #include "third_party/webrtc/media/base/rtp_utils.h"
-@@ -56,6 +68,177 @@ const int kMaxSimultaneousSockets = 3000;
+@@ -57,6 +69,181 @@ const int kMaxSimultaneousSockets = 3000;
  const size_t kMinRtcpHeaderLength = 8;
  const size_t kDtlsRecordHeaderLength = 13;
  
@@ -1529,13 +1531,17 @@ index 3a814c12d1..8f0b649770 100644
 +    // determined here rather than one that can be shown to be direct.
 +    return UdpEgress::kBlocked;
 +  }
++  // The service fetches its configuration for the first request, and a page
++  // without an address, such as about:blank, can make a call before that one.
++  if (!configured->fetched_config().has_value()) {
++    configured->ForceReloadProxyConfig();
++  }
 +  const std::optional<net::ProxyConfigWithAnnotation>& config =
 +      configured->config().has_value() ? configured->config()
 +                                       : configured->fetched_config();
 +  if (!config.has_value()) {
-+    // No configuration has been applied yet, which is the state of a context
-+    // that was never given one.
-+    return UdpEgress::kDirect;
++    // The browser has not sent it yet, so it can still name a proxy.
++    return UdpEgress::kBlocked;
 +  }
 +  if (config->value().HasAutomaticSettings()) {
 +    // A PAC script or WPAD answers per URL, and a peer connection has none.
@@ -1601,7 +1607,7 @@ index 3a814c12d1..8f0b649770 100644
  bool IsDtlsPacket(base::span<const uint8_t> data) {
    return data.size() >= kDtlsRecordHeaderLength &&
           (data[0] > 19 && data[0] < 64);
-@@ -440,11 +623,49 @@ void P2PSocketManager::CreateSocket(
+@@ -459,11 +646,49 @@ void P2PSocketManager::CreateSocket(
      LOG(ERROR) << "Too many sockets created";
      return;
    }
