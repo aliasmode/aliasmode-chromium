@@ -78,7 +78,9 @@ MATHEMATICS = """async () => {
   const next = () => { row ^= (row << 13n) & all; row ^= row >> 7n; row ^= (row << 17n) & all; return Number(row >> 44n) / 2 ** 20; };
   const at = (low, high) => low + (high - low) * next(), hex = (...values) => values.map((v) => { one[0] = v; return bits[0].toString(16); }).join();
   const box = document.body.appendChild(document.createElement("i")), canvas = document.createElement("canvas").getContext("2d");
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), matrix = (m) => hex(m.a, m.b, m.c, m.d);
+  const svg = document.body.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "svg")), matrix = (m) => hex(m.a, m.b, m.c, m.d);
+  svg.innerHTML = '<path id="line"/><text font-size="10"><textPath href="#line">i</textPath></text>';
+  const [line, text] = svg.children, draw = () => line.setAttribute("d", `M0 0 L${at(-90, 90)} ${at(-90, 90)}`);
   // CSS writes six digits. The rest of a large multiple has the last bits.
   const length = (x) => { box.style.width = `calc(1px * rem(${x}, 4096))`; return parseFloat(box.style.width.slice(5)); };
   const angle = (x) => { box.style.rotate = `calc(rem(${x}, 4096deg))`; return parseFloat(box.style.rotate.slice(5)); };
@@ -96,6 +98,8 @@ MATHEMATICS = """async () => {
     skew: [55, 50, () => hex(new DOMMatrix().skewX(at(-89, 89)).c)],
     canvas: [58, 400, () => { canvas.resetTransform(); canvas.rotate(at(-8, 8)); return matrix(canvas.getTransform()); }],
     svg: [59, 100, () => matrix(svg.createSVGMatrix().rotate(at(-400, 400)))],
+    line: [110, 400, () => { draw(); const p = line.getPointAtLength(line.getTotalLength() / 3); return hex(p.x, p.y); }],
+    letters: [111, 400, () => { draw(); return hex(text.getRotationOfChar(0)); }],
     pointer: [64, 100, () => { const e = new PointerEvent("pointermove", { tiltX: Math.round(at(-89, 89)), tiltY: Math.round(at(-89, 89)) });
       return hex(e.altitudeAngle, e.azimuthAngle); }],
     hue: [75, 150, () => color(`lch(from lab(50 ${at(-90, 90)} ${at(-90, 90)}) l c rem(h * 4096, 1))`)],
@@ -117,10 +121,12 @@ MATHEMATICS = """async () => {
 MATHEMATICS_OF = {
     "windows": {"known": "calc(-0.34202px)", "sin": "4e55e9a5", "cos": "fd6c5ec3", "tan": "f007be75", "exp": "1263560c", "hypot": "6aa68e71",
                 "asin": "6f0835a9", "acos": "8c10d320", "atan": "41490b76", "rotate": "80166262", "skew": "644fdfe0", "canvas": "b481c7cc",
-                "svg": "d75e1f66", "pointer": "7261b51a", "hue": "ee91b516", "polar": "4737371e", "spaces": "0bc346d5"},
+                "svg": "d75e1f66", "line": "32fbefdf", "letters": "212bb645", "pointer": "7261b51a", "hue": "ee91b516",
+                "polar": "4737371e", "spaces": "0bc346d5"},
     "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
               "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
-              "svg": "1788a0d3", "pointer": "ea4f5767", "hue": "92075542", "polar": "9fbd56e7", "spaces": "fe2bf47b"},
+              "svg": "1788a0d3", "line": "22206c02", "letters": "82a7abb1", "pointer": "ea4f5767", "hue": "92075542",
+              "polar": "9fbd56e7", "spaces": "fe2bf47b"},
     "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
               "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
               "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a", "spaces": "f79c046a"},
