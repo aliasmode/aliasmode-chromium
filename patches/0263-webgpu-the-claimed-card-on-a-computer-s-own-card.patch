@@ -26,10 +26,10 @@ index 4326909..8c92b4b 100644
  
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.cc b/gpu/command_buffer/service/decoded_webgpu_textures.cc
 new file mode 100644
-index 0000000..2e86274
+index 0000000..2707bc0
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.cc
-@@ -0,0 +1,372 @@
+@@ -0,0 +1,380 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -239,6 +239,17 @@ index 0000000..2e86274
 +  return procs.textureCreateView(texture, &decoded);
 +}
 +
++// static
++WGPUExtent3D DecodedWebGPUTextures::LevelSize(const Texture& texture,
++                                              uint32_t mip_level) {
++  const uint32_t level = std::min(mip_level, 31u);
++  return {std::max(texture.size.width >> level, 1u),
++          std::max(texture.size.height >> level, 1u),
++          texture.dimension == WGPUTextureDimension_3D
++              ? std::max(texture.size.depthOrArrayLayers >> level, 1u)
++              : texture.size.depthOrArrayLayers};
++}
++
 +WGPUExtent3D DecodedWebGPUTextures::ClipToLevel(
 +    const WGPUTexelCopyTextureInfo& place,
 +    WGPUExtent3D size) const {
@@ -246,12 +257,11 @@ index 0000000..2e86274
 +  if (it == textures_.end()) {
 +    return size;
 +  }
-+  const uint32_t level = std::min(place.mipLevel, 31u);
-+  const uint32_t width = std::max(it->second.size.width >> level, 1u);
-+  const uint32_t height = std::max(it->second.size.height >> level, 1u);
-+  size.width = std::min(size.width, width - std::min(width, place.origin.x));
-+  size.height =
-+      std::min(size.height, height - std::min(height, place.origin.y));
++  const WGPUExtent3D level = LevelSize(it->second, place.mipLevel);
++  size.width =
++      std::min(size.width, level.width - std::min(level.width, place.origin.x));
++  size.height = std::min(size.height,
++                         level.height - std::min(level.height, place.origin.y));
 +  return size;
 +}
 +
@@ -267,16 +277,9 @@ index 0000000..2e86274
 +    procs.queueWriteTexture(queue, destination, data, data_size, layout, size);
 +    return;
 +  }
-+  const Texture& texture = it->second;
++  const StoredFormat stored = *FindStoredFormat(it->second.format);
++  const WGPUExtent3D level = LevelSize(it->second, destination->mipLevel);
 +  const uint32_t images = size->depthOrArrayLayers;
-+  const StoredFormat stored = *FindStoredFormat(texture.format);
-+  const uint32_t all_images =
-+      texture.dimension == WGPUTextureDimension_3D
-+          ? std::max(texture.size.depthOrArrayLayers >>
-+                         std::min(destination->mipLevel, 31u),
-+                     1u)
-+          : texture.size.depthOrArrayLayers;
-+  const WGPUExtent3D clipped = ClipToLevel(*destination, *size);
 +  const uint32_t rows = size->height / stored.block_height;
 +  const uint32_t columns = size->width / stored.block_width;
 +  const bool has_row_pitch = layout->bytesPerRow != WGPU_COPY_STRIDE_UNDEFINED;
@@ -302,11 +305,12 @@ index 0000000..2e86274
 +  if (size->width % stored.block_width || size->height % stored.block_height ||
 +      destination->origin.x % stored.block_width ||
 +      destination->origin.y % stored.block_height ||
-+      (clipped.width + stored.block_width - 1) / stored.block_width !=
-+          columns ||
-+      (clipped.height + stored.block_height - 1) / stored.block_height !=
-+          rows ||
-+      uint64_t{destination->origin.z} + images > all_images ||
++      // The last block of a level can end outside it.
++      uint64_t{destination->origin.x} + size->width >=
++          uint64_t{level.width} + stored.block_width ||
++      uint64_t{destination->origin.y} + size->height >=
++          uint64_t{level.height} + stored.block_height ||
++      uint64_t{destination->origin.z} + images > level.depthOrArrayLayers ||
 +      (!has_row_pitch && (rows > 1 || images > 1)) ||
 +      (!has_image_rows && images > 1) || row_pitch < row_bytes ||
 +      image_rows < rows ||
@@ -319,13 +323,16 @@ index 0000000..2e86274
 +    return;
 +  }
 +  if (!rows || !columns || !images) {
-+    // Dawn still checks the texture. The page's layout is one of blocks.
++    // Dawn still checks the texture. The page's layout is one of blocks, and
++    // its place can be the end of a last block.
++    WGPUTexelCopyTextureInfo start = *destination;
++    start.origin = {0, 0, 0};
 +    constexpr WGPUTexelCopyBufferLayout kNoLayout = {
 +        .offset = 0,
 +        .bytesPerRow = WGPU_COPY_STRIDE_UNDEFINED,
 +        .rowsPerImage = WGPU_COPY_STRIDE_UNDEFINED};
 +    constexpr WGPUExtent3D kNothing = {0, 0, 0};
-+    procs.queueWriteTexture(queue, destination, data, data_size, &kNoLayout,
++    procs.queueWriteTexture(queue, &start, data, data_size, &kNoLayout,
 +                            &kNothing);
 +    return;
 +  }
@@ -333,6 +340,7 @@ index 0000000..2e86274
 +  // SAFETY: the wire server names the size of the page's data.
 +  const base::span<const uint8_t> page =
 +      UNSAFE_BUFFERS(base::span(static_cast<const uint8_t*>(data), data_size));
++  const WGPUExtent3D clipped = ClipToLevel(*destination, *size);
 +  const size_t pixel_pitch = size_t{clipped.width} * stored.pixel_bytes;
 +  std::vector<uint8_t> pixels(pixel_pitch * clipped.height);
 +  std::vector<uint8_t> blocks(row_bytes * rows);
@@ -404,10 +412,10 @@ index 0000000..2e86274
 +}  // namespace gpu::webgpu
 diff --git a/gpu/command_buffer/service/decoded_webgpu_textures.h b/gpu/command_buffer/service/decoded_webgpu_textures.h
 new file mode 100644
-index 0000000..f8fca3f
+index 0000000..eca3bc9
 --- /dev/null
 +++ b/gpu/command_buffer/service/decoded_webgpu_textures.h
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,84 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -477,6 +485,9 @@ index 0000000..f8fca3f
 +    WGPUTextureDimension dimension;
 +    WGPUExtent3D size;
 +  };
++
++  // In pixels, and the images of the level.
++  static WGPUExtent3D LevelSize(const Texture& texture, uint32_t mip_level);
 +
 +  // The part of `size` that has pixels. A page copies whole blocks, and the
 +  // last block of a small mip level is larger than the level.
