@@ -252,3 +252,4 @@
 0265-fonts-the-languages-of-a-mac-do-not-choose-the-fonts-of-a-profile.patch
 0266-webgl-a-timestamp-query-answers-as-in-the-claimed-system.patch
 0267-math-css-and-geometry-round-as-in-the-claimed-system.patch
+0268-webgl-a-page-that-refuses-slow-drawing-gets-the-claimed-card.patch

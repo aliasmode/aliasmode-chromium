@@ -2,7 +2,7 @@
 <meta charset="utf-8">
 <title>software</title>
 <script>
-// WebGL, WebGPU and HEVC as a computer without a graphics card gives them, for test_host_mode.py.
+// WebGL, WebGPU and HEVC as a computer without a graphics card gives them, for test_host_mode.py and test_claims_hold.py.
 (async () => {
   const context = (type, attributes) => document.createElement("canvas").getContext(type, attributes);
   const gl = context("webgl"), info = gl && gl.getExtension("WEBGL_debug_renderer_info");
