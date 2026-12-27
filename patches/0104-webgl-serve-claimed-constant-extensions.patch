@@ -59,7 +59,7 @@ index 13b994417a..766e916ac5 100644
 +  //                                    a page that polls it would never see a
 +  //                                    program finish. Unnecessary anyway on
 +  //                                    the deployment target: patch 0052
-+  //                                    enables it natively on Linux
++  //                                    enables it natively on desktop
 +  //                                    SwiftShader.
 +  static constexpr std::array<std::string_view, 5> kServableWithoutDriver = {
 +      "EXT_render_snorm", "EXT_texture_norm16", "WEBGL_blend_func_extended",

@@ -1,12 +1,13 @@
-Subject: [PATCH] angle: parallel shader compile on Linux SwiftShader
+Subject: [PATCH] angle: parallel shader compile on desktop SwiftShader
 
 ANGLE's Vulkan backend turns on parallel shader compile and link for
-desktop Linux on SwiftShader. Shaders compile on worker threads and
-WebGL exposes KHR_parallel_shader_compile, which real desktop GPUs list.
-Explicit feature overrides still win, and hardware GPUs and other
-platforms keep their defaults. When a profile claims a GPU, patch 0028
-hides the extension unless the claim lists it, and the faster compile
-stays.
+SwiftShader on desktop systems. Shaders compile on worker threads and
+WebGL exposes KHR_parallel_shader_compile, which real desktop GPUs list:
+a Windows profile without it is reported as tampered with by Fingerprint
+Pro, for example on a Mac without a graphics card. Explicit feature
+overrides still win, and hardware GPUs and other platforms keep their
+defaults. When a profile claims a GPU, patch 0028 hides the extension
+unless the claim lists it, and the faster compile stays.
 
 diff --git a/third_party/angle/src/libANGLE/renderer/vulkan/vk_renderer.cpp b/third_party/angle/src/libANGLE/renderer/vulkan/vk_renderer.cpp
 index 7e28563e7c..6569ccf131 100644
@@ -16,10 +17,10 @@ index 7e28563e7c..6569ccf131 100644
      // which can be huge. zlib take long time to compress it.
      ANGLE_FEATURE_CONDITION(&mFeatures, skipPipelineCacheSerialization, isSwiftShader || isNvidia);
  
-+    // Use the existing thread-safe compile/link jobs on desktop Linux SwiftShader.
++    // Use the existing thread-safe compile/link jobs on desktop SwiftShader.
 +    // Other platforms and drivers retain their existing feature policy.
 +    ANGLE_FEATURE_CONDITION(&mFeatures, enableParallelCompileAndLink,
-+                            IsLinux() && !IsAndroid() && !IsChromeOS() && isSwiftShader);
++                            !IsAndroid() && !IsChromeOS() && isSwiftShader);
 +
      // Practically all drivers still prefer to do cross-stage linking.
      // graphicsPipelineLibraryFastLinking allows them to quickly produce working pipelines, but it
@@ -33,9 +34,9 @@ index fae24c39fd..8ac11358ce 100644
  }
  
 +// Default software support must not turn into a silently skipped capability test.
-+TEST_P(ParallelShaderCompileTest, DefaultSupportOnLinuxSwiftShader)
++TEST_P(ParallelShaderCompileTest, DefaultSupportOnDesktopSwiftShader)
 +{
-+    ANGLE_SKIP_TEST_IF(!IsLinux() || IsAndroid() || IsChromeOS() || !isSwiftshader());
++    ANGLE_SKIP_TEST_IF(IsAndroid() || IsChromeOS() || !isSwiftshader());
 +    ASSERT_TRUE(EnsureGLExtensionEnabled("GL_KHR_parallel_shader_compile"));
 +
 +    // Both the synchronous hint and the threaded path must produce real programs.
