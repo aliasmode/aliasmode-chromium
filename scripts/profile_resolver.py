@@ -983,6 +983,28 @@ def _named_locale_tag(section: Any) -> str | None:
     return None
 
 
+# The packs of the font_packs table that Windows installs together with a language (patch 0270).
+_WINDOWS_PACK_LANGUAGES = {
+    "windows-japanese-supplemental": {"ja"},
+    "windows-korean-supplemental": {"ko"},
+    "windows-thai-supplemental": {"th"},
+    "windows-hebrew-supplemental": {"he", "iw"},
+    "windows-arabic-supplemental": {"ar", "ckb", "fa", "ku", "prs", "ps", "sd", "ug", "ur"},
+    "windows-south-asian-supplemental": {
+        "as", "bn", "gu", "hi", "kn", "kok", "ml", "mr", "ne", "or", "pa", "sa", "si", "ta", "te"},
+    "windows-other-scripts-supplemental": {"am", "chr", "iu", "km", "lo", "syr", "ti"},
+}
+
+
+def windows_adds_pack_for_language(pack: str, tag: str) -> bool:
+    """Whether Windows installs this font pack with the language of *tag*, as base/apostate/compose.cc says."""
+    language = tag.split("-", 1)[0]
+    if language == "zh":
+        traditional = tag.endswith(("-TW", "-HK", "-MO")) or "-Hant" in tag
+        return pack == f"windows-chinese-{'traditional' if traditional else 'simplified'}-supplemental"
+    return language in _WINDOWS_PACK_LANGUAGES.get(pack, ())
+
+
 def _choose_anchor(catalogue: Mapping[str, Any], platform: str,
                    root: bytes, requested: Any, host_architecture: str | None = None,
                    gpu_catalogue: int = 1) -> tuple[Mapping[str, Any] | None, list[str]]:
@@ -1879,8 +1901,11 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
         else:
             picked = [option for option in options if option.get("pack_kind") == "core"]
             optional = [option for option in options if option.get("pack_kind") == "optional"]
+            named = _resolve_locale_surface({}, cfg, host, locale_entry)["locale"]["value"] or ""
+            tag = named.split(",", 1)[0].strip() if gpu_catalogue == 2 else ""
             picked.extend(option for position, option in enumerate(optional)
-                          if subset_included(root, axis, position, option["weight"]))
+                          if subset_included(root, axis, position, option["weight"])
+                          or windows_adds_pack_for_language(option["id"], tag))
         for option in picked:
             profile = _merge(profile, option["value"])
         chosen[axis] = {

@@ -1,0 +1,122 @@
+Subject: [PATCH] compose: a claimed screen is a display that is sold
+
+--fingerprint-screen-width and -height replace the size of the drawn panel, and
+its pixel ratio stayed. A page multiplies the two: a macOS profile claimed
+3440x1440 at ratio 2, a display of 6880x2880 pixels, and a Windows profile
+1920x1080 at 1.25.
+
+Under --fingerprint-gpu-catalogue=2 the drawn ratio stays only where a display
+of that many pixels is sold. Otherwise the profile gets the most usual ratio
+with which one is. A profile without the switch keeps its ratio.
+
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index 546c979..89f8a0e 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <bit>
+ #include <clocale>
++#include <cmath>
+ #include <cstdint>
+ #include <cstdlib>
+ #include <limits>
+@@ -580,6 +581,38 @@ std::string ApplicationLocaleNote(bool named) {
+   return note;
+ }
+ 
++// AliasMode (0269): displays that are sold, in their own pixels.
++constexpr std::pair<int, int> kSoldDisplays[] = {
++    {1280, 800},  {1280, 1024}, {1366, 768},  {1440, 900},  {1600, 900},
++    {1680, 1050}, {1920, 1080}, {1920, 1200}, {2160, 1440}, {2560, 1080},
++    {2560, 1440}, {2560, 1600}, {2880, 1800}, {2880, 1920}, {3440, 1440},
++    {3840, 1600}, {3840, 2160}, {3840, 2400}, {5120, 1440}, {5120, 2160},
++    {5120, 2880}, {6016, 3384},
++};
++
++// The pixel ratio of a claimed screen: `drawn` where that is a display that is
++// sold, else the most usual ratio with which it is one. Any other size is that
++// of the computer's own display: on a Mac it scales its picture and has two
++// pixels for each of the page.
++double RatioOfClaimedScreen(std::string_view platform,
++                            int width,
++                            int height,
++                            double drawn) {
++  const bool mac = platform == "macos";
++  for (const double ratio : {drawn, 1.0, 1.5, 1.25, 2.0, 1.75, 2.5}) {
++    if (mac && ratio != 1 && ratio != 2) {
++      continue;
++    }
++    for (const auto& [sold_width, sold_height] : kSoldDisplays) {
++      if (std::abs(width * ratio - sold_width) < ratio &&
++          std::abs(height * ratio - sold_height) < ratio) {
++        return ratio;
++      }
++    }
++  }
++  return mac ? 2 : 1;
++}
++
+ // Applies the scalar overrides onto the composed profile.
+ //
+ // Called after the axis loop and before DeriveWorkArea, so that a screen
+@@ -700,6 +733,18 @@ bool ApplyScalarOverrides(Composition& composition,
+                                 displaced ? NumberToString(*displaced)
+                                           : std::string()));
+   }
++  if (const std::optional<double> drawn =
++          screen->FindDouble("device_pixel_ratio");
++      drawn && request.gpu_catalogue == 2) {
++    const double ratio =
++        RatioOfClaimedScreen(composition.platform, width, height, *drawn);
++    if (ratio != *drawn) {
++      screen->Set("device_pixel_ratio", ratio);
++      RecordOverride(
++          composition, "screen.device_pixel_ratio", NumberToString(ratio),
++          OverrideNote("screen.device_pixel_ratio", NumberToString(*drawn)));
++    }
++  }
+ 
+   if (!panel_resolved) {
+     composition.limitations.push_back(
+diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+index 5901b5d..9f58e05 100644
+--- a/base/apostate/compose_unittest.cc
++++ b/base/apostate/compose_unittest.cc
+@@ -1156,6 +1156,36 @@ TEST(ApostateComposeTest, CorePacksAlwaysLandAndOptionalPacksUnionIntoThem) {
+   EXPECT_NE("(absent)", ChosenId(*composition, "font_packs/core"));
+ }
+ 
++// The seed draws the pixel ratio with a panel of its own size. A claimed size
++// keeps it only where such a display is sold.
++TEST(ApostateComposeTest, AClaimedScreenIsADisplayThatIsSold) {
++  constexpr DispersionAxis kAxes[] = {kNumberAxis};
++  const auto ratio = [&](int width, int height, int table,
++                         const std::string& platform = "windows") {
++    ComposeRequest request = RequestFor("display-seed", kAxes, CapableHost());
++    request.platform = platform;
++    request.gpu_catalogue = table;
++    request.overrides.screen_width = width;
++    request.overrides.screen_height = height;
++    const std::optional<Composition> composition = Compose(request);
++    return composition ? composition->profile.FindDict("screen")->FindDouble(
++                             "device_pixel_ratio")
++                       : std::nullopt;
++  };
++  // 1920x1080 at 125%: the drawn ratio stays.
++  EXPECT_EQ(1.25, ratio(1536, 864, 2));
++  EXPECT_EQ(1, ratio(1920, 1080, 2));
++  EXPECT_EQ(1, ratio(3440, 1440, 2));
++  EXPECT_EQ(1, ratio(3440, 1440, 2, "macos"));
++  // Sold with 2160x1440 pixels, at 150%.
++  EXPECT_EQ(1.5, ratio(1440, 960, 2));
++  // The display of a virtual machine, and that of a MacBook.
++  EXPECT_EQ(1, ratio(1910, 943, 2));
++  EXPECT_EQ(2, ratio(1470, 956, 2, "macos"));
++  // The first GPU table keeps what it had.
++  EXPECT_EQ(1.25, ratio(1920, 1080, 1));
++}
++
+ // base::Value has no 64-bit integer type, so every profile field above
+ // INT32_MAX is held as a double. The default JSON writer appends ".0" to an
+ // integral double, which would emit 8589934592.0 for a field the schema
