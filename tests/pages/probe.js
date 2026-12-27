@@ -587,6 +587,25 @@ async function routeChecks(options) {
   });
   out.bothEnds = differing(band(10, 190, [[0, "#f00"], [0.25, "#0f0"], [1, "#00f"]]),
                            band(190, 10, [[0, "#00f"], [0.75, "#0f0"], [1, "#f00"]]));
+  // A gradient outside the canvas leaves no trace. Reading its paint turns dithering on for the
+  // drawings after it, and a turned pattern shows that.
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 24;
+  const columns = tile.getContext("2d");
+  for (let i = 0; i < 24; i++) {
+    columns.fillStyle = `rgb(${i * 10} ${250 - i * 9} ${(i * 37) % 256})`;
+    columns.fillRect(i, 0, 1, 24);
+  }
+  const afterGradientAt = (place) => drawn((x) => {
+    x.fillStyle = x.createLinearGradient(0, 0, 9, 9);
+    x.fillStyle.addColorStop(0, "#f00");
+    x.fillStyle.addColorStop(1, "#00f");
+    if (place) x.fillRect(place, place, 10, 10);
+    x.setTransform(0.9, 0.4, -0.4, 0.9, 20, 5);
+    x.fillStyle = x.createPattern(tile, "repeat");
+    x.fillRect(0, 0, 90, 60);
+  });
+  out.gradientOutside = differing(afterGradientAt(0), afterGradientAt(500));
 
   // One canvas by every way to read it. The canvas is opaque, so that no route has to undo
   // premultiplied alpha.

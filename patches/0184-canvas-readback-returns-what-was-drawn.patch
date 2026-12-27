@@ -15,7 +15,10 @@ round trip is exact. Profiles stay apart where real devices differ, at
 rasterisation: installed font sizes (0166, 0183), curved edges and
 gradients in 2D canvases (0185) and the sub-pixel placement of WebGL
 geometry (0186). The call sites stay; with the policy off each one is a
-plain read.
+plain read. fillRect() no longer asks whether a rectangle is exact: the
+question read the paint of a rectangle outside the canvas, which Chrome
+never does, and a gradient's paint leaves dithering on for the drawings
+after it.
 
 Every profile with --fingerprint-noise reads new canvas and WebGL
 hashes once, as after a driver update.
@@ -127,3 +130,47 @@ index 51ab8ce..6926f07 100644
  // The opt-in readback policy behind --fingerprint-noise. OFF unless the switch
  // is present and the profile carries an identity to seed from, in which case
  // the anti-aliased pixels of every page-visible canvas and WebGL readback come
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+index b89fbc6..e833389 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+@@ -1781,28 +1781,6 @@ void Canvas2DRecorderContext::fillRect(double x,
+   CanvasRenderingContext::AdjustRectForCanvas(x, y, width, height);
+   gfx::RectF rect(ClampTo<float>(x), ClampTo<float>(y), ClampTo<float>(width),
+                   ClampTo<float>(height));
+-  // Apostate: an opaque solid colour on whole pixels, with nothing blended,
+-  // shadowed, filtered or clipped, comes out the same on every machine, so it
+-  // does not count as drawn (ApostateDrawn()).
+-  const bool drawn_before = apostate_drawn_;
+-  const SkRegion kept_before = apostate_kept_;
+-  const AffineTransform& transform = GetTransform();
+-  const cc::PaintFlags* fill_flags = state.GetFlags(
+-      CanvasRenderingContext2DState::kFillPaintType, kDrawForegroundOnly,
+-      CanvasRenderingContext2DState::kNoImage);
+-  const bool exact =
+-      layer_count_ == 0 && !has_pattern && fill_flags &&
+-      !fill_flags->getShader() &&
+-      fill_flags->getAlphaf() == 1.0f &&
+-      (state.GlobalComposite() == SkBlendMode::kSrcOver ||
+-       state.GlobalComposite() == SkBlendMode::kSrc) &&
+-      !state.ShouldDrawShadows() && !state.HasClip() &&
+-      !state.IsFilterUnresolved() && !state.IsFilterResolved() &&
+-      transform.IsIdentityOrTranslation() &&
+-      transform.E() == std::floor(transform.E()) &&
+-      transform.F() == std::floor(transform.F()) &&
+-      x == std::floor(x) && y == std::floor(y) &&
+-      width == std::floor(width) && height == std::floor(height);
+   Draw<OverdrawOp::kNone>(
+       /*draw_func=*/
+       [rect](MemoryManagedPaintCanvas* c, const cc::PaintFlags* flags) {
+@@ -1813,10 +1791,6 @@ void Canvas2DRecorderContext::fillRect(double x,
+       has_pattern ? CanvasRenderingContext2DState::kNonOpaqueImage
+                   : CanvasRenderingContext2DState::kNoImage,
+       CanvasPerformanceMonitor::DrawType::kRectangle, /*resolve_filter=*/true);
+-  if (exact) {
+-    apostate_drawn_ = drawn_before;
+-    apostate_kept_ = kept_before;
+-  }
+ }
+ 
+ static void StrokeRectOnCanvas(const gfx::RectF& rect,
