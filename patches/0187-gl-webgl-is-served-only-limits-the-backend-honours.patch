@@ -24,7 +24,8 @@ point size and the line width keep it for the same reason.
 So do the limits that a page reads and hardly ever reaches: the vertex
 uniform vectors and components, the combined uniform components, the
 interleaved components of transform feedback, and MAX_ELEMENTS_VERTICES,
-MAX_ELEMENTS_INDICES and MAX_ELEMENT_INDEX, which no call checks.
+MAX_ELEMENTS_INDICES, MAX_ELEMENT_INDEX and MAX_TEXTURE_LOD_BIAS (2 with
+Direct3D, 15 elsewhere), which no call checks.
 FingerprintJS and others hash the whole list, so one low value beside a
 Direct3D 11 card made a list that no computer has: a Windows profile on
 Linux had points up to 256 and 1024 vertex vectors, where every Windows
@@ -287,7 +288,7 @@ index 0cbdfc956e..73b5510f55 100644
  // from where the shader puts them, as on a GPU or driver that rounds otherwise. The embedder
  // answers the profile caps APOSTATE_WEBGL_MOVE_X/_Y and APOSTATE_WEBGL_MORE_X/_Y in 1/65536 of a
 diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
-index 01ca4d4dde..e2113bb8ca 100644
+index 01ca4d4dde..ae34b6efa0 100644
 --- a/ui/gl/gl_gl_api_implementation.cc
 +++ b/ui/gl/gl_gl_api_implementation.cc
 @@ -257,6 +257,11 @@ struct ApostateGlLimit {
@@ -302,7 +303,7 @@ index 01ca4d4dde..e2113bb8ca 100644
  };
  
  constexpr ApostateGlLimit kApostateGlLimits[] = {
-@@ -268,20 +273,25 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -268,22 +273,29 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      {GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, "MAX_COMBINED_TEXTURE_IMAGE_UNITS"},
      {GL_MAX_VERTEX_ATTRIBS, "MAX_VERTEX_ATTRIBS"},
      {GL_MAX_VARYING_VECTORS, "MAX_VARYING_VECTORS"},
@@ -328,14 +329,20 @@ index 01ca4d4dde..e2113bb8ca 100644
 -    // claims more than SwiftShader supports, so the clamp keeps ours and the
 -    // row stays red, which is the correct outcome rather than a missing entry.
 -    {GL_MAX_ELEMENT_INDEX, "MAX_ELEMENT_INDEX"},
+-    // A GLfloat, so it is reachable only through the glGetFloatv hook.
+-    {GL_MAX_TEXTURE_LOD_BIAS, "MAX_TEXTURE_LOD_BIAS"},
 +    // hook above. No buffer a page can make holds a vertex with an index this
 +    // high.
 +    {GL_MAX_ELEMENT_INDEX, "MAX_ELEMENT_INDEX", /*is_minimum=*/false,
 +     /*serve_claim=*/true},
-     // A GLfloat, so it is reachable only through the glGetFloatv hook.
-     {GL_MAX_TEXTURE_LOD_BIAS, "MAX_TEXTURE_LOD_BIAS"},
++    // A GLfloat, so it is reachable only through the glGetFloatv hook. A shader
++    // that asks for more gets a clamped bias.
++    {GL_MAX_TEXTURE_LOD_BIAS, "MAX_TEXTURE_LOD_BIAS", /*is_minimum=*/false,
++     /*serve_claim=*/true},
      // WebGL2's uniform-block, varying and shader-interface limits. Added after
-@@ -292,9 +302,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     // measurement rather than by reading the spec: with the list above served
+     // and the shader precision block corrected, these were what the reference
+@@ -292,9 +304,11 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // clamp handles that on its own — nothing here can over-claim.
      {GL_MAX_COMBINED_UNIFORM_BLOCKS, "MAX_COMBINED_UNIFORM_BLOCKS"},
      {GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS,
@@ -349,7 +356,7 @@ index 01ca4d4dde..e2113bb8ca 100644
      {GL_MAX_UNIFORM_BUFFER_BINDINGS, "MAX_UNIFORM_BUFFER_BINDINGS"},
      {GL_MAX_VERTEX_UNIFORM_BLOCKS, "MAX_VERTEX_UNIFORM_BLOCKS"},
      {GL_MAX_FRAGMENT_UNIFORM_BLOCKS, "MAX_FRAGMENT_UNIFORM_BLOCKS"},
-@@ -303,7 +315,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -303,7 +317,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      {GL_MAX_FRAGMENT_INPUT_COMPONENTS, "MAX_FRAGMENT_INPUT_COMPONENTS"},
      {GL_MAX_VARYING_COMPONENTS, "MAX_VARYING_COMPONENTS"},
      {GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS,
@@ -359,7 +366,7 @@ index 01ca4d4dde..e2113bb8ca 100644
      // Added by 0112. Every one of these was measured in the anchor and
      // reaching the compiled table, and every one was still served from the
      // host because nothing consulted the table for it -- the same shape as
-@@ -313,7 +326,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -313,7 +328,12 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // 256 and the anchors measure 256, where a software rasteriser reports 16.
      // A page reads it in one call beside an ANGLE Direct3D11 renderer string
      // and needs no GL work at all to call the pair impossible.
@@ -373,7 +380,7 @@ index 01ca4d4dde..e2113bb8ca 100644
      {GL_MAX_PROGRAM_TEXEL_OFFSET, "MAX_PROGRAM_TEXEL_OFFSET"},
      {GL_MIN_PROGRAM_TEXEL_OFFSET, "MIN_PROGRAM_TEXEL_OFFSET",
       /*is_minimum=*/true},
-@@ -328,7 +346,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+@@ -328,7 +348,8 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
      // vertex uniform components and the per-stage *vectors*, and the
      // per-stage *components* fell between them. The anchors measure 16384
      // where a software rasteriser reports 4096.
@@ -383,7 +390,7 @@ index 01ca4d4dde..e2113bb8ca 100644
  };
  
  // Two-element limits, and the pair of profile keys each is stored under. A
-@@ -343,45 +362,49 @@ struct ApostateGlRange {
+@@ -343,45 +364,49 @@ struct ApostateGlRange {
    // is two independent ceilings -- MAX_VIEWPORT_DIMS is a width and a height,
    // not a range, and taking the higher of two widths would over-claim.
    bool is_interval;
@@ -453,7 +460,7 @@ index 01ca4d4dde..e2113bb8ca 100644
    return is_minimum ? std::max(claimed, real) : std::min(claimed, real);
  }
  
-@@ -412,7 +435,6 @@ std::optional<double> ApostateClaimedLimit(
+@@ -412,7 +437,6 @@ std::optional<double> ApostateClaimedLimit(
  template <typename T>
  bool ApostateServeRange(const base::apostate::Profile* profile,
                          const ApostateGlRange& range,
@@ -461,7 +468,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                          T* params) {
    const std::optional<double> low = ApostateClaimedLimit(profile, range.low);
    const std::optional<double> high = ApostateClaimedLimit(profile, range.high);
-@@ -427,13 +449,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
+@@ -427,13 +451,19 @@ bool ApostateServeRange(const base::apostate::Profile* profile,
    // range and there is no reason to be the first to break it.
    std::array<T, 2> real = {};
    std::copy_n(params, real.size(), real.begin());
@@ -483,7 +490,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                            /*is_minimum=*/false)};
    std::copy_n(served.begin(), served.size(), params);
    return true;
-@@ -468,72 +496,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
+@@ -468,72 +498,27 @@ const base::apostate::Profile* ApostateProfileForLimits() {
  
  // Serve one query in place, whichever entry point asked.
  //
@@ -571,7 +578,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                            const ApostateGlRange (&ranges)[N],
                            GLenum pname,
                            T* params,
-@@ -548,7 +531,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -548,7 +533,7 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      if (available >= 0 && available < 2) {
        return;
      }
@@ -580,7 +587,7 @@ index 01ca4d4dde..e2113bb8ca 100644
      return;
    }
    if (available == 0) {
-@@ -565,23 +548,21 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -565,23 +550,21 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
      }
      const T real = *params;
      const T claimed = static_cast<T>(*value);
@@ -614,7 +621,7 @@ index 01ca4d4dde..e2113bb8ca 100644
        }
      }
      return;
-@@ -590,39 +571,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
+@@ -590,39 +573,6 @@ void ApostateServeNumeric(const base::apostate::Profile* profile,
  
  }  // namespace
  
@@ -654,7 +661,7 @@ index 01ca4d4dde..e2113bb8ca 100644
  void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
    if (disabled_exts_.size()) {
      if (pname == GL_NUM_EXTENSIONS) {
-@@ -639,8 +587,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
+@@ -639,8 +589,7 @@ void RealGLApi::glGetIntegervFn(GLenum pname, GLint* params) {
  
    GLApiBase::glGetIntegervFn(pname, params);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -664,7 +671,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                           /*available=*/-1);
    }
  }
-@@ -655,8 +602,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
+@@ -655,8 +604,7 @@ void RealGLApi::glGetFloatvFn(GLenum pname, GLfloat* params) {
    // the table is one, and rounding a float claim would invent a value the
    // profile never carried.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -674,7 +681,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                           /*available=*/-1);
    }
  }
-@@ -672,8 +618,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
+@@ -672,8 +620,7 @@ void RealGLApi::glGetInteger64vFn(GLenum pname, GLint64* params) {
    // added to the table and kept reporting the host's value, because nothing
    // consulted the table for them.
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -684,7 +691,7 @@ index 01ca4d4dde..e2113bb8ca 100644
                           /*available=*/-1);
    }
  }
-@@ -699,8 +644,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
+@@ -699,8 +646,8 @@ void RealGLApi::glGetIntegervRobustANGLEFn(GLenum pname,
                                             GLint* data) {
    GLApiBase::glGetIntegervRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -695,7 +702,7 @@ index 01ca4d4dde..e2113bb8ca 100644
    }
  }
  
-@@ -710,8 +655,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
+@@ -710,8 +657,7 @@ void RealGLApi::glGetFloatvRobustANGLEFn(GLenum pname,
                                           GLfloat* data) {
    GLApiBase::glGetFloatvRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
@@ -705,7 +712,7 @@ index 01ca4d4dde..e2113bb8ca 100644
    }
  }
  
-@@ -721,8 +665,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
+@@ -721,8 +667,8 @@ void RealGLApi::glGetInteger64vRobustANGLEFn(GLenum pname,
                                               GLint64* data) {
    GLApiBase::glGetInteger64vRobustANGLEFn(pname, bufSize, length, data);
    if (const base::apostate::Profile* profile = ApostateProfileForLimits()) {
