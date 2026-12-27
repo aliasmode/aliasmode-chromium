@@ -3570,6 +3570,40 @@ index ae3a5a5..ea616b9 100644
    return this;
  }
  
+diff --git a/third_party/blink/renderer/core/style/style_ray.cc b/third_party/blink/renderer/core/style/style_ray.cc
+index 636f74e..510889d 100644
+--- a/third_party/blink/renderer/core/style/style_ray.cc
++++ b/third_party/blink/renderer/core/style/style_ray.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/core/style/style_ray.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/core/style/basic_shapes.h"
+ #include "third_party/blink/renderer/platform/geometry/path.h"
+@@ -70,8 +71,7 @@ float CalculateDistanceToReferenceBoxSide(
+     return 0;
+   }
+   const float theta = base::DegToRad(angle);
+-  float cos_t = std::cos(theta);
+-  float sin_t = std::sin(theta);
++  auto [sin_t, cos_t] = base::apostate::math::SinAndCos(theta);
+   // We are looking for % point, let's swap signs and lines
+   // so that we end up in situation like this:
+   //         (0, 0) #--------------%--# (box.width, 0)
+@@ -128,8 +128,9 @@ PointAndTangent StyleRay::PointAndNormalAtLength(
+     float length) const {
+   const float angle = Angle() - 90;
+   const float rad = base::DegToRad(angle);
+-  const float x = starting_point.x() + length * std::cos(rad);
+-  const float y = starting_point.y() + length * std::sin(rad);
++  const auto [sine, cosine] = base::apostate::math::SinAndCos(rad);
++  const float x = starting_point.x() + length * cosine;
++  const float y = starting_point.y() + length * sine;
+   return {{x, y}, angle};
+ }
+ 
 diff --git a/third_party/blink/renderer/core/svg/svg_path_parser.cc b/third_party/blink/renderer/core/svg/svg_path_parser.cc
 index e26f155..1ec648c 100644
 --- a/third_party/blink/renderer/core/svg/svg_path_parser.cc
@@ -3739,6 +3773,49 @@ index a8e08d8..e03f068 100644
  }
  
  // https://drafts.csswg.org/css-values-5/#random-evaluation
+diff --git a/third_party/blink/renderer/platform/geometry/path.cc b/third_party/blink/renderer/platform/geometry/path.cc
+index d52db9a..34496de 100644
+--- a/third_party/blink/renderer/platform/geometry/path.cc
++++ b/third_party/blink/renderer/platform/geometry/path.cc
+@@ -36,6 +36,7 @@
+ #include <cstddef>
+ #include <optional>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/geometry/path_builder.h"
+ #include "third_party/blink/renderer/platform/geometry/skia_geometry_utils.h"
+@@ -288,7 +289,7 @@ static std::optional<PointAndTangent> CalculatePointAndNormalOnPath(
+         PointAndTangent result;
+         result.point = gfx::SkPointToPointF(position);
+         result.tangent_in_degrees =
+-            base::RadToDeg(SkScalarATan2(tangent.fY, tangent.fX));
++            base::RadToDeg(base::apostate::math::Atan2(tangent.fY, tangent.fX));
+         return result;
+       }
+     }
+diff --git a/third_party/blink/renderer/platform/graphics/path_traversal_state.cc b/third_party/blink/renderer/platform/graphics/path_traversal_state.cc
+index dac2aaa..9eb737e 100644
+--- a/third_party/blink/renderer/platform/graphics/path_traversal_state.cc
++++ b/third_party/blink/renderer/platform/graphics/path_traversal_state.cc
+@@ -19,6 +19,7 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/path_traversal_state.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "third_party/blink/renderer/platform/wtf/vector.h"
+ 
+@@ -211,7 +212,8 @@ void PathTraversalState::ProcessSegment() {
+     float slope = (current_ - previous_).SlopeAngleRadians();
+     if (action_ == kTraversalPointAtLength) {
+       float offset = desired_length_ - total_length_;
+-      current_.Offset(offset * cosf(slope), offset * sinf(slope));
++      const auto [sine, cosine] = base::apostate::math::SinAndCos(slope);
++      current_.Offset(offset * cosine, offset * sine);
+     } else {
+       normal_angle_ = base::RadToDeg(slope);
+     }
 diff --git a/third_party/blink/renderer/platform/transforms/affine_transform.cc b/third_party/blink/renderer/platform/transforms/affine_transform.cc
 index e4550b6..fadcb44 100644
 --- a/third_party/blink/renderer/platform/transforms/affine_transform.cc
