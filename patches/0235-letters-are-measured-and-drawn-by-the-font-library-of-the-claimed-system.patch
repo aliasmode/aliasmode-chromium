@@ -181,7 +181,7 @@ index cdb97c7947..790cb145b7 100644
    }();
    (void)curve_set;
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index f0c09a7766..4fcb0583d6 100644
+index 4a184bbffa..a0a18fb7bf 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -46,6 +46,7 @@

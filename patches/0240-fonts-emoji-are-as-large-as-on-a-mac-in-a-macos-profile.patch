@@ -11,7 +11,7 @@ The font of the emoji now follows these rules where Fontations works by
 those of CoreText, for the width, the box, the picture and the line.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 4fcb0583d6..e1ce927fc6 100644
+index a0a18fb7bf..17a3879a74 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -165,7 +165,11 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {

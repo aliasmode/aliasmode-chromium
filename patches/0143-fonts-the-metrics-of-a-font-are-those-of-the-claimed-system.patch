@@ -29,7 +29,7 @@ number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b58297ea..f0c09a7766 100644
+index 76b58297ea..4a184bbffa 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,13 @@
@@ -204,18 +204,18 @@ index 76b58297ea..f0c09a7766 100644
 +    const float top = font.isEmbolden() ? LetterTop(font, 'x')
 +                                        : LetterTop(design, 'x') /
 +                                              units_per_em * font.getSize();
-+    if (top > 0) {
-+      metrics.fXHeight = top;
-+    } else if (os2.U16(0) < 2 || os2.S16(86) == 0) {
-+      metrics.fXHeight = hhea.S16(4) * 2 / 3 * scale;
-+    }
++    const int small = os2.U16(0) >= 2 ? os2.S16(86) : 0;
++    metrics.fXHeight =
++        top > 0 ? top
++                : size * (small ? small : hhea.S16(4) * 2 / 3) / units_per_em;
 +    int capitals = os2.U16(0) >= 2 ? os2.S16(88) : 0;
 +    if (capitals == 0) {
 +      capitals = (static_cast<int>(LetterTop(design, 'H')) +
 +                  static_cast<int>(LetterTop(design, 'O'))) >>
 +                 1;
 +    }
-+    metrics.fCapHeight = (capitals ? capitals : hhea.S16(4) * 8 / 9) * scale;
++    metrics.fCapHeight =
++        size * (capitals ? capitals : hhea.S16(4) * 8 / 9) / units_per_em;
 +  }
 +  return metrics;
 +}
