@@ -71,6 +71,57 @@ POWERS = """async () => {
   const hash = await crypto.subtle.digest("SHA-256", powers);
   return [...new Uint8Array(hash, 0, 8)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }"""
+# The functions of the C library through the interfaces that show their last bits: the start of the row of numbers, how many
+# of them, and what is read.
+MATHEMATICS = """async () => {
+  const all = (1n << 64n) - 1n, one = new Float64Array(1), bits = new BigUint64Array(one.buffer), result = {}; let row;
+  const next = () => { row ^= (row << 13n) & all; row ^= row >> 7n; row ^= (row << 17n) & all; return Number(row >> 44n) / 2 ** 20; };
+  const at = (low, high) => low + (high - low) * next(), hex = (...values) => values.map((v) => { one[0] = v; return bits[0].toString(16); }).join();
+  const box = document.body.appendChild(document.createElement("i")), canvas = document.createElement("canvas").getContext("2d");
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), matrix = (m) => hex(m.a, m.b, m.c, m.d);
+  // CSS writes six digits. The rest of a large multiple has the last bits.
+  const length = (x) => { box.style.width = `calc(1px * rem(${x}, 4096))`; return parseFloat(box.style.width.slice(5)); };
+  const angle = (x) => { box.style.rotate = `calc(rem(${x}, 4096deg))`; return parseFloat(box.style.rotate.slice(5)); };
+  const color = (x) => { box.style.color = x; return getComputedStyle(box).color; };
+  const read = {
+    sin: [1, 200, () => length(`sin(${at(-8, 8)}) * ${2 ** 56}`)],
+    cos: [5, 200, () => length(`cos(${at(-4e9, 4e9)}) * ${2 ** 56}`)],
+    tan: [6, 50, () => length(`tan(${at(-1.5, 1.5)}) * ${2 ** 53}`)],
+    exp: [8, 400, () => length(`exp(${at(-3, 3)}) * ${2 ** 53}`)],
+    hypot: [14, 40, () => length(`hypot(${at(-20, 20)}, ${at(-20, 20)}, ${at(-20, 20)}) * ${2 ** 49}`)],
+    asin: [16, 40, () => angle(`asin(${at(-1, 1)}) * ${2 ** 48}`)],
+    acos: [17, 40, () => angle(`acos(${at(-1, 1)}) * ${2 ** 47}`)],
+    atan: [18, 40, () => angle(`atan(${at(-6, 6)}) * ${2 ** 47}`)],
+    rotate: [50, 400, () => matrix(new DOMMatrix().rotate(at(-400, 400)))],
+    skew: [55, 50, () => hex(new DOMMatrix().skewX(at(-89, 89)).c)],
+    canvas: [58, 400, () => { canvas.resetTransform(); canvas.rotate(at(-8, 8)); return matrix(canvas.getTransform()); }],
+    svg: [59, 100, () => matrix(svg.createSVGMatrix().rotate(at(-400, 400)))],
+    pointer: [64, 100, () => { const e = new PointerEvent("pointermove", { tiltX: Math.round(at(-89, 89)), tiltY: Math.round(at(-89, 89)) });
+      return hex(e.altitudeAngle, e.azimuthAngle); }],
+    hue: [75, 150, () => color(`lch(from lab(50 ${at(-90, 90)} ${at(-90, 90)}) l c rem(h * 4096, 1))`)],
+    polar: [76, 150, () => color(`lab(from lch(50 ${at(1, 99)} ${at(0, 360)}) l rem(a * 16384, 1) rem(b * 16384, 1))`)],
+  };
+  for (const [name, [start, count, value]] of Object.entries(read)) {
+    row = 88172645463325252n + BigInt(start); for (let i = 0; i < 9; i++) next();
+    const text = new TextEncoder().encode(Array.from({ length: count }, value).join("\\n"));
+    result[name] = [...new Uint8Array(await crypto.subtle.digest("SHA-256", text), 0, 4)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // Fingerprint Pro reads this one.
+  box.style.width = "calc(1px * sin(66911823500 * (36781 / -0.55 * cos(-30780.497322536891))))"; result.known = box.style.width;
+  result.architecture = (await navigator.userAgentData.getHighEntropyValues(["architecture"])).architecture;
+  return result;
+}"""
+MATHEMATICS_OF = {
+    "windows": {"known": "calc(-0.34202px)", "sin": "4e55e9a5", "cos": "fd6c5ec3", "tan": "f007be75", "exp": "1263560c", "hypot": "6aa68e71",
+                "asin": "6f0835a9", "acos": "8c10d320", "atan": "41490b76", "rotate": "80166262", "skew": "644fdfe0", "canvas": "b481c7cc",
+                "svg": "d75e1f66", "pointer": "7261b51a", "hue": "ee91b516", "polar": "4737371e"},
+    "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
+              "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
+              "svg": "1788a0d3", "pointer": "ea4f5767"},
+    "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
+              "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
+              "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a"},
+}
 # The bits of a NaN that a page computes in every way it can, and of one that it wrote itself.
 NAN = """async () => {
   const one = new Float64Array(1), bits = new BigUint64Array(one.buffer), hex = (v) => BigInt.asUintN(64, v).toString(16);
@@ -298,6 +349,14 @@ def test_powers_have_the_last_bits_of_the_claimed_system(opened, record):
     system, page = opened
     record["powers"] = page.evaluate(POWERS)
     assert record["powers"] == {"windows": "908dd1095250785a", "macos": "08fdc9ab0e718319", "linux": "76e7b46ada539c47"}[system]
+
+
+def test_css_and_geometry_have_the_last_bits_of_the_claimed_system(opened, record):
+    system, page = opened
+    record.update(page.evaluate(MATHEMATICS))
+    if record["architecture"] == "x86" and system == "macos":
+        pytest.skip("an Intel Mac has other functions, and no profile claims one")
+    assert {k: record[k] for k in MATHEMATICS_OF[system]} == MATHEMATICS_OF[system]
 
 
 def test_a_computed_nan_has_the_sign_of_the_claimed_processor(opened, record):
