@@ -88,10 +88,12 @@ PROBE = """async (formats) => {
             level: await checked(() => pixels(fill(make({size: [8, 8], mipLevelCount: 3}), block, {bytesPerRow: size}, [4, 4], {mipLevel: 2}), signed,
                 {width: 2, height: 2, baseMipLevel: 2, mipLevelCount: 1})),
             layer: await checked(() => pixels(fill(make({size: [8, 4, 2]}), blocks(4, 2), {bytesPerRow: 2 * size, rowsPerImage: 1}, [8, 4, 2]), signed, {dimension: '2d-array'})),
-            // Writes without a block. They change nothing, and need the bytes only up to the last row.
+            // Writes without a block. They change nothing, and need the bytes only up to the last row. The last one is at
+            // the end of the block of a level that has only two pixels.
             empty: await checked(() => {
-                const texture = make({size: [8, 8]}), all = blocks(4, 0), layout = {bytesPerRow: 2 * size, rowsPerImage: 2};
-                for (const [count, extent] of [[4, [8, 8]], [0, [8, 0]], [2, [0, 8]], [0, [8, 8, 0]]]) fill(texture, all.subarray(0, count * size), layout, extent);
+                const texture = make({size: [8, 8], mipLevelCount: 3}), all = blocks(4, 0), layout = {bytesPerRow: 2 * size, rowsPerImage: 2};
+                for (const [count, extent, place] of [[4, [8, 8]], [0, [8, 0]], [2, [0, 8]], [0, [8, 8, 0]], [0, [0, 0], {origin: [4, 4], mipLevel: 2}]])
+                    fill(texture, all.subarray(0, count * size), layout, extent, place);
                 return pixels(texture, signed);
             }),
             copied: await checked(() => {
@@ -120,7 +122,8 @@ PROBE = """async (formats) => {
             strides: [{}, [8, 8], {}, {size: [8, 8]}], image: [{...wide, rowsPerImage: 0}, [4, 4]], endless: [{...wide, rowsPerImage: 0}, [4, 4, 0xffffffff]],
             short: [wide, [8, 4, 8], {}, {size: [8, 4, 8]}], enormous: [wide, [4, 4], {}, {size: [1 << 20, 4]}],
             emptyWidth: [wide, [6, 0]], emptyOrigin: [wide, [0, 0], {origin: [2, 0]}], emptyLevel: [wide, [0, 0], {mipLevel: 40}],
-            emptyRow: [{bytesPerRow: size}, [8, 0]], emptyShort: [wide, [0, 4, 8], {}, {size: [8, 4, 8]}]}))
+            emptyRow: [{bytesPerRow: size}, [8, 0]], emptyShort: [wide, [0, 4, 8], {}, {size: [8, 4, 8]}],
+            emptyBeyond: [wide, [0, 0], {origin: [8, 0], mipLevel: 2}, {size: [8, 8], mipLevelCount: 3}]}))
             row.refused[name] = (await checked(() => { fill(make(more), blocks(256), layout, extent, place); }))[0];
     }
     // A device for which the page asked the flat textures only.
