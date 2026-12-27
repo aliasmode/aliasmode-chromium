@@ -100,6 +100,9 @@ MATHEMATICS = """async () => {
       return hex(e.altitudeAngle, e.azimuthAngle); }],
     hue: [75, 150, () => color(`lch(from lab(50 ${at(-90, 90)} ${at(-90, 90)}) l c rem(h * 4096, 1))`)],
     polar: [76, 150, () => color(`lab(from lch(50 ${at(1, 99)} ${at(0, 360)}) l rem(a * 16384, 1) rem(b * 16384, 1))`)],
+    spaces: [74, 100, () => { const c = [0, 0, 0].map(() => Math.round(at(0, 255)) / 256).join(" ");
+      return ["display-p3", "a98-rgb", "prophoto-rgb", "rec2020"].map((space) =>
+        color(`color(from color(${space} ${c}) srgb rem(r * 16384, 1) rem(g * 16384, 1) rem(b * 16384, 1))`)); }],
   };
   for (const [name, [start, count, value]] of Object.entries(read)) {
     row = 88172645463325252n + BigInt(start); for (let i = 0; i < 9; i++) next();
@@ -114,13 +117,13 @@ MATHEMATICS = """async () => {
 MATHEMATICS_OF = {
     "windows": {"known": "calc(-0.34202px)", "sin": "4e55e9a5", "cos": "fd6c5ec3", "tan": "f007be75", "exp": "1263560c", "hypot": "6aa68e71",
                 "asin": "6f0835a9", "acos": "8c10d320", "atan": "41490b76", "rotate": "80166262", "skew": "644fdfe0", "canvas": "b481c7cc",
-                "svg": "d75e1f66", "pointer": "7261b51a", "hue": "ee91b516", "polar": "4737371e"},
+                "svg": "d75e1f66", "pointer": "7261b51a", "hue": "ee91b516", "polar": "4737371e", "spaces": "0bc346d5"},
     "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
               "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
-              "svg": "1788a0d3", "pointer": "ea4f5767", "hue": "92075542", "polar": "9fbd56e7"},
+              "svg": "1788a0d3", "pointer": "ea4f5767", "hue": "92075542", "polar": "9fbd56e7", "spaces": "fe2bf47b"},
     "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
               "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
-              "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a"},
+              "svg": "2b092349", "pointer": "1e6034e0", "polar": "ffa4b27a", "spaces": "f79c046a"},
 }
 # The bits of a NaN that a page computes in every way it can, and of one that it wrote itself.
 NAN = """async () => {

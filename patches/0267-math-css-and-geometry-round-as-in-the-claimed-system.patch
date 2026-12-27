@@ -3401,6 +3401,63 @@ index 0000000..3f832b1
 +}
 +
 +}  // namespace base::apostate::math
+diff --git a/skia/ext/skcms_ext.cc b/skia/ext/skcms_ext.cc
+index d86c2d7..89e1df6 100644
+--- a/skia/ext/skcms_ext.cc
++++ b/skia/ext/skcms_ext.cc
+@@ -7,6 +7,7 @@
+ #include <cmath>
+ #include <numeric>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/check.h"
+ #include "third_party/skia/include/core/SkColorSpace.h"
+ 
+@@ -14,6 +15,8 @@ namespace skcms {
+ 
+ namespace {
+ 
++using base::apostate::math::Pow;  // AliasMode (0267)
++
+ // Use skcms_TransferFunction_eval and skcms_TransferFunction_invert once they
+ // produce correct results.
+ // https://crbug.com/450045076
+@@ -27,7 +30,7 @@ float TransferFunction_eval(const skcms_TransferFunction& fn, float x) {
+   if (fn.g == 1.f) {
+     return sign * (base + fn.e);
+   }
+-  return sign * (std::pow(base, fn.g) + fn.e);
++  return sign * (Pow(base, fn.g) + fn.e);
+ }
+ 
+ // This is a direct copy-paste of skcms_TransferFunction_invert, but with the
+@@ -36,7 +39,7 @@ bool TransferFunction_invert(const skcms_TransferFunction& src,
+                              skcms_TransferFunction& inv) {
+   inv = skcms_TransferFunction({0, 0, 0, 0, 0, 0, 0});
+   float d_l = src.c * src.d + src.f,
+-        d_r = std::pow(src.a * src.d + src.b, src.g) + src.e;
++        d_r = Pow(src.a * src.d + src.b, src.g) + src.e;
+   if (std::abs(d_l - d_r) > 1 / 512.0f) {
+     return false;
+   }
+@@ -45,7 +48,7 @@ bool TransferFunction_invert(const skcms_TransferFunction& src,
+     inv.c = 1.0f / src.c;
+     inv.f = -src.f / src.c;
+   }
+-  float k = std::pow(src.a, -src.g);
++  float k = Pow(src.a, -src.g);
+   inv.g = 1.0f / src.g;
+   inv.a = k;
+   inv.b = -k * src.e;
+@@ -65,7 +68,7 @@ bool TransferFunction_invert(const skcms_TransferFunction& src,
+   if (s < inv.d) {
+     inv.f = 1.0f - sign * inv.c * s;
+   } else {
+-    inv.e = 1.0f - sign * std::pow(inv.a * s + inv.b, inv.g);
++    inv.e = 1.0f - sign * Pow(inv.a * s + inv.b, inv.g);
+   }
+   return true;
+ }
 diff --git a/third_party/blink/renderer/core/css/css_math_expression_node.cc b/third_party/blink/renderer/core/css/css_math_expression_node.cc
 index 5ec66ba..3ccd1c0 100644
 --- a/third_party/blink/renderer/core/css/css_math_expression_node.cc
