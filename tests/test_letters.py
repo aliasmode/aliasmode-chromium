@@ -1,4 +1,4 @@
-"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271, 0272)."""
+"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271, 0272, 0273)."""
 from __future__ import annotations
 
 import sys
@@ -81,6 +81,10 @@ STOCK_HEIGHTS = {
     "filled": [3.01, 4.59, 4, 5.26, 4.01, 6, 5, 7, 5, 7.01, 6, 7.95, 6, 8.56, 7.01, 10, 7, 10, 7, 10.02, 8, 11.22, 8.02, 11.91],
 }
 
+# DirectWrite on Windows: the width and the ink of a box of 16 by 20 units, and of two steps, 23 and 11 units high. They
+# move by 1.5 units on each side, and by 3 and 1.5 units.
+STOCK_VARIED = [[26, 314.98], [24, 219.23]]
+
 
 def _read(server, binary: str, system: str, page: str = "letters.html"):
     args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
@@ -118,6 +122,12 @@ def test_a_word_has_the_pixels_of_windows(server, binary, record, full_hinting):
     for font, (*box, pixels) in STOCK_WORDS.items():
         assert record["words"][font][:5] == pytest.approx(box, abs=0.002), font
         assert record["words"][font][5] == pixels, font
+
+
+def test_a_weight_between_two_designs_has_the_whole_units_of_windows(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "windows"))
+    for letter, stock in zip(record["varied"], STOCK_VARIED, strict=True):
+        assert letter == pytest.approx(stock, rel=0.005)
 
 
 def test_a_word_has_the_ink_of_a_mac(server, binary, record, full_hinting):
