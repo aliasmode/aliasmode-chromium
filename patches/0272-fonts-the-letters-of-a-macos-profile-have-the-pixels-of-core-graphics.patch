@@ -238,7 +238,7 @@ index ab4496e..18a5d9b 100644
    }
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index d697a9d..f57ac34 100644
+index 44af853..3383f98 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -22,6 +22,7 @@
@@ -249,7 +249,7 @@ index d697a9d..f57ac34 100644
  #include "src/core/SkPointPriv.h"
  #include "src/core/SkScopeExit.h"
  #include "src/partition_alloc/raw_ref.h"
-@@ -878,6 +879,262 @@ void smear_samples(Samples* samples, int width, int rows, int right, int up) {
+@@ -878,6 +879,270 @@ void smear_samples(Samples* samples, int width, int rows, int right, int up) {
      }
  }
  
@@ -333,8 +333,11 @@ index d697a9d..f57ac34 100644
 +// until it bends less than 0.8 px.
 +class CoreGraphicsLines {
 +public:
-+    CoreGraphicsLines(const SkPath& path, float out, const CoreGraphicsHeights& heights)
-+            : fOut(out), fHeights(heights) {
++    CoreGraphicsLines(const SkPath& path,
++                      const SkIRect& box,
++                      float out,
++                      const CoreGraphicsHeights& heights)
++            : fBox(SkRect::Make(box)), fOut(out), fHeights(heights) {
 +        double area = 0;
 +        SkPathEdgeIter corners(path);
 +        while (auto edge = corners.next()) {
@@ -360,53 +363,54 @@ index d697a9d..f57ac34 100644
 +        }
 +    }
 +
-+    SkIRect pixels() const {
-+        SkRect bounds = SkRect::MakeEmpty();
-+        for (const std::vector<SkPoint>& contour : fContours) {
-+            bounds.join(SkRect::BoundsOrEmpty(contour));
-+        }
-+        return bounds.roundOut();
-+    }
-+
-+    // How much of each pixel of `box` is inside, from 0 to 255.
-+    std::vector<uint8_t> coverage(const SkIRect& box) const {
-+        const int width = box.width();
-+        const SkPoint corner = SkPoint::Make(box.fLeft, box.fTop);
-+        std::vector<double> inside(SkToSizeT(width) * box.height());
++    // How much of each pixel of the box is inside, from 0 to 255.
++    std::vector<uint8_t> coverage() const {
++        const int width = SkScalarRoundToInt(fBox.width());
++        const SkPoint corner = fBox.TL();
++        // What the lines have on their right: of the pixels that they cross, and of all after them.
++        std::vector<double> crossed(SkToSizeT(width * fBox.height())), after(crossed.size());
 +        for (const std::vector<SkPoint>& contour : fContours) {
 +            for (size_t i = 0; i < contour.size(); ++i) {
 +                SkPoint from = contour[i] - corner;
 +                SkPoint to = contour[(i + 1) % contour.size()] - corner;
-+                const bool down = from.fY < to.fY;
-+                if (!down) {
++                const int way = from.fY < to.fY ? 1 : -1;
++                if (way < 0) {
 +                    std::swap(from, to);
 +                }
-+                const double slope = (to.fX - from.fX) / (to.fY - from.fY);
-+                double x = from.fX;
-+                for (double y = from.fY; y < to.fY; y = std::floor(y) + 1) {
-+                    const double height = std::min<double>(std::floor(y) + 1, to.fY) - y;
-+                    const double next = x + slope * height;
-+                    const auto [left, right] = std::minmax(x, next);
-+                    for (int column = std::max(0, SkToInt(std::floor(left))); column < width;
-+                         ++column) {
++                const double slope = static_cast<double>(to.fX - from.fX) / (to.fY - from.fY);
++                const double end = std::min(to.fY, fBox.height());
++                double y = std::max(from.fY, 0.0f);
++                double x = from.fX + slope * (y - from.fY);
++                while (y < end) {
++                    const double below = std::min(std::floor(y) + 1, end);
++                    const double height = below - y, next = x + slope * height;
++                    const double left = std::min(x, next), right = std::max(x, next);
++                    const size_t row = static_cast<size_t>(y) * width;
++                    int column = SkTPin<double>(std::floor(left), 0, width);
++                    for (; column < std::min<double>(right, width); ++column) {
 +                        // The mean of what the line leaves of the pixel on its right.
 +                        const double part =
-+                                column >= right ? 1
-+                                : right - left < 1e-9
++                                right - left < 1e-9
 +                                        ? column + 1 - left
 +                                        : (sumTo(column + 1 - left) - sumTo(column + 1 - right)) /
 +                                                  (right - left);
-+                        inside[SkToInt(std::floor(y)) * width + column] +=
-+                                (down ? height : -height) * part;
++                        crossed[row + column] += way * height * part;
++                    }
++                    if (column < width) {
++                        after[row + column] += way * height;
 +                    }
 +                    x = next;
++                    y = below;
 +                }
 +            }
 +        }
-+        std::vector<uint8_t> coverage;
-+        for (const double part : inside) {
++        std::vector<uint8_t> coverage(crossed.size());
++        double whole = 0;
++        for (size_t i = 0; i < coverage.size(); ++i) {
++            whole = after[i] + (i % width == 0 ? 0 : whole);
 +            // Core Graphics cuts the rest off instead of rounding.
-+            coverage.push_back(SkToU8(std::min(static_cast<int>(std::abs(part) * 256), 255)));
++            coverage[i] =
++                    SkToU8(static_cast<int>(std::min(std::abs(crossed[i] + whole) * 256, 255.0)));
 +        }
 +        return coverage;
 +    }
@@ -486,24 +490,28 @@ index d697a9d..f57ac34 100644
 +        }
 +    }
 +
-+    void addHalves(const SkPoint curve[4]) {
++    // Ten times are enough for every letter that fits into a mask.
++    void addHalves(const SkPoint curve[4], int times = 10) {
 +        const SkVector a = curve[0] - curve[1] - (curve[1] - curve[2]);
 +        const SkVector b = curve[1] - curve[2] - (curve[2] - curve[3]);
-+        if (std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
-+            0.8f / 3) {
++        // Outside of the box a curve covers as much as a line.
++        if (times == 0 || !SkRect::Intersects(SkRect::BoundsOrEmpty({curve, 4}), fBox) ||
++            std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
++                    0.8f / 3) {
 +            fContours.back().push_back(onGrid(curve[3]));
 +            return;
 +        }
 +        SkPoint halves[7];
 +        SkChopCubicAtHalf(curve, halves);
-+        this->addHalves(halves);
-+        this->addHalves(halves + 3);
++        this->addHalves(halves, times - 1);
++        this->addHalves(halves + 3, times - 1);
 +    }
 +
 +    static SkPoint onGrid(SkPoint point) {
 +        return {std::round(point.fX * 4096) / 4096, std::round(point.fY * 4096) / 4096};
 +    }
 +
++    const SkRect fBox;
 +    const float fOut;
 +    const CoreGraphicsHeights& fHeights;
 +    std::vector<std::vector<SkPoint>> fContours;
@@ -512,7 +520,7 @@ index d697a9d..f57ac34 100644
  // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
  struct EmojiSquare {
      explicit EmojiSquare(float size)
-@@ -1166,6 +1423,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
+@@ -1166,6 +1431,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
  
  void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
      rec->useStrokeForFakeBold();
@@ -521,7 +529,7 @@ index d697a9d..f57ac34 100644
  
      if (fLibrary == SkFontationsLibrary::kFontations) {
          // See https://issues.skia.org/issues/396360753
-@@ -1186,31 +1445,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+@@ -1186,31 +1453,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
              h = SkFontHinting::kNone;
          }
          rec->setHinting(h);
@@ -583,7 +591,7 @@ index d697a9d..f57ac34 100644
      }
  }
  
-@@ -1241,6 +1516,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
+@@ -1241,6 +1524,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
  
  namespace {
  
@@ -595,7 +603,7 @@ index d697a9d..f57ac34 100644
  // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
  // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
  // units of the font.
-@@ -1249,10 +1529,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+@@ -1249,10 +1537,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
      if (!trak || typeface.getTableSize(SkSetFourByteTag('S', 'T', 'A', 'T')) == 0) {
          return 0;
      }
@@ -607,7 +615,7 @@ index d697a9d..f57ac34 100644
      const auto s16 = [&u16](size_t at) { return static_cast<int16_t>(u16(at)); };
      const auto fixed = [&](size_t at) { return s16(at) + u16(at + 2) / 65536.0f; };
      const size_t horizontal = u16(6);
-@@ -1330,8 +1607,11 @@ public:
+@@ -1330,8 +1615,11 @@ public:
                  fHintingInstance = fontations_ffi::make_mono_hinting_instance(
                          *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
              }
@@ -621,27 +629,24 @@ index d697a9d..f57ac34 100644
              }
              return;
          }
-@@ -1551,8 +1831,13 @@ protected:
+@@ -1551,6 +1839,7 @@ protected:
          static const constexpr value_type COLRv1 = 3;
          static const constexpr value_type BITMAP = 4;
          static const constexpr value_type DIRECTWRITE = 5;
 +        static const constexpr value_type CORETEXT = 6;
      };
  
-+    // The samples of a letter of many megapixels, in a font with a wrong number of units in its em,
-+    // would fill the memory.
-+    static constexpr int kMostPixels = 1 << 21;
-+
      GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
-         GlyphMetrics mx(glyph.maskFormat());
- 
-@@ -1767,10 +2052,92 @@ protected:
+@@ -1767,10 +2056,95 @@ protected:
          } else {
              mx.extraBits = ScalerContextBits::PATH;
              mx.computeFromPath = true;
 +            if (fLibrary == SkFontationsLibrary::kCoreText && mx.maskFormat == SkMask::kA8_Format) {
-+                mx.bounds = SkRect::Make(this->coreTextLines(glyph).pixels());
-+                if (mx.bounds.width() * mx.bounds.height() <= kMostPixels) {
++                // A pixel more on each side, as in SkScalerContext_Mac.
++                const SkPath path = this->placedPath(glyph);
++                const SkRect box = SkRect::Make(path.getBounds().roundOut()).makeOutset(1, 1);
++                if (!path.getBounds().isEmpty() && fits(box, path)) {
++                    mx.bounds = box;
 +                    mx.extraBits = ScalerContextBits::CORETEXT;
 +                    mx.computeFromPath = false;
 +                }
@@ -697,22 +702,22 @@ index d697a9d..f57ac34 100644
 +                                   this->coreTextOut(size));
 +    }
 +
-+    // The letter as Core Graphics fills it, in the pixels of its mask.
-+    CoreGraphicsLines coreTextLines(const SkGlyph& glyph) {
-+        const SkMatrix matrix = fRec.getSingleMatrix();
-+        const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() +
-+                                              matrix.getSkewX() * matrix.getSkewY()));
++    // The outline of a glyph in the pixels of its mask.
++    SkPath placedPath(const SkGlyph& glyph) {
 +        fontations_ffi::BridgeScalerMetrics scalerMetrics;
 +        const auto generated = generatePathImpl(glyph.getGlyphID(), scalerMetrics);
 +        const SkVector offset = this->offsetOf(glyph);
-+        return CoreGraphicsLines(
-+                generated ? generated->path.makeOffset(offset.fX, offset.fY) : SkPath(),
-+                this->coreTextOut(size),
-+                fHeights);
++        return generated ? generated->path.makeOffset(offset.fX, offset.fY) : SkPath();
 +    }
 +
 +    void generateCoreTextImage(const SkGlyph& glyph, void* imageBuffer) {
-+        const std::vector<uint8_t> coverage = this->coreTextLines(glyph).coverage(glyph.iRect());
++        const SkMatrix matrix = fRec.getSingleMatrix();
++        const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() +
++                                              matrix.getSkewX() * matrix.getSkewY()));
++        const std::vector<uint8_t> coverage =
++                CoreGraphicsLines(
++                        this->placedPath(glyph), glyph.iRect(), this->coreTextOut(size), fHeights)
++                        .coverage();
 +        for (int i = 0; i < SkToInt(coverage.size()); ++i) {
 +            int alpha = coverage[i];
 +            if (fRec.getHinting() != SkFontHinting::kNone) {
@@ -728,18 +733,7 @@ index d697a9d..f57ac34 100644
      // Where a glyph begins in its first pixel. Whole-pixel text begins at the nearest edge.
      SkVector offsetOf(const SkGlyph& glyph) const {
          if (!this->isSubpixel()) {
-@@ -1883,9 +2250,7 @@ protected:
-             if (path->isEmpty() && ink.isEmpty()) {
-                 mx.bounds = SkRect::MakeEmpty();
-             }
--            // The samples of a letter of many megapixels, in a font with a wrong number of units in
--            // its em, would fill the memory.
--            if (mx.bounds.width() * mx.bounds.height() > 1 << 21) {
-+            if (mx.bounds.width() * mx.bounds.height() > kMostPixels) {
-                 mx.extraBits = ScalerContextBits::PATH;
-                 mx.computeFromPath = true;
-             }
-@@ -2074,6 +2439,8 @@ protected:
+@@ -2087,6 +2461,8 @@ protected:
              this->generateImageFromPath(glyph, imageBuffer);
          } else if (format == ScalerContextBits::DIRECTWRITE) {
              this->generateDirectWriteImage(glyph, imageBuffer);
@@ -748,7 +742,7 @@ index d697a9d..f57ac34 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -2154,7 +2521,8 @@ protected:
+@@ -2167,7 +2543,8 @@ protected:
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
          SkASSERT(glyph.extraBits() == ScalerContextBits::PATH ||
@@ -758,7 +752,7 @@ index d697a9d..f57ac34 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -2307,6 +2675,7 @@ private:
+@@ -2320,6 +2697,7 @@ private:
      // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;

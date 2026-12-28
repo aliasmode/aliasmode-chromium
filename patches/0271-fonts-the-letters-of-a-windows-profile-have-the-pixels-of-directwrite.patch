@@ -1980,7 +1980,7 @@ index ee9af28..913384f 100644
              .fvar()
              .map(|fvar| fvar.axis_count())
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 1d1acf1..d697a9d 100644
+index 1d1acf1..44af853 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -15,22 +15,28 @@
@@ -2745,7 +2745,7 @@ index 1d1acf1..d697a9d 100644
      SkPath pathOf(const fontations_ffi::BridgeBitmapGlyph& bitmap) const {
          const fontations_ffi::BitmapMetrics metrics = fontations_ffi::bitmap_metrics(bitmap);
          const rust::Slice<const uint8_t> data = fontations_ffi::alpha_mask_data(bitmap);
-@@ -1242,36 +1814,41 @@ protected:
+@@ -1242,36 +1814,56 @@ protected:
          for (int i = 0; width > 0 && i < SkToInt(data.size()); ++i) {
              if (data[i]) {
                  path.addRect(SkRect::MakeXYWH(metrics.inner_bearing_x + i % width,
@@ -2771,8 +2771,16 @@ index 1d1acf1..d697a9d 100644
 +            path = pathOf(**bitmap).makeTransform(fGlyphMatrix);
          } else {
 -            path = generatePathForGlyphId(glyph.getGlyphID(), fDirectWrite.fRenderSize,
-+            path = generatePathForGlyphId(glyph.getGlyphID(), fDirectWrite.fHintSize,
-                                           *fHintingInstance, scalerMetrics);
+-                                          *fHintingInstance, scalerMetrics);
++            path = generatePathForGlyphId(
++                    glyph.getGlyphID(), fDirectWrite.fHintSize, *fHintingInstance, scalerMetrics);
++            if (path &&
++                fontations_ffi::outline_format(*fOutlines) != fontations_ffi::OutlineFormat::Glyf) {
++                // The hinting instance puts only TrueType outlines into their pixels.
++                const float scale = fDirectWrite.fLetterSize / fDirectWrite.fHintSize;
++                path = path->makeTransform(
++                        SkMatrix::Concat(fGlyphMatrix, SkMatrix::Scale(scale, scale)));
++            }
          }
          if (!path) {
              return {};
@@ -2797,10 +2805,18 @@ index 1d1acf1..d697a9d 100644
 +                                std::abs(m.getSkewX()) == std::abs(m.getScaleY());
 +        return {SkScalarRoundToScalar(offset.fX * fDirectWrite.fColumns) + isDiagonal / 64.0f,
 +                SkScalarRoundToScalar(offset.fY * fDirectWrite.fRows)};
++    }
++
++    // Whether a letter can have these pixels. Those of a broken web font, or what its lines cross,
++    // would fill the memory, and a mask has 16 bits for its place.
++    static bool fits(const SkRect& box, const SkPath& path) {
++        return SkRect::MakeLTRB(-32768, -32768, 32767, 32767).contains(box) &&
++               box.width() * box.height() <= 1 << 21 &&
++               path.countPoints() * (box.width() + box.height()) <= 1 << 23;
      }
  
      GlyphMetrics generateDirectWriteMetrics(const SkGlyph& glyph) {
-@@ -1279,26 +1856,39 @@ protected:
+@@ -1279,26 +1871,37 @@ protected:
          mx.extraBits = ScalerContextBits::DIRECTWRITE;
          mx.advance = fRemainingMatrix.mapPoint({this->exactAdvance(glyph.getGlyphID()), 0});
          if (const auto path = this->directWritePath(glyph)) {
@@ -2848,16 +2864,14 @@ index 1d1acf1..d697a9d 100644
 +            if (path->isEmpty() && ink.isEmpty()) {
                  mx.bounds = SkRect::MakeEmpty();
              }
-+            // The samples of a letter of many megapixels, in a font with a wrong number of units in
-+            // its em, would fill the memory.
-+            if (mx.bounds.width() * mx.bounds.height() > 1 << 21) {
++            if (!mx.bounds.isEmpty() && !fits(mx.bounds, *path)) {
 +                mx.extraBits = ScalerContextBits::PATH;
 +                mx.computeFromPath = true;
 +            }
          }
          return mx;
      }
-@@ -1328,40 +1918,61 @@ protected:
+@@ -1328,40 +1931,61 @@ protected:
              static_cast<uint16_t*>(row)[x] = SkPack888ToRGB16(r, g, b);
          };
  
@@ -2935,7 +2949,7 @@ index 1d1acf1..d697a9d 100644
                  };
                  put(x, y, level(at), level(at + 1), level(at + 2));
              }
-@@ -1489,33 +2100,47 @@ protected:
+@@ -1489,33 +2113,47 @@ protected:
      }
  
      SkMatrix obliqueMatrix() const {
@@ -3003,7 +3017,7 @@ index 1d1acf1..d697a9d 100644
                  return {{
                      *newpath,
                      !matrix.isIdentity()
-@@ -1659,6 +2284,7 @@ protected:
+@@ -1659,6 +2297,7 @@ protected:
  private:
      SkVector fScale;
      SkMatrix fRemainingMatrix;
@@ -3011,7 +3025,7 @@ index 1d1acf1..d697a9d 100644
      sk_sp<SkData> fFontData = nullptr;
      const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
      const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
-@@ -1667,6 +2293,7 @@ private:
+@@ -1667,6 +2306,7 @@ private:
      const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
      const SkSpan<const SkColor> fPalette;
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
