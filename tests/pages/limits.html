@@ -1,0 +1,29 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>limits</title>
+<body>
+<script>
+  // How many pixels the ink of letters of web fonts fills, for test_letters.py: of a font with PostScript outlines, and of the
+  // box "F" of a broken one, which has a line of no width far above and below it. The other letters of that font are a mark far
+  // away (U), one that is twice as large as another, 14 times over (N and a to n), and 32,000 lines (z).
+  const ink = (letters, font, how, angle = 0) => {
+    const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    c.translate(100, 100);
+    c.rotate(angle);
+    c.font = font;
+    c.textRendering = how;
+    c.fillText(letters, 0, 0);
+    return c.getImageData(0, 0, 300, 150).data.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255;
+  };
+  addEventListener("load", async () => {
+    document.fonts.add(await new FontFace("PostScript", "url(bars.otf)").load());
+    document.fonts.add(await new FontFace("Limits", "url(limits.ttf)").load());
+    const seen = { postscript: {}, limits: {} };
+    for (const how of ["auto", "geometricPrecision"]) {
+      seen.postscript[how] = [0, 0.2, -Math.PI / 2].map((angle) => ink("Xo", "40px PostScript", how, angle));
+      const letters = [48, 16].flatMap((size) => [..."UNabcdefghijklmnxyzF"].map((letter) => ink(letter, `${size}px Limits`, how)));
+      seen.limits[how] = letters.at(-1);
+    }
+    fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(seen) });
+  });
+</script>

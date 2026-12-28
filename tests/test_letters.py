@@ -82,11 +82,11 @@ STOCK_HEIGHTS = {
 }
 
 
-def _read(server, binary: str, system: str):
+def _read(server, binary: str, system: str, page: str = "letters.html"):
     args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
     if sys.platform == "win32":
         args += WINDOWS_CURVE
-    return harness.read_page(server, binary, "letters.html", args)
+    return harness.read_page(server, binary, page, args)
 
 
 @pytest.fixture
@@ -130,6 +130,17 @@ def test_small_letters_have_the_heights_of_a_mac(server, binary, record, full_hi
     record.update(_read(server, binary, "macos"))
     for how, stock in STOCK_HEIGHTS.items():
         assert [height for pair in record["heights"][how] for height in pair] == pytest.approx(stock, abs=0.02), how
+
+
+@pytest.mark.parametrize("system", ["windows", "macos"])
+def test_letters_of_unusual_web_fonts_are_drawn(server, binary, record, system):
+    record.update(_read(server, binary, system, "limits.html"))
+    for how, (upright, turned, sideways) in record["postscript"].items():
+        # Two bars of 16 px across, 26 and 18 px high, a little larger on a Mac.
+        assert upright == pytest.approx(16 * 26 + 16 * 18, rel=0.06), how
+        assert [turned, sideways] == pytest.approx([upright, upright], rel=0.05), how
+    # A box of 8 by 11 px in the last letter of a broken font.
+    assert record["limits"] == pytest.approx({"auto": 88, "geometricPrecision": 88}, rel=0.08)
 
 
 @pytest.mark.skipif(not LINUX, reason="the text settings of a Linux desktop")
