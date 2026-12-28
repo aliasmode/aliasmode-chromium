@@ -1540,7 +1540,7 @@ index 369e70e..0c0a414 100644
              zone,
              point_ix,
 diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
-index 21feb86..ba00608 100644
+index 21feb86..7cb2413 100644
 --- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
 +++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
 @@ -179,6 +179,7 @@ impl<'a> Outlines<'a> {
@@ -1564,7 +1564,7 @@ index 21feb86..ba00608 100644
 +/// With the units, it rounds as DirectWrite does: halves go up, and a whole
 +/// size has an exact scale.
 +pub(crate) fn scale_bits(value: i32, scale: Fixed, units_per_em: Option<u16>) -> i32 {
-+    let Some(units) = units_per_em else {
++    let Some(units) = units_per_em.filter(|&units| units > 0) else {
 +        return (Fixed::from_bits(value) * scale).to_bits();
 +    };
 +    let (scale, units) = (scale.to_bits() as i64, units as i64);
@@ -1977,7 +1977,7 @@ index ee9af28..913384f 100644
              .fvar()
              .map(|fvar| fvar.axis_count())
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 1d1acf1..69e94f5 100644
+index 1d1acf1..8f0a4b4 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -15,22 +15,27 @@
@@ -2693,7 +2693,7 @@ index 1d1acf1..69e94f5 100644
      }
  
      GlyphMetrics generateDirectWriteMetrics(const SkGlyph& glyph) {
-@@ -1279,24 +1795,25 @@ protected:
+@@ -1279,26 +1795,33 @@ protected:
          mx.extraBits = ScalerContextBits::DIRECTWRITE;
          mx.advance = fRemainingMatrix.mapPoint({this->exactAdvance(glyph.getGlyphID()), 0});
          if (const auto path = this->directWritePath(glyph)) {
@@ -2736,8 +2736,16 @@ index 1d1acf1..69e94f5 100644
 +            if (path->isEmpty()) {
                  mx.bounds = SkRect::MakeEmpty();
              }
++            // The samples of a letter of many megapixels, in a font with a wrong number of units in
++            // its em, would fill the memory.
++            if (mx.bounds.width() * mx.bounds.height() > 1 << 21) {
++                mx.extraBits = ScalerContextBits::PATH;
++                mx.computeFromPath = true;
++            }
          }
-@@ -1328,40 +1845,61 @@ protected:
+         return mx;
+     }
+@@ -1328,40 +1851,61 @@ protected:
              static_cast<uint16_t*>(row)[x] = SkPack888ToRGB16(r, g, b);
          };
  
@@ -2815,7 +2823,7 @@ index 1d1acf1..69e94f5 100644
                  };
                  put(x, y, level(at), level(at + 1), level(at + 2));
              }
-@@ -1489,33 +2027,42 @@ protected:
+@@ -1489,33 +2033,42 @@ protected:
      }
  
      SkMatrix obliqueMatrix() const {
@@ -2879,7 +2887,7 @@ index 1d1acf1..69e94f5 100644
                  return {{
                      *newpath,
                      !matrix.isIdentity()
-@@ -1659,6 +2206,7 @@ protected:
+@@ -1659,6 +2212,7 @@ protected:
  private:
      SkVector fScale;
      SkMatrix fRemainingMatrix;
@@ -2887,7 +2895,7 @@ index 1d1acf1..69e94f5 100644
      sk_sp<SkData> fFontData = nullptr;
      const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
      const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
-@@ -1667,6 +2215,7 @@ private:
+@@ -1667,6 +2221,7 @@ private:
      const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
      const SkSpan<const SkColor> fPalette;
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
