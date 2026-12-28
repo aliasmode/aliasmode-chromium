@@ -55,10 +55,12 @@ HALVES = {"15px 'PT Sans'": [13, 4], "20px AppleGothic": [18, 6], "100px Hercula
 # font without an "x", and no capitals in a font that says -1.
 UNITS = {"italic 16px system-ui": [8421.875, 11273.438, 10078.125, 16000], "9px 'PingFang SC'": [4653.125, 7740, 5286.594, 9000],
          "16px 'Al Nile'": [8848, 11792, 7296, 16000], "16px 'Corsiva Hebrew'": [8000, 0, 6398.438, 16000]}
-READ = """([same, unlisted, characters, system, lines, halves, units]) => {
+# How many pixels the ink of an "E" fills. The font itself says how macOS moves its small letters to whole pixels.
+INK = {"13px Menlo": 27.31, "16px Menlo": 44.16, "11px Helvetica": 23.49, "13px Helvetica": 33.20}
+READ = """([same, unlisted, characters, system, lines, halves, units, ink]) => {
   const text = document.createElement("canvas").getContext("2d");
   const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
-  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, halves: {}, hyphen: {}, units: {} };
+  const r = { same: {}, unlisted: {}, characters: {}, system: {}, lines: {}, halves: {}, hyphen: {}, units: {}, ink: {} };
   for (const [one, other] of Object.entries(same)) r.same[one] = [one, other].map((font) => wide(font, "Hamburgefonstiv 0123"));
   for (const name of unlisted) r.unlisted[name] = [name, "No Such Font"].map((family) => wide(`100px '${family}'`, "Hamburgefonstiv 0123"));
   for (const [base, letters] of Object.entries(characters)) for (const [letter, font] of Object.entries(letters))
@@ -84,6 +86,12 @@ READ = """([same, unlisted, characters, system, lines, halves, units]) => {
     r.units[font] = [...box.children].map((part) => part.getBoundingClientRect().width);
     box.remove();
   }
+  for (const font of ink) {
+    const picture = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    picture.font = font;
+    picture.fillText("E", 10, 30);
+    r.ink[font] = picture.getImageData(0, 0, 40, 40).data.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255;
+  }
   // Arial has no hyphen but the minus of the keyboard.
   for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
   return r;
@@ -102,7 +110,7 @@ def page(binary, server, tmp_path):
     if not (MAC or FOLDER):
         pytest.skip("set ALIASMODE_MAC_FONTS to a folder with the fonts of macOS and their index")
     # The numbers are of a screen with one pixel per CSS pixel.
-    args = [*harness.switches(harness.Launch("macos", "42")), "--force-device-scale-factor=1"]
+    args = [*harness.switches(harness.Launch("macos", "42")), "--force-device-scale-factor=1", "--fingerprint-noise=2,fonts=0,text=0"]
     if FOLDER and not MAC:
         args.append(f"--aliasmode-mac-fonts={FOLDER}")
     with sync_playwright() as playwright:
@@ -114,7 +122,7 @@ def page(binary, server, tmp_path):
 
 
 def test_a_font_answers_as_on_a_mac(page, record):
-    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES), list(HALVES), list(UNITS)]))
+    record.update(page.evaluate(READ, [SAME, UNLISTED, CHARACTERS, list(SYSTEM), list(LINES), list(HALVES), list(UNITS), list(INK)]))
     for one, (width, other) in record["same"].items():
         assert width == pytest.approx(other, abs=0.01), f"{one} is not {SAME[one]}"
     for name, (width, other) in record["unlisted"].items():
@@ -127,6 +135,7 @@ def test_a_font_answers_as_on_a_mac(page, record):
     assert record["system"] == pytest.approx(SYSTEM, abs=0.01)
     assert record["lines"] == pytest.approx(LINES, abs=0.01)
     assert record["halves"] == HALVES
+    assert record["ink"] == pytest.approx(INK, rel=0.01)
     for font, widths in UNITS.items():
         # The PingFang of a Mac is a variable font, whose letters are parts of a unit wide. The one in the folder has whole units.
         assert record["units"][font] == pytest.approx(widths, abs=4), font
