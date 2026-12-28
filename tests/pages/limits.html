@@ -4,7 +4,7 @@
 <body>
 <script>
   // How many pixels the ink of letters of web fonts fills, for test_letters.py: of a font with PostScript outlines, and of the
-  // box "F" of a broken one, which has a line of no width far above and below it. The other letters of that font are a mark far
+  // box "F" of a broken one, which has a line of no width far above it. The other letters of that font are a mark far
   // away (U), one that is twice as large as another, 14 times over (N and a to n), and 32,000 lines (z).
   const ink = (letters, font, how, angle = 0) => {
     const c = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
