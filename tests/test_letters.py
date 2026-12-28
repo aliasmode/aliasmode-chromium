@@ -1,4 +1,4 @@
-"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271)."""
+"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271, 0272)."""
 from __future__ import annotations
 
 import sys
@@ -64,6 +64,22 @@ STOCK_WORDS = {
     "bold 16px": [89.688, 0, 91.742, 16, 4, "4087c6be"],
     "bold italic 11px": [61.66, 1, 63.135, 11, 3, "22a8b9"],
 }
+# Stock Chrome 160 on macOS 15: how many pixels the ink of that word fills, by its font: filled, thin, thin on a canvas
+# that is not opaque, and outlined.
+STOCK_INK = {
+    "13px": [252.45, 252.45, 223.27, 295.33],
+    "13.3333px": [267.05, 267.05, 236.14, 293.50],
+    "16px": [384.87, 384.87, 338.88, 328.58],
+    "24px": [871.54, 871.54, 760.77, 485.71],
+    "40px": [2445.74, 2445.74, 2123.57, 800.71],
+    "italic 24px": [878.25, 878.25, 760.96, 488.69],
+    "bold 24px": [958.55, 958.55, 1127.82, 1159.73],
+}
+# And how high two bars of 0.45 and 0.65 em are that a font calls "o" and "X", at 7 to 18 px.
+STOCK_HEIGHTS = {
+    "thin": [3, 4.55, 4, 5.2, 4, 6, 5, 7, 5, 7, 6, 7.8, 6, 9, 7, 10, 7, 10, 7, 10, 8, 12, 8, 12],
+    "filled": [3.01, 4.59, 4, 5.26, 4.01, 6, 5, 7, 5, 7.01, 6, 7.95, 6, 8.56, 7.01, 10, 7, 10, 7, 10.02, 8, 11.22, 8.02, 11.91],
+}
 
 
 def _read(server, binary: str, system: str):
@@ -91,8 +107,6 @@ def full_hinting(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("system", ["windows", "macos"])
 def test_a_letter_is_as_large_as_in_stock(server, binary, record, full_hinting, system):
-    if system == "macos" and sys.platform == "win32":
-        pytest.skip("Windows draws the letters of a macOS profile itself")
     record.update(_read(server, binary, system))
     for size, letters in STOCK[system].items():
         for letter, box, stock in zip("agbjxy01&\u00c5", record["boxes"][size], letters.split(";"), strict=True):
@@ -106,6 +120,18 @@ def test_a_word_has_the_pixels_of_windows(server, binary, record, full_hinting):
         assert record["words"][font][5] == pixels, font
 
 
+def test_a_word_has_the_ink_of_a_mac(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "macos"))
+    for font, stock in STOCK_INK.items():
+        assert record["ink"][font] == pytest.approx(stock, rel=0.005), font
+
+
+def test_small_letters_have_the_heights_of_a_mac(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "macos"))
+    for how, stock in STOCK_HEIGHTS.items():
+        assert [height for pair in record["heights"][how] for height in pair] == pytest.approx(stock, abs=0.02), how
+
+
 @pytest.mark.skipif(not LINUX, reason="the text settings of a Linux desktop")
 def test_a_linux_profile_follows_its_desktop(server, binary, record, full_hinting):
     record.update(_read(server, binary, "linux"))
@@ -114,8 +140,6 @@ def test_a_linux_profile_follows_its_desktop(server, binary, record, full_hintin
 
 @pytest.mark.parametrize("system", ["windows", "macos"])
 def test_only_windows_colours_text_on_an_opaque_canvas(server, binary, record, system):
-    if system == "macos" and sys.platform == "win32":
-        pytest.skip("Windows draws the letters of a macOS profile itself")
     record.update(_read(server, binary, system))
     assert record["coloured"]["clear"] == 0
     assert (record["coloured"]["opaque"] > 0) == (system == "windows")

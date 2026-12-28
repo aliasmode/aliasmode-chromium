@@ -17,7 +17,7 @@ The host is the computer the browser runs on. A [persona](/concepts/personas) ch
 | Linux x64 | macOS | The least real Linux pair. The persona claims Apple silicon on an x86 CPU, needs 184 font families copied from a Mac, and its `serif`, `sans-serif` and `system-ui` fonts are the host's. |
 | Linux arm64 | Windows | From 0.4.4, the persona pairs the ARM CPU with a Qualcomm Adreno GPU, as Windows on ARM does ([ARM hosts](#arm-hosts)). The fonts and text drawing are Linux's. Not measured on a detector. In 0.4.3 and earlier, use an x86 host. The persona names a desktop Intel or NVIDIA GPU next to the ARM CPU, a pair no real Windows machine has. |
 | Linux arm64 | Linux | The same ARM CPU next to a desktop NVIDIA GPU. `navigator.platform` stays `Linux x86_64`, as Chrome reports on every Linux CPU. |
-| Linux arm64 | macOS | The CPU family matches the Apple silicon claim. The fonts and text drawing are Linux's. Not measured on a detector. |
+| Linux arm64 | macOS | The CPU family matches the Apple silicon claim. The fonts are Linux's. Not measured on a detector. |
 | macOS, Apple silicon | macOS | The closest pair for a macOS persona. |
 | macOS, Apple silicon | Windows | Fine for development and testing. From 0.4.4, the persona pairs the ARM CPU with a Qualcomm Adreno GPU ([ARM hosts](#arm-hosts)). In 0.4.3 and earlier, it names a desktop GPU. A few WebGL and WebGPU limits read the Apple GPU's values ([Known gaps](/known-gaps#webgl-and-webgpu-limits-on-apple-silicon)). |
 | macOS, Apple silicon | Linux | The same ARM and WebGL limits as a Windows persona on a Mac. |
@@ -86,7 +86,7 @@ A host with 16 logical cores and 32 GiB never shows its own counts under a Windo
 These come from the host whatever the persona. [Known gaps](/known-gaps) has each one with what you can do about it.
 
 - Canvas, WebGL and WebGPU pixels, and how fast they are drawn.
-- The letters of a Linux persona on Windows and macOS. Those of a Windows persona follow DirectWrite on every host, with [few exceptions](/known-gaps#text-is-drawn-by-the-hosts-font-engine).
+- The letters of a Linux persona on Windows and macOS. Those of a Windows persona follow DirectWrite and those of a macOS persona Core Graphics on every host, with [few exceptions](/known-gaps#text-is-drawn-by-the-hosts-font-engine).
 - Which fonts exist. A persona hides fonts; it cannot add one the host lacks.
 - CPU arithmetic and Web Audio output, which reveal the CPU family.
 - The hardware video encoders WebRTC offers.

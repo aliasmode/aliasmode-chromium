@@ -10,18 +10,43 @@ const read = async () => {
       return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
     });
   }
-  // A word drawn in black on white: its box, and a sum of its pixels.
-  const words = {};
-  for (const font of ["8px", "9.3px", "13.3333px", "17px", "24px", "italic 8px", "italic 13px", "italic 21.7px", "bold 9px", "bold 16px", "bold italic 11px"]) {
-    const o = document.createElement("canvas").getContext("2d", { alpha: false, willReadFrequently: true });
+  // A word drawn in black on white.
+  const draw = (font, how, alpha = false) => {
+    const o = document.createElement("canvas").getContext("2d", { alpha, willReadFrequently: true });
     o.fillStyle = "#fff";
     o.fillRect(0, 0, 300, 150);
     o.fillStyle = "#000";
     o.font = `${font} Letters`;
-    o.fillText("Hagjx01&\u00c5", 10, 60);
+    o.textRendering = how === "thin" ? "geometricPrecision" : "auto";
+    how === "outlined" ? o.strokeText("Hagjx01&\u00c5", 10, 60) : o.fillText("Hagjx01&\u00c5", 10, 60);
+    return o;
+  };
+  // Its box, and a sum of its pixels.
+  const words = {};
+  for (const font of ["8px", "9.3px", "13.3333px", "17px", "24px", "italic 8px", "italic 13px", "italic 21.7px", "bold 9px", "bold 16px", "bold italic 11px"]) {
+    const o = draw(font);
     const m = o.measureText("Hagjx01&\u00c5");
     const sum = o.getImageData(0, 0, 300, 150).data.reduce((h, value) => Math.imul(h ^ value, 16777619) >>> 0, 2166136261);
     words[font] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, sum.toString(16)];
+  }
+  // How many pixels its ink would fill. macOS draws "thin" text thin only where
+  // coloured edges are impossible: on a canvas that is not opaque.
+  const ink = {};
+  for (const font of ["13px", "13.3333px", "16px", "24px", "40px", "italic 24px", "bold 24px"]) {
+    ink[font] = [["filled"], ["thin"], ["thin", true], ["outlined"]].map(([how, alpha]) =>
+      draw(font, how, alpha).getImageData(0, 0, 300, 150).data.reduce((sum, value, i) => sum + (i % 4 ? 0 : 255 - value), 0) / 255);
+  }
+  // How high the "o" and the "X" of a font are, two bars with these names.
+  document.fonts.add(await new FontFace("Bars", "url(bars.ttf)").load());
+  const heights = {};
+  for (const how of ["thin", "filled"]) {
+    heights[how] = Array.from({ length: 12 }, (_, i) => [..."oX"].map((letter) => {
+      const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      o.font = `${i + 7}px Bars`;
+      o.textRendering = how === "thin" ? "geometricPrecision" : "auto";
+      o.fillText(letter, 0, 30);
+      return o.getImageData(Math.round(0.28 * (i + 7)), 0, 1, 30).data.reduce((sum, value, k) => sum + (k % 4 === 3 ? value : 0), 0) / 255;
+    }));
   }
   const coloured = (alpha) => {
     const o = document.createElement("canvas").getContext("2d", { alpha, willReadFrequently: true });
@@ -54,6 +79,6 @@ const read = async () => {
       return [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
     });
   }
-  return { boxes, words, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  return { boxes, words, ink, heights, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));

@@ -1,0 +1,712 @@
+Subject: [PATCH] fonts: the letters of a macOS profile have the pixels of Core
+ Graphics
+
+A macOS profile on another system has the fonts of macOS in a folder (0242)
+and draws them with Fontations. Their shapes were right, but the pixels were
+those of Skia's path rasterizer with the text curve of the other system. A
+page that measures the ink of a word on a canvas saw it: filled text was 12%
+lighter than on a Mac, that of strokeText() 50% heavier.
+
+Core Graphics has a simple rule. It breaks each curve into straight lines,
+moves every line of smooth text outwards by 0.0058 of the text size, at most
+by 0.3 px, joins the lines again by straight ones, and fills the exact area.
+CoreGraphicsLines does the same. The result went through Skia's own steps for
+Core Text already: the square of the light part, and the sRGB curve for half
+of the colour of the text. Outlined letters and simulated bold are now those
+of a Mac bit by bit, filled ones within one step of 32.
+
+In upright text of 7 to 18 px it also moves the heights: the tops of "o" and
+"X" come to whole pixels, and what is between them follows. Fonts of Apple
+give the two letters and their stem in the table meta. In others only the
+names in the table post count, so many web fonts keep their heights.
+CoreGraphicsHeights does the same, but not for web fonts with PostScript
+outlines.
+
+Text without smoothing is the plain area of its letters, with these heights:
+that of text-rendering: geometricPrecision and of -webkit-font-smoothing:
+antialiased, which Blink now reads for such a profile as it does on a Mac. On
+an opaque canvas Skia asks for coloured edges, and for them macOS always
+answers with smooth grey text.
+
+The curve of a profile (0212) is the same on every computer.
+
+Every number was measured on macOS 15 and 26. Profiles of the system they run
+on do not change.
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index b050958..92db13d 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -144,11 +144,10 @@ std::optional<TextCurve> ProfileTextCurve() {
+   }
+   // Skia keeps the contrast in steps of 1/255 and the gamma in steps of 1/64,
+   // so there are about 2300 curves on Linux and 1000 on macOS.
+-  const TextCurve draws = TextCurveDraws();
+ #if BUILDFLAG(IS_MAC)
+-  // No contrast is the least there is, so the profiles start from it.
+-  return TextCurve{0.08f * (scale + draws.contrast), 2.2f + 0.2f * draws.gamma};
++  return ProfileCoreGraphicsCurve();
+ #else
++  const TextCurve draws = TextCurveDraws();
+   return TextCurve{0.2f + 0.18f * draws.contrast, 1.2f + 0.2f * draws.gamma};
+ #endif
+ }
+@@ -158,6 +157,17 @@ TextCurve ProfileDirectWriteCurve() {
+   return {0.5f + 0.3f * draws.contrast, 1.8f + 0.3f * draws.gamma};
+ }
+ 
++TextCurve ProfileCoreGraphicsCurve() {
++  const float scale = ProfileNoiseScale(NoiseSurface::kTextCurve);
++  if (ProfileNoiseVersion() < 2 || scale <= 0.0f) {
++    // Skia takes a gamma of 0 for the curve of sRGB.
++    return {0.0f, 0.0f};
++  }
++  // No contrast is the least there is, so the profiles start from it.
++  const TextCurve draws = TextCurveDraws();
++  return {0.08f * (scale + draws.contrast), 2.2f + 0.2f * draws.gamma};
++}
++
+ VertexPlacement ProfileVertexPlacement() {
+   const uint64_t bits = ProfileNoiseBits("webgl-raster/v3");
+   const float scale = ProfileNoiseScale(NoiseSurface::kWebGLRaster);
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index 9c616a0..488a5bd 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -66,10 +66,11 @@ struct TextCurve {
+ // 2 or the amount of the "text" surface is 0.
+ BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
+ 
+-// The same for letters that are drawn on Linux and macOS as DirectWrite draws
+-// them (0235): around the values that Chrome has on Windows, and those without
+-// --fingerprint-noise.
++// The same for letters that are drawn on another system as DirectWrite (0235)
++// or Core Graphics (0272) draws them: around the values that Chrome has on
++// Windows or macOS, and those without --fingerprint-noise.
+ BASE_EXPORT TextCurve ProfileDirectWriteCurve();
++BASE_EXPORT TextCurve ProfileCoreGraphicsCurve();
+ 
+ // How far the vertices that a page draws with WebGL or WebGPU land from where
+ // its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index a5a7726..7bef6d7 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -3766,17 +3766,14 @@ void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
+   SkPixelGeometry pixel_geometry =
+       gfx::FontRenderParams::SubpixelRenderingToSkiaPixelGeometry(
+           renderer_preferences_.subpixel_rendering);
+-  // AliasMode: text on an opaque canvas has coloured edges on Windows and grey
+-  // ones on macOS, whatever the settings of this desktop are.
++  // AliasMode: text on an opaque canvas asks for coloured edges on Windows and
++  // macOS, whatever the settings of this desktop are. The fonts of macOS have
++  // none and answer with their smooth grey letters.
+   const FontMetrics::System system = FontMetrics::ClaimedSystem();
+-  if (system == FontMetrics::System::kMac) {
+-    pixel_geometry = kUnknown_SkPixelGeometry;
+-  }
+-#if BUILDFLAG(IS_LINUX)
+-  if (system == FontMetrics::System::kWindows) {
++  if (system == FontMetrics::System::kMac ||
++      (BUILDFLAG(IS_LINUX) && system == FontMetrics::System::kWindows)) {
+     pixel_geometry = kRGB_H_SkPixelGeometry;
+   }
+-#endif
+   skia::LegacyDisplayGlobals::SetCachedParams(
+       pixel_geometry, renderer_preferences_.text_contrast,
+       renderer_preferences_.text_gamma);
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 7ac0c2a..b10b8a7 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -513,6 +513,8 @@ FontCache::FontCache() {
+     }
+ #if !BUILDFLAG(IS_MAC)
+     if (system == FontMetrics::System::kMac) {
++      const auto curve = base::apostate::ProfileCoreGraphicsCurve();
++      SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
+       SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
+     }
+ #endif
+diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+index 0bc0573..a0b7ba1 100644
+--- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
++++ b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
+@@ -249,9 +249,8 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
+     result.use_subpixel_positioning = is_mac;
+     result.use_bitmaps = !is_mac;
+     result.use_auto_hint = 0;
+-    result.use_hinting = !is_mac;
+-    result.hint_style = static_cast<char>(is_mac ? SkFontHinting::kNone
+-                                                 : SkFontHinting::kNormal);
++    result.use_hinting = 1;
++    result.hint_style = static_cast<char>(SkFontHinting::kNormal);
+     return result;
+   }
+ #endif
+@@ -288,7 +287,8 @@ WebFontRenderStyle FontPlatformData::QuerySystemRenderStyle(
+ #endif  // !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
+ 
+ #if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_IOS)
+-SkFont FontPlatformData::CreateSkFont(const FontDescription*) const {
++SkFont FontPlatformData::CreateSkFont(
++    const FontDescription* font_description) const {
+   SkFont font(typeface_);
+   style_.ApplyToSkFont(&font);
+ 
+@@ -299,6 +299,10 @@ SkFont FontPlatformData::CreateSkFont(const FontDescription*) const {
+ 
+   font.setEmbeddedBitmaps(!avoid_embedded_bitmaps_);
+ 
++  if (FontMetrics::ClaimedSystem() == FontMetrics::System::kMac) {
++    SetMacTextSettings(font_description, &font);
++  }
++
+   if (RuntimeEnabledFeatures::NoFontAntialiasingEnabled() &&
+       !WebTestSupport::IsFontAntialiasingEnabledForTest()) {
+     font.setEdging(SkFont::Edging::kAlias);
+@@ -308,6 +312,27 @@ SkFont FontPlatformData::CreateSkFont(const FontDescription*) const {
+ }
+ #endif  // !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN) && !BUILDFLAG(IS_IOS)
+ 
++#if !BUILDFLAG(IS_MAC)
++void SetMacTextSettings(const FontDescription* font_description, SkFont* font) {
++  const FontSmoothingMode smoothing = font_description
++                                          ? font_description->FontSmoothing()
++                                          : FontSmoothingMode::kAuto;
++  const bool thin = smoothing == FontSmoothingMode::kAntialiased;
++  font->setEdging(smoothing == FontSmoothingMode::kNone ? SkFont::Edging::kAlias
++                  : thin ? SkFont::Edging::kAntiAlias
++                         : SkFont::Edging::kSubpixelAntiAlias);
++  // Skia takes hinting on macOS for the thicker letters of Core Graphics.
++  font->setHinting(
++      thin || (font_description && font_description->TextRendering() ==
++                                       TextRenderingMode::kGeometricPrecision)
++          ? SkFontHinting::kNone
++          : SkFontHinting::kNormal);
++  font->setEmbeddedBitmaps(false);
++  font->setSubpixel(true);
++  font->setLinearMetrics(true);
++}
++#endif
++
+ String FontPlatformData::GetPostScriptName() const {
+   if (!typeface_)
+     return String();
+diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.h b/third_party/blink/renderer/platform/fonts/font_platform_data.h
+index 72bb4ce..6407ee6 100644
+--- a/third_party/blink/renderer/platform/fonts/font_platform_data.h
++++ b/third_party/blink/renderer/platform/fonts/font_platform_data.h
+@@ -182,6 +182,12 @@ class PLATFORM_EXPORT FontPlatformData
+ // family of macOS with noise version 2, else 0. See font_platform_data.cc.
+ PLATFORM_EXPORT float ApostateColorEmojiSkew(const SkTypeface* typeface);
+ 
++#if !BUILDFLAG(IS_MAC)
++// AliasMode: the text settings of font_platform_data_mac.mm, for a macOS
++// profile on another system.
++void SetMacTextSettings(const FontDescription* font_description, SkFont* font);
++#endif
++
+ }  // namespace blink
+ 
+ #endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_PLATFORM_DATA_H_
+diff --git a/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc b/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
+index ab4496e..18a5d9b 100644
+--- a/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
++++ b/third_party/blink/renderer/platform/fonts/win/font_platform_data_win.cc
+@@ -42,19 +42,15 @@
+ 
+ namespace blink {
+ 
+-SkFont FontPlatformData::CreateSkFont(const FontDescription*) const {
++SkFont FontPlatformData::CreateSkFont(
++    const FontDescription* font_description) const {
+   SkFont font(typeface_);
+   font.setSize(SkFloatToScalar(text_size_));
+   font.setEmbolden(synthetic_bold_);
+   font.setSkewX(synthetic_italic_ ? -SK_Scalar1 / 4 : 0);
+ 
+-  // AliasMode: macOS has its own text settings (font_platform_data_mac.mm).
+   if (FontMetrics::ClaimedSystem() == FontMetrics::System::kMac) {
+-    font.setEdging(SkFont::Edging::kSubpixelAntiAlias);
+-    font.setEmbeddedBitmaps(false);
+-    font.setHinting(SkFontHinting::kNone);
+-    font.setLinearMetrics(true);
+-    font.setSubpixel(true);
++    SetMacTextSettings(font_description, &font);
+     return font;
+   }
+ 
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index d697a9d..7eb185c 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -22,6 +22,7 @@
+ #include "src/core/SkFontPriv.h"
+ #include "src/core/SkGeometry.h"
+ #include "src/core/SkMaskGamma.h"
++#include "src/core/SkPathPriv.h"
+ #include "src/core/SkPointPriv.h"
+ #include "src/core/SkScopeExit.h"
+ #include "src/partition_alloc/raw_ref.h"
+@@ -878,6 +879,207 @@ void smear_samples(Samples* samples, int width, int rows, int right, int up) {
+     }
+ }
+ 
++// The heights of small text in Core Graphics. The tops of "o" and "X" stand on whole pixels, rather
++// above their own height than below it. What is near the baseline or the top of "X" keeps its size,
++// and what is between them gets longer or shorter. "X" keeps its height if that would be too much.
++class CoreGraphicsHeights {
++public:
++    CoreGraphicsHeights() = default;
++
++    // The tops of the two letters and of the font, how high the part near the baseline is at most,
++    // the size, and how far the lines of a letter are moved out.
++    CoreGraphicsHeights(double o, double x, double top, double most, double size, double out) {
++        if (!(o > 0 && o < x)) {
++            return;
++        }
++        const double more = std::min(0.015125 * size, 0.3);
++        const auto pieces = [=](double out, bool higher) {
++            const double up = higher ? 2 * more + 0.5 : 0.5;
++            return Pieces(o, x, top, most, out, std::floor(o + up), std::floor(x + up));
++        };
++        const auto change = [&pieces, more](bool higher) {
++            double sum = 0;
++            for (const double out : {more, 0.0}) {
++                const std::vector<Piece> tried = pieces(out, higher);
++                sum += std::abs(tried[0].fSlope - 1) + std::abs(tried[1].fSlope - 1);
++            }
++            return sum;
++        };
++        fPieces = pieces(out,
++                         std::floor(o + 0.5) == std::floor(o + 2 * more + 0.5) ||
++                                 change(true) <= change(false));
++        if (o > 0.85 * x && fPieces[1].fSlope < 0.33) {
++            fPieces.clear();
++        }
++    }
++
++    void move(SkSpan<SkPoint> points) const {
++        for (SkPoint& point : points) {
++            const double height = -point.fY;
++            for (const Piece& piece : fPieces) {
++                if (height > piece.fFrom) {
++                    point.fY = -(piece.fTo + (height - piece.fFrom) * piece.fSlope);
++                }
++            }
++        }
++    }
++
++private:
++    // Heights from `fFrom` on move to `fTo` and up from there.
++    struct Piece {
++        double fFrom;
++        double fTo;
++        double fSlope;
++    };
++
++    static std::vector<Piece> Pieces(
++            double o, double x, double top, double most, double out, double newO, double newX) {
++        const auto slope = [](double to, double from) { return from == 0 ? 0 : to / from; };
++        const double same = std::min({(x - o) / 2, 0.333 * o, most}) + out;
++        const double foot = x - same;
++        const double low = slope(newO - out - same, o + out - same);
++        double high = slope(newX - same - out - newO, foot - o - out);
++        double above = slope(top - newX + 2 * out, top - x);
++        if (high < 0.75 || high - low > 0.3) {
++            newX = x + 2 * out;
++            high = slope(foot - newO + out, foot - o - out);
++            above = 1;
++        }
++        return {{same, same, low},
++                {o + out, newO - out, high},
++                {foot, newX - out - same - out, 1},
++                {x + out, newX - out, above}};
++    }
++
++    std::vector<Piece> fPieces;
++};
++
++// The lines that Core Graphics fills for a letter. A curve becomes two halves until it bends less
++// than 0.8 px. For smooth text each line moves `out` px to its outer side, across and down, straight
++// lines join them again, and the lowest edge of the letter stays where it was.
++class CoreGraphicsLines {
++public:
++    CoreGraphicsLines(SkPath path, float out, const CoreGraphicsHeights& heights) {
++        if (out == 0) {
++            std::vector<SkPoint> points(path.points().begin(), path.points().end());
++            heights.move(points);
++            path = SkPath::Raw(points, path.verbs(), path.conicWeights(), path.getFillType());
++        }
++        struct Contour {
++            std::vector<SkPoint> fPoints;
++            bool fBeginsWithCurve;
++        };
++        std::vector<Contour> contours;
++        double area = 0;
++        SkPathEdgeIter edges(path);
++        while (auto edge = edges.next()) {
++            const bool line = edge.fEdge == SkPathEdgeIter::Edge::kLine;
++            if (edge.fIsNewContour) {
++                contours.push_back({{edge.fPts[0]}, !line});
++            }
++            std::vector<SkPoint>& points = contours.back().fPoints;
++            const size_t known = points.size();
++            if (line) {
++                points.push_back(edge.fPts[1]);
++            } else if (edge.fEdge == SkPathEdgeIter::Edge::kQuad) {
++                SkPoint cubic[4];
++                SkConvertQuadToCubic(edge.fPts, cubic);
++                addHalves(cubic, &points);
++            } else {
++                addHalves(edge.fPts, &points);
++            }
++            for (size_t i = known; i < points.size(); ++i) {
++                area += SkPoint::CrossProduct(points[i - 1], points[i]);
++            }
++        }
++        const SkVector up = {0, -out};
++        const float side = area > 0 ? out : -out;
++        for (const auto& [points, beginsWithCurve] : contours) {
++            std::vector<SkPoint> moved;
++            if (beginsWithCurve) {
++                // Core Graphics leaves this point where it is.
++                moved.push_back(points[0] + up);
++            }
++            for (size_t i = 1; i < points.size(); ++i) {
++                const SkVector way = points[i] - points[i - 1];
++                if (!way.isZero()) {
++                    const SkVector move = {side * signOf(way.fY), -side * signOf(way.fX) - out};
++                    moved.push_back(points[i - 1] + move);
++                    moved.push_back(points[i] + move);
++                }
++            }
++            for (size_t i = 0; i < moved.size(); ++i) {
++                fEnds.push_back(moved[i]);
++                fEnds.push_back(moved[(i + 1) % moved.size()]);
++            }
++        }
++        if (out > 0) {
++            heights.move(fEnds);
++        }
++    }
++
++    SkIRect pixels() const { return SkRect::BoundsOrEmpty(fEnds).roundOut(); }
++
++    // How much of each pixel of `box` is inside, from 0 to 255.
++    std::vector<uint8_t> coverage(const SkIRect& box) const {
++        const int width = box.width();
++        std::vector<double> inside(SkToSizeT(width) * box.height());
++        for (size_t i = 0; i < fEnds.size(); i += 2) {
++            const SkPoint corner = SkPoint::Make(box.fLeft, box.fTop);
++            const bool down = fEnds[i].fY < fEnds[i + 1].fY;
++            const SkPoint from = fEnds[down ? i : i + 1] - corner;
++            const SkPoint to = fEnds[down ? i + 1 : i] - corner;
++            const double slope = (to.fX - from.fX) / (to.fY - from.fY);
++            double x = from.fX;
++            for (double y = from.fY; y < to.fY; y = std::floor(y) + 1) {
++                const double height = std::min<double>(std::floor(y) + 1, to.fY) - y;
++                const double next = x + slope * height;
++                const auto [left, right] = std::minmax(x, next);
++                for (int column = std::max(0, SkToInt(std::floor(left))); column < width;
++                     ++column) {
++                    // The mean of what the line leaves of the pixel on its right.
++                    const double part =
++                            column >= right ? 1
++                            : right - left < 1e-9
++                                    ? column + 1 - left
++                                    : (sumTo(column + 1 - left) - sumTo(column + 1 - right)) /
++                                              (right - left);
++                    inside[SkToInt(std::floor(y)) * width + column] +=
++                            (down ? height : -height) * part;
++                }
++                x = next;
++            }
++        }
++        std::vector<uint8_t> coverage;
++        for (const double part : inside) {
++            coverage.push_back(SkToU8(static_cast<int>(std::min(std::abs(part), 1.0) * 255 + 0.5)));
++        }
++        return coverage;
++    }
++
++private:
++    static float signOf(float v) { return SkScalarNearlyZero(v) ? 0 : SkScalarSignAsScalar(v); }
++
++    // The integral of a value that grows from 0 at 0 to 1 at 1 and stays there.
++    static double sumTo(double v) { return v <= 0 ? 0 : v < 1 ? v * v / 2 : v - 0.5; }
++
++    static void addHalves(const SkPoint curve[4], std::vector<SkPoint>* points) {
++        const SkVector a = curve[0] - curve[1] - (curve[1] - curve[2]);
++        const SkVector b = curve[1] - curve[2] - (curve[2] - curve[3]);
++        if (std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
++            0.8f / 3) {
++            points->push_back(curve[3]);
++            return;
++        }
++        SkPoint halves[7];
++        SkChopCubicAtHalf(curve, halves);
++        addHalves(halves, points);
++        addHalves(halves + 3, points);
++    }
++
++    std::vector<SkPoint> fEnds;  // two for each line
++};
++
+ // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
+ struct EmojiSquare {
+     explicit EmojiSquare(float size)
+@@ -1166,6 +1368,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
+ 
+ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+     rec->useStrokeForFakeBold();
++    const float contrast = gTextContrast.load(std::memory_order_acquire);
++    float gamma = gTextGamma.load(std::memory_order_relaxed);
+ 
+     if (fLibrary == SkFontationsLibrary::kFontations) {
+         // See https://issues.skia.org/issues/396360753
+@@ -1186,31 +1390,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+             h = SkFontHinting::kNone;
+         }
+         rec->setHinting(h);
++    } else if (fLibrary == SkFontationsLibrary::kCoreText) {
++        // As SkTypeface_Mac filters it. Hinting stands for smooth text there, which is thicker, and
++        // text with coloured edges becomes smooth grey text. Small bitmaps are not drawn.
++        if (isLCD(*rec)) {
++            rec->fMaskFormat = SkMask::kA8_Format;
++            rec->setHinting(SkFontHinting::kNormal);
++        }
++        rec->fFlags &=
++                ~(SkScalerContext::kForceAutohinting_Flag | SkScalerContext::kLCD_BGROrder_Flag |
++                  SkScalerContext::kLCD_Vertical_Flag | SkScalerContext::kEmbeddedBitmapText_Flag);
++        if (rec->getHinting() != SkFontHinting::kNone) {
++            const SkColor color = rec->getLuminanceColor();
++            rec->setHinting(SkFontHinting::kNormal);
++            rec->setLuminanceColor(SkColorSetRGB(
++                    SkColorGetR(color) / 2, SkColorGetG(color) / 2, SkColorGetB(color) / 2));
++        } else if (SkMask::kA8_Format == rec->fMaskFormat) {
++            // Thin text has no curve. That of a profile is slight, and the same for every colour.
++            gamma /= 2.2f;
++            rec->setLuminanceColor(SK_ColorBLACK);
++            if (gamma == 0) {
++                rec->ignorePreBlend();
++            }
++        }
+     } else {
+-        // As DWriteFontTypeface and SkTypeface_Mac filter it. macOS has no coloured text edges and
+-        // draws no small bitmaps.
+-        const bool mac = fLibrary == SkFontationsLibrary::kCoreText;
+-        if (isLCD(*rec) && (mac || rec->fFlags & SkScalerContext::kLCD_Vertical_Flag)) {
++        // As DWriteFontTypeface filters it.
++        if (isLCD(*rec) && rec->fFlags & SkScalerContext::kLCD_Vertical_Flag) {
+             rec->fMaskFormat = SkMask::kA8_Format;
+             rec->fFlags |= SkScalerContext::kGenA8FromLCD_Flag;
+         }
+-        rec->fFlags &= ~(SkScalerContext::kForceAutohinting_Flag |
+-                         SkScalerContext::kLCD_Vertical_Flag |
+-                         (mac ? SkScalerContext::kGenA8FromLCD_Flag |
+-                                        SkScalerContext::kLCD_BGROrder_Flag |
+-                                        SkScalerContext::kEmbeddedBitmapText_Flag
+-                              : 0));
+-        if (mac || rec->getHinting() != SkFontHinting::kNone) {
+-            rec->setHinting(mac ? SkFontHinting::kNone : SkFontHinting::kNormal);
++        rec->fFlags &=
++                ~(SkScalerContext::kForceAutohinting_Flag | SkScalerContext::kLCD_Vertical_Flag);
++        if (rec->getHinting() != SkFontHinting::kNone) {
++            rec->setHinting(SkFontHinting::kNormal);
+         }
+     }
+ 
+     // Here, and not in the surface properties, so that every surface of the process draws one
+     // text the same: some are made with the default properties.
+-    const float contrast = gTextContrast.load(std::memory_order_acquire);
+     if (contrast >= 0.0f && rec->hasMaskCurve()) {
+         rec->setContrast(contrast);
+-        rec->setDeviceGamma(gTextGamma.load(std::memory_order_relaxed));
++        rec->setDeviceGamma(gamma);
+     }
+ }
+ 
+@@ -1241,6 +1461,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
+ 
+ namespace {
+ 
++size_t u16_at(const sk_sp<SkData>& table, size_t at) {
++    const SkSpan<const uint8_t> bytes = table ? table->byteSpan() : SkSpan<const uint8_t>();
++    return at + 1 < bytes.size() ? bytes[at] << 8 | bytes[at + 1] : 0;
++}
++
+ // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
+ // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
+ // units of the font.
+@@ -1249,10 +1474,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+     if (!trak || typeface.getTableSize(SkSetFourByteTag('S', 'T', 'A', 'T')) == 0) {
+         return 0;
+     }
+-    const auto u16 = [&trak](size_t at) -> size_t {
+-        const SkSpan<const uint8_t> bytes = trak->byteSpan();
+-        return at + 1 < bytes.size() ? bytes[at] << 8 | bytes[at + 1] : 0;
+-    };
++    const auto u16 = [&trak](size_t at) { return u16_at(trak, at); };
+     const auto s16 = [&u16](size_t at) { return static_cast<int16_t>(u16(at)); };
+     const auto fixed = [&](size_t at) { return s16(at) + u16(at + 2) / 65536.0f; };
+     const size_t horizontal = u16(6);
+@@ -1330,8 +1552,11 @@ public:
+                 fHintingInstance = fontations_ffi::make_mono_hinting_instance(
+                         *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
+             }
+-            if (fLibrary == SkFontationsLibrary::kCoreText && this->isLinearMetrics()) {
+-                fTracking = core_text_tracking(realTypeface, fScale.y());
++            if (fLibrary == SkFontationsLibrary::kCoreText) {
++                if (this->isLinearMetrics()) {
++                    fTracking = core_text_tracking(realTypeface, fScale.y());
++                }
++                fHeights = this->coreGraphicsHeights(realTypeface);
+             }
+             return;
+         }
+@@ -1551,8 +1776,13 @@ protected:
+         static const constexpr value_type COLRv1 = 3;
+         static const constexpr value_type BITMAP = 4;
+         static const constexpr value_type DIRECTWRITE = 5;
++        static const constexpr value_type CORETEXT = 6;
+     };
+ 
++    // The samples of a letter of many megapixels, in a font with a wrong number of units in its em,
++    // would fill the memory.
++    static constexpr int kMostPixels = 1 << 21;
++
+     GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
+         GlyphMetrics mx(glyph.maskFormat());
+ 
+@@ -1767,10 +1997,92 @@ protected:
+         } else {
+             mx.extraBits = ScalerContextBits::PATH;
+             mx.computeFromPath = true;
++            if (fLibrary == SkFontationsLibrary::kCoreText && mx.maskFormat == SkMask::kA8_Format) {
++                mx.bounds = SkRect::Make(this->coreTextLines(glyph).pixels());
++                if (mx.bounds.width() * mx.bounds.height() <= kMostPixels) {
++                    mx.extraBits = ScalerContextBits::CORETEXT;
++                    mx.computeFromPath = false;
++                }
++            }
+         }
+         return mx;
+     }
+ 
++    // How far Core Graphics moves the lines of a letter outwards.
++    float coreTextOut(float size) const {
++        return fRec.getHinting() == SkFontHinting::kNone ? 0 : std::min(0.0058f * size, 0.3f);
++    }
++
++    // Core Graphics moves the heights of upright text of 7 to 18 whole pixels. Apple's fonts give
++    // the glyphs of "X" and "o" and the width of a stem in their `meta` table. In other fonts the
++    // names in the `post` table count, and a letter with another name is the missing glyph.
++    CoreGraphicsHeights coreGraphicsHeights(const SkTypeface& typeface) {
++        const float size = fScale.y();
++        if (size < 7 || size > 18 || size != std::floor(size) ||
++            fRec.getSingleMatrix() != SkMatrix::Scale(size, size)) {
++            return {};
++        }
++        const sk_sp<SkData> head = typeface.copyTableData(SkSetFourByteTag('h', 'e', 'a', 'd'));
++        const sk_sp<SkData> meta = typeface.copyTableData(SkSetFourByteTag('m', 'e', 't', 'a'));
++        size_t given = 0;
++        for (size_t entry = 16; entry < 16 + 12 * u16_at(meta, 14); entry += 12) {
++            if ((u16_at(meta, entry) << 16 | u16_at(meta, entry + 2)) ==
++                SkSetFourByteTag('a', 'p', 'p', 'l')) {
++                given = u16_at(meta, entry + 6);
++            }
++        }
++        const sk_sp<SkData> post =
++                given ? nullptr : typeface.copyTableData(SkSetFourByteTag('p', 'o', 's', 't'));
++        const double scale = static_cast<double>(size) / fUnitsPerEm;
++        const auto top = [&](SkGlyphID glyph) {
++            const std::optional<SkPath> path = this->exactPath(glyph, fUnitsPerEm);
++            return path ? -path->getBounds().fTop * scale : 0;
++        };
++        // `name` is the place of the letter in the standard order of names.
++        const auto named = [&](SkUnichar letter, size_t name) -> SkGlyphID {
++            const SkGlyphID glyph = typeface.unicharToGlyph(letter);
++            return (u16_at(post, 0) == 1 ? glyph : u16_at(post, 34 + 2 * glyph)) == name ? glyph
++                                                                                         : 0;
++        };
++        const double x = top(given ? u16_at(meta, given + 16) : named('X', 59));
++        const double o = top(given ? u16_at(meta, given + 18) : named('o', 82));
++        const int stem = given ? std::lround(u16_at(meta, given + 14) * 1000.0 / fUnitsPerEm) : 0;
++        return CoreGraphicsHeights(o,
++                                   x,
++                                   static_cast<int16_t>(u16_at(head, 42)) * scale,
++                                   stem ? stem * scale : x,
++                                   size,
++                                   this->coreTextOut(size));
++    }
++
++    // The letter as Core Graphics fills it, in the pixels of its mask.
++    CoreGraphicsLines coreTextLines(const SkGlyph& glyph) {
++        const SkMatrix matrix = fRec.getSingleMatrix();
++        const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() -
++                                              matrix.getSkewX() * matrix.getSkewY()));
++        fontations_ffi::BridgeScalerMetrics scalerMetrics;
++        const auto generated = generatePathImpl(glyph.getGlyphID(), scalerMetrics);
++        const SkVector offset = this->offsetOf(glyph);
++        return CoreGraphicsLines(
++                generated ? generated->path.makeOffset(offset.fX, offset.fY) : SkPath(),
++                this->coreTextOut(size),
++                fHeights);
++    }
++
++    void generateCoreTextImage(const SkGlyph& glyph, void* imageBuffer) {
++        const std::vector<uint8_t> coverage = this->coreTextLines(glyph).coverage(glyph.iRect());
++        for (int i = 0; i < SkToInt(coverage.size()); ++i) {
++            int alpha = coverage[i];
++            if (fRec.getHinting() != SkFontHinting::kNone) {
++                // SkScalerContext_Mac takes a gamma of 2 out of smooth text.
++                alpha = 255 - ((255 - alpha) * (255 - alpha) + 128) / 255;
++            }
++            static_cast<uint8_t*>(
++                    imageBuffer)[i / glyph.width() * glyph.rowBytes() + i % glyph.width()] =
++                    fPreBlend.isApplicable() ? fPreBlend.fG[alpha] : alpha;
++        }
++    }
++
+     // Where a glyph begins in its first pixel. Whole-pixel text begins at the nearest edge.
+     SkVector offsetOf(const SkGlyph& glyph) const {
+         if (!this->isSubpixel()) {
+@@ -1883,9 +2195,7 @@ protected:
+             if (path->isEmpty() && ink.isEmpty()) {
+                 mx.bounds = SkRect::MakeEmpty();
+             }
+-            // The samples of a letter of many megapixels, in a font with a wrong number of units in
+-            // its em, would fill the memory.
+-            if (mx.bounds.width() * mx.bounds.height() > 1 << 21) {
++            if (mx.bounds.width() * mx.bounds.height() > kMostPixels) {
+                 mx.extraBits = ScalerContextBits::PATH;
+                 mx.computeFromPath = true;
+             }
+@@ -2074,6 +2384,8 @@ protected:
+             this->generateImageFromPath(glyph, imageBuffer);
+         } else if (format == ScalerContextBits::DIRECTWRITE) {
+             this->generateDirectWriteImage(glyph, imageBuffer);
++        } else if (format == ScalerContextBits::CORETEXT) {
++            this->generateCoreTextImage(glyph, imageBuffer);
+         } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
+             SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
+             SkBitmap dstBitmap;
+@@ -2154,7 +2466,8 @@ protected:
+     // SkGlyph - so this method will not be called when a path has already been set.
+     std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
+         SkASSERT(glyph.extraBits() == ScalerContextBits::PATH ||
+-                 glyph.extraBits() == ScalerContextBits::DIRECTWRITE);
++                 glyph.extraBits() == ScalerContextBits::DIRECTWRITE ||
++                 glyph.extraBits() == ScalerContextBits::CORETEXT);
+         fontations_ffi::BridgeScalerMetrics scalerMetrics;
+         return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
+     }
+@@ -2307,6 +2620,7 @@ private:
+     // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
+     // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
+     float fTracking = 0;
++    CoreGraphicsHeights fHeights;
+     bool fDoLinearMetrics = false;
+     // Keeping the path extraction target buffers around significantly avoids
+     // allocation churn.
