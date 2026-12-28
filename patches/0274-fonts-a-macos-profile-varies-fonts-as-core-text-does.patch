@@ -1,0 +1,365 @@
+Subject: [PATCH] fonts: a macOS profile varies fonts as Core Text does
+
+Core Text computes a weight between two designs of a variable font in its own
+way. It cuts the place on an axis to 16.16, follows the table "avar" exactly,
+and rounds the result to 2.14. A width from the table "HVAR" keeps its
+fraction. A width from the outline is in whole units. The points of a composed
+letter are in whole units too.
+
+A macOS profile on another system rounded every width to whole units. In 70
+popular web fonts 528 of 1540 text widths were up to 0.4 px off, and small
+letters had other pixels than on a Mac. "San Francisco" in italics was wrong as
+well, because it is a variable font.
+
+Only the text of such a profile uses these functions, so no other text changes.
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index d42deee..fe479be 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -113,9 +113,15 @@ rust::Box<fontations_ffi::BridgeNormalizedCoords> make_normalized_coords(
+             reinterpret_cast<const fontations_ffi::SkiaDesignCoordinate*>(
+                     variationPosition.coordinates),
+             variationPosition.coordinateCount);
+-    return library == SkFontationsLibrary::kDirectWrite
+-                   ? resolve_into_exact_coords(bridgeFontRef, coordinates)
+-                   : resolve_into_normalized_coords(bridgeFontRef, coordinates);
++    switch (library) {
++        case SkFontationsLibrary::kDirectWrite:
++            return resolve_into_exact_coords(bridgeFontRef, coordinates);
++        case SkFontationsLibrary::kCoreText:
++            return resolve_into_core_text_coords(bridgeFontRef, coordinates);
++        case SkFontationsLibrary::kFontations:
++            return resolve_into_normalized_coords(bridgeFontRef, coordinates);
++    }
++    SkUNREACHABLE;
+ }
+ 
+ SkMatrix SkMatrixFromFontationsTransform(const fontations_ffi::Transform& transformArg) {
+@@ -1747,11 +1753,13 @@ public:
+     // yScale is only used if hintinInstance is set to Unhinted,
+     // otherwise the size is controlled by the configured hintingInstance.
+     // hintingInstance argument is needed as COLRv1 drawing performs unhinted,
+-    // unscaled path retrieval.
++    // unscaled path retrieval. With wholeUnits, the outline has no size, and all its points are
++    // whole units of the font.
+     std::optional<SkPath> generatePathForGlyphId(uint16_t glyphId,
+                                 float yScale,
+                                 const fontations_ffi::BridgeHintingInstance& hintingInstance,
+-                                fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
++                                fontations_ffi::BridgeScalerMetrics& scalerMetrics,
++                                bool wholeUnits = false) {
+         // See https://crbug.com/390889644 - while SkScalerContexts are single-thread
+         // in general, generateYScalePathForGlyphId() can be called from a COLRv1
+         // SkDrawable as well (see generateDrawable()). For this reason access to the
+@@ -1766,6 +1774,7 @@ public:
+                                                    yScale,
+                                                    *fBridgeNormalizedCoords,
+                                                    hintingInstance,
++                                                   wholeUnits,
+                                                    fPathVerbs,
+                                                    fPathPoints,
+                                                    scalerMetrics)) {
+@@ -1789,7 +1798,12 @@ public:
+         fontations_ffi::BridgeScalerMetrics scalerMetrics;
+         const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
+                 fontations_ffi::no_hinting_instance();
+-        const auto path = generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics);
++        // Between two designs, Core Text puts the parts of a composed glyph on whole units.
++        const bool wholeUnits = fLibrary == SkFontationsLibrary::kCoreText &&
++                                fontations_ffi::is_varied_composite_glyph(
++                                        *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
++        const auto path =
++                generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics, wholeUnits);
+         if (!path) {
+             return std::nullopt;
+         }
+@@ -1804,15 +1818,16 @@ public:
+ 
+     // A width in fractions of a pixel, with the rounding of the library.
+     float exactAdvance(SkGlyphID glyphId) {
+-        float units = fontations_ffi::unhinted_advance_width_or_zero(
+-                *fBridgeFontRef, fUnitsPerEm, *fBridgeNormalizedCoords, glyphId);
+-        if (fCoreTextEmoji) {
+-            return units > 0 ? EmojiSquare(fScale.y()).width() : 0;
+-        }
+         if (fLibrary == SkFontationsLibrary::kCoreText) {
+-            const double tracked = std::round(units) + static_cast<double>(fTracking);
+-            return static_cast<float>(tracked * fScale.y() / fUnitsPerEm);
++            const double width = fontations_ffi::core_text_advance_width_or_zero(
++                    *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
++            if (fCoreTextEmoji) {
++                return width > 0 ? EmojiSquare(fScale.y()).width() : 0;
++            }
++            return static_cast<float>((width + fTracking) * fScale.y() / fUnitsPerEm);
+         }
++        float units = fontations_ffi::unhinted_advance_width_or_zero(
++                *fBridgeFontRef, fUnitsPerEm, *fBridgeNormalizedCoords, glyphId);
+         // The bold of DirectWrite makes a glyph wider, but not one without an outline, as a space.
+         const bool bold = fSimulatedBold > 0 && units > 0 &&
+                           !exactPath(glyphId, fUnitsPerEm).value_or(SkPath()).isEmpty();
+diff --git a/third_party/skia/src/ports/fontations/src/base.rs b/third_party/skia/src/ports/fontations/src/base.rs
+index c8816d9..db393dc 100644
+--- a/third_party/skia/src/ports/fontations/src/base.rs
++++ b/third_party/skia/src/ports/fontations/src/base.rs
+@@ -2,8 +2,11 @@
+ // Use of this source code is governed by a BSD-style license that can be found
+ // in the LICENSE file.
+ 
+-use font_types::GlyphId;
+-use read_fonts::{FileRef, FontRef, ReadError, TableProvider};
++use font_types::{F2Dot14, GlyphId};
++use read_fonts::{
++    tables::{glyf::Glyph, variations::DeltaSetIndex},
++    FileRef, FontRef, ReadError, TableProvider,
++};
+ use skrifa::{
+     attribute::Style,
+     charmap::MappingIndex,
+@@ -97,6 +100,102 @@ pub fn unhinted_advance_width_or_zero(
+         .unwrap_or_default()
+ }
+ 
++/// Returns the width of a glyph in font units as Core Text has it.
++///
++/// Between the designs of a variable font, a movement in the `HVAR` table keeps
++/// its fraction. Without that table the width is whole, and its share of the em
++/// is cut to 16.16.
++pub fn core_text_advance_width_or_zero(
++    font_ref: &BridgeFontRef,
++    coords: &BridgeNormalizedCoords,
++    glyph_id: u16,
++) -> f64 {
++    font_ref
++        .with_font(|f| {
++            let glyph_id = GlyphId::from(glyph_id);
++            let places = coords.normalized_coords.coords();
++            let metrics = GlyphMetrics::new(f, Size::unscaled(), places);
++            let width = metrics.advance_width(glyph_id)? as f64;
++            if !is_varied(coords) {
++                return Some(width);
++            }
++            if let Some(movement) = width_movement(f, glyph_id, places) {
++                return Some((f.hmtx().ok()?.advance(glyph_id)? as f64 + movement).max(0.0));
++            }
++            let units_per_em = f.head().ok()?.units_per_em() as f64;
++            Some((width / units_per_em * 65536.0).trunc() / 65536.0 * units_per_em)
++        })
++        .unwrap_or_default()
++}
++
++/// Returns true between the designs of a variable font.
++fn is_varied(coords: &BridgeNormalizedCoords) -> bool {
++    let places = coords.normalized_coords.coords();
++    places.iter().any(|place| place.to_bits() != 0)
++}
++
++/// The movement of a width in the `HVAR` table, computed in doubles.
++fn width_movement(font: &FontRef, glyph_id: GlyphId, coords: &[F2Dot14]) -> Option<f64> {
++    let hvar = font.hvar().ok()?;
++    let store = hvar.item_variation_store().ok()?;
++    let regions = store.variation_region_list().ok()?.variation_regions();
++    if regions.is_empty() {
++        return None;
++    }
++    let index = match hvar.advance_width_mapping() {
++        Some(mapping) => mapping.ok()?.get(glyph_id.to_u32()).ok()?,
++        None => DeltaSetIndex {
++            outer: 0,
++            inner: glyph_id.to_u32() as u16,
++        },
++    };
++    let Some(Ok(data)) = store.item_variation_data().get(index.outer as usize) else {
++        return Some(0.0);
++    };
++    let mut movement = 0.0;
++    let deltas = data.delta_set(index.inner);
++    for (region, delta) in data.region_indexes().iter().zip(deltas) {
++        let region = regions.get(region.get() as usize).ok()?;
++        let mut share = 1.0;
++        for (axis, place) in region.region_axes().iter().zip(coords) {
++            let [start, peak, end, place] = [
++                axis.start_coord(),
++                axis.peak_coord(),
++                axis.end_coord(),
++                *place,
++            ]
++            .map(|value| value.to_f32() as f64);
++            let ignored = start > peak || peak > end || (start < 0.0 && end > 0.0);
++            if peak == 0.0 || place == peak || ignored {
++                continue;
++            }
++            share *= if place <= start || place >= end {
++                0.0
++            } else if place < peak {
++                (place - start) / (peak - start)
++            } else {
++                (end - place) / (end - peak)
++            };
++        }
++        movement += share * delta as f64;
++    }
++    Some(movement)
++}
++
++/// Returns true for a glyph that is made of other glyphs, between the designs of
++/// a variable font.
++pub fn is_varied_composite_glyph(
++    font_ref: &BridgeFontRef,
++    coords: &BridgeNormalizedCoords,
++    glyph_id: u16,
++) -> bool {
++    let glyph = font_ref.with_font(|f| {
++        let (glyf, loca) = f.selected_glyf_loca(None).ok()?;
++        loca.get(GlyphId::from(glyph_id), &glyf)?.into_glyph()
++    });
++    is_varied(coords) && matches!(glyph, Some(Glyph::Composite(_)))
++}
++
+ pub fn outline_format(outlines: &BridgeOutlineCollection) -> OutlineFormat {
+     let outlines = outlines.0.as_ref();
+     match outlines.and_then(|o| o.format()) {
+@@ -382,6 +481,62 @@ pub fn resolve_into_exact_coords(
+     resolve_coords(font_ref, design_coords, 2)
+ }
+ 
++/// Core Text cuts the way to a place on an axis to 16.16, and rounds only what
++/// the `avar` table makes of it to 2.14.
++pub fn resolve_into_core_text_coords(
++    font_ref: &BridgeFontRef,
++    design_coords: &[SkiaDesignCoordinate],
++) -> Box<BridgeNormalizedCoords> {
++    let mut resolved = resolve_coords(font_ref, design_coords, 1);
++    let coords = &mut *resolved;
++    font_ref.with_font(|f| {
++        let avar = f.avar().ok();
++        if avar.as_ref().is_some_and(|avar| avar.version().major > 1) {
++            return None;
++        }
++        let maps = avar.map(|avar| avar.axis_segment_maps());
++        let mut maps = maps.iter().flat_map(|maps| maps.iter());
++        let places = coords.normalized_coords.coords_mut();
++        let settings = coords.filtered_user_coords.iter();
++        for ((axis, setting), place) in f.axes().iter().zip(settings).zip(places) {
++            let map = maps.next();
++            let [value, default, min, max] = [
++                setting.value,
++                axis.default_value(),
++                axis.min_value(),
++                axis.max_value(),
++            ]
++            .map(f64::from);
++            if value == default {
++                continue;
++            }
++            let length = if value < default {
++                default - min
++            } else {
++                max - default
++            };
++            let mut way = ((value - default) / length * 65536.0).trunc() / 65536.0;
++            let entries = map.and_then(|map| Some(map.ok()?.axis_value_maps()));
++            for pair in entries.unwrap_or_default().windows(2) {
++                let [from0, to0, from1, to1] = [
++                    pair[0].from_coordinate(),
++                    pair[0].to_coordinate(),
++                    pair[1].from_coordinate(),
++                    pair[1].to_coordinate(),
++                ]
++                .map(|value| value.to_f32() as f64);
++                if from0 <= way && way <= from1 && from0 < from1 {
++                    way = to0 + (way - from0) * (to1 - to0) / (from1 - from0);
++                    break;
++                }
++            }
++            *place = F2Dot14::from_bits((way * 16384.0 + 0.5).floor() as i16);
++        }
++        Some(())
++    });
++    resolved
++}
++
+ fn resolve_coords(
+     font_ref: &BridgeFontRef,
+     design_coords: &[SkiaDesignCoordinate],
+diff --git a/third_party/skia/src/ports/fontations/src/ffi.rs b/third_party/skia/src/ports/fontations/src/ffi.rs
+index 9a371c8..3add0ab 100644
+--- a/third_party/skia/src/ports/fontations/src/ffi.rs
++++ b/third_party/skia/src/ports/fontations/src/ffi.rs
+@@ -20,13 +20,15 @@ mod verbs_points_pen;
+ 
+ use crate::{
+     base::{
+-        coordinates_for_shifted_named_instance_index, fill_glyph_to_unicode_map,
++        coordinates_for_shifted_named_instance_index, core_text_advance_width_or_zero,
++        fill_glyph_to_unicode_map,
+         font_or_collection, font_ref_is_valid, get_font_style, get_outline_collection,
+         get_skia_metrics, get_unscaled_metrics, has_any_color_table, is_embeddable, is_fixed_pitch,
++        is_varied_composite_glyph,
+         is_script_style, is_serif_style, is_subsettable, italic_angle, lookup_glyph_or_zero,
+         make_font_ref, make_mapping_index, normalized_coords_equal, num_axes, num_glyphs,
+-        num_named_instances, outline_format, populate_axes, resolve_into_exact_coords,
+-        resolve_into_normalized_coords,
++        num_named_instances, outline_format, populate_axes, resolve_into_core_text_coords,
++        resolve_into_exact_coords, resolve_into_normalized_coords,
+         table_data, table_tags, unhinted_advance_width_or_zero, units_per_em_or_zero,
+         variation_position, BridgeFontRef, BridgeMappingIndex, BridgeNormalizedCoords,
+         BridgeOutlineCollection,
+@@ -278,6 +280,7 @@ pub mod ffi {
+             size: f32,
+             coords: &BridgeNormalizedCoords,
+             hinting_instance: &BridgeHintingInstance,
++            whole_units: bool,
+             verbs: &mut Vec<u8>,
+             points: &mut Vec<FfiPoint>,
+             scaler_metrics: &mut BridgeScalerMetrics,
+@@ -291,6 +294,16 @@ pub mod ffi {
+             coords: &BridgeNormalizedCoords,
+             glyph_id: u16,
+         ) -> f32;
++        fn core_text_advance_width_or_zero(
++            font_ref: &BridgeFontRef,
++            coords: &BridgeNormalizedCoords,
++            glyph_id: u16,
++        ) -> f64;
++        fn is_varied_composite_glyph(
++            font_ref: &BridgeFontRef,
++            coords: &BridgeNormalizedCoords,
++            glyph_id: u16,
++        ) -> bool;
+         fn units_per_em_or_zero(font_ref: &BridgeFontRef) -> u16;
+         fn get_skia_metrics(
+             font_ref: &BridgeFontRef,
+@@ -382,6 +395,11 @@ pub mod ffi {
+             design_coords: &[SkiaDesignCoordinate],
+         ) -> Box<BridgeNormalizedCoords>;
+ 
++        fn resolve_into_core_text_coords(
++            font_ref: &BridgeFontRef,
++            design_coords: &[SkiaDesignCoordinate],
++        ) -> Box<BridgeNormalizedCoords>;
++
+         fn normalized_coords_equal(a: &BridgeNormalizedCoords, b: &BridgeNormalizedCoords) -> bool;
+ 
+         fn draw_colr_glyph(
+diff --git a/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs b/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
+index b4543d2..3aee56a 100644
+--- a/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
++++ b/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
+@@ -129,6 +129,7 @@ pub fn get_path_verbs_points(
+     size: f32,
+     coords: &BridgeNormalizedCoords,
+     hinting_instance: &BridgeHintingInstance,
++    whole_units: bool,
+     verbs: &mut Vec<u8>,
+     points: &mut Vec<FfiPoint>,
+     scaler_metrics: &mut BridgeScalerMetrics,
+@@ -141,6 +142,9 @@ pub fn get_path_verbs_points(
+ 
+             let draw_settings = match &hinting_instance.0 {
+                 Some(instance) => DrawSettings::hinted(instance, false),
++                _ if whole_units => {
++                    DrawSettings::unhinted(Size::unscaled(), &coords.normalized_coords)
++                }
+                 _ => DrawSettings::unhinted(Size::new(size), &coords.normalized_coords),
+             };
+ 
