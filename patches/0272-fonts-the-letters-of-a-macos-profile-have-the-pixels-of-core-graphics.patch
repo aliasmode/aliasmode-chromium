@@ -238,7 +238,7 @@ index ab4496e81a..18a5d9ba37 100644
    }
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 6d916e43cb..ef1b88376f 100644
+index 6d916e43cb..f5248dfbfd 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -22,6 +22,7 @@
@@ -629,7 +629,25 @@ index 6d916e43cb..ef1b88376f 100644
              }
              return;
          }
-@@ -1551,6 +1839,7 @@ protected:
+@@ -1494,7 +1782,16 @@ public:
+         const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
+                 fontations_ffi::no_hinting_instance();
+         const auto path = generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics);
+-        return path ? path->tryMakeScale(size / fUnitsPerEm, size / fUnitsPerEm) : std::nullopt;
++        if (!path) {
++            return std::nullopt;
++        }
++        // In doubles, as Core Text does it: the pen of outlined text sees the last digit.
++        const double scale = static_cast<double>(size) / fUnitsPerEm;
++        std::vector<SkPoint> points(path->points().begin(), path->points().end());
++        for (SkPoint& point : points) {
++            point = {static_cast<float>(point.fX * scale), static_cast<float>(point.fY * scale)};
++        }
++        return SkPath::Raw(points, path->verbs(), {}, SkPathFillType::kWinding);
+     }
+ 
+     // A width in fractions of a pixel, with the rounding of the library.
+@@ -1551,6 +1848,7 @@ protected:
          static const constexpr value_type COLRv1 = 3;
          static const constexpr value_type BITMAP = 4;
          static const constexpr value_type DIRECTWRITE = 5;
@@ -637,7 +655,7 @@ index 6d916e43cb..ef1b88376f 100644
      };
  
      GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
-@@ -1767,10 +2056,95 @@ protected:
+@@ -1767,10 +2065,96 @@ protected:
          } else {
              mx.extraBits = ScalerContextBits::PATH;
              mx.computeFromPath = true;
@@ -661,8 +679,9 @@ index 6d916e43cb..ef1b88376f 100644
 +    }
 +
 +    // Core Graphics moves the heights of upright text of 7 to 18 whole pixels. Apple's fonts give
-+    // the glyphs of "X" and "o" and the width of a stem in their `meta` table. In other fonts the
-+    // names in the `post` table count, and a letter with another name is the missing glyph.
++    // the glyphs of "X" and "o" and the height of a horizontal stem in their `meta` table. In
++    // other fonts the names in the `post` table count, and a letter with another name is the
++    // missing glyph.
 +    CoreGraphicsHeights coreGraphicsHeights(const SkTypeface& typeface) {
 +        const float size = fScale.y();
 +        if (size < 7 || size > 18 || size != std::floor(size) ||
@@ -693,7 +712,7 @@ index 6d916e43cb..ef1b88376f 100644
 +        };
 +        const double x = top(given ? u16_at(meta, given + 16) : named('X', 59));
 +        const double o = top(given ? u16_at(meta, given + 18) : named('o', 82));
-+        const int stem = given ? std::lround(u16_at(meta, given + 14) * 1000.0 / fUnitsPerEm) : 0;
++        const int stem = given ? std::lround(u16_at(meta, given + 12) * 1000.0 / fUnitsPerEm) : 0;
 +        return CoreGraphicsHeights(o,
 +                                   x,
 +                                   static_cast<int16_t>(u16_at(head, 42)) * scale,
@@ -733,7 +752,7 @@ index 6d916e43cb..ef1b88376f 100644
      // Where a glyph begins in its first pixel. Whole-pixel text begins at the nearest edge.
      SkVector offsetOf(const SkGlyph& glyph) const {
          if (!this->isSubpixel()) {
-@@ -2092,6 +2466,8 @@ protected:
+@@ -2092,6 +2476,8 @@ protected:
              this->generateImageFromPath(glyph, imageBuffer);
          } else if (format == ScalerContextBits::DIRECTWRITE) {
              this->generateDirectWriteImage(glyph, imageBuffer);
@@ -742,7 +761,7 @@ index 6d916e43cb..ef1b88376f 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -2172,7 +2548,8 @@ protected:
+@@ -2172,7 +2558,8 @@ protected:
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
          SkASSERT(glyph.extraBits() == ScalerContextBits::PATH ||
@@ -752,7 +771,7 @@ index 6d916e43cb..ef1b88376f 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -2325,6 +2702,7 @@ private:
+@@ -2325,6 +2712,7 @@ private:
      // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;
