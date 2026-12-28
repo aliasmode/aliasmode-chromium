@@ -259,3 +259,4 @@
 0272-fonts-the-letters-of-a-macos-profile-have-the-pixels-of-core-graphics.patch
 0273-fonts-a-windows-profile-varies-fonts-as-directwrite-does.patch
 0274-fonts-a-macos-profile-varies-fonts-as-core-text-does.patch
+0275-webrtc-only-a-public-stun-server-answers-for-the-given-address.patch
