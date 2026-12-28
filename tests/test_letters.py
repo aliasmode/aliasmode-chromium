@@ -1,4 +1,4 @@
-"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235)."""
+"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271)."""
 from __future__ import annotations
 
 import sys
@@ -47,10 +47,24 @@ STOCK_PICTURES = {
     "12": [10, 44, 24, 58], "16": [10, 40, 29, 59], "17": [10, 39, 30, 59], "20": [10, 37, 31, 58],
     "24": [10, 35, 33, 58], "26": [10, 33, 35, 58], "31.5": [10, 28, 41, 59], "40": [10, 21, 49, 60],
 }
+# Stock Chrome 160 on Windows: width, left, right, ascent and descent of a word by its font, and the sum of its pixels.
+STOCK_WORDS = {
+    "8px": [44.844, 0, 45.371, 8, 2, "e7e092d7"],
+    "9.3px": [52.131, 0, 52.769, 9, 2, "d42acd35"],
+    "13.3333px": [74.721, 0, 75.602, 12, 3, "231fd51d"],
+    "17px": [95.293, -1, 95.664, 16, 4, "71621420"],
+    "24px": [134.531, -1, 135.113, 23, 5, "55911c56"],
+    "italic 8px": [44.844, 0, 45.371, 8, 2, "6c002ee4"],
+    "italic 13px": [72.871, 0, 73.978, 12, 3, "8fae035"],
+    "italic 21.7px": [121.639, -1, 122.794, 21, 5, "c5ecee32"],
+    "bold 9px": [50.449, 1, 52.292, 9, 3, "60dc0323"],
+    "bold 16px": [89.688, 0, 91.742, 16, 4, "fcb131d8"],
+    "bold italic 11px": [61.66, 1, 63.135, 11, 3, "6a5cb9e9"],
+}
 
 
 def _read(server, binary: str, system: str):
-    args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,emoji=0"]
+    args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
     return harness.read_page(server, binary, "letters.html", args)
 
 
@@ -78,6 +92,13 @@ def test_a_letter_is_as_large_as_in_stock(server, binary, record, full_hinting, 
     for size, letters in STOCK[system].items():
         for letter, box, stock in zip("agbjxy01&\u00c5", record["boxes"][size], letters.split(";"), strict=True):
             assert box == pytest.approx([float(value) for value in stock.split(",")], abs=0.002), f"{letter} at {size}"
+
+
+def test_a_word_has_the_pixels_of_windows(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "windows"))
+    for font, (*box, pixels) in STOCK_WORDS.items():
+        assert record["words"][font][:5] == pytest.approx(box, abs=0.002), font
+        assert record["words"][font][5] == pixels, font
 
 
 @pytest.mark.skipif(not LINUX, reason="the text settings of a Linux desktop")

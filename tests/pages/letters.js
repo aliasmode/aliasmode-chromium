@@ -10,6 +10,19 @@ const read = async () => {
       return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
     });
   }
+  // A word drawn in black on white: its box, and a sum of its pixels.
+  const words = {};
+  for (const font of ["8px", "9.3px", "13.3333px", "17px", "24px", "italic 8px", "italic 13px", "italic 21.7px", "bold 9px", "bold 16px", "bold italic 11px"]) {
+    const o = document.createElement("canvas").getContext("2d", { alpha: false, willReadFrequently: true });
+    o.fillStyle = "#fff";
+    o.fillRect(0, 0, 300, 150);
+    o.fillStyle = "#000";
+    o.font = `${font} Letters`;
+    o.fillText("Hagjx01&\u00c5", 10, 60);
+    const m = o.measureText("Hagjx01&\u00c5");
+    const sum = o.getImageData(0, 0, 300, 150).data.reduce((h, value) => Math.imul(h ^ value, 16777619) >>> 0, 2166136261);
+    words[font] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, sum.toString(16)];
+  }
   const coloured = (alpha) => {
     const o = document.createElement("canvas").getContext("2d", { alpha, willReadFrequently: true });
     o.fillStyle = "#fff";
@@ -41,6 +54,6 @@ const read = async () => {
       return [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
     });
   }
-  return { boxes, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  return { boxes, words, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));

@@ -1,0 +1,3020 @@
+Subject: [PATCH] fonts: the letters of a Windows profile have the pixels of
+ DirectWrite
+
+A Windows profile on another system has its letters from Fontations, by the
+modes that DirectWrite would take (0235). The hints ran by the rules of
+FreeType, and the pixels came from Skia's path rasterizer. So one box in eight
+of measureText() was not that of Windows: a hinted stem stood a sixteenth of a
+pixel away, a thin one was missing, and simulated bold was too wide.
+
+The interpreter of skrifa has a third kind of target now, DirectWrite, beside
+those for black and for smooth letters. It rounds where DirectWrite rounds: to
+1/16 px along the line of the text, with exact numbers for the scale, for
+vectors and for the points between two others. It answers GETINFO as
+DirectWrite does, moves the letter by its rounded side bearing, and knows the
+functions that DirectWrite replaces in old fonts. Simulated bold and slant are
+part of it.
+
+SkScalerContext_Fontations takes the samples of such an outline itself: 6 for
+a pixel across, and 5 or 1 down, with the thin strokes that SCANTYPE asks for.
+The box of a letter is that of its samples. What DirectWrite does at each size,
+with the 'gasp' table of the font, is in direct_write_mode().
+
+Every number was measured on Windows. Not here: the thicker stems of fonts with
+PostScript outlines, letters that are stretched in one direction only, and
+Cambria from 12 to 17 px, whose small sizes GDI moves by a rule of its own.
+
+Profiles of the system they run on do not change: they never have this target.
+
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/autohint/instance.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/autohint/instance.rs
+index 030a5c3e46..00820eaf15 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/autohint/instance.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/autohint/instance.rs
+@@ -330,8 +330,8 @@ impl Instance {
+         outline.to_path(path_style, pen)?;
+         Ok(AdjustedMetrics {
+             has_overlaps,
+-            lsb: None,
+             advance_width: Some(F26Dot6::from_bits(pix_round(advance)).to_f32()),
++            ..Default::default()
+         })
+     }
+ }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/call_stack.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/call_stack.rs
+index 6512ec7efc..38c069776c 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/call_stack.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/call_stack.rs
+@@ -40,6 +40,10 @@ impl CallStack {
+         Ok(())
+     }
+ 
++    pub fn records(&self) -> &[CallRecord] {
++        &self.records[..self.len]
++    }
++
+     pub fn peek(&self) -> Option<&CallRecord> {
+         self.records.get(self.len.checked_sub(1)?)
+     }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/definition.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/definition.rs
+index c183f033a5..27eed84c8a 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/definition.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/definition.rs
+@@ -50,7 +50,6 @@ impl Definition {
+     }
+ 
+     /// Returns the function number or opcode.
+-    #[cfg(test)]
+     pub fn key(&self) -> i32 {
+         self.key
+     }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/arith.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/arith.rs
+index e50133c402..e51e3821a7 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/arith.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/arith.rs
+@@ -67,8 +67,16 @@ impl Engine<'_> {
+     /// See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#multiply>
+     /// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L2909>
+     pub(super) fn op_mul(&mut self) -> OpResult {
+-        self.value_stack
+-            .apply_binary(|a, b| Ok(math::mul_div(a, b, 64)))
++        // DirectWrite rounds halves of small products up, also below zero.
++        let is_small = |v: i32| (-0xB504..=0xB504).contains(&v);
++        let is_direct_write = self.graphics.target.is_direct_write();
++        self.value_stack.apply_binary(|a, b| {
++            if is_direct_write && is_small(a) && is_small(b) {
++                Ok((a * b + 32) >> 6)
++            } else {
++                Ok(math::mul_div(a, b, 64))
++            }
++        })
+     }
+ 
+     /// ABS[] (0x64)
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/cvt.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/cvt.rs
+index 867f6de686..18071a2850 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/cvt.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/cvt.rs
+@@ -4,7 +4,7 @@
+ //!
+ //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#managing-the-control-value-table>
+ 
+-use super::{super::math::mul, Engine, F26Dot6, OpResult};
++use super::{Engine, F26Dot6, OpResult};
+ 
+ impl Engine<'_> {
+     /// Write control value table in pixel units.
+@@ -50,7 +50,7 @@ impl Engine<'_> {
+         let location = self.value_stack.pop_usize()?;
+         let result = self.cvt.set(
+             location,
+-            F26Dot6::from_bits(mul(value, self.graphics.scale)),
++            F26Dot6::from_bits(self.graphics.scale_units(value)),
+         );
+         if self.graphics.is_pedantic {
+             result
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/data.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/data.rs
+index ca0f0f914a..e3dea8450b 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/data.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/data.rs
+@@ -4,10 +4,7 @@
+ //!
+ //! See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#reading-and-writing-data>
+ 
+-use super::{
+-    super::{math, zone::ZonePointer},
+-    Engine, OpResult,
+-};
++use super::{super::zone::ZonePointer, Engine, OpResult};
+ 
+ impl Engine<'_> {
+     /// Get coordinate project in to the projection vector.
+@@ -96,17 +93,22 @@ impl Engine<'_> {
+         }
+         let distance = if (opcode & 1) != 0 {
+             // measure in grid fitted outline
+-            gs.project(gs.zp0().point(p2)?, gs.zp1().point(p1)?)
+-                .to_bits()
++            let distance = gs
++                .project(gs.zp0().point(p2)?, gs.zp1().point(p1)?)
++                .to_bits();
++            // DirectWrite never finds exactly one pixel there, so the font
++            // leaves the point where it is.
++            let is_last_step =
++                gs.target.is_direct_write() && gs.did_iup_x && gs.did_iup_y && gs.did_switch_off;
++            distance + (is_last_step && distance == 64) as i32
+         } else if gs.zp0.is_twilight() || gs.zp1.is_twilight() {
+             // special case for twilight zone
+             gs.dual_project(gs.zp0().original(p2)?, gs.zp1().original(p1)?)
+                 .to_bits()
+         } else {
+             // measure in original unscaled outline
+-            math::mul(
++            gs.scale_distance(
+                 gs.dual_project_unscaled(gs.zp0().unscaled(p2), gs.zp1().unscaled(p1)),
+-                gs.unscaled_to_pixels(),
+             )
+         };
+         self.value_stack.push(distance)
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/delta.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/delta.rs
+index 2479d2687c..46dd3f7bf6 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/delta.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/delta.rs
+@@ -63,7 +63,11 @@ impl Engine<'_> {
+                 }
+                 b *= 1 << (6 - gs.delta_shift as i32);
+                 let distance = F26Dot6::from_bits(b);
+-                if back_compat {
++                if gs.target.is_direct_write() {
++                    if !back_compat || gs.allows_direct_write_delta(gs.zp0, point_ix)? {
++                        gs.move_point(gs.zp0, point_ix, distance)?;
++                    }
++                } else if back_compat {
+                     if !did_iup
+                         && ((gs.is_composite && gs.freedom_vector.y != 0)
+                             || gs.zp0().is_touched(point_ix, CoordAxis::Y)?)
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/dispatch.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/dispatch.rs
+index b27335e124..3bc71cd313 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/dispatch.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/dispatch.rs
+@@ -27,9 +27,11 @@ impl<'a> Engine<'a> {
+                 self.definitions.instructions.reset();
+             }
+             Program::ControlValue => {
+-                self.graphics.backward_compatibility = false;
++                self.graphics.backward_compatibility =
++                    self.graphics.target.is_direct_write_smooth();
+             }
+             Program::Glyph => {
++                self.graphics.is_clear_type = self.graphics.target.is_direct_write_smooth();
+                 // Instruct control bit 1 says we reset retained graphics state
+                 // to default values.
+                 if self.graphics.instruct_control & 2 != 0 {
+@@ -40,7 +42,9 @@ impl<'a> Engine<'a> {
+                 // FreeType runs one.
+                 if self.cleartype.is_hint_reliant {
+                     self.graphics.backward_compatibility = false;
+-                } else if self.graphics.target.preserve_linear_metrics() {
++                } else if self.graphics.target.preserve_linear_metrics()
++                    && !self.graphics.target.is_direct_write()
++                {
+                     self.graphics.backward_compatibility = true;
+                 } else if self.graphics.target.is_smooth() {
+                     self.graphics.backward_compatibility =
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/graphics.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/graphics.rs
+index 3eba2ccf69..fdb638106b 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/graphics.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/graphics.rs
+@@ -48,6 +48,7 @@ impl Engine<'_> {
+             self.graphics.proj_vector.y = y;
+             self.graphics.dual_proj_vector.x = x;
+             self.graphics.dual_proj_vector.y = y;
++            self.graphics.is_general_projection = false;
+         }
+         // Opcodes with bit 2 unset modify the freedom vector.
+         if opcode & 2 == 0 {
+@@ -83,10 +84,12 @@ impl Engine<'_> {
+         let is_parallel = opcode & 1 == 0;
+         let p1 = self.graphics.zp1().point(index2)?;
+         let p2 = self.graphics.zp2().point(index1)?;
+-        let vector = line_vector(p1, p2, is_parallel);
++        let direct_write = self.graphics.target.is_direct_write();
++        let vector = line_vector(p1, p2, is_parallel, direct_write);
+         if opcode < 8 {
+             self.graphics.proj_vector = vector;
+             self.graphics.dual_proj_vector = vector;
++            self.graphics.is_general_projection = true;
+         } else {
+             self.graphics.freedom_vector = vector;
+         }
+@@ -105,6 +108,9 @@ impl Engine<'_> {
+     pub(super) fn op_sfvtpv(&mut self) -> OpResult {
+         self.graphics.freedom_vector = self.graphics.proj_vector;
+         self.graphics.update_projection_state();
++        if self.graphics.target.is_direct_write() {
++            self.graphics.fdotp = 0x4000;
++        }
+         Ok(())
+     }
+ 
+@@ -126,11 +132,13 @@ impl Engine<'_> {
+         // First set the dual projection vector from *original* points.
+         let p1 = self.graphics.zp1().original(index2)?;
+         let p2 = self.graphics.zp2().original(index1)?;
+-        self.graphics.dual_proj_vector = line_vector(p1, p2, is_parallel);
++        let direct_write = self.graphics.target.is_direct_write();
++        self.graphics.dual_proj_vector = line_vector(p1, p2, is_parallel, direct_write);
+         // Now set the projection vector from the *current* points.
+         let p1 = self.graphics.zp1().point(index2)?;
+         let p2 = self.graphics.zp2().point(index1)?;
+-        self.graphics.proj_vector = line_vector(p1, p2, is_parallel);
++        self.graphics.proj_vector = line_vector(p1, p2, is_parallel, direct_write);
++        self.graphics.is_general_projection = false;
+         self.graphics.update_projection_state();
+         Ok(())
+     }
+@@ -153,11 +161,14 @@ impl Engine<'_> {
+         let x = self.value_stack.pop()? as i16 as i32;
+         let vector = if (x, y) == (0, 0) {
+             self.graphics.proj_vector
++        } else if self.graphics.target.is_direct_write() {
++            Point::new(x, y)
+         } else {
+             math::normalize14(x, y)
+         };
+         self.graphics.proj_vector = vector;
+         self.graphics.dual_proj_vector = vector;
++        self.graphics.is_general_projection = true;
+         self.graphics.update_projection_state();
+         Ok(())
+     }
+@@ -180,6 +191,8 @@ impl Engine<'_> {
+         let x = self.value_stack.pop()? as i16 as i32;
+         let vector = if (x, y) == (0, 0) {
+             self.graphics.freedom_vector
++        } else if self.graphics.target.is_direct_write() {
++            Point::new(x, y)
+         } else {
+             math::normalize14(x, y)
+         };
+@@ -574,7 +587,10 @@ impl Engine<'_> {
+         }
+         // If preserving linear metrics, prevent modification of the backward
+         // compatibility flag.
+-        if selector == 3 && self.graphics.target.preserve_linear_metrics() {
++        if selector == 3
++            && self.graphics.target.preserve_linear_metrics()
++            && !self.graphics.target.is_direct_write()
++        {
+             return Ok(());
+         }
+         match (self.program.initial, selector) {
+@@ -609,6 +625,13 @@ impl Engine<'_> {
+         let n = self.value_stack.pop()?;
+         // Bits 0-7 represent the threshold value for ppem.
+         let threshold = n & 0xFF;
++        if self.graphics.target.is_direct_write() {
++            // DirectWrite wants bit 8 in any case, and does not look at what
++            // was set before.
++            self.graphics.scan_control = (n & 0x100) != 0;
++            self.graphics.scan_limit = threshold;
++            return Ok(());
++        }
+         match threshold {
+             // A value of FF in bits 0-7 means invoke scan_control for all
+             // sizes.
+@@ -726,7 +749,7 @@ impl Engine<'_> {
+     /// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L4308>
+     pub(super) fn op_ssw(&mut self) -> OpResult {
+         let n = self.value_stack.pop()?;
+-        self.graphics.single_width = F26Dot6::from_bits(math::mul(n, self.graphics.scale));
++        self.graphics.single_width = F26Dot6::from_bits(self.graphics.scale_units(n));
+         Ok(())
+     }
+ 
+@@ -822,7 +845,12 @@ impl Engine<'_> {
+ /// This is common code for the "set vector to line" instructions.
+ ///
+ /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L4009>
+-fn line_vector(p1: Point<F26Dot6>, p2: Point<F26Dot6>, is_parallel: bool) -> Point<i32> {
++fn line_vector(
++    p1: Point<F26Dot6>,
++    p2: Point<F26Dot6>,
++    is_parallel: bool,
++    is_direct_write: bool,
++) -> Point<i32> {
+     let mut a = (p1.x - p2.x).to_bits();
+     let mut b = (p1.y - p2.y).to_bits();
+     if a == 0 && b == 0 {
+@@ -835,7 +863,11 @@ fn line_vector(p1: Point<F26Dot6>, p2: Point<F26Dot6>, is_parallel: bool) -> Poi
+         b = a;
+         a = c.wrapping_neg();
+     }
+-    math::normalize14(a, b)
++    if is_direct_write {
++        math::unit14(a, b)
++    } else {
++        math::normalize14(a, b)
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -1126,7 +1158,7 @@ mod tests {
+         // is i32::MIN and the requested vector is perpendicular
+         assert_eq!((p1.y - p2.y).to_bits(), i32::MIN);
+         // Just don't panic with negation overflow
+-        let _ = super::line_vector(p1, p2, false);
++        let _ = super::line_vector(p1, p2, false, false);
+     }
+ 
+     // Subtract with overflow caught by fuzzing when selector == 0
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/misc.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/misc.rs
+index d7eaae2d61..3ff8db04c8 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/misc.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/misc.rs
+@@ -24,6 +24,27 @@ impl Engine<'_> {
+     pub(super) fn op_getinfo(&mut self) -> OpResult {
+         use getinfo::*;
+         let selector = self.value_stack.pop()?;
++        let target = self.graphics.target;
++        if target.is_direct_write() {
++            // Windows 11 answers with version 42 and these bits.
++            let mut known = FONT_VARIATIONS_SELECTOR_BIT;
++            if target.is_smooth() {
++                known |= GRAYSCALE_SELECTOR_BIT | SUBPIXEL_HINTING_SELECTOR_BIT;
++                known |= if target.preserve_linear_metrics() {
++                    SUBPIXEL_POSITIONED_SELECTOR_BIT
++                } else {
++                    COMPATIBLE_WIDTHS_SELECTOR_BIT
++                };
++            }
++            if target.symmetric_rendering() {
++                known |= SYMMETRICAL_SMOOTHING_SELECTOR_BIT;
++            }
++            if target.is_direct_write_vertical() {
++                known |= VERTICAL_LCD_SELECTOR_BIT;
++            }
++            let version = (selector & VERSION_SELECTOR_BIT) * 42;
++            return self.value_stack.push(version | (selector & known) << 7);
++        }
+         let mut result = 0;
+         // Interpreter version (selector bit: 0, result bits: 0-7)
+         if (selector & VERSION_SELECTOR_BIT) != 0 {
+@@ -136,6 +157,10 @@ impl Engine<'_> {
+ /// Constants for the GETINFO instruction. Extracted here
+ /// to enable access from tests.
+ mod getinfo {
++    // Smoothing with grey (selector bit: 4, result bit: 11)
++    pub const GRAYSCALE_SELECTOR_BIT: i32 = 1 << 4;
++    // Widths of whole pixels (selector bit: 7, result bit: 14)
++    pub const COMPATIBLE_WIDTHS_SELECTOR_BIT: i32 = 1 << 7;
+     // Interpreter version (selector bit: 0, result bits: 0-7)
+     pub const VERSION_SELECTOR_BIT: i32 = 1 << 0;
+ 
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/outline.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/outline.rs
+index 7f08cfddc0..daaa7098bb 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/outline.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/outline.rs
+@@ -47,8 +47,9 @@ impl Engine<'_> {
+         let count = self.graphics.loop_counter as usize;
+         self.graphics.loop_counter = 1;
+         // In backward compatibility mode, don't flip points after IUP has
+-        // been done.
++        // been done. DirectWrite always flips them.
+         if self.graphics.backward_compatibility
++            && !self.graphics.target.is_direct_write()
+             && self.graphics.did_iup_x
+             && self.graphics.did_iup_y
+         {
+@@ -234,6 +235,7 @@ impl Engine<'_> {
+     /// See <https://learn.microsoft.com/en-us/typography/opentype/spec/tt_instructions#shift-point-by-a-pixel-amount>
+     /// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L5366>
+     pub(super) fn op_shpix(&mut self) -> OpResult {
++        let is_delta = self.program.in_delta_function();
+         let gs = &mut self.graphics;
+         let in_twilight = gs.zp0.is_twilight() || gs.zp1.is_twilight() || gs.zp2.is_twilight();
+         let amount = self.value_stack.pop()?;
+@@ -244,7 +246,14 @@ impl Engine<'_> {
+         let did_iup = gs.did_iup_x && gs.did_iup_y;
+         for _ in 0..count {
+             let p = self.value_stack.pop_usize()?;
+-            if gs.backward_compatibility {
++            if gs.target.is_direct_write() {
++                if !gs.backward_compatibility
++                    || !is_delta
++                    || gs.allows_direct_write_delta(gs.zp2, p)?
++                {
++                    gs.move_zp2_point(p, dx, dy, true)?;
++                }
++            } else if gs.backward_compatibility {
+                 if in_twilight
+                     || (!did_iup
+                         && ((gs.is_composite && gs.freedom_vector.y != 0)
+@@ -286,10 +295,27 @@ impl Engine<'_> {
+             return Ok(());
+         }
+         if gs.zp1.is_twilight() {
++            if gs.target.is_direct_write() {
++                *gs.zp1_mut().original_mut(point_ix)? = gs.zp0().original(gs.rp0)?;
++            }
+             *gs.zp1_mut().point_mut(point_ix)? = gs.zp0().original(gs.rp0)?;
+             gs.move_original(gs.zp1, point_ix, distance)?;
+             *gs.zp1_mut().point_mut(point_ix)? = gs.zp1().original(point_ix)?;
+         }
++        let mut distance = distance;
++        // DirectWrite keeps the designed distance, if there is one, when the
++        // other is too far from it. Native ClearType fonts get what they ask
++        // for.
++        if gs.is_fine() && gs.backward_compatibility {
++            let original =
++                gs.dual_project(gs.zp1().original(point_ix)?, gs.zp0().original(gs.rp0)?);
++            if original != F26Dot6::ZERO
++                && distance.wrapping_sub(original).abs()
++                    > native_cleartype_cutin(gs.control_value_cutin)
++            {
++                distance = original;
++            }
++        }
+         let d = gs.project(gs.zp1().point(point_ix)?, gs.zp0().point(gs.rp0)?);
+         gs.move_point(gs.zp1, point_ix, distance.wrapping_sub(d))?;
+         gs.rp1 = gs.rp0;
+@@ -437,7 +463,7 @@ impl Engine<'_> {
+             let v1 = gs.zp1().unscaled(p);
+             let v2 = gs.zp0().unscaled(gs.rp0);
+             let dist = gs.dual_project_unscaled(v1, v2);
+-            F26Dot6::from_bits(math::mul(dist, gs.unscaled_to_pixels()))
++            F26Dot6::from_bits(gs.scale_distance(dist))
+         };
+         let cutin = gs.single_width_cutin;
+         let value = gs.single_width;
+@@ -459,7 +485,7 @@ impl Engine<'_> {
+         };
+         // minimum distance flag
+         if (opcode & 8) != 0 {
+-            let min_distance = if native_cleartype_x {
++            let min_distance = if native_cleartype_x || gs.is_fine() {
+                 native_cleartype_min_distance(gs.min_distance)
+             } else {
+                 gs.min_distance
+@@ -517,6 +543,7 @@ impl Engine<'_> {
+     /// and <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L5731>
+     pub(super) fn op_mirp(&mut self, opcode: u8) -> OpResult {
+         let native_cleartype_x = self.native_cleartype_x();
++        let takes_control_value = self.program.in_control_value_function();
+         let gs = &mut self.graphics;
+         let n = (self.value_stack.pop()?.wrapping_add(1)) as usize;
+         let p = self.value_stack.pop_usize()?;
+@@ -565,8 +592,18 @@ impl Engine<'_> {
+             cvt_distance = -cvt_distance;
+         }
+         // control value cutin and round
++        if gs.is_fine()
++            && ((opcode & 4) != 0 || (gs.backward_compatibility && !takes_control_value))
++        {
++            // DirectWrite looks at the cut-in in every zone, and without
++            // rounding too unless the font is a native ClearType one.
++            delta = cvt_distance.wrapping_sub(original_distance).abs();
++            if delta > native_cleartype_cutin(gs.control_value_cutin) {
++                cvt_distance = original_distance;
++            }
++        }
+         let mut distance = if (opcode & 4) != 0 {
+-            if gs.zp0 == gs.zp1 {
++            if gs.zp0 == gs.zp1 && !gs.is_fine() {
+                 let control_value_cutin = if native_cleartype_x {
+                     native_cleartype_cutin(gs.control_value_cutin)
+                 } else {
+@@ -587,7 +624,7 @@ impl Engine<'_> {
+         };
+         // minimum distance test
+         if (opcode & 8) != 0 {
+-            let min_distance = if native_cleartype_x {
++            let min_distance = if native_cleartype_x || gs.is_fine() {
+                 native_cleartype_min_distance(gs.min_distance)
+             } else {
+                 gs.min_distance
+@@ -669,6 +706,15 @@ impl Engine<'_> {
+             let z = gs.zp0();
+             [z.point(b0)?, z.point(b1)?].map(|p| p.map(F26Dot6::to_bits))
+         };
++        if gs.target.is_direct_write() {
++            let lines = [pb0, pb1, pa0, pa1].map(|p| p.map(|v| v as i64));
++            // Parallel lines meet between their middles.
++            let middle = |i: usize| lines[i] + (lines[i + 1] - lines[i]).map(|v| v >> 1);
++            let point = math::meeting_point(lines, 0)
++                .unwrap_or_else(|| (middle(0) + middle(2)).map(|v| v >> 1));
++            *gs.zp2_mut().point_mut(point_ix)? = point.map(|v| F26Dot6::from_bits(v as i32));
++            return gs.zp2_mut().touch(point_ix, CoordAxis::Both);
++        }
+         let dbx = pb1.x.wrapping_sub(pb0.x);
+         let dby = pb1.y.wrapping_sub(pb0.y);
+         let dax = pa1.x.wrapping_sub(pa0.x);
+@@ -835,10 +881,11 @@ impl Engine<'_> {
+             CoordAxis::Y
+         };
+         let mut run = true;
++        let is_exact = gs.target.is_direct_write();
+         // In backward compatibility mode, allow IUP until it has been done on
+-        // both axes.
++        // both axes. DirectWrite always allows it.
+         if gs.backward_compatibility {
+-            if gs.did_iup_x && gs.did_iup_y {
++            if gs.did_iup_x && gs.did_iup_y && !is_exact {
+                 run = false;
+             }
+             if axis == CoordAxis::X {
+@@ -848,7 +895,9 @@ impl Engine<'_> {
+             }
+         }
+         if run {
+-            gs.zone_mut(ZonePointer::Glyph).iup(axis)?;
++            let zone = gs.zone_mut(ZonePointer::Glyph);
++            zone.is_exact = is_exact;
++            zone.iup(axis)?;
+         }
+         Ok(())
+     }
+@@ -896,8 +945,9 @@ impl Engine<'_> {
+             .checked_add(1)
+             .ok_or(HintErrorKind::InvalidPointIndex(high_point))?;
+         // In backward compatibility mode, don't flip points after IUP has
+-        // been done.
++        // been done. DirectWrite always flips them.
+         if self.graphics.backward_compatibility
++            && !self.graphics.target.is_direct_write()
+             && self.graphics.did_iup_x
+             && self.graphics.did_iup_y
+         {
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/storage.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/storage.rs
+index 0273be4393..d9d440253b 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/storage.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/engine/storage.rs
+@@ -30,9 +30,52 @@ impl Engine<'_> {
+         } else {
+             maybe_value.unwrap_or(0)
+         };
++        if self.is_switched_off(location) {
++            self.graphics.did_switch_off |= location == 8;
++            return self.value_stack.push(0);
++        }
+         self.value_stack.push(value)
+     }
+ 
++    /// Returns true if DirectWrite reads 0 there, whatever the font has
++    /// stored.
++    ///
++    /// These values switch on parts of some font programs that are for black
++    /// text. It knows such a program by the code of one of the functions, and
++    /// then does it while any of them runs.
++    fn is_switched_off(&self, location: usize) -> bool {
++        let runs = |numbers: &[i32], starts: &[&[u8]]| {
++            self.program.is_in_function(numbers)
++                && numbers.iter().any(|&number| {
++                    starts
++                        .iter()
++                        .any(|start| self.function_starts_with(number, start))
++                })
++        };
++        self.graphics.target.is_direct_write()
++            && self.graphics.backward_compatibility
++            && match location {
++                8 => self.function_starts_with(0, &[0x45, 0x23, 0x46, 0x60, 0x20, 0xB0, 0x26]),
++                22 => runs(&[64, 65, 66], &[&[0xB0, 0x16, 0x43, 0x58]]),
++                24 => runs(
++                    &[0, 1, 2, 4, 7, 8],
++                    &[
++                        &[0x01, 0xB0, 0x18, 0x43, 0x58],
++                        &[0x01, 0x18, 0xB0, 0x18, 0x43, 0x58],
++                    ],
++                ),
++                _ => false,
++            }
++    }
++
++    fn function_starts_with(&self, number: i32, start: &[u8]) -> bool {
++        let function = self.definitions.functions.get(number);
++        function
++            .ok()
++            .and_then(|definition| self.program.code_of(definition))
++            .is_some_and(|code| code.starts_with(start))
++    }
++
+     /// Write store.
+     ///
+     /// WS[] (0x42)
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/graphics.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/graphics.rs
+index 58fd0fe167..de2c52685d 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/graphics.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/graphics.rs
+@@ -113,9 +113,32 @@ pub struct GraphicsState<'a> {
+     pub did_iup_x: bool,
+     /// Set to true when IUP has been executed in the vertical direction.
+     pub did_iup_y: bool,
++    /// Set to true while a glyph program runs for the ClearType of DirectWrite.
++    pub is_clear_type: bool,
++    /// Set to true while the projection vector is that of SPVTL or SPVFS.
++    pub is_general_projection: bool,
++    /// Set to true when DirectWrite has switched off a part of the program.
++    pub did_switch_off: bool,
+ }
+ 
+ impl GraphicsState<'_> {
++    /// Returns true if distances have the grid of ClearType, which has sixteen
++    /// positions in a pixel.
++    pub fn is_fine(&self) -> bool {
++        self.is_clear_type && !self.is_across_clear_type()
++    }
++
++    /// Returns true if the projection vector has the direction in which
++    /// ClearType has whole pixels.
++    pub fn is_across_clear_type(&self) -> bool {
++        let across = if self.target.is_direct_write_vertical() {
++            Point::new(0x4000, 0)
++        } else {
++            Point::new(0, 0x4000)
++        };
++        self.proj_vector == across
++    }
++
+     /// Returns the factor for scaling unscaled points to pixels.
+     ///
+     /// For composite glyphs, "unscaled" points are already scaled so we
+@@ -128,6 +151,22 @@ impl GraphicsState<'_> {
+         }
+     }
+ 
++    /// Scales a distance of the unscaled outline.
++    pub fn scale_distance(&self, distance: i32) -> i32 {
++        self.scale_by(distance, self.unscaled_to_pixels())
++    }
++
++    /// Scales a number in font units.
++    pub fn scale_units(&self, units: i32) -> i32 {
++        self.scale_by(units, self.scale)
++    }
++
++    fn scale_by(&self, value: i32, scale: i32) -> i32 {
++        let scale = raw::types::Fixed::from_bits(scale);
++        let units = self.target.is_direct_write().then_some(self.units_per_em);
++        super::super::scale_bits(value, scale, units)
++    }
++
+     /// Resets the non-retained portions of the graphics state.
+     pub fn reset(&mut self) {
+         let GraphicsState {
+@@ -148,15 +187,10 @@ impl GraphicsState<'_> {
+     /// Resets the retained portion of the graphics state to default
+     /// values while saving the user instance settings.
+     pub fn reset_retained(&mut self) {
+-        let scale = self.scale;
+-        let ppem = self.ppem;
+-        let mode = self.target;
+         self.retained = RetainedGraphicsState {
+-            scale,
+-            ppem,
+-            target: mode,
+-            ..Default::default()
+-        }
++            units_per_em: self.units_per_em,
++            ..RetainedGraphicsState::new(self.scale, self.ppem, self.target)
++        };
+     }
+ }
+ 
+@@ -188,6 +222,9 @@ impl Default for GraphicsState<'_> {
+             is_pedantic: false,
+             did_iup_x: false,
+             did_iup_y: false,
++            is_clear_type: false,
++            is_general_projection: false,
++            did_switch_off: false,
+         }
+     }
+ }
+@@ -238,6 +275,8 @@ pub struct RetainedGraphicsState {
+     ///
+     /// See <https://developer.apple.com/fonts/TrueType-Reference-Manual/RM04/Chap4.html#scan%20control>
+     pub scan_control: bool,
++    /// The largest size of text for which DirectWrite activates it.
++    pub scan_limit: i32,
+     /// Type associated with `scan_control`.
+     pub scan_type: i32,
+     /// The distance difference below which the interpreter will replace a
+@@ -256,6 +295,8 @@ pub struct RetainedGraphicsState {
+     /// The scale factor for the current instance. Conversion from font units
+     /// to 26.6 for current ppem.
+     pub scale: i32,
++    /// The units per em of the font.
++    pub units_per_em: u16,
+     /// The nominal pixels per em value for the current instance.
+     pub ppem: i32,
+     /// True if a rotation is being applied.
+@@ -270,6 +311,8 @@ impl RetainedGraphicsState {
+             scale,
+             ppem,
+             target,
++            // The start value of DirectWrite.
++            scan_control: target.is_direct_write(),
+             ..Default::default()
+         }
+     }
+@@ -289,11 +332,13 @@ impl Default for RetainedGraphicsState {
+             // 1 pixel in 26.6
+             min_distance: F26Dot6::from_bits(64),
+             scan_control: false,
++            scan_limit: 32,
+             scan_type: 0,
+             single_width_cutin: F26Dot6::ZERO,
+             single_width: F26Dot6::ZERO,
+             target: Default::default(),
+             scale: 0,
++            units_per_em: 1,
+             ppem: 0,
+             is_rotated: false,
+             is_stretched: false,
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
+index a4c2446acb..fc2d4105d5 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
+@@ -1,5 +1,6 @@
+ //! Instance state for TrueType hinting.
+ 
++use super::super::scale_bits;
+ use super::cleartype::ClearType;
+ use super::{
+     cleartype::{ClearTypeState, RasterPolicy},
+@@ -29,6 +30,12 @@ pub struct HintInstance {
+     axis_count: u16,
+     max_stack: usize,
+     cleartype: ClearTypeState,
++    is_suppressed: bool,
++    bold: i32,
++    /// How x and y of a point come from its x and y.
++    matrix: Option<[[Fixed; 2]; 2]>,
++    /// The size of the text on the screen.
++    text_ppem: i32,
+ }
+ 
+ impl HintInstance {
+@@ -45,7 +52,7 @@ impl HintInstance {
+         coords: &[F2Dot14],
+         cleartype: ClearTypeState,
+     ) -> Result<(), HintError> {
+-        self.setup(tables, scale, coords);
++        self.setup(tables, scale, target, coords);
+         self.cleartype = cleartype;
+         let twilight_contours = [self.twilight_scaled.len() as u16];
+         let twilight = Zone::new(
+@@ -58,7 +65,8 @@ impl HintInstance {
+         let glyph = Zone::default();
+         let mut stack_buf = vec![0; self.max_stack];
+         let value_stack = ValueStack::new(&mut stack_buf, false);
+-        let graphics = RetainedGraphicsState::new(scale, ppem, target);
++        let mut graphics = RetainedGraphicsState::new(scale, ppem, target);
++        graphics.units_per_em = tables.units_per_em;
+         let mut engine = Engine::new(
+             tables.cvt.len(),
+             ProgramState::new(tables.fpgm, tables.prep, &[], Program::Font),
+@@ -78,12 +86,19 @@ impl HintInstance {
+             self.cleartype,
+         );
+         // Run the font program (fpgm)
+-        engine.run_program(Program::Font, false)?;
+-        // Run the control value program (prep)
+-        engine.run_program(Program::ControlValue, false)?;
++        let result = engine
++            .run_program(Program::Font, false)
++            // Run the control value program (prep)
++            .and_then(|_| engine.run_program(Program::ControlValue, false));
+         // Save the retained state from the CV program
+         self.graphics = *engine.retained_graphics_state();
+-        Ok(())
++        // DirectWrite then draws the outlines without the glyph programs.
++        self.is_suppressed = target.is_direct_write() && result.is_err();
++        if self.is_suppressed {
++            Ok(())
++        } else {
++            result
++        }
+     }
+ 
+     /// Returns true if we should actually apply hinting.
+@@ -91,7 +106,7 @@ impl HintInstance {
+     /// The control value program can disable hinting completely. For an
+     /// antialiased target, the ClearType `gasp` policy can also disable it.
+     pub fn is_enabled(&self) -> bool {
+-        if self.is_disabled_by_program() {
++        if self.is_suppressed || self.is_disabled_by_program() {
+             return false;
+         }
+         // A font that clears the ClearType grid fitting flag for this size is
+@@ -105,6 +120,80 @@ impl HintInstance {
+         true
+     }
+ 
++    /// Makes hinted outlines bold by this number of pixels, and then maps them
++    /// for text of this size.
++    pub fn transform(&mut self, bold: i32, matrix: [[Fixed; 2]; 2], text_ppem: i32) {
++        self.bold = bold;
++        self.text_ppem = text_ppem;
++        let identity = [[Fixed::ONE, Fixed::ZERO], [Fixed::ZERO, Fixed::ONE]];
++        self.matrix = (matrix != identity).then_some(matrix);
++    }
++
++    /// Moves the points of a hinted outline as DirectWrite does it. `left` is
++    /// the point where the glyph begins.
++    pub(crate) fn move_points(
++        &self,
++        points: &mut [Point<F26Dot6>],
++        contours: &[u16],
++        left: &mut F26Dot6,
++    ) {
++        if !self.is_direct_write() {
++            return;
++        }
++        if self.bold > 0 {
++            self.embolden(points, contours);
++        }
++        let mut back = -core::mem::take(left);
++        // Text that goes up or down moves back exactly without the programs.
++        if self.is_enabled() || !self.graphics.target.is_direct_write_vertical() {
++            back = self.round_x(back);
++        }
++        let turned = |point: Point<F26Dot6>| {
++            let Some(matrix) = self.matrix else {
++                return point;
++            };
++            // Each product becomes a whole number, a half away from zero.
++            let [x, y] = matrix.map(|[from_x, from_y]| {
++                let part = |v: F26Dot6, by| (Fixed::from_bits(v.to_bits()) * by).to_bits();
++                F26Dot6::from_bits(part(point.x, from_x) + part(point.y, from_y))
++            });
++            Point::new(x, y)
++        };
++        let back = turned(Point::new(back, F26Dot6::ZERO));
++        for point in points {
++            *point = turned(*point) + back;
++        }
++    }
++
++    /// The right edges go some pixels to the right and the upper ones one less
++    /// up. A corner goes to where its two edges meet then.
++    fn embolden(&self, points: &mut [Point<F26Dot6>], contours: &[u16]) {
++        let mut first = 0;
++        for &end in contours {
++            let Some(contour) = points.get_mut(first..end as usize + 1) else {
++                return;
++            };
++            first = end as usize + 1;
++            let old: Vec<_> = contour
++                .iter()
++                .map(|p| p.map(|v| v.to_bits() as i64))
++                .collect();
++            let mut i = 0;
++            while i < old.len() && old.len() > 2 {
++                // Points at one place stay together.
++                let same = old[i..]
++                    .iter()
++                    .take_while(|&&point| point == old[i])
++                    .count();
++                let before = old[(i + old.len() - 1) % old.len()];
++                let after = old[(i + same) % old.len()];
++                let corner = bold_corner(before, old[i], after, self.bold as i64);
++                contour[i..i + same].fill(corner.map(|v| F26Dot6::from_bits(v as i32)));
++                i += same;
++            }
++        }
++    }
++
+     /// Returns true if the control value program disabled hinting for the
+     /// size.
+     ///
+@@ -117,7 +206,27 @@ impl HintInstance {
+     ///
+     /// It applies to any glyph that does not set its own.
+     pub fn dropout_control(&self) -> DropoutControl {
+-        dropout::from_scan_state(self.graphics.scan_control, self.graphics.scan_type)
++        self.dropout_control_of(&self.graphics)
++    }
++
++    /// Returns the dropout control after another program of the same glyph.
++    pub(crate) fn dropout_control_after(
++        &self,
++        older: DropoutControl,
++        control: DropoutControl,
++    ) -> DropoutControl {
++        // In DirectWrite what a component sets stays for the whole glyph.
++        if self.is_direct_write() && control == self.dropout_control() {
++            older
++        } else {
++            control
++        }
++    }
++
++    fn dropout_control_of(&self, state: &RetainedGraphicsState) -> DropoutControl {
++        // DirectWrite compares only eight bits of the size.
++        let is_small = (self.text_ppem & 0xFF) <= state.scan_limit;
++        dropout::from_scan_state(state.scan_control && is_small, state.scan_type)
+     }
+ 
+     /// Returns the smoothing and grid fitting the font requests at this size.
+@@ -135,13 +244,41 @@ impl HintInstance {
+             && (!self.graphics.target.is_smooth() || self.cleartype.is_hint_reliant)
+     }
+ 
++    /// Returns true if the outline is for DirectWrite.
++    pub(crate) fn is_direct_write(&self) -> bool {
++        self.graphics.target.is_direct_write()
++    }
++
++    /// Rounds the offset of a component as DirectWrite does it.
++    pub(crate) fn round_offset(&self, offset: Point<F26Dot6>) -> Point<F26Dot6> {
++        let target = self.graphics.target;
++        // Text that goes up or down has the other fine direction, unless its
++        // instructions already have it.
++        let is_turned = self.matrix.is_some_and(|[[xx, _], _]| xx == Fixed::ZERO);
++        let is_fine_x = is_turned == target.is_direct_write_vertical();
++        let is_smooth = target.is_direct_write_smooth();
++        Point::new(
++            round_to_grid(offset.x, is_smooth && is_fine_x),
++            round_to_grid(offset.y, is_smooth && !is_fine_x),
++        )
++    }
++
++    /// Rounds a horizontal position to the grid of the target.
++    pub(crate) fn round_x(&self, x: F26Dot6) -> F26Dot6 {
++        let target = self.graphics.target;
++        round_to_grid(
++            x,
++            target.is_direct_write_smooth() && !target.is_direct_write_vertical(),
++        )
++    }
++
+     /// Returns true if backward compatibility mode has been activated
+     /// by the hinter settings or the `prep` table.
+     pub fn backward_compatibility(&self) -> bool {
+         // As the glyph program sets it up.
+         if self.cleartype.is_hint_reliant {
+             false
+-        } else if self.graphics.target.preserve_linear_metrics() {
++        } else if self.graphics.target.preserve_linear_metrics() && !self.is_direct_write() {
+             true
+         } else if self.graphics.target.is_smooth() {
+             (self.graphics.instruct_control & 0x4) == 0
+@@ -217,12 +354,11 @@ impl HintInstance {
+         }
+         // Scan conversion state is retained, so the glyph program may have
+         // changed it from whatever the control value program left.
+-        let retained = engine.retained_graphics_state();
+-        let dropout_control = dropout::from_scan_state(retained.scan_control, retained.scan_type);
++        let dropout_control = self.dropout_control_of(engine.retained_graphics_state());
+         let backward_compatibility = engine.backward_compatibility();
+         // If we're not running in backward compatibility mode, capture
+-        // modified phantom points.
+-        if !backward_compatibility {
++        // modified phantom points. DirectWrite always does.
++        if !backward_compatibility || self.is_direct_write() {
+             for (i, p) in (outline.scaled[outline.scaled.len() - 4..])
+                 .iter()
+                 .enumerate()
+@@ -234,7 +370,7 @@ impl HintInstance {
+     }
+ 
+     /// Captures limits, resizes buffers and scales the CVT.
+-    fn setup(&mut self, tables: &HintTables, scale: i32, coords: &[F2Dot14]) {
++    fn setup(&mut self, tables: &HintTables, scale: i32, target: Target, coords: &[F2Dot14]) {
+         let axis_count = tables.axis_count;
+         self.functions.clear();
+         self.functions
+@@ -264,9 +400,12 @@ impl HintInstance {
+         // More weird scaling. This is due to the fact that CVT values are
+         // already in 26.6
+         // See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttobjs.c#L996>
+-        let scale = Fixed::from_bits(scale >> 6);
++        let units = target.is_direct_write().then_some(tables.units_per_em);
+         for value in &mut self.cvt {
+-            *value = (Fixed::from_bits(*value) * scale).to_bits();
++            *value = match units {
++                Some(_) => scale_bits((*value + 32) >> 6, Fixed::from_bits(scale), units),
++                None => (Fixed::from_bits(*value) * Fixed::from_bits(scale >> 6)).to_bits(),
++            };
+         }
+         self.storage.clear();
+         self.storage.resize(tables.max_storage as usize, 0);
+@@ -286,6 +425,52 @@ impl HintInstance {
+     }
+ }
+ 
++/// Rounds to whole pixels, or to sixteenths of them, as ClearType has them.
++fn round_to_grid(v: F26Dot6, is_fine: bool) -> F26Dot6 {
++    if is_fine {
++        F26Dot6::from_bits((v.to_bits() + 2) & !3)
++    } else {
++        v.round()
++    }
++}
++
++/// Returns where a corner goes in the simulated bold of DirectWrite.
++fn bold_corner(
++    before: Point<i64>,
++    point: Point<i64>,
++    after: Point<i64>,
++    pixels: i64,
++) -> Point<i64> {
++    let (left, up) = (pixels / 2 * 64, (pixels - 1) / 2 * 64);
++    let (right, down) = (pixels * 64 - left, (pixels - 1) * 64 - up);
++    // How far an edge goes, before all goes to the right and up.
++    let shift = |from: Point<i64>, to: Point<i64>| {
++        let (x, y) = (from.y - to.y, to.x - from.x);
++        if pixels == 1 {
++            return Point::new(if x > 0 { right } else { 0 }, 0);
++        }
++        let unit = super::math::unit14(x as i32, y as i32).map(|v| (v >> 8) as i64);
++        let part = |unit, more, less| (unit * if unit > 0 { more } else { less } + 32) >> 6;
++        Point::new(part(unit.x, right, left), part(unit.y, up, down))
++    };
++    let (into, out) = (shift(before, point), shift(point, after));
++    let mut corner = point + into;
++    if into != out {
++        // One pixel does not move the other ends of the edges.
++        let far = |shift| if pixels == 1 { Point::default() } else { shift };
++        let (from, to) = (corner, point + out);
++        corner = super::math::meeting_point([before + far(into), from, to, after + far(out)], 16)
++            .unwrap_or((from + to).map(|v| v >> 1));
++        corner.x = corner.x.clamp(point.x - left, point.x + right);
++        corner.y = if corner.y > point.y + up {
++            point.y + down
++        } else {
++            corner.y.max(point.y - down)
++        };
++    }
++    corner + Point::new(left, down)
++}
++
+ #[cfg(test)]
+ impl HintInstance {
+     /// Enable instruct control bit 1 which effectively disables hinting.
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/math.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/math.rs
+index 45a668979f..53872520df 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/math.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/math.rs
+@@ -83,6 +83,54 @@ pub fn mul14(a: i32, b: i32) -> i32 {
+     (v >> 14) as i32
+ }
+ 
++/// Returns the vector of length one in 2.14 fixed point that is nearest to the
++/// direction of the given one.
++pub fn unit14(x: i32, y: i32) -> Point<i32> {
++    let squares = |v: i32| v.unsigned_abs() as u128 * v.unsigned_abs() as u128;
++    let length = (squares(x) + squares(y)).max(1);
++    let part = |v: i32| {
++        // Twice the value, whose halves then tell how to round.
++        let twice = ((squares(v) << 30) / length).isqrt() as i32;
++        (twice + 1) / 2 * v.signum()
++    };
++    Point::new(part(x), part(y))
++}
++
++/// Returns where the line from `a` to `b` meets the one from `c` to `d`, with
++/// the steps and roundings of DirectWrite, unless they are more parallel than
++/// `limit`.
++pub fn meeting_point([a, b, c, d]: [Point<i64>; 4], limit: i64) -> Option<Point<i64>> {
++    let divide = |a: i64, b: i64| (a.abs() + b.abs() / 2) / b.abs() * a.signum() * b.signum();
++    let (u, v) = (b - a, d - c);
++    let (way, whole) = if u.y == 0 {
++        if v.x == 0 {
++            return Some(Point::new(c.x, a.y));
++        }
++        (c.y - a.y, -v.y)
++    } else if u.x == 0 {
++        if v.y == 0 {
++            return Some(Point::new(a.x, c.y));
++        }
++        (c.x - a.x, -v.x)
++    } else if u.x.abs() >= u.y.abs() {
++        (
++            c.y - a.y - divide((c.x - a.x) * u.y, u.x),
++            divide(v.x * u.y, u.x) - v.y,
++        )
++    } else {
++        (
++            a.x - c.x + divide((c.y - a.y) * u.x, u.y),
++            v.x - divide(v.y * u.x, u.y),
++        )
++    };
++    (whole.abs() > limit).then(|| {
++        Point::new(
++            c.x + divide(v.x * way, whole),
++            c.y + divide(v.y * way, whole),
++        )
++    })
++}
++
+ /// Normalize a vector in 2.14 fixed point.
+ ///
+ /// Direct port of <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/base/ftcalc.c#L800>
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/mod.rs
+index 0fa53b8d6d..a16bb8d09c 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/mod.rs
+@@ -49,6 +49,7 @@ pub struct HintTables<'a> {
+     pub max_twilight_points: u16,
+     pub max_stack_elements: u16,
+     pub max_storage: u16,
++    pub units_per_em: u16,
+     /// The number of variation axes, used to size the `cvar` deltas.
+     pub axis_count: u16,
+ }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/program.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/program.rs
+index 7baaad0c18..8ab3b46d6e 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/program.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/program.rs
+@@ -67,6 +67,45 @@ impl<'a> ProgramState<'a> {
+         Ok(())
+     }
+ 
++    /// Returns true in a function that only moves a point at some sizes.
++    ///
++    /// DirectWrite knows the two forms by their code.
++    pub fn in_delta_function(&self) -> bool {
++        const RANGE: &[u8] = &[
++            0x4B, 0x53, 0x23, 0x4B, 0x51, 0x5A, 0x58, 0x38, 0x1B, 0x21, 0x21, 0x59, 0x2D,
++        ];
++        const SIZE: &[u8] = &[0x4B, 0x54, 0x58, 0x38, 0x1B, 0x21, 0x21, 0x59, 0x2D];
++        self.function()
++            .is_some_and(|(_, code)| code == RANGE || code == SIZE)
++    }
++
++    /// Returns true in function 58 of the italic Georgia and Verdana, where
++    /// DirectWrite takes the control value for every distance.
++    pub fn in_control_value_function(&self) -> bool {
++        const START: &[u8] = &[0x20, 0x20, 0xB0, 0x01, 0x60, 0x46, 0xB0, 0x40, 0x23, 0x42];
++        self.function()
++            .is_some_and(|(number, code)| number == 58 && code.starts_with(START))
++    }
++
++    /// Returns true while one of these functions runs.
++    pub fn is_in_function(&self, numbers: &[i32]) -> bool {
++        self.call_stack
++            .records()
++            .iter()
++            .any(|record| numbers.contains(&record.definition.key()))
++    }
++
++    /// Returns the number and the code of the running function.
++    pub fn function(&self) -> Option<(i32, &'a [u8])> {
++        let definition = self.call_stack.peek()?.definition;
++        Some((definition.key(), self.code_of(&definition)?))
++    }
++
++    /// Returns the code of a function.
++    pub fn code_of(&self, definition: &Definition) -> Option<&'a [u8]> {
++        self.bytecode[definition.program() as usize].get(definition.code_range())
++    }
++
+     /// Leaves the code from the definition on the top of the stack.
+     ///
+     /// If the top call record has a loop count greater than 1, restarts
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/projection.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/projection.rs
+index eaafadcc58..cf5f846ef6 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/projection.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/projection.rs
+@@ -8,45 +8,56 @@ impl GraphicsState<'_> {
+     pub fn update_projection_state(&mut self) {
+         // 1.0 in 2.14 fixed point.
+         const ONE: i32 = 0x4000;
++        // DirectWrite also uses the other part of a vector if it is small.
++        let is_exact = self.target.is_direct_write();
++        let is_axis = |part: i32, other: i32| part == ONE && (other == 0 || !is_exact);
+         // Based on Compute_Funcs() at
+         // <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L2482>.
+         // FreeType uses function pointers to select between various "modes"
+         // but we use the CoordAxis type instead.
+-        if self.freedom_vector.x == ONE {
++        if is_axis(self.freedom_vector.x, self.freedom_vector.y) {
+             self.fdotp = self.proj_vector.x;
+-        } else if self.freedom_vector.y == ONE {
++        } else if is_axis(self.freedom_vector.y, self.freedom_vector.x) {
+             self.fdotp = self.proj_vector.y;
+         } else {
+             let px = self.proj_vector.x;
+             let py = self.proj_vector.y;
+             let fx = self.freedom_vector.x;
+             let fy = self.freedom_vector.y;
+-            self.fdotp = (px * fx + py * fy) >> 14;
++            self.fdotp = if is_exact {
++                self.dot14(px, py, fx, fy)
++            } else {
++                (px * fx + py * fy) >> 14
++            };
+         }
+         self.proj_axis = CoordAxis::Both;
+-        if self.proj_vector.x == ONE {
++        if is_axis(self.proj_vector.x, self.proj_vector.y) {
+             self.proj_axis = CoordAxis::X;
+-        } else if self.proj_vector.y == ONE {
++        } else if is_axis(self.proj_vector.y, self.proj_vector.x) {
+             self.proj_axis = CoordAxis::Y;
+         }
+         self.dual_proj_axis = CoordAxis::Both;
+-        if self.dual_proj_vector.x == ONE {
++        if is_axis(self.dual_proj_vector.x, self.dual_proj_vector.y) {
+             self.dual_proj_axis = CoordAxis::X;
+-        } else if self.dual_proj_vector.y == ONE {
++        } else if is_axis(self.dual_proj_vector.y, self.dual_proj_vector.x) {
+             self.dual_proj_axis = CoordAxis::Y;
+         }
+         self.freedom_axis = CoordAxis::Both;
+         if self.fdotp == ONE {
+-            if self.freedom_vector.x == ONE {
++            if is_axis(self.freedom_vector.x, self.freedom_vector.y) {
+                 self.freedom_axis = CoordAxis::X;
+-            } else if self.freedom_vector.y == ONE {
++            } else if is_axis(self.freedom_vector.y, self.freedom_vector.x) {
+                 self.freedom_axis = CoordAxis::Y;
+             }
+         }
+         // At small sizes, fdotp can become too small resulting in overflows
+         // and spikes.
+         if self.fdotp.abs() < 0x400 {
+-            self.fdotp = ONE;
++            self.fdotp = if is_exact && self.fdotp < 0 {
++                -ONE
++            } else {
++                ONE
++            };
+         }
+     }
+ 
+@@ -63,7 +74,7 @@ impl GraphicsState<'_> {
+                 // <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L2373>
+                 let dx = v1.x - v2.x;
+                 let dy = v1.y - v2.y;
+-                F26Dot6::from_bits(dot14(
++                F26Dot6::from_bits(self.dot14(
+                     dx.to_bits(),
+                     dy.to_bits(),
+                     self.proj_vector.x,
+@@ -86,7 +97,7 @@ impl GraphicsState<'_> {
+                 // https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L2402
+                 let dx = v1.x - v2.x;
+                 let dy = v1.y - v2.y;
+-                F26Dot6::from_bits(dot14(
++                F26Dot6::from_bits(self.dot14(
+                     dx.to_bits(),
+                     dy.to_bits(),
+                     self.dual_proj_vector.x,
+@@ -109,10 +120,20 @@ impl GraphicsState<'_> {
+                 // https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L2402
+                 let dx = v1.x - v2.x;
+                 let dy = v1.y - v2.y;
+-                dot14(dx, dy, self.dual_proj_vector.x, self.dual_proj_vector.y)
++                self.dot14(dx, dy, self.dual_proj_vector.x, self.dual_proj_vector.y)
+             }
+         }
+     }
++
++    /// DirectWrite rounds both products, FreeType their sum.
++    fn dot14(&self, ax: i32, ay: i32, bx: i32, by: i32) -> i32 {
++        if self.target.is_direct_write() {
++            let part = |a: i32, b: i32| ((a as i64 * b as i64 + 0x2000) >> 14) as i32;
++            part(ax, bx) + part(ay, by)
++        } else {
++            dot14(ax, ay, bx, by)
++        }
++    }
+ }
+ 
+ /// Dot product for vectors in 2.14 fixed point.
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/round.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/round.rs
+index 71f89a7eaf..81f7a9447d 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/round.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/round.rs
+@@ -174,6 +174,19 @@ impl RoundState {
+ 
+ impl GraphicsState<'_> {
+     pub fn round(&self, distance: F26Dot6) -> F26Dot6 {
++        use RoundMode::*;
++        let is_fine = match self.round_state.mode {
++            Grid | HalfGrid | DoubleGrid | UpToGrid => self.is_fine(),
++            // DirectWrite goes down to whole pixels along such a vector.
++            DownToGrid => {
++                self.is_fine() && !(self.backward_compatibility && self.is_general_projection)
++            }
++            _ => false,
++        };
++        if is_fine {
++            let fine = F26Dot6::from_bits(distance.to_bits().wrapping_mul(16));
++            return F26Dot6::from_bits(self.round_state.round(fine).to_bits() / 16);
++        }
+         self.round_state.round(distance)
+     }
+ }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/zone.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/zone.rs
+index 369e70e7cc..0c0a414ef2 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/zone.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/zone.rs
+@@ -54,6 +54,8 @@ pub struct Zone<'a> {
+     pub points: &'a mut [Point<F26Dot6>],
+     pub flags: &'a mut [PointFlags],
+     pub contours: &'a [u16],
++    /// True if `iup` interpolates with one division, as DirectWrite does it.
++    pub is_exact: bool,
+ }
+ 
+ impl<'a> Zone<'a> {
+@@ -71,6 +73,7 @@ impl<'a> Zone<'a> {
+             points,
+             flags,
+             contours,
++            is_exact: false,
+         }
+     }
+ 
+@@ -268,7 +271,7 @@ impl<'a> Zone<'a> {
+             ($coord:ident) => {
+                 let mut orus1 = self.unscaled(ref1).$coord;
+                 let mut orus2 = self.unscaled(ref2).$coord;
+-                if orus1 > orus2 {
++                if orus1 > orus2 || (self.is_exact && orus1 == orus2) {
+                     use core::mem::swap;
+                     swap(&mut orus1, &mut orus2);
+                     swap(&mut ref1, &mut ref2);
+@@ -279,6 +282,16 @@ impl<'a> Zone<'a> {
+                 let cur2 = self.point(ref2)?.$coord;
+                 let delta1 = cur1 - org1;
+                 let delta2 = cur2 - org2;
++                // DirectWrite asks for the second reference point first, and
++                // the last one moves all points if both are at one place.
++                let is_exact = self.is_exact;
++                let shift = |a| {
++                    if (a <= org1 && !(is_exact && a >= org2)) || (is_exact && orus1 == orus2) {
++                        Some(a + delta1)
++                    } else {
++                        (a >= org2).then_some(a + delta2)
++                    }
++                };
+                 let iter = self
+                     .original
+                     .get(p1..=p2)
+@@ -296,26 +309,22 @@ impl<'a> Zone<'a> {
+                     );
+                 if cur1 == cur2 || orus1 == orus2 {
+                     for ((orig, _unscaled), point) in iter {
+-                        let a = orig.$coord;
+-                        point.$coord = if a <= org1 {
+-                            a + delta1
+-                        } else if a >= org2 {
+-                            a + delta2
+-                        } else {
+-                            cur1
+-                        };
++                        point.$coord = shift(orig.$coord).unwrap_or(cur1);
+                     }
+                 } else {
+-                    let scale = math::div((cur2 - cur1).to_bits(), orus2 - orus1);
++                    let (distance, range) = ((cur2 - cur1).to_bits(), orus2 - orus1);
++                    let divides_once = is_exact && distance < 0x8000 && range < 0x8000;
++                    let scale = math::div(distance, range);
+                     for ((orig, unscaled), point) in iter {
+-                        let a = orig.$coord;
+-                        point.$coord = if a <= org1 {
+-                            a + delta1
+-                        } else if a >= org2 {
+-                            a + delta2
+-                        } else {
+-                            cur1 + F26Dot6::from_bits(math::mul(unscaled.$coord - orus1, scale))
+-                        };
++                        point.$coord = shift(orig.$coord).unwrap_or_else(|| {
++                            let part = unscaled.$coord - orus1;
++                            cur1 + F26Dot6::from_bits(if divides_once {
++                                ((part as i64 * distance as i64 + range as i64 / 2) / range as i64)
++                                    as i32
++                            } else {
++                                math::mul(part, scale)
++                            })
++                        });
+                     }
+                 }
+             };
+@@ -383,6 +392,18 @@ impl<'a> GraphicsState<'a> {
+ }
+ 
+ impl GraphicsState<'_> {
++    /// Returns how far a move goes along the axis that has this part of the
++    /// freedom vector.
++    fn part_of_move(&self, distance: F26Dot6, part: i32) -> F26Dot6 {
++        let distance = distance.to_bits();
++        F26Dot6::from_bits(if self.target.is_direct_write() && self.fdotp == 0x4000 {
++            // Halves go up there.
++            ((distance as i64 * part as i64 + 0x2000) >> 14) as i32
++        } else {
++            math::mul_div(distance, part, self.fdotp)
++        })
++    }
++
+     /// Moves the requested original point by the given distance.
+     // See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L1743>
+     pub(crate) fn move_original(
+@@ -392,20 +413,15 @@ impl GraphicsState<'_> {
+         distance: F26Dot6,
+     ) -> Result<(), HintErrorKind> {
+         let fv = self.freedom_vector;
+-        let fdotp = self.fdotp;
++        let [dx, dy] = [fv.x, fv.y].map(|part| self.part_of_move(distance, part));
+         let axis = self.freedom_axis;
+         let point = self.zone_mut(zone).original_mut(point_ix)?;
+         match axis {
+             CoordAxis::X => point.x += distance,
+             CoordAxis::Y => point.y += distance,
+             CoordAxis::Both => {
+-                let distance = distance.to_bits();
+-                if fv.x != 0 {
+-                    point.x += F26Dot6::from_bits(math::mul_div(distance, fv.x, fdotp));
+-                }
+-                if fv.y != 0 {
+-                    point.y += F26Dot6::from_bits(math::mul_div(distance, fv.y, fdotp));
+-                }
++                point.x += dx;
++                point.y += dy;
+             }
+         }
+         Ok(())
+@@ -427,8 +443,10 @@ impl GraphicsState<'_> {
+         // where subpixel rendering provides better fidelity.
+         //
+         // For more detail, see <https://learn.microsoft.com/en-us/typography/cleartype/truetypecleartype>
+-        let back_compat = self.backward_compatibility;
++        let back_compat = self.backward_compatibility && !self.target.is_direct_write();
+         let back_compat_and_did_iup = back_compat && self.did_iup_x && self.did_iup_y;
++        let fv = self.freedom_vector;
++        let [dx, dy] = [fv.x, fv.y].map(|part| self.part_of_move(distance, part));
+         let zone = &mut self.zones[zone as usize];
+         let point = zone.point_mut(point_ix)?;
+         match self.freedom_axis {
+@@ -446,22 +464,19 @@ impl GraphicsState<'_> {
+             }
+             CoordAxis::Both => {
+                 // <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L1669>
+-                let fv = self.freedom_vector;
+-                let distance = distance.to_bits();
+                 // A move measured along a horizontal projection vector is
+                 // made even in backward compatibility mode. Comic Sans MS
+                 // depends on it.
+                 let horizontal = self.proj_vector.y == 0;
+                 if fv.x != 0 {
+                     if !back_compat || horizontal {
+-                        point.x += F26Dot6::from_bits(math::mul_div(distance, fv.x, self.fdotp));
++                        point.x += dx;
+                     }
+                     zone.touch(point_ix, CoordAxis::X)?;
+                 }
+                 if fv.y != 0 {
+                     if !back_compat_and_did_iup || horizontal {
+-                        zone.point_mut(point_ix)?.y +=
+-                            F26Dot6::from_bits(math::mul_div(distance, fv.y, self.fdotp));
++                        zone.point_mut(point_ix)?.y += dy;
+                     }
+                     zone.touch(point_ix, CoordAxis::Y)?;
+                 }
+@@ -484,7 +499,7 @@ impl GraphicsState<'_> {
+         do_touch: bool,
+     ) -> Result<(), HintErrorKind> {
+         // See notes above in move_point() about how this is used.
+-        let back_compat = self.backward_compatibility;
++        let back_compat = self.backward_compatibility && !self.target.is_direct_write();
+         let back_compat_and_did_iup = back_compat && self.did_iup_x && self.did_iup_y;
+         let fv = self.freedom_vector;
+         let zone = self.zp2_mut();
+@@ -507,6 +522,23 @@ impl GraphicsState<'_> {
+         Ok(())
+     }
+ 
++    /// Returns true if DirectWrite moves the point for a single size in
++    /// backward compatibility mode.
++    pub(crate) fn allows_direct_write_delta(
++        &self,
++        zone: ZonePointer,
++        point_ix: usize,
++    ) -> Result<bool, HintErrorKind> {
++        let (axis, did_iup) = if self.target.is_direct_write_vertical() {
++            (CoordAxis::X, self.did_iup_x)
++        } else {
++            (CoordAxis::Y, self.did_iup_y)
++        };
++        Ok(self.is_across_clear_type()
++            && !did_iup
++            && (self.is_composite || self.zones[zone as usize].is_touched(point_ix, axis)?))
++    }
++
+     /// Computes the adjustment made to a point along the current freedom vector.
+     /// See <https://gitlab.freedesktop.org/freetype/freetype/-/blob/57617782464411201ce7bbc93b086c1b4d7d84a5/src/truetype/ttinterp.c#L5126>
+     pub(crate) fn point_displacement(
+@@ -523,8 +555,7 @@ impl GraphicsState<'_> {
+         let original_point = zone_data.original(point_ix)?;
+         let distance = self.project(point, original_point);
+         let fv = self.freedom_vector;
+-        let dx = F26Dot6::from_bits(math::mul_div(distance.to_bits(), fv.x, self.fdotp));
+-        let dy = F26Dot6::from_bits(math::mul_div(distance.to_bits(), fv.y, self.fdotp));
++        let [dx, dy] = [fv.x, fv.y].map(|part| self.part_of_move(distance, part));
+         Ok(PointDisplacement {
+             zone,
+             point_ix,
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+index 21feb86f36..ba00608d60 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+@@ -179,6 +179,7 @@ impl<'a> Outlines<'a> {
+             max_twilight_points: self.max_twilight_points,
+             max_stack_elements: self.max_stack_elements,
+             max_storage: self.max_storage,
++            units_per_em: self.units_per_em,
+             axis_count: self.variation_axis_count() as u16,
+         }
+     }
+@@ -427,6 +428,26 @@ pub(crate) struct Scale26Dot6 {
+     scale: Fixed,
+     /// True if we're actually applying a scale factor.
+     is_scaled: bool,
++    /// Set for the rounding of DirectWrite.
++    units_per_em: Option<u16>,
++}
++
++/// Scales a 26.6 value, or one in font units.
++///
++/// With the units, it rounds as DirectWrite does: halves go up, and a whole
++/// size has an exact scale.
++pub(crate) fn scale_bits(value: i32, scale: Fixed, units_per_em: Option<u16>) -> i32 {
++    let Some(units) = units_per_em else {
++        return (Fixed::from_bits(value) * scale).to_bits();
++    };
++    let (scale, units) = (scale.to_bits() as i64, units as i64);
++    let size = (scale * units + 0x8000) >> 16;
++    let scale = if size % 64 == 0 {
++        (size << 32) / units
++    } else {
++        scale << 16
++    };
++    ((value as i128 * scale as i128 + (1 << 31)) >> 32) as i32
+ }
+ 
+ impl Scale26Dot6 {
+@@ -437,17 +458,19 @@ impl Scale26Dot6 {
+                     scale: Fixed::from_bits((ppem * 64.) as i32)
+                         / Fixed::from_bits(units_per_em as i32),
+                     is_scaled: true,
++                    units_per_em: None,
+                 };
+             }
+         }
+         Self {
+             scale: Fixed::from_bits(0x10000),
+             is_scaled: false,
++            units_per_em: None,
+         }
+     }
+ 
+     fn apply(&self, value: i32) -> F26Dot6 {
+-        F26Dot6::from_bits((Fixed::from_bits(value) * self.scale).to_bits())
++        F26Dot6::from_bits(scale_bits(value, self.scale, self.units_per_em))
+     }
+ 
+     fn apply_point(&self, value: Point<i32>) -> Point<F26Dot6> {
+@@ -455,7 +478,7 @@ impl Scale26Dot6 {
+     }
+ 
+     fn mul(&self, value: F26Dot6) -> F26Dot6 {
+-        F26Dot6::from_bits((Fixed::from_bits(value.to_bits()) * self.scale).to_bits())
++        self.apply(value.to_bits())
+     }
+ 
+     fn mul_point(&self, value: Point<F26Dot6>) -> Point<F26Dot6> {
+@@ -530,7 +553,14 @@ impl<'a> FreeTypeScaler<'a> {
+         pedantic_hinting: bool,
+     ) -> Result<Self, DrawError> {
+         outline.ensure_point_count_limit()?;
+-        let scale = outlines.compute_hinted_scale(ppem);
++        // DirectWrite also comes here without hints, for its rounding.
++        let is_enabled = hinter.is_enabled();
++        let mut scale = if is_enabled {
++            outlines.compute_hinted_scale(ppem)
++        } else {
++            outlines.compute_scale(ppem)
++        };
++        scale.units_per_em = hinter.is_direct_write().then_some(outlines.units_per_em);
+         let memory = FreeTypeOutlineMemory::new(outline, buf, Hinting::Embedded)
+             .ok_or(DrawError::InsufficientMemory)?;
+         Ok(Self {
+@@ -543,7 +573,7 @@ impl<'a> FreeTypeScaler<'a> {
+             ppem: ppem.unwrap_or_default(),
+             scale,
+             // We don't hint unscaled outlines
+-            is_hinted: scale.is_scaled,
++            is_hinted: scale.is_scaled && is_enabled,
+             pedantic_hinting,
+             phantom: Default::default(),
+             hinter: Some(hinter),
+@@ -573,14 +603,23 @@ impl<'a> FreeTypeScaler<'a> {
+         } else {
+             None
+         };
+-        Ok(ScaledOutline::new(
++        if let Some(hinter) = self.hinter {
++            hinter.move_points(
++                &mut self.memory.scaled[..self.point_count],
++                &self.memory.contours[..self.contour_count],
++                &mut self.phantom[0].x,
++            );
++        }
++        let mut outline = ScaledOutline::new(
+             &mut self.memory.scaled[..self.point_count],
+             self.phantom,
+             &mut self.memory.flags[..self.point_count],
+             &mut self.memory.contours[..self.contour_count],
+             hdmx_width,
+             self.dropout_control,
+-        ))
++        );
++        outline.keeps_halves = self.hinter.is_some_and(HintInstance::is_direct_write);
++        Ok(outline)
+     }
+ }
+ 
+@@ -795,6 +834,15 @@ impl Scaler for FreeTypeScaler<'_> {
+         self.phantom.copy_from_slice(&scaled[phantom_start..]);
+         if let (Some(hinter), true) = (self.hinter.as_ref(), is_hinted) {
+             if !ins.is_empty() {
++                if hinter.is_direct_write() {
++                    // It rounds the left phantom point before the copy, and
++                    // moves the whole glyph with it.
++                    let left = scaled[phantom_start].x;
++                    let shift = hinter.round_x(left) - left;
++                    for point in scaled.iter_mut() {
++                        point.x += shift;
++                    }
++                }
+                 // Create a copy of our scaled points in original_scaled.
+                 let original_scaled = self
+                     .memory
+@@ -804,9 +852,14 @@ impl Scaler for FreeTypeScaler<'_> {
+                 original_scaled.copy_from_slice(scaled);
+                 // When hinting, round the phantom points.
+                 for point in &mut scaled[phantom_start..] {
+-                    point.x = point.x.round();
++                    point.x = hinter.round_x(point.x);
+                     point.y = point.y.round();
+                 }
++                if hinter.is_direct_write() {
++                    let advance = unscaled[phantom_start + 1].x - unscaled[phantom_start].x;
++                    scaled[phantom_start + 1].x =
++                        scaled[phantom_start].x + hinter.round_x(self.scale.apply(advance));
++                }
+                 let mut input = HintOutline {
+                     glyph_id,
+                     unscaled,
+@@ -830,8 +883,9 @@ impl Scaler for FreeTypeScaler<'_> {
+                     &mut input,
+                     self.pedantic_hinting,
+                 );
+-                self.dropout_control = hint_res?;
+-            } else if !hinter.backward_compatibility() {
++                self.dropout_control =
++                    hinter.dropout_control_after(self.dropout_control, hint_res?);
++            } else if !hinter.backward_compatibility() && !hinter.is_direct_write() {
+                 // Even when missing instructions, FreeType uses rounded
+                 // phantom points when hinting is requested and backward
+                 // compatibility mode is disabled.
+@@ -840,7 +894,7 @@ impl Scaler for FreeTypeScaler<'_> {
+                 // glyphs when instructions are missing so this only applies
+                 // to simple glyphs.
+                 for (scaled, phantom) in scaled[phantom_start..].iter().zip(&mut self.phantom) {
+-                    *phantom = scaled.map(|x| x.round());
++                    *phantom = Point::new(hinter.round_x(scaled.x), scaled.y.round());
+                 }
+             }
+         }
+@@ -998,11 +1052,14 @@ impl Scaler for FreeTypeScaler<'_> {
+                     }
+                     if scale.is_scaled {
+                         let mut offset = scale.apply_point(Point::new(x, y));
+-                        if self.is_hinted
+-                            && component
+-                                .flags
+-                                .contains(CompositeGlyphFlags::ROUND_XY_TO_GRID)
+-                        {
++                        let is_rounded = component
++                            .flags
++                            .contains(CompositeGlyphFlags::ROUND_XY_TO_GRID);
++                        let direct_write = self.hinter.filter(|hinter| hinter.is_direct_write());
++                        if let (Some(hinter), true) = (direct_write, is_rounded) {
++                            // It also does it where no program runs.
++                            offset = hinter.round_offset(offset);
++                        } else if self.is_hinted && is_rounded {
+                             // The horizontal offset only lands on the pixel
+                             // grid when the target is too coarse to place it
+                             // more precisely.
+@@ -1086,7 +1143,7 @@ impl Scaler for FreeTypeScaler<'_> {
+                     .ok_or(InsufficientMemory)?;
+                 // Round the phantom points.
+                 for p in &mut scaled[phantom_start..] {
+-                    p.x = p.x.round();
++                    p.x = hinter.round_x(p.x);
+                     p.y = p.y.round();
+                 }
+                 // Clear the "touched" flags that are used during IUP processing.
+@@ -1124,7 +1181,8 @@ impl Scaler for FreeTypeScaler<'_> {
+                     &mut input,
+                     self.pedantic_hinting,
+                 );
+-                self.dropout_control = hint_res?;
++                self.dropout_control =
++                    hinter.dropout_control_after(self.dropout_control, hint_res?);
+                 // Undo the contour shifts if we applied them above.
+                 if point_base != 0 {
+                     let delta = point_base as u16;
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
+index c9bf5129d4..bba7715f9e 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
+@@ -3,6 +3,7 @@
+ use super::super::{pen::PathStyle, DrawError, Hinting, OutlinePen};
+ use super::hint::DropoutControl;
+ use crate::MAX_OUTLINE_POINTS;
++use alloc::vec::Vec;
+ use raw::tables::glyf::PointCoord;
+ use read_fonts::{
+     tables::glyf::{Glyph, PointFlags},
+@@ -113,6 +114,10 @@ where
+     pub phantom_points: [Point<C>; 4],
+     pub hdmx_width: Option<u8>,
+     pub dropout_control: DropoutControl,
++    /// True for the path that DirectWrite makes: it keeps the halves of the
++    /// points between two curve points, which FreeType rounds, and has no curve
++    /// points that lie on the corner beside them.
++    pub keeps_halves: bool,
+ }
+ 
+ impl<'a, C> ScaledOutline<'a, C>
+@@ -140,6 +145,7 @@ where
+             phantom_points,
+             hdmx_width,
+             dropout_control,
++            keeps_halves: false,
+         }
+     }
+ 
+@@ -163,6 +169,34 @@ where
+         path_style: PathStyle,
+         pen: &mut impl OutlinePen,
+     ) -> Result<(), DrawError> {
++        if self.keeps_halves {
++            let mut first = 0;
++            for end in self.contours.iter() {
++                let range = first..*end as usize + 1;
++                first = range.end;
++                let points = self.points.get(range.clone()).ok_or(DrawError::Malformed)?;
++                let flags = self.flags.get(range).ok_or(DrawError::Malformed)?;
++                let on_corner = |i: usize| {
++                    [i + points.len() - 1, i + 1].iter().any(|other| {
++                        let other = other % points.len();
++                        flags[other].is_on_curve() && points[other] == points[i]
++                    })
++                };
++                let contour: Vec<_> = (0..points.len())
++                    .filter(|&i| flags[i].is_on_curve() || !on_corner(i))
++                    .map(|i| (points[i], flags[i]))
++                    .collect();
++                read_fonts::tables::glyf::outline::contour_to_path(
++                    &contour,
++                    |(point, flags)| (point.map(C::to_f32), *flags),
++                    path_style.into(),
++                    pen,
++                )
++                .then_some(())
++                .ok_or(DrawError::Malformed)?;
++            }
++            return Ok(());
++        }
+         read_fonts::tables::glyf::outline::outline_to_path(
+             self.points,
+             self.flags,
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
+index 6a74004231..c0bf535b8a 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
+@@ -95,6 +95,9 @@ pub enum Target {
+     ///
+     /// Corresponds to `FT_LOAD_TARGET_MONO` in FreeType.
+     Mono,
++    /// Hinting as DirectWrite does it for black and white text, and for the
++    /// outlines that it hands out.
++    DirectWriteMono,
+     /// Hinting style that is suitable for anti-aliased rasterization.
+     ///
+     /// Corresponds to the non-monochrome load targets in FreeType. See
+@@ -168,6 +171,14 @@ pub enum SmoothMode {
+     ///
+     /// Corresponds to `FT_LOAD_TARGET_LCD_V` in FreeType.
+     VerticalLcd,
++    /// Hinting as DirectWrite does it for ClearType.
++    ///
++    /// `symmetric_rendering` tells `NATURAL_SYMMETRIC` from `NATURAL`. Without
++    /// `preserve_linear_metrics` the mode is `GDI_CLASSIC`.
++    DirectWrite,
++    /// The same for `NATURAL` text that goes up or down on the screen, where
++    /// ClearType has its samples along the height of the letters.
++    DirectWriteVertical,
+ }
+ 
+ impl From<SmoothMode> for Target {
+@@ -396,13 +407,25 @@ impl HintingInstance {
+         Ok(())
+     }
+ 
++    /// Makes hinted TrueType outlines bold by this number of pixels, and maps
++    /// them with a matrix for text of this size, as DirectWrite does it.
++    pub fn transform(&mut self, bold: i32, size: f32, matrix: [[f32; 2]; 2]) {
++        if let (HinterKind::Glyf(instance), Some(ppem)) = (&mut self.kind, self.size.ppem()) {
++            // It has all of them in 16.16.
++            let [from, to] = [ppem, size].map(|v| Fixed::from_f64(v as f64));
++            let height = matrix[0][1].abs().max(matrix[1][1].abs());
++            let matrix = matrix.map(|row| row.map(|v| Fixed::from_f64(v as f64) * to / from));
++            instance.transform(bold, matrix, (size * height + 0.5) as i32);
++        }
++    }
++
+     /// Returns true if hinting should actually be applied for this instance.
+     ///
+     /// Some TrueType fonts disable hinting dynamically based on the instance
+     /// configuration.
+     pub fn is_enabled(&self) -> bool {
+         match &self.kind {
+-            HinterKind::Glyf(instance) => instance.is_enabled(),
++            HinterKind::Glyf(instance) => instance.is_enabled() || instance.is_direct_write(),
+             HinterKind::Cff(_) | HinterKind::Auto(_) | HinterKind::Varc => true,
+             _ => false,
+         }
+@@ -447,6 +470,7 @@ impl HintingInstance {
+                         advance_width: Some(
+                             scaled_outline.adjusted_advance_width().round().to_f32(),
+                         ),
++                        dropout_control: scaled_outline.dropout_control,
+                     })
+                 })
+             }
+@@ -456,9 +480,8 @@ impl HintingInstance {
+                 };
+                 let advance_width = cff.draw(subfont, *glyph_id, &self.coords, true, pen)?;
+                 Ok(AdjustedMetrics {
+-                    has_overlaps: false,
+-                    lsb: None,
+                     advance_width,
++                    ..Default::default()
+                 })
+             }
+             (HinterKind::Varc, OutlineKind::Varc(varc, outline)) => {
+@@ -528,6 +551,30 @@ impl Target {
+         )
+     }
+ 
++    pub(crate) fn is_direct_write(&self) -> bool {
++        *self == Self::DirectWriteMono || self.is_direct_write_smooth()
++    }
++
++    pub(crate) fn is_direct_write_smooth(&self) -> bool {
++        matches!(
++            self,
++            Self::Smooth {
++                mode: SmoothMode::DirectWrite | SmoothMode::DirectWriteVertical,
++                ..
++            }
++        )
++    }
++
++    pub(crate) fn is_direct_write_vertical(&self) -> bool {
++        matches!(
++            self,
++            Self::Smooth {
++                mode: SmoothMode::DirectWriteVertical,
++                ..
++            }
++        )
++    }
++
+     pub(crate) fn symmetric_rendering(&self) -> bool {
+         matches!(
+             self,
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/mod.rs
+index b0088bd550..44e1ee960a 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/mod.rs
+@@ -122,7 +122,7 @@ impl OutlinePen for ErasedPen<'_> {
+     }
+ }
+ 
+-use self::glyf::{FreeTypeScaler, HarfBuzzScaler};
++use self::glyf::{DropoutControl, FreeTypeScaler, HarfBuzzScaler};
+ use super::instance::{LocationRef, NormalizedCoord, Size};
+ use core::fmt::Debug;
+ use pen::PathStyle;
+@@ -188,6 +188,8 @@ pub struct AdjustedMetrics {
+     /// This is equivalent to the `advance.x` value in
+     /// [`FT_GlyphSlotRec`](https://freetype.org/freetype2/docs/reference/ft2-glyph_retrieval.html#ft_glyphslotrec).
+     pub advance_width: Option<f32>,
++    /// What the glyph asks for strokes that pass between two samples.
++    pub dropout_control: DropoutControl,
+ }
+ 
+ /// Options that define how a [glyph](OutlineGlyph) is drawn to a
+@@ -465,6 +467,7 @@ impl<'a> OutlineGlyph<'a> {
+                         has_overlaps: outline.has_overlaps,
+                         lsb: Some(lsb),
+                         advance_width: Some(advance_width),
++                        ..Default::default()
+                     })
+                 })
+             }
+@@ -472,9 +475,8 @@ impl<'a> OutlineGlyph<'a> {
+                 let subfont = cff.subfont(*subfont_ix, ppem, coords)?;
+                 let advance_width = cff.draw(&subfont, *glyph_id, coords, false, pen)?;
+                 Ok(AdjustedMetrics {
+-                    has_overlaps: false,
+-                    lsb: None,
+                     advance_width,
++                    ..Default::default()
+                 })
+             }
+             OutlineKind::Varc(varc, outline) => {
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/scaler/truetype.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/scaler/truetype.rs
+index ee9af28486..913384fd6b 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/scaler/truetype.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/scaler/truetype.rs
+@@ -436,6 +436,7 @@ pub(super) fn hint_tables(tables: &Tables) -> HintTables<'_> {
+             .as_ref()
+             .and_then(|maxp| maxp.max_storage())
+             .unwrap_or_default(),
++        units_per_em: tables.head().map_or(1, |head| head.units_per_em()),
+         axis_count: tables
+             .fvar()
+             .map(|fvar| fvar.axis_count())
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 1b5ec3e7e2..070c47edd9 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -15,22 +15,27 @@
+ #include "include/core/SkPathBuilder.h"
+ #include "include/core/SkPictureRecorder.h"
+ #include "include/core/SkStream.h"
+-#include "include/core/SkStrokeRec.h"
+ #include "include/effects/SkGradient.h"
+ #include "include/private/SkMutex.h"
+ #include "src/codec/SkCodecPriv.h"
+ #include "src/core/SkFontDescriptor.h"
+ #include "src/core/SkFontPriv.h"
++#include "src/core/SkGeometry.h"
+ #include "src/core/SkMaskGamma.h"
++#include "src/core/SkPointPriv.h"
+ #include "src/core/SkScopeExit.h"
+ #include "src/partition_alloc/raw_ref.h"
+ #include "src/ports/SkTypeface_fontations_priv.h"
+ #include "src/ports/fontations/src/skpath_bridge.h"
+ 
+ #include <algorithm>
++#include <array>
+ #include <atomic>
++#include <bit>
+ #include <cmath>
++#include <limits>
+ #include <optional>
++#include <tuple>
+ #include <utility>
+ #include <vector>
+ 
+@@ -258,13 +263,32 @@ struct DirectWriteMode {
+     bool fHintedWidths = false; // the instructions of the font change some of them
+     float fLetterWidth = 0;     // in a font of one width, that of its letters, in units of the font
+     bool fSnaps = false;        // glyphs begin at whole pixels
+-    bool fHints = false;
+     bool fGrey = false;         // no ClearType
+     int fRows = 5;              // the samples of a pixel from top to bottom
+-    float fRenderSize = 0;
++    int fColumns = 6;           // and from left to right
++    float fRenderSize = 0;      // the size that Skia asks for
++    float fLetterSize = 0;      // and the one that the letters get
++    float fHintSize = 0;        // where the instructions of the font run
++    bool fWide = false;         // a few families get a sixth of a pixel more
++    int fBold = 0;              // the pixels that the simulated bold adds to the samples
++    int fBoldOutline = 0;       // or to the outline
+ };
++
++// The pixels that the simulated bold of DirectWrite adds at a size.
++int simulated_bold(int size) { return std::max(size - 1, 0) / 50 + 1; }
++
++// The families that DirectWrite draws wider, by their name.
++bool is_widened(const SkTypeface& face) {
++    static constexpr const char* kFamilies[] = {"Courier New", "Miriam Fixed", "Rod",
++                                                "Simplified Arabic Fixed"};
++    SkString family;
++    face.getFamilyName(&family);
++    return face.fontStyle().weight() < SkFontStyle::kSemiBold_Weight &&
++           std::any_of(std::begin(kFamilies), std::end(kFamilies),
++                       [&](const char* name) { return family.equals(name); });
++}
+ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextRec& rec,
+-                                  float size, bool bold) {
++                                  float size, const SkMatrix& matrix, bool bold, bool oblique) {
+     DirectWriteMode mode;
+     const bool axisAligned = isAxisAligned(rec);
+     const DirectWriteSize found = direct_write_size(
+@@ -272,11 +296,12 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+     const GaspRange& gasp = found.fGasp;
+     mode.fRenderSize = found.fSize;
+     if (found.fBitmaps) {
+-        mode.fBitmaps = axisAligned && gasp.fFound &&
+-                        (gasp.fFlags & (GaspRange::kSymmetricGridfit |
+-                                        GaspRange::kSymmetricSmoothing)) !=
+-                                (GaspRange::kSymmetricGridfit | GaspRange::kSymmetricSmoothing);
+-        mode.fBlack = mode.fBitmaps && !bold;
++        const bool aliased =
++                axisAligned && gasp.fFound &&
++                (gasp.fFlags & (GaspRange::kSymmetricGridfit | GaspRange::kSymmetricSmoothing)) !=
++                        (GaspRange::kSymmetricGridfit | GaspRange::kSymmetricSmoothing);
++        mode.fBitmaps = aliased && !oblique;
++        mode.fBlack = aliased;
+         mode.fWholeWidths = true;
+         const TableStart head(face, SkSetFourByteTag('h', 'e', 'a', 'd'), 18);
+         mode.fHintedWidths = head.get(16, 2) & 16;
+@@ -291,17 +316,36 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+     } else if (gasp.fFound && gasp.fVersion >= 1) {
+         mode.fRows = gasp.fFlags & GaspRange::kSymmetricSmoothing ? 5 : 1;
+     }
++    mode.fWide = !bold && is_widened(face);
+     mode.fGrey = !isLCD(rec) && !(rec.fFlags & SkScalerContext::kGenA8FromLCD_Flag);
+-    // Slanted text has hints from top to bottom, turned text has none.
+-    const bool turned = !bothZero(rec.fPost2x2[0][1], rec.fPost2x2[1][0]);
+-    if (rec.getHinting() == SkFontHinting::kNone || turned) {
++    // Slanted and turned text has five rows.
++    if (rec.getHinting() == SkFontHinting::kNone || !axisAligned) {
+         mode.fRows = 5;
+     }
+-    if (rec.getHinting() != SkFontHinting::kNone) {
+-        mode.fHints = !turned &&
+-                      (!gasp.fTable || (gasp.fFlags & (gasp.fVersion >= 1
+-                                                               ? GaspRange::kSymmetricGridfit
+-                                                               : GaspRange::kGridfit)));
++    if (mode.fGrey) {
++        mode.fColumns = mode.fRows == 1 ? 8 : 4;
++        mode.fRows = std::min(mode.fRows, 4);
++    }
++    if (mode.fBlack) {
++        mode.fColumns = 1;
++    }
++    // Text on a slope and text for which the font wants no grid fitting have the hints of the size
++    // where a unit of the font is a pixel. A 'gasp' table of version 0 says nothing about
++    // ClearType, and in one of version 1 a slanted letter is as large as its longest way.
++    const bool level = matrix.getSkewY() == 0 || matrix.getScaleX() == 0;
++    const GaspRange fit =
++            axisAligned ? gasp : gasp_range(face, SkScalarRoundToInt(size * matrix.getMaxScale()));
++    const bool gridFit = level && rec.getHinting() != SkFontHinting::kNone &&
++                         (found.fBitmaps || mode.fGrey || !fit.fTable || fit.fVersion < 1 ||
++                          (fit.fFlags & GaspRange::kSymmetricGridfit));
++    // Small letters and upright ones without grid fitting have whole sizes.
++    const bool whole = gridFit ? mode.fRenderSize < 8.5f : axisAligned;
++    mode.fLetterSize = whole ? std::max(SkScalarRoundToScalar(mode.fRenderSize), 1.0f)
++                             : mode.fRenderSize;
++    mode.fHintSize = gridFit ? mode.fLetterSize : face.getUnitsPerEm();
++    if (bold) {
++        (gridFit && mode.fRows == 1 ? mode.fBold : mode.fBoldOutline) =
++                simulated_bold(SkScalarRoundToInt(mode.fHintSize));
+     }
+     if (rec.fFlags & SkScalerContext::kLinearMetrics_Flag ||
+         face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T'))) {
+@@ -310,6 +354,477 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+     return mode;
+ }
+ 
++// The outline of a letter on a grid of samples as DirectWrite sees it, in whole numbers. The
++// samples are at the multiples of 64, and y goes up.
++class SampledOutline {
++public:
++    // Where the outline crosses a row or a column of samples.
++    struct Crossing {
++        int fLine;
++        bool fIsEnd;  // of ink
++        int fSample;  // the first one with ink, or the first one after it
++        size_t fPiece;
++
++        friend bool operator<(const Crossing& a, const Crossing& b) {
++            return std::tie(a.fLine, a.fIsEnd, a.fSample) < std::tie(b.fLine, b.fIsEnd, b.fSample);
++        }
++    };
++
++    SampledOutline(const SkPath& path, SkPoint origin, int columns, int rows) {
++        using Limits = std::numeric_limits<int>;
++        Point low = {Limits::max(), Limits::max()}, high = {Limits::min(), Limits::min()};
++        const auto place = [&](SkPoint p) {
++            // Points are in steps of 1/64 px, a half goes away from 0.
++            const auto units = [](double v) {
++                return static_cast<int>(std::lround(std::clamp(v * 64, -1e7, 1e7)));
++            };
++            const Point placed = {units(p.fX) * columns - units(origin.fX) - 32,
++                                  -units(p.fY) * rows + units(origin.fY) + 32};
++            for (const int i : {0, 1}) {
++                low[i] = std::min(low[i], placed[i]);
++                high[i] = std::max(high[i], placed[i]);
++            }
++            return placed;
++        };
++        struct Piece {
++            Curve fCurve;
++            SkPoint fControl, fEnd;
++        };
++        std::vector<Piece> pieces;
++        std::vector<Curve> contour;
++        const auto close = [&] {
++            if (!pieces.empty()) {
++                // DirectWrite begins with the piece that closes the contour.
++                std::rotate(pieces.begin(), pieces.end() - 1, pieces.end());
++            }
++            for (size_t i = 0; i < pieces.size(); ++i) {
++                Piece &a = pieces[i], &b = pieces[(i + 1) % pieces.size()];
++                // A point that the font leaves out is in the middle of two control points.
++                if (SkPointPriv::EqualsWithinTolerance(
++                            a.fEnd, (a.fControl + b.fControl) * 0.5f, 1 / 512.0f)) {
++                    a.fCurve[2] = b.fCurve[0] = middle(a.fCurve[1], b.fCurve[1], 1);
++                }
++            }
++            for (const Piece& piece : pieces) {
++                piece.fControl.isFinite() ? add(piece.fCurve, &contour)
++                                          : contour.push_back(piece.fCurve);
++            }
++            std::erase_if(contour, [](const Curve& curve) { return curve[0] == curve[2]; });
++            for (size_t i = 0; i < contour.size(); ++i) {
++                const Curve &curve = contour[i], &next = contour[(i + 1) % contour.size()];
++                addCrossings(curve);
++                addPoint(curve[0], next[0], next[2]);
++            }
++            pieces.clear();
++            contour.clear();
++        };
++        constexpr SkPoint kNone{SK_FloatNaN, SK_FloatNaN};
++        SkPath::Iter iter(path, true /* forceClose */);
++        SkPoint p[4];
++        for (SkPath::Verb verb; (verb = iter.next(p)) != SkPath::kDone_Verb;) {
++            if (verb == SkPath::kMove_Verb) {
++                close();
++            } else if (verb == SkPath::kLine_Verb) {
++                pieces.push_back({{place(p[0]), place(p[0]), place(p[1])}, kNone, p[1]});
++            } else if (verb == SkPath::kQuad_Verb) {
++                pieces.push_back({{place(p[0]), place(p[1]), place(p[2])}, p[1], p[2]});
++            } else if (verb == SkPath::kCubic_Verb) {
++                static constexpr float kParts[] = {.125f, .25f, .375f, .5f, .625f, .75f, .875f};
++                SkPoint parts[25];
++                SkChopCubicAt(p, parts, kParts, std::size(kParts));
++                for (const SkPoint* c = parts; c < parts + 24; c += 3) {
++                    const SkPoint control = ((c[1] + c[2]) * 3 - c[0] - c[3]) * 0.25f;
++                    pieces.push_back({{place(c[0]), place(control), place(c[3])}, control, c[3]});
++                }
++            }
++        }
++        close();
++        if (low[0] > high[0]) {
++            low = high = {0, 0};
++        }
++        for (const int i : {0, 1}) {
++            std::stable_sort(fCrossings[i].begin(), fCrossings[i].end());
++            // Without a sample between its ends, a letter has the next one.
++            fFirst[i] = first_sample(low[i]);
++            fAfter[i] = std::max(after_sample(high[i]), fFirst[i] + 1);
++            fIsNarrow |= after_sample(high[i]) <= fFirst[i];
++        }
++    }
++
++    // The samples between the outermost points, from left to right (0) or from bottom to top.
++    int first(int axis) const { return fFirst[axis]; }
++    int after(int axis) const { return fAfter[axis]; }
++
++    // Whether there are no samples between them in one of the directions.
++    bool isNarrow() const { return fIsNarrow; }
++
++    // Calls found(from, to) for the ink on all rows (along = 0), from the left to the right, or on
++    // all columns, from the top to the bottom.
++    template <typename Found> void forEachInk(int along, Found&& found) const {
++        const std::vector<Crossing>& all = fCrossings[along];
++        for (size_t begin = 0, end = 0; begin < all.size(); begin = end) {
++            while (end < all.size() && all[end].fLine == all[begin].fLine) {
++                ++end;
++            }
++            const size_t count = (end - begin) / 2;
++            for (size_t i = 0; i < count; ++i) {
++                const size_t at = begin + (along == 0 ? i : count - 1 - i);
++                found(all[at], all[at + count]);
++            }
++        }
++    }
++
++    // Where the outline crosses the line.
++    int placeOf(int along, const Crossing& at) const {
++        const Curve& curve = fPieces[at.fPiece];
++        const int across = 1 - along, line = 64 * at.fLine;
++        if (bend(curve) == 0) {
++            const Point &from = curve[0], &to = curve[2];
++            const int size = to[across] - from[across];
++            const int64_t part = int64_t{line - from[across]} * (to[along] - from[along]);
++            return from[along] + (size == 0 ? 0 : divide(part, size));
++        }
++        Point low = curve[0], control = curve[1], high = curve[2];
++        if (low[across] > high[across]) {
++            std::swap(low, high);
++        }
++        for (int i = 0; i < 32; ++i) {
++            const Point half = {(2 * control[0] + 1 + low[0] + high[0]) >> 2,
++                                (2 * control[1] + 1 + low[1] + high[1]) >> 2};
++            if (half[across] == line || half == low || half == high) {
++                return half[along];
++            }
++            Point& end = half[across] > line ? high : low;
++            control = middle(control, half[across] > line ? low : high, 0);
++            end = half;
++        }
++        return low[along];
++    }
++
++    // Whether a stroke that passes between two samples of a line ends before one of the next lines:
++    // the other sides of a square of samples have less than two crossings.
++    bool isStub(int along, const Crossing& at) const {
++        for (const int side : {0, 1}) {
++            if (count(along, at.fLine + 2 * side - 1, at.fSample) +
++                        count(1 - along, at.fSample - 1, at.fLine + side) +
++                        count(1 - along, at.fSample, at.fLine + side) < 2) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++private:
++    using Point = std::array<int, 2>;
++    using Curve = std::array<Point, 3>;  // the control point of a line is its first point
++
++    static int first_sample(int place) { return (place + 63) >> 6; }
++    static int after_sample(int place) { return (place >> 6) + 1; }
++
++    static Point middle(Point a, Point b, int round) {
++        return {(a[0] + b[0] + round) >> 1, (a[1] + b[1] + round) >> 1};
++    }
++
++    static int64_t bend(const Curve& c) {
++        return int64_t{c[1][0] - c[0][0]} * (c[2][1] - c[1][1]) -
++               int64_t{c[1][1] - c[0][1]} * (c[2][0] - c[1][0]);
++    }
++
++    // To the nearest number, a half away from 0.
++    static int divide(int64_t a, int64_t b) {
++        const int64_t size = (2 * std::abs(a) + std::abs(b)) / (2 * std::abs(b));
++        return static_cast<int>((a < 0) != (b < 0) ? -size : size);
++    }
++
++    int count(int along, int line, int sample) const {
++        int n = 0;
++        for (const bool isEnd : {false, true}) {
++            const auto [from, to] = std::equal_range(fCrossings[along].begin(),
++                                                     fCrossings[along].end(),
++                                                     Crossing{line, isEnd, sample, 0});
++            n += static_cast<int>(to - from);
++        }
++        return n;
++    }
++
++    // Adds a curve, cut where it turns back in y and then in x, and in halves if it is long.
++    static void add(const Curve& curve, std::vector<Curve>* parts) {
++        const auto& [a, b, c] = curve;
++        for (const int turning : {1, 0}) {
++            const int64_t in = b[turning] - a[turning], out = c[turning] - b[turning];
++            if (in * out < 0) {
++                const auto part = [&](int from, int to) {
++                    return from + divide((to - from) * in, in - out);
++                };
++                Point first, last, turn;
++                for (const int i : {0, 1}) {
++                    first[i] = part(a[i], b[i]);
++                    last[i] = i == turning ? first[i] : part(b[i], c[i]);
++                    turn[i] = i == turning ? first[i] : part(first[i], last[i]);
++                }
++                add({a, first, turn}, parts);
++                add({turn, last, c}, parts);
++                return;
++            }
++        }
++        if (std::max(std::abs(c[0] - a[0]), std::abs(c[1] - a[1])) > 3200) {
++            const Point first = middle(a, b, 0), last = middle(b, c, 0);
++            const Point half = middle(first, last, 0);
++            add({a, first, half}, parts);
++            add({half, last, c}, parts);
++            return;
++        }
++        parts->push_back(curve);
++    }
++
++    // The way of DirectWrite along a curve, from its start to its end: the sign of a polynomial
++    // tells whether the curve passes the next column or the next row of samples first. The numbers
++    // of a long curve lose their last bits. Returns how many of the `count` lines of the other
++    // direction are behind each column and each row; `to` are the ways to the first ones.
++    static std::array<std::vector<int>, 2> walk(Point control, Point end, Point to, Point count,
++                                                bool tie) {
++        const auto cross = [&] {
++            return 2 * (int64_t{control[0]} * end[1] - int64_t{end[0]} * control[1]);
++        };
++        const auto bits = [](int64_t v) {
++            return std::bit_width(static_cast<uint64_t>(std::abs(v)));
++        };
++        const int size = bits(std::max(end[0], end[1])), all = size + bits(cross());
++        const int lost = all < 30 ? 0 : all / 3 - 9;
++        if (lost > 0) {
++            for (Point* p : {&control, &end, &to}) {
++                for (int& v : *p) {
++                    v = (v + (1 << (lost - 1))) >> lost;
++                }
++            }
++        }
++        // xx * x^2 + 2 * xy * x * y + yy * y^2 + 2 * dx * x - 2 * dy * y, more than 0 on one side.
++        const int64_t turns = cross();
++        const int64_t p = end[0] - 2 * control[0], q = end[1] - 2 * control[1];
++        const int64_t xx = q * q, xy = -p * q, yy = p * p;
++        const int64_t dx = turns * control[1], dy = turns * control[0], x = to[0], y = to[1];
++        const int shift = 6 - lost, half = 1 << (shift - 1);
++        const int64_t unit = size > 7 ? 1 : 4 * half;
++        int64_t side = size > 7 ? (((xx >> 1) * x + xy * y + dx) >> shift) * x +
++                                          (((yy >> 1) * y - dy) >> shift) * y
++                                : (xx * x + 2 * (xy * y + dx)) * x + (yy * y - 2 * dy) * y;
++        side += tie;
++        int64_t step[] = {unit * ((x + half) * xx + xy * y + dx),
++                          unit * ((y + half) * yy + xy * x - dy)};
++        const int64_t most[] = {unit * half * xx, unit * half * yy};
++        std::array<std::vector<int>, 2> behind;
++        behind[0].reserve(count[0]);
++        behind[1].reserve(count[1]);
++        Point done{0, 0};
++        while (done[0] < count[0] || done[1] < count[1]) {
++            int i = done[0] < count[0] ? 0 : 1;
++            if (done[0] < count[0] && done[1] < count[1]) {
++                const bool isColumn = turns > 0 ? side < 0 || step[1] > most[1]
++                                                : side >= 0 && step[0] <= most[0];
++                i = isColumn ? 0 : 1;
++                side += step[i];
++                step[i] += 2 * most[i];
++                step[1 - i] += unit * 2 * half * xy;
++            }
++            behind[i].push_back(done[1 - i]);
++            ++done[i];
++        }
++        return behind;
++    }
++
++    // Adds the crossings of a line or a curve between its ends.
++    void addCrossings(const Curve& curve) {
++        const auto& [a, b, c] = curve;
++        const bool isUp[] = {c[0] > a[0], c[1] > a[1]}, isLine = bend(curve) == 0;
++        Point control, end, to, first, count;
++        for (const int i : {0, 1}) {
++            const int way = isUp[i] ? 1 : -1;
++            first[i] = isUp[i] ? after_sample(a[i]) : first_sample(a[i]) - 1;
++            const int last = isUp[i] ? first_sample(c[i]) - 1 : after_sample(c[i]);
++            control[i] = way * (b[i] - a[i]);
++            end[i] = way * (c[i] - a[i]);
++            to[i] = way * (64 * first[i] - a[i]);
++            count[i] = std::max(way * (last - first[i]) + 1, 0);
++        }
++        std::array<std::vector<int>, 2> behind;
++        if (!isLine) {
++            behind = walk(control, end, to, count, isUp[0] != isUp[1]);
++        }
++        for (const int along : {0, 1}) {
++            const int across = 1 - along;
++            // Ink is on the right side of the way along the outline.
++            const bool isEnd = isUp[across] != (along == 0);
++            for (int i = 0; i < count[across]; ++i) {
++                const int line = first[across] + (isUp[across] ? i : -i);
++                int sample;
++                if (isLine) {
++                    // What touches a sample covers it.
++                    const int64_t size = 64 * int64_t{end[across]};
++                    const int64_t at = int64_t{a[along]} * end[across] +
++                                       int64_t{to[across] + 64 * i} * (c[along] - a[along]);
++                    const int64_t whole = at >= 0 ? at / size : -((size - 1 - at) / size);
++                    sample = static_cast<int>(whole) + (isEnd || whole * size != at);
++                } else {
++                    const int passed = behind[across][i];
++                    sample = isUp[along] ? first[along] + passed : first[along] - passed + 1;
++                }
++                fCrossings[along].push_back({line, isEnd, sample, fPieces.size()});
++            }
++        }
++        fPieces.push_back(curve);
++    }
++
++    // Adds the crossings at a point between two others. Ink that only touches a line is on it.
++    void addPoint(const Point& before, const Point& point, const Point& after) {
++        for (const int along : {0, 1}) {
++            const int across = 1 - along;
++            if (point[across] % 64 != 0) {
++                continue;
++            }
++            // On which side of the line the outline comes from and goes to. A part on the line is
++            // on the side that has no ink.
++            const auto side = [&](const Point& other, int way) {
++                const int far = other[across] - point[across];
++                return far != 0 ? far : (along == 0 ? way : -way) * (other[along] - point[along]);
++            };
++            const bool isFlat = before[across] == point[across] || after[across] == point[across];
++            const bool from = side(before, -1) > 0, to = side(after, 1) > 0;
++            if (from == to && isFlat) {
++                continue;
++            }
++            for (const bool isEnd : {false, true}) {
++                if (from == to || isEnd == (to != (along == 0))) {
++                    fCrossings[along].push_back(
++                            {point[across] / 64, isEnd,
++                             isEnd ? after_sample(point[along]) : first_sample(point[along]),
++                             fPieces.size()});
++                }
++            }
++        }
++        fPieces.push_back({point, point, point});
++    }
++
++    std::array<std::vector<Crossing>, 2> fCrossings;
++    std::vector<Curve> fPieces;
++    Point fFirst, fAfter;
++    bool fIsNarrow = false;
++};
++
++// The samples of a letter in rows from the top, 1 where there is ink.
++using Samples = std::vector<uint8_t>;
++
++// The samples that the ink of a letter covers, from the sample `origin`. scanType is what the font
++// asks for a stroke that passes between two samples.
++Samples covered_samples(const SkPath& path, SkPoint origin, int columns, int rows, SkISize size,
++                        int scanType) {
++    Samples samples(size.area());
++    const SampledOutline outline(path, origin, columns, rows);
++    // Rows are counted from the bottom to the top there, so they are below 0.
++    if (outline.first(0) < 0 || outline.after(0) > size.width() || outline.after(1) > 1 ||
++        outline.first(1) <= -size.height()) {
++        return samples;
++    }
++    const auto sample = [&](int along, int line, int i) -> uint8_t& {
++        return along == 0 ? samples[-line * size.width() + i] : samples[-i * size.width() + line];
++    };
++    using Crossing = SampledOutline::Crossing;
++    outline.forEachInk(0, [&](const Crossing& from, const Crossing& to) {
++        const auto [first, after] = std::minmax(from.fSample, to.fSample);
++        if (first < after) {
++            std::fill_n(&sample(0, from.fLine, first), after - first, 1);
++        }
++    });
++    if (scanType != 0 && scanType != 1 && scanType != 4 && scanType != 5) {
++        return samples;
++    }
++    const bool isNearest = scanType >= 4, hasStubs = scanType % 4 == 0 || outline.isNarrow();
++    for (const int along : {0, 1}) {
++        const int first = outline.first(along), after = outline.after(along);
++        outline.forEachInk(along, [&](const Crossing& from, const Crossing& to) {
++            const int at = from.fSample;
++            if (at != to.fSample || (!hasStubs && outline.isStub(along, from)) ||
++                (at > first && sample(along, from.fLine, at - 1)) ||
++                (at < after && sample(along, from.fLine, at))) {
++                return;
++            }
++            // The left or the lower one, or the one that is nearer to the middle of the stroke.
++            const int twice = outline.placeOf(along, from) + outline.placeOf(along, to);
++            const int pick = isNearest ? (twice + 63) >> 7 : at - 1;
++            sample(along, from.fLine, std::clamp(pick, first, after - 1)) = 1;
++        });
++    }
++    return samples;
++}
++
++// The simulated bold of small text with one row of samples in a pixel. An edge on the right of the
++// ink moves by a pixel, or by less where the next ink is near, and as far in all rows through which
++// it goes down.
++void embolden_samples(Samples* samples, int width, int pixel) {
++    const Samples old = *samples;
++    const int height = SkToInt(old.size()) / width;
++    const auto ink = [&](int x, int y) {
++        return x >= 0 && x < width && y < height && old[y * width + x];
++    };
++    // The place of the edge in the row below, or -1.
++    const auto below = [&](int x, int y) {
++        int next = x;
++        if (ink(x + 1, y + 1)) {
++            do {
++                ++next;
++            } while (next - x < pixel && ink(next + 1, y + 1));
++            for (int i = x + 1; i <= next + 1; ++i) {
++                if (next - x >= pixel || ink(i, y)) {
++                    return -1;
++                }
++            }
++            return next;
++        }
++        for (; !ink(next, y + 1); --next) {
++            if (x - next == pixel - 1 || !ink(next, y)) {
++                return -1;
++            }
++        }
++        return next;
++    };
++    // Two thirds of a pixel stay white, but the edge moves by one third.
++    const int white = (2 * pixel + 1) / 3, least = (pixel + 1) / 3;
++    std::vector<int> edge;
++    for (int y = 0; y < height; ++y) {
++        for (int x = width - 2; x >= 0; --x) {
++            if (!ink(x, y) || ink(x + 1, y) || (*samples)[y * width + x + 1]) {
++                continue;
++            }
++            edge.clear();
++            int sum = 0;
++            for (int at = x, row = y; at >= 0; at = below(at, row++)) {
++                int gap = 0;
++                while (gap < pixel + white && !ink(at + 1 + gap, row)) {
++                    ++gap;
++                }
++                sum += std::max(gap - white, 0);
++                edge.push_back(at);
++            }
++            const int count = SkToInt(edge.size());
++            const int more = std::max((sum + count / 2) / count, least);
++            for (int i = 0; i < count; ++i) {
++                const auto row = samples->begin() + (y + i) * width;
++                const auto end = row + std::min(edge[i] + 1 + more, width);
++                std::fill(row + edge[i] + 1, std::find(row + edge[i] + 1, end, 1), 1);
++            }
++        }
++    }
++}
++
++// The ink goes on for some samples to the right and for some pixels up.
++void smear_samples(Samples* samples, int width, int rows, int right, int up) {
++    const Samples old = *samples;
++    for (int i = 0; i < SkToInt(old.size()); ++i) {
++        for (int at = i; old[i] && at >= 0 && at >= i - up * rows * width; at -= rows * width) {
++            std::fill_n(samples->begin() + at, std::min(right + 1, width - i % width), 1);
++        }
++    }
++}
++
+ // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
+ struct EmojiSquare {
+     explicit EmojiSquare(float size)
+@@ -747,27 +1262,23 @@ public:
+         if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
+             SkMask::kBW_Format != fRec.fMaskFormat) {
+             fDoLinearMetrics = true;
+-            fExactOutlines = !fontations_ffi::hinting_reliant(*fOutlines);
++            const bool directWrite = fLibrary == SkFontationsLibrary::kDirectWrite;
++            fExactOutlines = directWrite || !fontations_ffi::hinting_reliant(*fOutlines);
+             fDirectWrite.fRenderSize = fScale.y();
+-            if (fLibrary == SkFontationsLibrary::kDirectWrite) {
+-                fDirectWrite = direct_write_mode(realTypeface, fRec, fScale.y(),
+-                                                 fSimulatedBold > 0);
+-            } else if (this->isLinearMetrics()) {
+-                fTracking = core_text_tracking(realTypeface, fScale.y());
+-            }
+-            if (!fExactOutlines || fDirectWrite.fBitmaps) {
++            fGlyphMatrix = SkMatrix::Concat(fRemainingMatrix, this->obliqueMatrix());
++            if (directWrite) {
++                fDirectWrite =
++                        direct_write_mode(realTypeface, fRec, fScale.y(), fRemainingMatrix,
++                                          fSimulatedBold > 0, fSimulatedOblique);
++                fHintingInstance = this->directWriteHints(
++                        fDirectWrite.fHintSize, !fDirectWrite.fBitmaps && !fDirectWrite.fBlack,
++                        fDirectWrite.fBoldOutline, fDirectWrite.fLetterSize, fGlyphMatrix);
++            } else if (!fExactOutlines) {
+                 fHintingInstance = fontations_ffi::make_mono_hinting_instance(
+-                        *fOutlines, fDirectWrite.fRenderSize, *fBridgeNormalizedCoords);
+-            } else if (fDirectWrite.fHints) {
+-                fHintingInstance = fontations_ffi::make_hinting_instance(
+-                        *fOutlines,
+-                        *fGlyphStyles,
+-                        fDirectWrite.fRenderSize,
+-                        *fBridgeNormalizedCoords,
+-                        false /* do_light_hinting */,
+-                        true /* do_lcd_antialiasing */,
+-                        false /* lcd_orientation_vertical */,
+-                        AutoHinting::ForceOff);
++                        *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
++            }
++            if (fLibrary == SkFontationsLibrary::kCoreText && this->isLinearMetrics()) {
++                fTracking = core_text_tracking(realTypeface, fScale.y());
+             }
+             return;
+         }
+@@ -1233,7 +1744,7 @@ protected:
+         return {};
+     }
+ 
+-    // The black pixels of a small bitmap as an outline. Its bold is a pixel to the right.
++    // The black pixels of a small bitmap as an outline.
+     SkPath pathOf(const fontations_ffi::BridgeBitmapGlyph& bitmap) const {
+         const fontations_ffi::BitmapMetrics metrics = fontations_ffi::bitmap_metrics(bitmap);
+         const rust::Slice<const uint8_t> data = fontations_ffi::alpha_mask_data(bitmap);
+@@ -1242,36 +1753,41 @@ protected:
+         for (int i = 0; width > 0 && i < SkToInt(data.size()); ++i) {
+             if (data[i]) {
+                 path.addRect(SkRect::MakeXYWH(metrics.inner_bearing_x + i % width,
+-                                              i / width - metrics.inner_bearing_y,
+-                                              fSimulatedBold > 0 ? 2 : 1, 1));
++                                              i / width - metrics.inner_bearing_y, 1, 1));
+             }
+         }
+         return path.detach();
+     }
+ 
+     // The outline that DirectWrite draws for a glyph, in the pixels of its mask.
+-    std::optional<SkPath> directWritePath(const SkGlyph& glyph) {
++    std::optional<SkPath> directWritePath(const SkGlyph& glyph, int* scanType = nullptr) {
+         const auto bitmap = this->smallBitmap(glyph.getGlyphID());
+-        fontations_ffi::BridgeScalerMetrics scalerMetrics;
++        fontations_ffi::BridgeScalerMetrics scalerMetrics = {.scan_type = -1};
+         std::optional<SkPath> path;
+         if (bitmap && fDirectWrite.fBitmaps) {
+-            path = pathOf(**bitmap).makeTransform(this->obliqueMatrix());
+-        } else if (fExactOutlines && !fDirectWrite.fHints) {
+-            path = exactPath(glyph.getGlyphID(), fDirectWrite.fRenderSize);
++            path = pathOf(**bitmap).makeTransform(fGlyphMatrix);
+         } else {
+-            path = generatePathForGlyphId(glyph.getGlyphID(), fDirectWrite.fRenderSize,
++            path = generatePathForGlyphId(glyph.getGlyphID(), fDirectWrite.fHintSize,
+                                           *fHintingInstance, scalerMetrics);
+         }
+         if (!path) {
+             return {};
+         }
+-        if (!bitmap || !fDirectWrite.fBitmaps) {
+-            path = this->simulateStyle(*path, fDirectWrite.fRenderSize);
++        if (scanType) {
++            *scanType = scalerMetrics.scan_type;
+         }
+-        SkMatrix matrix = fRemainingMatrix;
++        return path;
++    }
++
++    // The sample of its first pixel where a glyph begins. With a turn of 45 degrees, its points are
++    // 1/64 of a sample further to the right.
++    SkPoint firstSampleOf(const SkGlyph& glyph) const {
+         const SkVector offset = this->offsetOf(glyph);
+-        matrix.postTranslate(offset.fX, offset.fY);
+-        return path->tryMakeTransform(matrix);
++        const SkMatrix& m = fRemainingMatrix;
++        const bool isDiagonal = std::abs(m.getScaleX()) == std::abs(m.getSkewY()) ||
++                                std::abs(m.getSkewX()) == std::abs(m.getScaleY());
++        return {SkScalarRoundToScalar(offset.fX * fDirectWrite.fColumns) + isDiagonal / 64.0f,
++                SkScalarRoundToScalar(offset.fY * fDirectWrite.fRows)};
+     }
+ 
+     GlyphMetrics generateDirectWriteMetrics(const SkGlyph& glyph) {
+@@ -1279,24 +1795,25 @@ protected:
+         mx.extraBits = ScalerContextBits::DIRECTWRITE;
+         mx.advance = fRemainingMatrix.mapPoint({this->exactAdvance(glyph.getGlyphID()), 0});
+         if (const auto path = this->directWritePath(glyph)) {
+-            // The pixels that the samples of the outline reach.
+-            const SkRect ink = path->computeTightBounds();
+-            const auto past = [](float edge, int samples) {
+-                return std::ceil(std::ceil(edge * samples - 0.5f) / samples);
+-            };
+-            mx.bounds.fTop = -past(-ink.fTop, fDirectWrite.fRows);
+-            mx.bounds.fBottom = past(ink.fBottom, fDirectWrite.fRows);
+-            if (fDirectWrite.fGrey || fDirectWrite.fBlack) {
+-                const int columns = fDirectWrite.fBlack ? 1 : 4;
+-                mx.bounds.fLeft = -past(-ink.fLeft, columns);
+-                mx.bounds.fRight = past(ink.fRight, columns);
+-            } else {
+-                // The filter reaches a third of a pixel past a sample, and there are 6 in a pixel.
+-                constexpr float kReach = 0.25f + 1.0f / 256;
+-                mx.bounds.fLeft = std::floor(ink.fLeft - kReach);
+-                mx.bounds.fRight = std::ceil(ink.fRight + kReach);
+-            }
+-            if (ink.isEmpty() || mx.bounds.isEmpty()) {
++            // The pixels that the samples between the outermost points of the outline reach.
++            const SkRect ink = path->getBounds();
++            const int rows = fDirectWrite.fRows, columns = fDirectWrite.fColumns;
++            const SkPoint begin = this->firstSampleOf(glyph);
++            const float left = std::ceil(ink.fLeft * columns + begin.fX - 0.5f);
++            const float bottom = std::floor(ink.fBottom * rows + begin.fY - 0.5f);
++            // A stroke that has no sample gets the one on its right or above it.
++            const float right = std::max(std::floor(ink.fRight * columns + begin.fX - 0.5f), left);
++            const float top = std::min(std::ceil(ink.fTop * rows + begin.fY - 0.5f), bottom);
++            // The filter of ClearType goes a third of a pixel further.
++            const int reach = fDirectWrite.fGrey    ? 0
++                              : fDirectWrite.fBlack ? std::min(fDirectWrite.fBold, 1)
++                                                    : columns / 3;
++            mx.bounds.setLTRB(std::floor((left - reach) / columns),
++                              std::floor(top / rows) - std::max(fDirectWrite.fBold - 1, 0),
++                              std::floor((right + reach + fDirectWrite.fWide) / columns) + 1 +
++                                      fDirectWrite.fBold,
++                              std::floor(bottom / rows) + 1);
++            if (path->isEmpty()) {
+                 mx.bounds = SkRect::MakeEmpty();
+             }
+         }
+@@ -1328,40 +1845,61 @@ protected:
+             static_cast<uint16_t*>(row)[x] = SkPack888ToRGB16(r, g, b);
+         };
+ 
+-        const std::optional<SkPath> path = this->directWritePath(glyph);
+-        const int columns = fDirectWrite.fBlack ? 1 : fDirectWrite.fGrey ? 4 : 6;
++        int scanType = -1;
++        const std::optional<SkPath> path = this->directWritePath(glyph, &scanType);
++        int columns = fDirectWrite.fColumns;
+         const int rows = fDirectWrite.fRows;
+-        // One more pixel on both sides for the filter.
+-        SkBitmap samples;
+-        if (!path || !samples.tryAllocPixels(
+-                             SkImageInfo::MakeA8((width + 2) * columns, height * rows))) {
++        if (!path) {
+             return;
+         }
+-        samples.eraseColor(SK_ColorTRANSPARENT);
+-        SkCanvas canvas(samples);
+-        canvas.scale(columns, rows);
+-        canvas.translate(1 - glyph.left(), -glyph.top());
+-        canvas.drawPath(*path, SkPaint());
++        // One more pixel on both sides for the filter.
++        SkISize size = {(width + 2) * columns, height * rows};
++        const SkPoint origin = SkPoint::Make((glyph.left() - 1) * columns, glyph.top() * rows) -
++                               this->firstSampleOf(glyph);
++        Samples samples = covered_samples(*path, origin, columns, rows, size, scanType);
++        if (fDirectWrite.fBlack && fDirectWrite.fBold) {
++            // The bold of black letters has ClearType.
++            columns = 6;
++            size.fWidth *= columns;
++            Samples wide(size.area());
++            for (size_t i = 0; i < wide.size(); ++i) {
++                wide[i] = samples[i / columns];
++            }
++            samples = std::move(wide);
++        }
++        if (fDirectWrite.fBold && fDirectWrite.fRenderSize < 24.5f) {
++            embolden_samples(&samples, size.width(), columns);
++        } else if (fDirectWrite.fBold || fDirectWrite.fWide) {
++            smear_samples(&samples, size.width(), rows,
++                          fDirectWrite.fBold * columns + fDirectWrite.fWide,
++                          std::max(fDirectWrite.fBold - 1, 0));
++        }
+ 
+         const int parts = columns == 6 ? 3 : 1;
+         const int perPart = columns / parts;
+         std::vector<int> ink((width + 2) * parts);
++        auto sample = samples.cbegin();
+         for (int y = 0; y < height; ++y) {
+             std::fill(ink.begin(), ink.end(), 0);
+-            for (int row = y * rows; row < (y + 1) * rows; ++row) {
+-                for (int i = 0; i < samples.width(); ++i) {
+-                    ink[i / perPart] += *samples.getAddr8(i, row) != 0;
++            for (int row = 0; row < rows; ++row) {
++                // Of 36 in a pixel, the rows in the middle have more than the others.
++                static constexpr int kWeights[] = {4, 9, 10, 9, 4};
++                const int weight = rows == 5 ? kWeights[row] : 36 / rows;
++                for (int& part : ink) {
++                    for (int i = 0; i < perPart; ++i) {
++                        part += weight * *sample++;
++                    }
+                 }
+             }
+             for (int x = 0; x < width; ++x) {
+                 const int at = (x + 1) * parts;
+                 if (parts == 1) {
+-                    const U8CPU a = (ink[at] * 255 + columns * rows / 2) / (columns * rows);
++                    const U8CPU a = (ink[at] * 255 + columns * 18) / (columns * 36);
+                     put(x, y, a, a, a);
+                     continue;
+                 }
+                 const auto level = [&](int i) -> U8CPU {
+-                    return ((ink[i - 1] + ink[i] + ink[i + 1]) * 255 + 3 * rows) / (6 * rows);
++                    return ((ink[i - 1] + ink[i] + ink[i + 1]) * 255 + 108) / 216;
+                 };
+                 put(x, y, level(at), level(at + 1), level(at + 2));
+             }
+@@ -1494,33 +2032,42 @@ protected:
+     }
+ 
+     SkMatrix obliqueMatrix() const {
+-        return fSimulatedOblique ? SkMatrix::Skew(-SK_Scalar1 / 3, 0) : SkMatrix::I();
++        return fSimulatedOblique ? SkMatrix::Skew(-0x5700 / 65536.0f, 0) : SkMatrix::I();
+     }
+ 
+-    // The styles that DirectWrite makes for a font without such a face: the bold is a stroke and a
+-    // move of half of it.
+-    SkPath simulateStyle(const SkPath& path, float size) const {
+-        const float width = fSimulatedBold * size;
+-        SkStrokeRec stroke(SkStrokeRec::kFill_InitStyle);
+-        stroke.setStrokeStyle(width, true /* strokeAndFill */);
+-        stroke.setStrokeParams(SkPaint::kButt_Cap, SkPaint::kMiter_Join, SkPaint().getStrokeMiter());
+-        SkPathBuilder builder;
+-        if (width <= 0 || !stroke.applyToPath(&builder, path)) {
+-            return path.makeTransform(this->obliqueMatrix());
++    // Runs the programs of the font for a size as DirectWrite does it.
++    rust::Box<fontations_ffi::BridgeHintingInstance> directWriteHints(float size, bool clearType,
++                                                                      int bold, float textSize,
++                                                                      const SkMatrix& m) const {
++        return fontations_ffi::make_direct_write_hinting_instance(
++                *fOutlines, size, *fBridgeNormalizedCoords, clearType, fDirectWrite.fRows > 1,
++                fDirectWrite.fSnaps, bold, textSize,
++                {m.getScaleX(), -m.getSkewX(), -m.getSkewY(), m.getScaleY()});
++    }
++
++    // The outline that DirectWrite gives for a path, with the black and white hints of the size
++    // where a unit of the font is a pixel.
++    std::optional<SkPath> designPath(SkGlyphID glyphId, float size) {
++        if (!fDesignInstance) {
++            fDesignInstance = this->directWriteHints(
++                    fUnitsPerEm, false, fSimulatedBold > 0 ? simulated_bold(fUnitsPerEm) : 0,
++                    fUnitsPerEm, SkMatrix::I());
+         }
+-        SkMatrix matrix = this->obliqueMatrix();
+-        matrix.preTranslate(width / 2, -width / 2);
+-        return builder.detach().makeTransform(matrix);
++        fontations_ffi::BridgeScalerMetrics scalerMetrics;
++        const auto path =
++                generatePathForGlyphId(glyphId, fUnitsPerEm, **fDesignInstance, scalerMetrics);
++        return path ? path->tryMakeScale(size / fUnitsPerEm, size / fUnitsPerEm) : std::nullopt;
+     }
+ 
+     std::optional<GeneratedPath> generatePathImpl(SkGlyphID glyphId,
+                           fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
+         const float size = fExactOutlines ? fDirectWrite.fRenderSize : fScale.y();
+-        if (auto path = fExactOutlines ? exactPath(glyphId, size)
+-                                       : generatePathForGlyphId(glyphId, size,
+-                                                                *fHintingInstance, scalerMetrics)) {
+-            const SkMatrix& matrix = fRemainingMatrix;
+-            if (auto newpath = simulateStyle(*path, size).tryMakeTransform(matrix)) {
++        if (auto path = fLibrary == SkFontationsLibrary::kDirectWrite ? designPath(glyphId, size)
++                        : fExactOutlines                              ? exactPath(glyphId, size)
++                                         : generatePathForGlyphId(glyphId, size, *fHintingInstance,
++                                                                  scalerMetrics)) {
++            const SkMatrix matrix = SkMatrix::Concat(fRemainingMatrix, this->obliqueMatrix());
++            if (auto newpath = path->tryMakeTransform(matrix)) {
+                 return {{
+                     *newpath,
+                     !matrix.isIdentity()
+@@ -1664,6 +2211,7 @@ protected:
+ private:
+     SkVector fScale;
+     SkMatrix fRemainingMatrix;
++    SkMatrix fGlyphMatrix;  // for the outlines that DirectWrite draws, with the simulated slant
+     sk_sp<SkData> fFontData = nullptr;
+     const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
+     const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
+@@ -1672,6 +2220,7 @@ private:
+     const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
+     const SkSpan<const SkColor> fPalette;
+     rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
++    std::optional<rust::Box<fontations_ffi::BridgeHintingInstance>> fDesignInstance;
+     const SkFontationsLibrary fLibrary;
+     const float fUnitsPerEm;
+     // How much DirectWrite's bold grows a glyph, in em.
+diff --git a/third_party/skia/src/ports/fontations/src/ffi.rs b/third_party/skia/src/ports/fontations/src/ffi.rs
+index c9c8ef6198..de106daa37 100644
+--- a/third_party/skia/src/ports/fontations/src/ffi.rs
++++ b/third_party/skia/src/ports/fontations/src/ffi.rs
+@@ -38,8 +38,9 @@ use crate::{
+         num_color_stops, resolve_palette, BridgeColorStops,
+     },
+     hinting::{
+-        get_bridge_glyph_styles, hinting_reliant, make_hinting_instance,
+-        make_mono_hinting_instance, no_hinting_instance, BridgeGlyphStyles, BridgeHintingInstance,
++        get_bridge_glyph_styles, hinting_reliant, make_direct_write_hinting_instance,
++        make_hinting_instance, make_mono_hinting_instance, no_hinting_instance,
++        BridgeGlyphStyles, BridgeHintingInstance,
+     },
+     names::{
+         family_name, get_localized_strings, localized_name_next, postscript_name,
+@@ -96,6 +97,8 @@ pub mod ffi {
+         has_overlaps: bool,
+         has_adjusted_advance: bool,
+         adjusted_advance: f32,
++        /// What the glyph asks for strokes between two samples, as SCANTYPE has it, or -1.
++        scan_type: i32,
+     }
+ 
+     pub struct PaletteOverride {
+@@ -242,6 +245,19 @@ pub mod ffi {
+             lcd_orientation_vertical: bool,
+             autohinting_control: AutoHintingControl,
+         ) -> Box<BridgeHintingInstance>;
++        /// Hints as DirectWrite does in the mode NATURAL_SYMMETRIC, GDI_CLASSIC or NATURAL, or
++        /// without ClearType.
++        fn make_direct_write_hinting_instance(
++            outlines: &BridgeOutlineCollection,
++            size: f32,
++            coords: &BridgeNormalizedCoords,
++            clear_type: bool,
++            symmetric: bool,
++            gdi: bool,
++            bold: i32,
++            text_size: f32,
++            matrix: [f32; 4],
++        ) -> Box<BridgeHintingInstance>;
+         unsafe fn make_mono_hinting_instance<'a>(
+             outlines: &BridgeOutlineCollection,
+             size: f32,
+diff --git a/third_party/skia/src/ports/fontations/src/hinting.rs b/third_party/skia/src/ports/fontations/src/hinting.rs
+index 1158e04d8e..01d88551b0 100644
+--- a/third_party/skia/src/ports/fontations/src/hinting.rs
++++ b/third_party/skia/src/ports/fontations/src/hinting.rs
+@@ -111,6 +111,48 @@ pub unsafe fn make_hinting_instance<'a>(
+     Box::new(BridgeHintingInstance(hinting_instance))
+ }
+ 
++pub fn make_direct_write_hinting_instance(
++    outlines: &BridgeOutlineCollection,
++    size: f32,
++    coords: &BridgeNormalizedCoords,
++    clear_type: bool,
++    symmetric: bool,
++    gdi: bool,
++    bold: i32,
++    text_size: f32,
++    matrix: [f32; 4],
++) -> Box<BridgeHintingInstance> {
++    let mut hinting_instance = outlines.0.as_ref().and_then(|outlines| {
++        HintingInstance::new(
++            outlines,
++            Size::new(size),
++            &coords.normalized_coords,
++            HintingOptions {
++                engine: Engine::Interpreter,
++                target: if clear_type {
++                    Target::Smooth {
++                        mode: if matrix[0] == 0.0 && !symmetric {
++                            SmoothMode::DirectWriteVertical
++                        } else {
++                            SmoothMode::DirectWrite
++                        },
++                        symmetric_rendering: symmetric,
++                        preserve_linear_metrics: !gdi,
++                    }
++                } else {
++                    Target::DirectWriteMono
++                },
++            },
++        )
++        .ok()
++    });
++    if let Some(instance) = &mut hinting_instance {
++        let [xx, xy, yx, yy] = matrix;
++        instance.transform(bold, text_size, [[xx, xy], [yx, yy]]);
++    }
++    Box::new(BridgeHintingInstance(hinting_instance))
++}
++
+ pub unsafe fn make_mono_hinting_instance<'a>(
+     outlines: &BridgeOutlineCollection,
+     size: f32,
+diff --git a/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs b/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
+index fe792b944d..b4543d2e83 100644
+--- a/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
++++ b/third_party/skia/src/ports/fontations/src/verbs_points_pen.rs
+@@ -5,7 +5,7 @@
+ use skrifa::{
+     outline::{DrawSettings, OutlinePen},
+     prelude::Size,
+-    GlyphId,
++    DropoutControl, GlyphId,
+ };
+ 
+ use crate::{
+@@ -153,6 +153,13 @@ pub fn get_path_verbs_points(
+                         scaler_metrics.has_adjusted_advance,
+                         scaler_metrics.adjusted_advance,
+                     ) = metrics.advance_width.map_or((false, 0.0), |a| (true, a));
++                    scaler_metrics.scan_type = match metrics.dropout_control {
++                        DropoutControl::SimpleWithStubs => 0,
++                        DropoutControl::Simple => 1,
++                        DropoutControl::SmartWithStubs => 4,
++                        DropoutControl::Smart => 5,
++                        DropoutControl::Ignore => -1,
++                    };
+                     Some(())
+                 }
+             }
