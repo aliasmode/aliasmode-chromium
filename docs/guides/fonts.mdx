@@ -107,7 +107,7 @@ A default launch on a Linux host is a Windows persona, so on a Linux server the 
 
 A page sees the families that are on the persona's list and installed on the host. A missing family is absent, and nothing warns you. The browser does not fake a font it does not have. A Windows persona on a Linux host with no Windows fonts shows almost no fonts, which no real Windows machine does. Check the host after every new setup.
 
-The host's font engine draws the glyphs, so even with the real Windows files, text metrics can differ slightly from Windows. [Known gaps](/known-gaps#text-is-drawn-by-the-hosts-font-engine) covers this.
+With the real Windows files, a Windows persona measures and draws letters as DirectWrite does. [Known gaps](/known-gaps#text-is-drawn-by-the-hosts-font-engine) names the few that differ.
 
 iphey.com flags every composed persona as inconsistent because of the font filter, the macOS persona on a Mac included. [Known gaps](/known-gaps#iphey-and-the-font-filter) has the measurements.
 

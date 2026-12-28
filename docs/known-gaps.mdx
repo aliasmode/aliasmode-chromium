@@ -181,9 +181,9 @@ A persona shows only the listed fonts the host has, and nothing warns you when o
 
 ### Text is drawn by the host's font engine
 
-Even with the real Windows fonts, FreeType on Linux or CoreText on macOS draws the glyphs, so glyph edges and ink bounds can differ slightly from Windows. Line heights and font boxes follow Windows's rules under a Windows persona.
+On Linux and macOS, a Windows persona has the letters of DirectWrite, but for fonts with PostScript outlines, text that a transform stretches in one direction only, and Cambria from 12 to 17 px. There, glyph edges and ink bounds can differ slightly from Windows. The letters of a Linux persona on Windows or macOS are those of the host's font engine.
 
-**What to do.** Only a Windows host avoids it.
+**What to do.** Run a persona on a host of its own system where letters must be exact.
 
 ### A macOS persona off a Mac uses the host's generic fonts
 
