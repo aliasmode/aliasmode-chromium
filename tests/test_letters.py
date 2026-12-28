@@ -9,6 +9,8 @@ import pytest
 import harness
 
 LINUX = sys.platform.startswith("linux")
+# The contrast and gamma around which a Windows profile draws text on other systems: Chrome's own switches on Windows.
+WINDOWS_CURVE = ["--text-contrast=0.5", "--text-gamma=1.8"]
 FONTS = Path(__file__).resolve().parent / "fonts"
 
 # Stock Chrome 159: width, left, right, ascent and descent of a g b j x y 0 1 & \u00c5 by size, in pixels.
@@ -47,24 +49,27 @@ STOCK_PICTURES = {
     "12": [10, 44, 24, 58], "16": [10, 40, 29, 59], "17": [10, 39, 30, 59], "20": [10, 37, 31, 58],
     "24": [10, 35, 33, 58], "26": [10, 33, 35, 58], "31.5": [10, 28, 41, 59], "40": [10, 21, 49, 60],
 }
-# Stock Chrome 160 on Windows: width, left, right, ascent and descent of a word by its font, and the sum of its pixels.
+# Stock Chrome 160 on Windows with WINDOWS_CURVE: width, left, right, ascent and descent of a word by its font, and the
+# sum of its pixels.
 STOCK_WORDS = {
-    "8px": [44.844, 0, 45.371, 8, 2, "e7e092d7"],
-    "9.3px": [52.131, 0, 52.769, 9, 2, "d42acd35"],
-    "13.3333px": [74.721, 0, 75.602, 12, 3, "231fd51d"],
-    "17px": [95.293, -1, 95.664, 16, 4, "71621420"],
-    "24px": [134.531, -1, 135.113, 23, 5, "55911c56"],
-    "italic 8px": [44.844, 0, 45.371, 8, 2, "6c002ee4"],
-    "italic 13px": [72.871, 0, 73.978, 12, 3, "8fae035"],
-    "italic 21.7px": [121.639, -1, 122.794, 21, 5, "c5ecee32"],
-    "bold 9px": [50.449, 1, 52.292, 9, 3, "60dc0323"],
-    "bold 16px": [89.688, 0, 91.742, 16, 4, "fcb131d8"],
-    "bold italic 11px": [61.66, 1, 63.135, 11, 3, "6a5cb9e9"],
+    "8px": [44.844, 0, 45.371, 8, 2, "cd29225d"],
+    "9.3px": [52.131, 0, 52.769, 9, 2, "8c45d0a5"],
+    "13.3333px": [74.721, 0, 75.602, 12, 3, "fb00d045"],
+    "17px": [95.293, -1, 95.664, 16, 4, "c535afd0"],
+    "24px": [134.531, -1, 135.113, 23, 5, "7aa10cb6"],
+    "italic 8px": [44.844, 0, 45.371, 8, 2, "e1840592"],
+    "italic 13px": [72.871, 0, 73.978, 12, 3, "c88d15c1"],
+    "italic 21.7px": [121.639, -1, 122.794, 21, 5, "71febf4b"],
+    "bold 9px": [50.449, 1, 52.292, 9, 3, "a7a7e8ac"],
+    "bold 16px": [89.688, 0, 91.742, 16, 4, "4087c6be"],
+    "bold italic 11px": [61.66, 1, 63.135, 11, 3, "22a8b9"],
 }
 
 
 def _read(server, binary: str, system: str):
     args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
+    if sys.platform == "win32":
+        args += WINDOWS_CURVE
     return harness.read_page(server, binary, "letters.html", args)
 
 

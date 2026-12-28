@@ -18,11 +18,14 @@ part of it.
 SkScalerContext_Fontations takes the samples of such an outline itself: 6 for
 a pixel across, and 5 or 1 down, with the thin strokes that SCANTYPE asks for.
 The box of a letter is that of its samples. What DirectWrite does at each size,
-with the 'gasp' table of the font, is in direct_write_mode().
+with the 'gasp' table of the font, is in direct_write_mode(). Where the page
+gets the outline itself, as for strokeText() and the bold of web fonts, its
+curves are those that Skia makes of the ones of DirectWrite.
 
 Every number was measured on Windows. Not here: the thicker stems of fonts with
-PostScript outlines, letters that are stretched in one direction only, and
-Cambria from 12 to 17 px, whose small sizes GDI moves by a rule of its own.
+PostScript outlines, letters that are stretched in one direction only, bold ones
+that are mirrored or stand sideways in fonts with small bitmaps, and Cambria
+from 12 to 17 px and bold SimSun at 17.5 px, which GDI moves by rules of its own.
 
 Profiles of the system they run on do not change: they never have this target.
 
@@ -1977,10 +1980,10 @@ index ee9af28486..913384fd6b 100644
              .fvar()
              .map(|fvar| fvar.axis_count())
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 1b5ec3e7e2..042ae82aca 100644
+index 1b5ec3e7e2..9c354a36d9 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -15,22 +15,27 @@
+@@ -15,22 +15,28 @@
  #include "include/core/SkPathBuilder.h"
  #include "include/core/SkPictureRecorder.h"
  #include "include/core/SkStream.h"
@@ -1997,6 +2000,7 @@ index 1b5ec3e7e2..042ae82aca 100644
  #include "src/partition_alloc/raw_ref.h"
  #include "src/ports/SkTypeface_fontations_priv.h"
  #include "src/ports/fontations/src/skpath_bridge.h"
++#include "src/utils/SkFloatUtils.h"
  
  #include <algorithm>
 +#include <array>
@@ -2009,7 +2013,7 @@ index 1b5ec3e7e2..042ae82aca 100644
  #include <utility>
  #include <vector>
  
-@@ -258,13 +263,32 @@ struct DirectWriteMode {
+@@ -258,13 +264,33 @@ struct DirectWriteMode {
      bool fHintedWidths = false; // the instructions of the font change some of them
      float fLetterWidth = 0;     // in a font of one width, that of its letters, in units of the font
      bool fSnaps = false;        // glyphs begin at whole pixels
@@ -2019,7 +2023,8 @@ index 1b5ec3e7e2..042ae82aca 100644
 -    float fRenderSize = 0;
 +    int fColumns = 6;           // and from left to right
 +    float fRenderSize = 0;      // the size that Skia asks for
-+    float fLetterSize = 0;      // and the one that the letters get
++    float fPixels = 0;          // and the one of the small bitmaps and of whole widths
++    float fLetterSize = 0;      // the one that the letters get
 +    float fHintSize = 0;        // where the instructions of the font run
 +    bool fWide = false;         // a few families get a sixth of a pixel more
 +    int fBold = 0;              // the pixels that the simulated bold adds to the samples
@@ -2045,7 +2050,7 @@ index 1b5ec3e7e2..042ae82aca 100644
      DirectWriteMode mode;
      const bool axisAligned = isAxisAligned(rec);
      const DirectWriteSize found = direct_write_size(
-@@ -272,11 +296,12 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+@@ -272,11 +298,12 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
      const GaspRange& gasp = found.fGasp;
      mode.fRenderSize = found.fSize;
      if (found.fBitmaps) {
@@ -2063,7 +2068,14 @@ index 1b5ec3e7e2..042ae82aca 100644
          mode.fWholeWidths = true;
          const TableStart head(face, SkSetFourByteTag('h', 'e', 'a', 'd'), 18);
          mode.fHintedWidths = head.get(16, 2) & 16;
-@@ -291,17 +316,36 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+@@ -285,23 +312,44 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+         }
+         mode.fSnaps = axisAligned;
+         mode.fRows = 1;
+-        mode.fRenderSize = std::max(SkScalarRoundToScalar(found.fSize), 1.0f);
++        mode.fPixels = std::max(SkScalarRoundToScalar(found.fSize), 1.0f);
+     } else if (found.fHinted) {
+         mode.fRows = 1;
      } else if (gasp.fFound && gasp.fVersion >= 1) {
          mode.fRows = gasp.fFlags & GaspRange::kSymmetricSmoothing ? 5 : 1;
      }
@@ -2092,13 +2104,15 @@ index 1b5ec3e7e2..042ae82aca 100644
 +    // where a unit of the font is a pixel. A 'gasp' table of version 0 says nothing about
 +    // ClearType, and in one of version 1 a slanted letter is as large as its longest way.
 +    const bool level = matrix.getSkewY() == 0 || matrix.getScaleX() == 0;
++    const bool bitmaps = axisAligned && found.fBitmaps;
 +    const GaspRange fit =
 +            axisAligned ? gasp : gasp_range(face, SkScalarRoundToInt(size * matrix.getMaxScale()));
 +    const bool gridFit = level && rec.getHinting() != SkFontHinting::kNone &&
-+                         (found.fBitmaps || mode.fGrey || !fit.fTable || fit.fVersion < 1 ||
++                         (bitmaps || mode.fGrey || !fit.fTable || fit.fVersion < 1 ||
 +                          (fit.fFlags & GaspRange::kSymmetricGridfit));
-+    // Small letters and upright ones without grid fitting have whole sizes.
-+    const bool whole = gridFit ? mode.fRenderSize < 8.5f : axisAligned;
++    // Small letters and upright ones without grid fitting or in fonts with small bitmaps have
++    // whole sizes.
++    const bool whole = gridFit && !bitmaps ? mode.fRenderSize < 8.5f : axisAligned;
 +    mode.fLetterSize = whole ? std::max(SkScalarRoundToScalar(mode.fRenderSize), 1.0f)
 +                             : mode.fRenderSize;
 +    mode.fHintSize = gridFit ? mode.fLetterSize : face.getUnitsPerEm();
@@ -2108,10 +2122,59 @@ index 1b5ec3e7e2..042ae82aca 100644
      }
      if (rec.fFlags & SkScalerContext::kLinearMetrics_Flag ||
          face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T'))) {
-@@ -310,6 +354,477 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+@@ -310,6 +358,526 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
      return mode;
  }
  
++// Skia's path of an outline from DirectWrite, which gives curves with two control points. As
++// SkDWriteGeometrySink, takes them for a curve with one where rounding allows it.
++SkPath direct_write_path(const SkPath& path) {
++    const auto control = [](SkPoint end, SkPoint middle) {
++        constexpr float kThird = 0.33333334f, kTwoThirds = 0.6666666f;
++        return SkPoint{end.fX * kThird + middle.fX * kTwoThirds,
++                       end.fY * kThird + middle.fY * kTwoThirds};
++    };
++    const auto isQuad = [](float a, float b, float c, float d, float* middle) {
++        *middle = a + (b - a) * 3 / 2;
++        return SkFloatingPoint<float, 10>(*middle).AlmostEquals(
++                SkFloatingPoint<float, 10>((c - d) * 3 / 2 + d));
++    };
++    SkPathBuilder builder(path.getFillType());
++    SkPath::Iter iter(path, false);
++    while (const auto record = iter.next()) {
++        const SkSpan<const SkPoint> p = record->fPoints;
++        switch (record->fVerb) {
++            case SkPathVerb::kMove:
++                builder.moveTo(p[0]);
++                break;
++            case SkPathVerb::kLine:
++                builder.lineTo(p[1]);
++                break;
++            case SkPathVerb::kClose:
++                builder.close();
++                break;
++            case SkPathVerb::kQuad:
++            case SkPathVerb::kCubic: {
++                const bool cubic = record->fVerb == SkPathVerb::kCubic;
++                const SkPoint begin = p.front(), end = p.back();
++                const SkPoint a = cubic ? p[1] : control(begin, p[1]);
++                const SkPoint b = cubic ? p[2] : control(end, p[1]);
++                SkPoint middle;
++                if (isQuad(begin.fX, a.fX, b.fX, end.fX, &middle.fX) &&
++                    isQuad(begin.fY, a.fY, b.fY, end.fY, &middle.fY)) {
++                    builder.quadTo(middle, end);
++                } else {
++                    builder.cubicTo(a, b, end);
++                }
++                break;
++            }
++            default:
++                break;
++        }
++    }
++    return builder.detach();
++}
++
 +// The outline of a letter on a grid of samples as DirectWrite sees it, in whole numbers. The
 +// samples are at the multiples of 64, and y goes up.
 +class SampledOutline {
@@ -2586,7 +2649,7 @@ index 1b5ec3e7e2..042ae82aca 100644
  // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
  struct EmojiSquare {
      explicit EmojiSquare(float size)
-@@ -747,27 +1262,23 @@ public:
+@@ -747,27 +1315,23 @@ public:
          if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
              SkMask::kBW_Format != fRec.fMaskFormat) {
              fDoLinearMetrics = true;
@@ -2629,16 +2692,60 @@ index 1b5ec3e7e2..042ae82aca 100644
              }
              return;
          }
-@@ -1233,7 +1744,7 @@ protected:
+@@ -948,7 +1512,7 @@ public:
+         const bool bold = fSimulatedBold > 0 && units > 0 &&
+                           !exactPath(glyphId, fUnitsPerEm).value_or(SkPath()).isEmpty();
+         if (fDirectWrite.fWholeWidths) {
+-            units = this->wholeAdvance(glyphId, units) * fUnitsPerEm / fDirectWrite.fRenderSize;
++            units = this->wholeAdvance(glyphId, units) * fUnitsPerEm / fDirectWrite.fPixels;
+             return SkScalarRoundToScalar(SkScalarRoundToScalar(units) * fScale.y() / fUnitsPerEm);
+         }
+         units += bold ? std::round(fSimulatedBold * fUnitsPerEm) : 0;
+@@ -960,7 +1524,7 @@ public:
+     // width, a glyph as wide as two letters stays so.
+     float wholeAdvance(SkGlyphID glyphId, float units) {
+         const auto pixels = [&](float width) {
+-            return SkScalarRoundToScalar(width * fDirectWrite.fRenderSize / fUnitsPerEm);
++            return SkScalarRoundToScalar(width * fDirectWrite.fPixels / fUnitsPerEm);
+         };
+         const bool two = fDirectWrite.fLetterWidth > 0 && units == 2 * fDirectWrite.fLetterWidth;
+         float advance = two ? 2 * pixels(fDirectWrite.fLetterWidth) : pixels(units);
+@@ -971,7 +1535,7 @@ public:
+             const auto bitmap = this->smallBitmap(glyphId);
+             const float hinted = bitmap ? fontations_ffi::bitmap_metrics(**bitmap).advance
+                                         : SK_FloatNaN;
+-            if (fDirectWrite.fRenderSize < linearFrom && SkIsFinite(hinted)) {
++            if (fDirectWrite.fPixels < linearFrom && SkIsFinite(hinted)) {
+                 advance = hinted;
+             }
+         }
+@@ -1222,7 +1786,7 @@ protected:
+     // The small bitmap that the font has for a glyph at this size.
+     std::optional<rust::Box<fontations_ffi::BridgeBitmapGlyph>> smallBitmap(SkGlyphID glyphId) {
+         if (fDirectWrite.fWholeWidths) {
+-            const float ppem = fDirectWrite.fRenderSize;
++            const float ppem = fDirectWrite.fPixels;
+             rust::Box<fontations_ffi::BridgeBitmapGlyph> bitmap =
+                     fontations_ffi::bitmap_glyph(*fBridgeFontRef, glyphId, ppem);
+             if (fontations_ffi::has_alpha_mask(*bitmap) &&
+@@ -1233,7 +1797,15 @@ protected:
          return {};
      }
  
 -    // The black pixels of a small bitmap as an outline. Its bold is a pixel to the right.
++    // The box of a small bitmap.
++    static SkRect boxOf(const fontations_ffi::BridgeBitmapGlyph& bitmap) {
++        const fontations_ffi::BitmapMetrics metrics = fontations_ffi::bitmap_metrics(bitmap);
++        const fontations_ffi::AlphaBitmapSize size = fontations_ffi::alpha_mask_size(bitmap);
++        return SkRect::MakeXYWH(
++                metrics.inner_bearing_x, -metrics.inner_bearing_y, size.width, size.height);
++    }
++
 +    // The black pixels of a small bitmap as an outline.
      SkPath pathOf(const fontations_ffi::BridgeBitmapGlyph& bitmap) const {
          const fontations_ffi::BitmapMetrics metrics = fontations_ffi::bitmap_metrics(bitmap);
          const rust::Slice<const uint8_t> data = fontations_ffi::alpha_mask_data(bitmap);
-@@ -1242,36 +1753,41 @@ protected:
+@@ -1242,36 +1814,41 @@ protected:
          for (int i = 0; width > 0 && i < SkToInt(data.size()); ++i) {
              if (data[i]) {
                  path.addRect(SkRect::MakeXYWH(metrics.inner_bearing_x + i % width,
@@ -2693,7 +2800,7 @@ index 1b5ec3e7e2..042ae82aca 100644
      }
  
      GlyphMetrics generateDirectWriteMetrics(const SkGlyph& glyph) {
-@@ -1279,26 +1795,33 @@ protected:
+@@ -1279,26 +1856,39 @@ protected:
          mx.extraBits = ScalerContextBits::DIRECTWRITE;
          mx.advance = fRemainingMatrix.mapPoint({this->exactAdvance(glyph.getGlyphID()), 0});
          if (const auto path = this->directWritePath(glyph)) {
@@ -2713,10 +2820,15 @@ index 1b5ec3e7e2..042ae82aca 100644
 -                constexpr float kReach = 0.25f + 1.0f / 256;
 -                mx.bounds.fLeft = std::floor(ink.fLeft - kReach);
 -                mx.bounds.fRight = std::ceil(ink.fRight + kReach);
--            }
--            if (ink.isEmpty() || mx.bounds.isEmpty()) {
 +            // The pixels that the samples between the outermost points of the outline reach.
-+            const SkRect ink = path->getBounds();
++            SkRect ink = path->getBounds();
++            if (fDirectWrite.fBitmaps && path->isEmpty()) {
++                // A bitmap without ink, as that of a space, keeps all of its box.
++                if (const auto bitmap = this->smallBitmap(glyph.getGlyphID())) {
++                    ink = fGlyphMatrix.mapRect(boxOf(**bitmap));
++                }
+             }
+-            if (ink.isEmpty() || mx.bounds.isEmpty()) {
 +            const int rows = fDirectWrite.fRows, columns = fDirectWrite.fColumns;
 +            const SkPoint begin = this->firstSampleOf(glyph);
 +            const float left = std::ceil(ink.fLeft * columns + begin.fX - 0.5f);
@@ -2733,7 +2845,7 @@ index 1b5ec3e7e2..042ae82aca 100644
 +                              std::floor((right + reach + fDirectWrite.fWide) / columns) + 1 +
 +                                      fDirectWrite.fBold,
 +                              std::floor(bottom / rows) + 1);
-+            if (path->isEmpty()) {
++            if (path->isEmpty() && ink.isEmpty()) {
                  mx.bounds = SkRect::MakeEmpty();
              }
 +            // The samples of a letter of many megapixels, in a font with a wrong number of units in
@@ -2745,7 +2857,7 @@ index 1b5ec3e7e2..042ae82aca 100644
          }
          return mx;
      }
-@@ -1328,40 +1851,61 @@ protected:
+@@ -1328,40 +1918,61 @@ protected:
              static_cast<uint16_t*>(row)[x] = SkPack888ToRGB16(r, g, b);
          };
  
@@ -2823,14 +2935,13 @@ index 1b5ec3e7e2..042ae82aca 100644
                  };
                  put(x, y, level(at), level(at + 1), level(at + 2));
              }
-@@ -1494,33 +2038,42 @@ protected:
+@@ -1494,33 +2105,47 @@ protected:
      }
  
      SkMatrix obliqueMatrix() const {
 -        return fSimulatedOblique ? SkMatrix::Skew(-SK_Scalar1 / 3, 0) : SkMatrix::I();
-+        return fSimulatedOblique ? SkMatrix::Skew(-0x5700 / 65536.0f, 0) : SkMatrix::I();
-     }
- 
+-    }
+-
 -    // The styles that DirectWrite makes for a font without such a face: the bold is a stroke and a
 -    // move of half of it.
 -    SkPath simulateStyle(const SkPath& path, float size) const {
@@ -2841,6 +2952,9 @@ index 1b5ec3e7e2..042ae82aca 100644
 -        SkPathBuilder builder;
 -        if (width <= 0 || !stroke.applyToPath(&builder, path)) {
 -            return path.makeTransform(this->obliqueMatrix());
++        return fSimulatedOblique ? SkMatrix::Skew(-0x5700 / 65536.0f, 0) : SkMatrix::I();
++    }
++
 +    // Runs the programs of the font for a size as DirectWrite does it.
 +    rust::Box<fontations_ffi::BridgeHintingInstance> directWriteHints(float size, bool clearType,
 +                                                                      int bold, float textSize,
@@ -2855,9 +2969,12 @@ index 1b5ec3e7e2..042ae82aca 100644
 +    // where a unit of the font is a pixel.
 +    std::optional<SkPath> designPath(SkGlyphID glyphId, float size) {
 +        if (!fDesignInstance) {
-+            fDesignInstance = this->directWriteHints(
-+                    fUnitsPerEm, false, fSimulatedBold > 0 ? simulated_bold(fUnitsPerEm) : 0,
-+                    fUnitsPerEm, SkMatrix::I());
++            fDesignInstance =
++                    this->directWriteHints(fUnitsPerEm,
++                                           false,
++                                           fSimulatedBold > 0 ? simulated_bold(fUnitsPerEm) : 0,
++                                           fUnitsPerEm,
++                                           this->obliqueMatrix());
          }
 -        SkMatrix matrix = this->obliqueMatrix();
 -        matrix.preTranslate(width / 2, -width / 2);
@@ -2865,7 +2982,9 @@ index 1b5ec3e7e2..042ae82aca 100644
 +        fontations_ffi::BridgeScalerMetrics scalerMetrics;
 +        const auto path =
 +                generatePathForGlyphId(glyphId, fUnitsPerEm, **fDesignInstance, scalerMetrics);
-+        return path ? path->tryMakeScale(size / fUnitsPerEm, size / fUnitsPerEm) : std::nullopt;
++        const auto scaled =
++                path ? path->tryMakeScale(size / fUnitsPerEm, size / fUnitsPerEm) : std::nullopt;
++        return scaled ? std::optional(direct_write_path(*scaled)) : std::nullopt;
      }
  
      std::optional<GeneratedPath> generatePathImpl(SkGlyphID glyphId,
@@ -2874,18 +2993,17 @@ index 1b5ec3e7e2..042ae82aca 100644
 -        if (auto path = fExactOutlines ? exactPath(glyphId, size)
 -                                       : generatePathForGlyphId(glyphId, size,
 -                                                                *fHintingInstance, scalerMetrics)) {
--            const SkMatrix& matrix = fRemainingMatrix;
--            if (auto newpath = simulateStyle(*path, size).tryMakeTransform(matrix)) {
 +        if (auto path = fLibrary == SkFontationsLibrary::kDirectWrite ? designPath(glyphId, size)
 +                        : fExactOutlines                              ? exactPath(glyphId, size)
 +                                         : generatePathForGlyphId(glyphId, size, *fHintingInstance,
 +                                                                  scalerMetrics)) {
-+            const SkMatrix matrix = SkMatrix::Concat(fRemainingMatrix, this->obliqueMatrix());
+             const SkMatrix& matrix = fRemainingMatrix;
+-            if (auto newpath = simulateStyle(*path, size).tryMakeTransform(matrix)) {
 +            if (auto newpath = path->tryMakeTransform(matrix)) {
                  return {{
                      *newpath,
                      !matrix.isIdentity()
-@@ -1664,6 +2217,7 @@ protected:
+@@ -1664,6 +2289,7 @@ protected:
  private:
      SkVector fScale;
      SkMatrix fRemainingMatrix;
@@ -2893,7 +3011,7 @@ index 1b5ec3e7e2..042ae82aca 100644
      sk_sp<SkData> fFontData = nullptr;
      const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
      const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
-@@ -1672,6 +2226,7 @@ private:
+@@ -1672,6 +2298,7 @@ private:
      const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
      const SkSpan<const SkColor> fPalette;
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
