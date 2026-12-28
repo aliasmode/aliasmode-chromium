@@ -110,7 +110,7 @@ def page(binary, server, tmp_path):
     if not (MAC or FOLDER):
         pytest.skip("set ALIASMODE_MAC_FONTS to a folder with the fonts of macOS and their index")
     # The numbers are of a screen with one pixel per CSS pixel.
-    args = [*harness.switches(harness.Launch("macos", "42")), "--force-device-scale-factor=1", "--fingerprint-noise=2,text=0"]
+    args = [*harness.switches(harness.Launch("macos", "42")), "--force-device-scale-factor=1", "--fingerprint-noise=2,fonts=0,text=0"]
     if FOLDER and not MAC:
         args.append(f"--aliasmode-mac-fonts={FOLDER}")
     with sync_playwright() as playwright:

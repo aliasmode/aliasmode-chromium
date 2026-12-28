@@ -237,7 +237,7 @@ index ab4496e..18a5d9b 100644
    }
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index d697a9d..7eb185c 100644
+index d697a9d..b983194 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -22,6 +22,7 @@
@@ -248,7 +248,7 @@ index d697a9d..7eb185c 100644
  #include "src/core/SkPointPriv.h"
  #include "src/core/SkScopeExit.h"
  #include "src/partition_alloc/raw_ref.h"
-@@ -878,6 +879,207 @@ void smear_samples(Samples* samples, int width, int rows, int right, int up) {
+@@ -878,6 +879,208 @@ void smear_samples(Samples* samples, int width, int rows, int right, int up) {
      }
  }
  
@@ -425,7 +425,8 @@ index d697a9d..7eb185c 100644
 +        }
 +        std::vector<uint8_t> coverage;
 +        for (const double part : inside) {
-+            coverage.push_back(SkToU8(static_cast<int>(std::min(std::abs(part), 1.0) * 255 + 0.5)));
++            // Core Graphics cuts the rest off instead of rounding.
++            coverage.push_back(SkToU8(std::min(static_cast<int>(std::abs(part) * 256), 255)));
 +        }
 +        return coverage;
 +    }
@@ -456,7 +457,7 @@ index d697a9d..7eb185c 100644
  // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
  struct EmojiSquare {
      explicit EmojiSquare(float size)
-@@ -1166,6 +1368,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
+@@ -1166,6 +1369,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
  
  void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
      rec->useStrokeForFakeBold();
@@ -465,7 +466,7 @@ index d697a9d..7eb185c 100644
  
      if (fLibrary == SkFontationsLibrary::kFontations) {
          // See https://issues.skia.org/issues/396360753
-@@ -1186,31 +1390,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+@@ -1186,31 +1391,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
              h = SkFontHinting::kNone;
          }
          rec->setHinting(h);
@@ -527,7 +528,7 @@ index d697a9d..7eb185c 100644
      }
  }
  
-@@ -1241,6 +1461,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
+@@ -1241,6 +1462,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
  
  namespace {
  
@@ -539,7 +540,7 @@ index d697a9d..7eb185c 100644
  // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
  // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
  // units of the font.
-@@ -1249,10 +1474,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+@@ -1249,10 +1475,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
      if (!trak || typeface.getTableSize(SkSetFourByteTag('S', 'T', 'A', 'T')) == 0) {
          return 0;
      }
@@ -551,7 +552,7 @@ index d697a9d..7eb185c 100644
      const auto s16 = [&u16](size_t at) { return static_cast<int16_t>(u16(at)); };
      const auto fixed = [&](size_t at) { return s16(at) + u16(at + 2) / 65536.0f; };
      const size_t horizontal = u16(6);
-@@ -1330,8 +1552,11 @@ public:
+@@ -1330,8 +1553,11 @@ public:
                  fHintingInstance = fontations_ffi::make_mono_hinting_instance(
                          *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
              }
@@ -565,7 +566,7 @@ index d697a9d..7eb185c 100644
              }
              return;
          }
-@@ -1551,8 +1776,13 @@ protected:
+@@ -1551,8 +1777,13 @@ protected:
          static const constexpr value_type COLRv1 = 3;
          static const constexpr value_type BITMAP = 4;
          static const constexpr value_type DIRECTWRITE = 5;
@@ -579,7 +580,7 @@ index d697a9d..7eb185c 100644
      GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
          GlyphMetrics mx(glyph.maskFormat());
  
-@@ -1767,10 +1997,92 @@ protected:
+@@ -1767,10 +1998,92 @@ protected:
          } else {
              mx.extraBits = ScalerContextBits::PATH;
              mx.computeFromPath = true;
@@ -672,7 +673,7 @@ index d697a9d..7eb185c 100644
      // Where a glyph begins in its first pixel. Whole-pixel text begins at the nearest edge.
      SkVector offsetOf(const SkGlyph& glyph) const {
          if (!this->isSubpixel()) {
-@@ -1883,9 +2195,7 @@ protected:
+@@ -1883,9 +2196,7 @@ protected:
              if (path->isEmpty() && ink.isEmpty()) {
                  mx.bounds = SkRect::MakeEmpty();
              }
@@ -683,7 +684,7 @@ index d697a9d..7eb185c 100644
                  mx.extraBits = ScalerContextBits::PATH;
                  mx.computeFromPath = true;
              }
-@@ -2074,6 +2384,8 @@ protected:
+@@ -2074,6 +2385,8 @@ protected:
              this->generateImageFromPath(glyph, imageBuffer);
          } else if (format == ScalerContextBits::DIRECTWRITE) {
              this->generateDirectWriteImage(glyph, imageBuffer);
@@ -692,7 +693,7 @@ index d697a9d..7eb185c 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -2154,7 +2466,8 @@ protected:
+@@ -2154,7 +2467,8 @@ protected:
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
          SkASSERT(glyph.extraBits() == ScalerContextBits::PATH ||
@@ -702,7 +703,7 @@ index d697a9d..7eb185c 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -2307,6 +2620,7 @@ private:
+@@ -2307,6 +2621,7 @@ private:
      // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;
