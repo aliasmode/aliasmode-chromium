@@ -1,0 +1,488 @@
+Subject: [PATCH] fonts: a Windows profile varies fonts as DirectWrite does
+
+Most popular web fonts are variable: the file has a few designs, and every
+weight between them is computed. DirectWrite computes in its own way. It keeps
+the place on an axis in 16.16, not in 2.14. A point that has no movement of its
+own in a set takes one from its neighbors, cut to whole units. The sum of all
+sets is rounded to whole units, and only then the outline is scaled.
+
+A Windows profile on another system kept all fractions. Of 70 popular fonts 26%
+of the letters had other pixels than on Windows 11, and a text at bold could
+have another width.
+
+read-fonts now takes places in 16.16: a list with twice as many values as the
+font has axes, with what 2.14 lost in the second half. Only the text of such a
+profile has that list, so no other text changes.
+diff --git a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/fvar.rs b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/fvar.rs
+index d1d7e811d1..6451349b23 100644
+--- a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/fvar.rs
++++ b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/fvar.rs
+@@ -98,10 +98,20 @@ fn apply_avar_mappings<T>(
+     }
+ }
+ 
+-fn to_normalized_coords(fixed_coords: &[Fixed], normalized_coords: &mut [F2Dot14]) {
++fn to_normalized_coords(
++    fixed_coords: &[Fixed],
++    normalized_coords: &mut [F2Dot14],
++    lost: &mut [F2Dot14],
++) {
+     for (target_coord, coord) in normalized_coords.iter_mut().zip(fixed_coords.iter()) {
+         *target_coord = coord.to_f2dot14();
+     }
++    if lost.len() == fixed_coords.len() {
++        for (i, lost) in lost.iter_mut().enumerate() {
++            let rest = fixed_coords[i] - normalized_coords[i].to_fixed();
++            *lost = F2Dot14::from_bits(rest.to_bits() as i16);
++        }
++    }
+ }
+ 
+ impl<'a> Fvar<'a> {
+@@ -131,7 +141,9 @@ impl<'a> Fvar<'a> {
+     /// * The length of `normalized_coords` should equal the number of axes
+     ///   present in the this table. If the length is smaller, axes at
+     ///   out of bounds indices are ignored. If the length is larger, the
+-    ///   excess entries will be filled with zeros.
++    ///   excess entries will be filled with zeros. If it is twice the number
++    ///   of axes, the second half receives what 2.14 lost of each coordinate,
++    ///   in 1/65536.
+     ///
+     /// If the [`Avar`] table is provided, applies remapping of coordinates
+     /// according to the specification.
+@@ -144,7 +156,7 @@ impl<'a> Fvar<'a> {
+         normalized_coords.fill(F2Dot14::ZERO);
+         let axes = self.axes().unwrap_or_default();
+         let actual_len = axes.len().min(normalized_coords.len());
+-        let normalized_coords = &mut normalized_coords[..actual_len];
++        let (normalized_coords, lost) = normalized_coords.split_at_mut(actual_len);
+ 
+         let mut fixed_coords =
+             SmallVec::<[Fixed; MAX_INLINE_AVAR2_AXES]>::from_elem(Fixed::ZERO, actual_len);
+@@ -153,11 +165,11 @@ impl<'a> Fvar<'a> {
+         apply_avar_mappings(avar, fixed_coords, |coord| *coord, core::convert::identity);
+ 
+         let Some(avar) = avar else {
+-            to_normalized_coords(fixed_coords, normalized_coords);
++            to_normalized_coords(fixed_coords, normalized_coords, lost);
+             return;
+         };
+         if avar.version() == MajorMinor::VERSION_1_0 {
+-            to_normalized_coords(fixed_coords, normalized_coords);
++            to_normalized_coords(fixed_coords, normalized_coords, lost);
+             return;
+         }
+ 
+@@ -191,7 +203,7 @@ impl<'a> Fvar<'a> {
+             }
+         }
+ 
+-        to_normalized_coords(fixed_coords, normalized_coords);
++        to_normalized_coords(fixed_coords, normalized_coords, lost);
+     }
+ }
+ 
+diff --git a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/glyf.rs b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/glyf.rs
+index 31a2e85850..0f8a1a2545 100644
+--- a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/glyf.rs
++++ b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/glyf.rs
+@@ -190,6 +190,14 @@ pub trait PointCoord:
+     fn from_i32(x: i32) -> Self;
+     fn to_f32(self) -> f32;
+     fn midpoint(self, other: Self) -> Self;
++    /// Returns `self * a / b`, rounded once in 16.16.
++    fn times_ratio(self, a: Self, b: Self) -> Self {
++        self * a / b
++    }
++    /// Cuts the fraction in 16.16.
++    fn cut_to_whole(self) -> Self {
++        self
++    }
+ }
+ 
+ impl<'a> SimpleGlyph<'a> {
+@@ -825,6 +833,14 @@ impl PointCoord for Fixed {
+     fn midpoint(self, other: Self) -> Self {
+         Self::from_bits(midpoint_i32(self.to_bits(), other.to_bits()))
+     }
++
++    fn times_ratio(self, a: Self, b: Self) -> Self {
++        self.mul_div(a, b)
++    }
++
++    fn cut_to_whole(self) -> Self {
++        Self::from_bits(self.to_bits() / 0x10000 * 0x10000)
++    }
+ }
+ 
+ impl PointCoord for i32 {
+diff --git a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/gvar/deltas.rs b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/gvar/deltas.rs
+index 4fbadd8c12..8371d77785 100644
+--- a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/gvar/deltas.rs
++++ b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/gvar/deltas.rs
+@@ -14,7 +14,7 @@ use super::{GlyphDelta, GlyphVariationData, Gvar, GvarExtended, SelectedGvar};
+ use crate::{
+     tables::{
+         glyf::{PointCoord, PointFlags, PointMarker, PHANTOM_POINT_COUNT},
+-        variations::TupleVariation,
++        variations::{has_exact_places, TupleVariation},
+     },
+     types::{F2Dot14, Fixed, GlyphId, Point},
+     ReadError,
+@@ -207,6 +207,9 @@ impl GlyphVariationData<'_> {
+         D: PointCoord + From<C>,
+     {
+         check_simple_buffers(points, flags, buffers).ok()?;
++        // DirectWrite cuts a movement that follows from the neighbors to
++        // whole units, in each tuple.
++        let whole = has_exact_places(coords, self.axis_count as usize);
+         let DeltaBuffers { deltas, iup } = buffers;
+         self.accumulate_deltas(coords, scalars, deltas, |scalar, tuple, deltas| {
+             // Prepare the working buffer by converting the points to 16.16,
+@@ -220,10 +223,17 @@ impl GlyphVariationData<'_> {
+                 flag.clear_marker(PointMarker::HAS_DELTA);
+             }
+             tuple.accumulate_sparse_deltas(iup, flags, scalar)?;
+-            interpolate_deltas(points, flags, contours, &mut iup[..])
++            interpolate_deltas(points, flags, contours, &mut iup[..], whole)
+                 .ok_or(ReadError::OutOfBounds)?;
+-            for ((delta, point), iup_point) in deltas.iter_mut().zip(points).zip(iup.iter()) {
+-                *delta += *iup_point - point.map(D::from);
++            for (((delta, point), iup_point), flag) in
++                deltas.iter_mut().zip(points).zip(iup.iter()).zip(&*flags)
++            {
++                let moved = *iup_point - point.map(D::from);
++                *delta += if whole && !flag.has_marker(PointMarker::HAS_DELTA) {
++                    moved.map(D::cut_to_whole)
++                } else {
++                    moved
++                };
+             }
+             Ok(())
+         })
+@@ -336,7 +346,8 @@ fn zero<D: PointCoord>(deltas: &mut [Point<D>]) {
+ /// manner of the `IUP` hinting instruction.
+ ///
+ /// Points carrying an explicit delta are marked with [`PointMarker::HAS_DELTA`]
+-/// in `flags`. Each contour is handled independently.
++/// in `flags`. Each contour is handled independently. If `exact`, the division
++/// comes last, so that a whole result is whole.
+ ///
+ /// Modeled after the FreeType implementation:
+ /// <https://github.com/freetype/freetype/blob/bbfcd79eacb4985d4b68783565f4b494aa64516b/src/truetype/ttgxvar.c#L3881>
+@@ -345,6 +356,7 @@ fn interpolate_deltas<C, D>(
+     flags: &[PointFlags],
+     contours: &[u16],
+     out_points: &mut [Point<D>],
++    exact: bool,
+ ) -> Option<()>
+ where
+     C: PointCoord,
+@@ -367,6 +379,7 @@ where
+             points: points.get(range.clone())?,
+             flags: flags.get(range.clone())?,
+             out_points: out_points.get_mut(range)?,
++            exact,
+         }
+         .interpolate_untouched();
+     }
+@@ -386,6 +399,7 @@ where
+     points: &'a [Point<C>],
+     flags: &'a [PointFlags],
+     out_points: &'a mut [Point<D>],
++    exact: bool,
+ }
+ 
+ impl<C, D> Contour<'_, C, D>
+@@ -491,6 +505,8 @@ where
+                             coord + d1
+                         } else if coord >= in2 {
+                             coord + d2
++                        } else if self.exact {
++                            coord + d1 + (d2 - d1).times_ratio(coord - in1, in2 - in1)
+                         } else {
+                             out1 + (coord - in1) * scale
+                         };
+@@ -551,7 +567,7 @@ mod tests {
+         contours: &[u16],
+     ) -> Option<Vec<i32>> {
+         let (mut working, flags) = make_working_points_and_flags(points, deltas);
+-        interpolate_deltas(points, &flags, contours, &mut working)?;
++        interpolate_deltas(points, &flags, contours, &mut working, false)?;
+         Some(working.iter().map(|p| p.x.to_i32()).collect())
+     }
+ 
+@@ -561,7 +577,7 @@ mod tests {
+         // Single delta triggers a full contour shift.
+         let deltas = make_points(&[(20, -10), (0, 0), (0, 0)]);
+         let (mut working_points, flags) = make_working_points_and_flags(&points, &deltas);
+-        interpolate_deltas(&points, &flags, &[2], &mut working_points).unwrap();
++        interpolate_deltas(&points, &flags, &[2], &mut working_points, false).unwrap();
+         let expected = &[
+             Point::new(265, 620).map(Fixed::from_i32),
+             Point::new(280, 690).map(Fixed::from_i32),
+@@ -578,7 +594,7 @@ mod tests {
+         let points = make_points(&[(245, 630), (260, 700), (305, 680)]);
+         let deltas = make_points(&[(28, -62), (0, 0), (-42, -57)]);
+         let (mut working_points, flags) = make_working_points_and_flags(&points, &deltas);
+-        interpolate_deltas(&points, &flags, &[2], &mut working_points).unwrap();
++        interpolate_deltas(&points, &flags, &[2], &mut working_points, false).unwrap();
+         assert_eq!(
+             working_points[1],
+             Point::new(
+@@ -660,7 +676,7 @@ mod tests {
+         let points = make_points(&[(10, 0), (10, 5), (10, 10)]);
+         let deltas = make_points(&[(2, 0), (0, 0), (6, 0)]);
+         let (mut working, flags) = make_working_points_and_flags(&points, &deltas);
+-        interpolate_deltas(&points, &flags, &[2], &mut working).unwrap();
++        interpolate_deltas(&points, &flags, &[2], &mut working, false).unwrap();
+         // x: both references sit at 10 but move differently, so point 1 keeps
+         // its x. y: interpolated normally, and with no y deltas it stays at 5.
+         assert_eq!(working[1], Point::new(10, 5).map(Fixed::from_i32));
+diff --git a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/variations.rs b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/variations.rs
+index 0c6764431a..464f5ff92d 100644
+--- a/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/variations.rs
++++ b/third_party/rust/chromium_crates_io/vendor/read-fonts-v0_47/src/tables/variations.rs
+@@ -1361,6 +1361,24 @@ fn compute_scalar<'a>(
+     scalar_for(&peak, intermediate, coords)
+ }
+ 
++/// Returns the place on an axis in 16.16.
++///
++/// DirectWrite does not round it to 2.14. For the text of a Windows profile
++/// `coords` therefore holds a second value for each of the `axes`: what the
++/// first one lost, in 1/65536.
++fn place_on_axis(coords: &[F2Dot14], axis: usize, axes: usize) -> Fixed {
++    let place = coords.get(axis).copied().unwrap_or_default().to_fixed();
++    if !has_exact_places(coords, axes) {
++        return place;
++    }
++    place + Fixed::from_bits(coords[axes + axis].to_bits() as i32)
++}
++
++/// Returns true if `coords` holds the places on the axes in 16.16.
++pub(crate) fn has_exact_places(coords: &[F2Dot14], axes: usize) -> bool {
++    coords.len() == 2 * axes
++}
++
+ /// Computes the scalar for a peak at `coords`, interpolating over the tuple's
+ /// range if it states one.
+ ///
+@@ -1372,50 +1390,45 @@ pub(crate) fn scalar_for(
+     coords: &[F2Dot14],
+ ) -> Option<Fixed> {
+     let mut scalar = Fixed::ONE;
++    let axes = peak.len();
+     for (i, peak) in peak
+         .values
+         .iter()
+         .enumerate()
+         .filter(|(_, peak)| peak.get() != F2Dot14::ZERO)
+     {
+-        let coord = coords.get(i).copied().unwrap_or_default();
+-        if coord == F2Dot14::ZERO {
++        let coord = place_on_axis(coords, i, axes);
++        if coord == Fixed::ZERO {
+             return None;
+         }
+-        let peak = peak.get();
++        let peak = peak.get().to_fixed();
+         if peak == coord {
+             continue;
+         }
+         if let Some((inter_start, inter_end)) = &intermediate {
+-            let start = inter_start.get(i).unwrap_or_default();
+-            let end = inter_end.get(i).unwrap_or_default();
++            let start = inter_start.get(i).unwrap_or_default().to_fixed();
++            let end = inter_end.get(i).unwrap_or_default().to_fixed();
+             // A region that does not enclose its own peak, or that straddles
+             // the default, is invalid and contributes a factor of one. This
+             // mirrors the OpenType algorithm and the sibling scalar
+             // computations (`compute_scalar_f32`, `VariationRegion::compute_scalar`);
+             // without it a malformed region interpolates where it should be
+             // skipped.
+-            if start > peak || peak > end || (start < F2Dot14::ZERO && end > F2Dot14::ZERO) {
++            if start > peak || peak > end || (start < Fixed::ZERO && end > Fixed::ZERO) {
+                 continue;
+             }
+             if coord <= start || coord >= end {
+                 return None;
+             }
+-            let coord = coord.to_fixed();
+-            let peak = peak.to_fixed();
+             if coord < peak {
+-                let start = start.to_fixed();
+                 scalar = scalar.mul_div(coord - start, peak - start);
+             } else {
+-                let end = end.to_fixed();
+                 scalar = scalar.mul_div(end - coord, end - peak);
+             }
+         } else {
+-            if coord < peak.min(F2Dot14::ZERO) || coord > peak.max(F2Dot14::ZERO) {
++            if coord < peak.min(Fixed::ZERO) || coord > peak.max(Fixed::ZERO) {
+                 return None;
+             }
+-            let coord = coord.to_fixed();
+-            let peak = peak.to_fixed();
+             scalar = scalar.mul_div(coord, peak);
+         }
+     }
+@@ -1666,24 +1679,24 @@ impl<'a> VariationRegion<'a> {
+     pub fn compute_scalar(&self, coords: &[F2Dot14]) -> Fixed {
+         const ZERO: Fixed = Fixed::ZERO;
+         let mut scalar = Fixed::ONE;
++        let axes = self.region_axes().len();
+         for (i, peak, axis_coords) in self.active_region_axes() {
+             // A coordinate pinned to the peak contributes a factor of one,
+             // whatever the rest of the axis says: if the axis is invalid or
+             // the peak sits at an edge, the outcome is `continue` on every
+-            // path below. Checking it first, in raw 2.14, skips the start
+-            // and end reads and their conversions for the common case of an
+-            // instance sitting on a region's corner.
+-            let raw_coord = coords.get(i).copied().unwrap_or_default();
+-            if raw_coord == peak {
++            // path below. Checking it first skips the start and end reads
++            // for the common case of an instance sitting on a region's
++            // corner.
++            let coord = place_on_axis(coords, i, axes);
++            let peak = peak.to_fixed();
++            if coord == peak {
+                 continue;
+             }
+-            let peak = peak.to_fixed();
+             let start = axis_coords.start_coord.get().to_fixed();
+             let end = axis_coords.end_coord.get().to_fixed();
+             if start > peak || peak > end || start < ZERO && end > ZERO {
+                 continue;
+             }
+-            let coord = raw_coord.to_fixed();
+             if coord < start || coord > end {
+                 return ZERO;
+             } else if coord < peak {
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+index 7cb2413337..871a6d4354 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+@@ -775,6 +775,13 @@ impl Scaler for FreeTypeScaler<'_> {
+             {
+                 have_deltas = true;
+             }
++            if self.hinter.is_some_and(HintInstance::is_direct_write) && have_deltas {
++                // DirectWrite rounds to whole units before it scales.
++                for (unscaled, delta) in unscaled.iter_mut().zip(self.memory.deltas.iter()) {
++                    *unscaled += delta.map(Fixed::to_i32);
++                }
++                have_deltas = false;
++            }
+         }
+         let ins = glyph.instructions();
+         let is_hinted = self.is_hinted;
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index f2596d9343..ac7b42e4a3 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -106,13 +106,16 @@ static_assert(sizeof(fontations_ffi::SkiaDesignCoordinate) ==
+ 
+ rust::Box<fontations_ffi::BridgeNormalizedCoords> make_normalized_coords(
+         fontations_ffi::BridgeFontRef const& bridgeFontRef,
+-        const SkFontArguments::VariationPosition& variationPosition) {
++        const SkFontArguments::VariationPosition& variationPosition,
++        SkFontationsLibrary library) {
+     // Cast is safe because of static_assert matching the structs above.
+     rust::Slice<const fontations_ffi::SkiaDesignCoordinate> coordinates(
+             reinterpret_cast<const fontations_ffi::SkiaDesignCoordinate*>(
+                     variationPosition.coordinates),
+             variationPosition.coordinateCount);
+-    return resolve_into_normalized_coords(bridgeFontRef, coordinates);
++    return library == SkFontationsLibrary::kDirectWrite
++                   ? resolve_into_exact_coords(bridgeFontRef, coordinates)
++                   : resolve_into_normalized_coords(bridgeFontRef, coordinates);
+ }
+ 
+ SkMatrix SkMatrixFromFontationsTransform(const fontations_ffi::Transform& transformArg) {
+@@ -1292,7 +1295,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
+     }
+ 
+     rust::Box<fontations_ffi::BridgeNormalizedCoords> normalizedCoords =
+-            make_normalized_coords(*bridgeFontRef, variationPosition);
++            make_normalized_coords(*bridgeFontRef, variationPosition, library);
+     SkFontStyle style;
+     fontations_ffi::BridgeFontStyle fontStyle;
+     if (fontations_ffi::get_font_style(*bridgeFontRef, *normalizedCoords, fontStyle)) {
+@@ -2765,7 +2768,8 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+     fusedArgs.setPalette(args.getPalette());
+ 
+     rust::cxxbridge1::Box<fontations_ffi::BridgeNormalizedCoords> normalized_args =
+-            make_normalized_coords(*fBridgeFontRef, fusedArgs.getVariationDesignPosition());
++            make_normalized_coords(
++                    *fBridgeFontRef, fusedArgs.getVariationDesignPosition(), fLibrary);
+ 
+     if (!fontations_ffi::normalized_coords_equal(*normalized_args, *fBridgeNormalizedCoords)) {
+         return MakeFromData(fFontData, fusedArgs, fSimulations, fLibrary);
+diff --git a/third_party/skia/src/ports/fontations/src/base.rs b/third_party/skia/src/ports/fontations/src/base.rs
+index f4de48a3e8..c8816d9a9a 100644
+--- a/third_party/skia/src/ports/fontations/src/base.rs
++++ b/third_party/skia/src/ports/fontations/src/base.rs
+@@ -369,6 +369,23 @@ pub fn num_named_instances(font_ref: &BridgeFontRef) -> usize {
+ pub fn resolve_into_normalized_coords(
+     font_ref: &BridgeFontRef,
+     design_coords: &[SkiaDesignCoordinate],
++) -> Box<BridgeNormalizedCoords> {
++    resolve_coords(font_ref, design_coords, 1)
++}
++
++/// Keeps the places on the axes in 16.16, as DirectWrite does. For that read-fonts takes a second
++/// value for each axis.
++pub fn resolve_into_exact_coords(
++    font_ref: &BridgeFontRef,
++    design_coords: &[SkiaDesignCoordinate],
++) -> Box<BridgeNormalizedCoords> {
++    resolve_coords(font_ref, design_coords, 2)
++}
++
++fn resolve_coords(
++    font_ref: &BridgeFontRef,
++    design_coords: &[SkiaDesignCoordinate],
++    values_per_axis: usize,
+ ) -> Box<BridgeNormalizedCoords> {
+     let variation_tuples = design_coords
+         .iter()
+@@ -385,9 +402,12 @@ pub fn resolve_into_normalized_coords(
+                         user_coord.value,
+                     )
+                 }));
++            let mut normalized_coords = Location::new(f.axes().len() * values_per_axis);
++            f.axes()
++                .location_to_slice(variation_tuples, normalized_coords.coords_mut());
+             Some(BridgeNormalizedCoords {
+                 filtered_user_coords: f.axes().filter(merged_defaults_with_user).collect(),
+-                normalized_coords: f.axes().location(variation_tuples),
++                normalized_coords,
+             })
+         })
+         .unwrap_or_default();
+diff --git a/third_party/skia/src/ports/fontations/src/ffi.rs b/third_party/skia/src/ports/fontations/src/ffi.rs
+index de106daa37..5dbbeea6ca 100644
+--- a/third_party/skia/src/ports/fontations/src/ffi.rs
++++ b/third_party/skia/src/ports/fontations/src/ffi.rs
+@@ -25,7 +25,8 @@ use crate::{
+         get_skia_metrics, get_unscaled_metrics, has_any_color_table, is_embeddable, is_fixed_pitch,
+         is_script_style, is_serif_style, is_subsettable, italic_angle, lookup_glyph_or_zero,
+         make_font_ref, make_mapping_index, normalized_coords_equal, num_axes, num_glyphs,
+-        num_named_instances, outline_format, populate_axes, resolve_into_normalized_coords,
++        num_named_instances, outline_format, populate_axes, resolve_into_exact_coords,
++        resolve_into_normalized_coords,
+         table_data, table_tags, unhinted_advance_width_or_zero, units_per_em_or_zero,
+         variation_position, BridgeFontRef, BridgeMappingIndex, BridgeNormalizedCoords,
+         BridgeOutlineCollection,
+@@ -379,6 +380,10 @@ pub mod ffi {
+             font_ref: &BridgeFontRef,
+             design_coords: &[SkiaDesignCoordinate],
+         ) -> Box<BridgeNormalizedCoords>;
++        fn resolve_into_exact_coords(
++            font_ref: &BridgeFontRef,
++            design_coords: &[SkiaDesignCoordinate],
++        ) -> Box<BridgeNormalizedCoords>;
+ 
+         fn normalized_coords_equal(a: &BridgeNormalizedCoords, b: &BridgeNormalizedCoords) -> bool;
+ 

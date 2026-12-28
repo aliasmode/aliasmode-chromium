@@ -257,3 +257,5 @@
 0270-compose-a-windows-profile-has-the-fonts-of-its-language.patch
 0271-fonts-the-letters-of-a-windows-profile-have-the-pixels-of-directwrite.patch
 0272-fonts-the-letters-of-a-macos-profile-have-the-pixels-of-core-graphics.patch
+0273-fonts-a-windows-profile-varies-fonts-as-directwrite-does.patch
+0274-fonts-a-macos-profile-varies-fonts-as-core-text-does.patch

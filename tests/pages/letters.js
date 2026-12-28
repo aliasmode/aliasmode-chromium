@@ -36,18 +36,31 @@ const read = async () => {
     ink[font] = [["filled"], ["thin"], ["thin", true], ["outlined"]].map(([how, alpha]) =>
       draw(font, how, alpha).getImageData(0, 0, 300, 150).data.reduce((sum, value, i) => sum + (i % 4 ? 0 : 255 - value), 0) / 255);
   }
-  // How high the "o" and the "X" of a font are, two bars with these names.
-  document.fonts.add(await new FontFace("Bars", "url(bars.ttf)").load());
+  // How high the "o" and the "X" of a font are, two bars with these names. In "Capitals" the "o" is higher than the "X", as
+  // in fonts of capitals; at 650 it is lower, and the "X" ends between two whole units.
+  for (const name of ["Bars", "Capitals"])
+    document.fonts.add(await new FontFace(name, `url(${name.toLowerCase()}.ttf)`, { weight: "400 900" }).load());
   const heights = {};
-  for (const how of ["thin", "filled"]) {
-    heights[how] = Array.from({ length: 12 }, (_, i) => [..."oX"].map((letter) => {
+  for (const font of ["Bars", "Capitals", "650 Capitals"]) for (const how of ["thin", "filled"]) {
+    const [name, weight = 400] = font.split(" ").reverse();
+    heights[`${font}, ${how}`] = Array.from({ length: 12 }, (_, i) => [..."oX"].map((letter) => {
       const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      o.font = `${i + 7}px Bars`;
+      o.font = `${weight} ${i + 7}px ${name}`;
       o.textRendering = how === "thin" ? "geometricPrecision" : "auto";
       o.fillText(letter, 0, 30);
       return o.getImageData(Math.round(0.28 * (i + 7)), 0, 1, 30).data.reduce((sum, value, k) => sum + (k % 4 === 3 ? value : 0), 0) / 255;
     }));
   }
+  // A variable font of 32 units at a weight between its two designs: the width and the ink of two letters.
+  document.fonts.add(await new FontFace("Steps", "url(steps.ttf)", { weight: "400 900" }).load());
+  const varied = [..."ab"].map((letter) => {
+    const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    o.font = "550 32px Steps";
+    o.fillText(letter, 10, 40);
+    return [o.measureText(letter).width, o.getImageData(0, 0, 64, 64).data.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255];
+  });
+  c.font = "550 100px Capitals";
+  const between = c.measureText("X").width;
   const coloured = (alpha) => {
     const o = document.createElement("canvas").getContext("2d", { alpha, willReadFrequently: true });
     o.fillStyle = "#fff";
@@ -79,6 +92,6 @@ const read = async () => {
       return [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
     });
   }
-  return { boxes, words, ink, heights, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  return { boxes, words, ink, heights, varied, between, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));
