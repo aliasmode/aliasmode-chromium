@@ -1,0 +1,85 @@
+Subject: [PATCH] webrtc: only a public STUN server answers for the given address
+
+Behind a proxy that carries no UDP, 0164 answered every STUN server of a page
+with the address from --fingerprint-webrtc-ip and sent nothing. The owner of a
+server knows who asked it, so a page with a server of its own could tell that
+the answer never came from there. So could a page that named a server that does
+not exist.
+
+Now only Google's public STUN servers answer. Most sites that read a visitor's
+public address ask one of these, and none of them can see who asked it. Any
+other server stays silent, as in a network that carries no UDP to it: its
+request times out, and the page gets the icecandidateerror of stock Chrome.
+Each server fails for itself, so each has an address of its own that is never
+contacted.
+
+diff --git a/third_party/webrtc/p2p/client/basic_port_allocator.cc b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+index d372cff..2fecfc3 100644
+--- a/third_party/webrtc/p2p/client/basic_port_allocator.cc
++++ b/third_party/webrtc/p2p/client/basic_port_allocator.cc
+@@ -388,6 +388,23 @@ bool NeverResolves(absl::string_view hostname) {
+   return false;
+ }
+ 
++// Whether `hostname` is one of Google's public STUN servers. Only these answer
++// for the given address: no page can see who asked one, but a page that runs a
++// server of its own can.
++bool IsPublicStunServer(absl::string_view hostname) {
++  return absl::EndsWithIgnoreCase(hostname, ".l.google.com");
++}
++
++// The address `n` places after `address`.
++IPAddress AddressAfter(const IPAddress& address, int n) {
++  if (address.family() == AF_INET) {
++    return IPAddress(address.v4AddressAsHostOrderInteger() + n);
++  }
++  in6_addr ip = address.ipv6_address();
++  ip.s6_addr[15] += n;
++  return IPAddress(ip);
++}
++
+ // A local port in the allocator's range, or one that the claimed system would
+ // give out when it sets none: a random one on macOS and Linux, and on Windows
+ // the next one, or the one after it when another program was faster.
+@@ -1705,18 +1722,26 @@ void AllocationSequence::CreateUDPPorts() {
+                       })) {
+     // A STUN server named by host name keeps the name, which the candidate's
+     // url carries, and gets an address that is never contacted, so no name is
+-    // looked up. The given address is public, so no local network access
+-    // permission is asked for it. A name that never resolves stays unresolved
+-    // (0190): the port looks it up as stock Chrome does, the lookup fails and
+-    // the page gets the same icecandidateerror, where an answer from such a
+-    // server would name this browser.
++    // looked up. The given address and those after it are public, so no local
++    // network access permission is asked for them. A name that never resolves
++    // stays unresolved (0190): the port looks it up as stock Chrome does, the
++    // lookup fails and the page gets the same icecandidateerror, where an
++    // answer from such a server would name this browser. A server that stays
++    // silent has an address of its own (0275), so its request times out alone.
+     ServerAddresses servers;
++    ServerAddresses answering;
++    int silent = 0;
+     if (config_) {
+       for (SocketAddress server : config_->StunServers()) {
++        const bool answers = IsPublicStunServer(server.hostname());
+         if (server.IsUnresolvedIP() && !NeverResolves(server.hostname())) {
+-          server.SetResolvedIP(*reflexive);
++          server.SetResolvedIP(answers ? *reflexive
++                                       : AddressAfter(*reflexive, ++silent));
+         }
+         servers.insert(server);
++        if (answers) {
++          answering.insert(server);
++        }
+       }
+     }
+     // Without adapter enumeration the socket is bound to the any-address. The
+@@ -1738,7 +1763,7 @@ void AllocationSequence::CreateUDPPorts() {
+     udp_socket_ = std::make_unique<SyntheticUdpSocket>(
+         session_->network_thread(),
+         SocketAddress(network_->GetBestIP(), local_port), machine_address,
+-        SocketAddress(*reflexive, local_port), servers,
++        SocketAddress(*reflexive, local_port), answering,
+         allocator.synthetic_stun_round_trip());
+     udp_socket_->RegisterReceivedPacketCallback(
+         [&](AsyncPacketSocket* socket, const ReceivedIpPacket& packet) {

@@ -1,6 +1,7 @@
 """--fingerprint-webrtc-ip behind a proxy that carries no UDP: a page reads what Google Chrome shows on a
 computer whose router has that public address, nothing leaves the computer for it, and what the page
-itself put in stays as it was.
+itself put in stays as it was. Only a public STUN server gives the address. One that the page runs itself
+stays silent.
 
 The same page runs in Google Chrome without a proxy when CHROME_BIN names one, or google-chrome is on the
 PATH. Its STUN server is a local one that answers with the given address, as behind such a router.
@@ -31,6 +32,8 @@ import pytest
 import harness
 
 GIVEN = "198.51.100.77"
+#: One of the servers that give it. Nobody asks this one.
+PUBLIC_STUN = "stun:stun.l.google.com:19302"
 #: Where the private address of a profile lies.
 HOME = ipaddress.ip_network("192.168.0.0/23")
 #: What a launch differs in. "microphone": the page may use it, which lets Chrome show the addresses of the
@@ -159,7 +162,8 @@ def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path |
                "--headless=new"]
     if "no-mdns" in traits:
         command.append("--disable-features=WebRtcHideLocalIpsWithMdns")
-    query = {"token": token, "stun": network.stun_url, "unknown": unknown, "remoteName": names["remote"],
+    stun = PUBLIC_STUN if proxy else network.stun_url
+    query = {"token": token, "stun": stun, "own": network.stun_url, "unknown": unknown, "remoteName": names["remote"],
              "stunName": f"stun:{names['stun']}:3478", "turnName": f"turn:{names['turn']}:3478?transport=tcp"}
     if proxy:
         command.append(f"--proxy-server={network.proxy}")
@@ -167,7 +171,7 @@ def run(server, command: list[str], traits: set[str], proxy: bool, trace: Path |
     if harness._sandbox_unavailable():
         command.append("--no-sandbox")
     if page:
-        page = page.replace("STUN", network.stun_url).replace("REPORT", f"{server.origin}/?token={token}")
+        page = page.replace("STUN", stun).replace("REPORT", f"{server.origin}/?token={token}")
         command.append("data:text/html," + quote(page))
     else:
         command.append(f"{server.origin}/webrtc-address.html?{urlencode(query)}")
@@ -239,6 +243,17 @@ def test_candidates(launch):
         # The default route, by its address in place of a name.
         expected = [HIDDEN[0].replace("NAME", "HOST"), HIDDEN[1].replace("0.0.0.0 rport 0", "HOST rport P")]
     assert found == expected
+
+
+def test_a_server_of_the_page_stays_silent(launch):
+    """Its owner can see that nobody asked it. It holds up no public one next to it, and no error comes before the
+    request has timed out."""
+    if launch.chrome:
+        pytest.skip("runs without a proxy")
+    own, both = launch.result["own"], launch.result["both"]
+    assert own["seen"] and all(" typ host" in entry["candidate"] for entry in own["seen"])
+    assert [entry["url"] for entry in both["seen"] if " typ srflx" in entry["candidate"]] == [PUBLIC_STUN]
+    assert GIVEN not in json.dumps(own) and not own["errors"] and not both["errors"]
 
 
 def test_without_a_stun_server_there_is_no_public_address(launch):

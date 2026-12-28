@@ -1,7 +1,7 @@
 // Reads every place a page finds a WebRTC address: icecandidate, icecandidateerror, the
 // SDP with its c= line, getStats(), RTCIceTransport and a remote description, then
 // connects two peer connections of the page. Posts it all to /result.
-// tests/test_webrtc_address.py loads it with ?token=, &stun=, &turn=, &stunName= and &turnName=
+// tests/test_webrtc_address.py loads it with ?token=, &stun=, &own=, &turn=, &stunName= and &turnName=
 // (server URLs), &unknown=, an mDNS name that nobody has, and &remoteName=, a host name that
 // does not resolve.
 
@@ -10,7 +10,7 @@ const token = query.get("token");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const connectionLines = (sdp) => sdp.match(/^c=.*$/gm) || [];
 
-async function gather(iceServers = []) {
+async function gather(iceServers = [], wait = 8000) {
   const pc = new RTCPeerConnection({ iceServers });
   const seen = [];
   const errors = [];
@@ -20,11 +20,11 @@ async function gather(iceServers = []) {
     pc.onicecandidate = ({ candidate }) => {
       if (!candidate) return resolve();
       seen.push({ candidate: candidate.candidate, address: candidate.address, related: candidate.relatedAddress,
-        lines: connectionLines(pc.localDescription.sdp) });
+        url: candidate.url, lines: connectionLines(pc.localDescription.sdp) });
     };
   });
   await pc.setLocalDescription(await pc.createOffer());
-  await Promise.race([done, sleep(8000)]);
+  await Promise.race([done, sleep(wait)]);
   const stats = [...(await pc.getStats()).values()].filter((entry) => entry.type === "local-candidate")
     .map((entry) => ({ type: entry.candidateType, protocol: entry.protocol, address: entry.address,
       related: entry.relatedAddress ?? null }));
@@ -70,7 +70,11 @@ async function connect() {
 (async () => {
   let values;
   try {
+    // A server that stays silent holds gathering for 40 seconds.
+    const [own, both] = await Promise.all([[query.get("own")], [query.get("own"), query.get("stun")]]
+      .map((urls) => gather([{ urls }], 2500)));
     values = {
+      own, both,
       gather: await gather(),
       stun: await gather([{ urls: query.get("stun") }]),
       unresolved: await gather([{ urls: query.get("stunName") }]),
