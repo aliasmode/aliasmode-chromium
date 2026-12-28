@@ -55,8 +55,9 @@ HALVES = {"15px 'PT Sans'": [13, 4], "20px AppleGothic": [18, 6], "100px Hercula
 # font without an "x", and no capitals in a font that says -1.
 UNITS = {"italic 16px system-ui": [8421.875, 11273.438, 10078.125, 16000], "9px 'PingFang SC'": [4653.125, 7740, 5286.594, 9000],
          "16px 'Al Nile'": [8848, 11792, 7296, 16000], "16px 'Corsiva Hebrew'": [8000, 0, 6398.438, 16000]}
-# How many pixels the ink of an "E" fills. The font itself says how macOS moves its small letters to whole pixels.
-INK = {"13px Menlo": 27.31, "16px Menlo": 44.16, "11px Helvetica": 23.49, "13px Helvetica": 33.20}
+# How many pixels the ink of a letter fills. The font itself says how macOS moves its small letters to whole pixels.
+INK = {"fill E 13px Menlo": 27.31, "fill E 16px Menlo": 44.16, "fill E 11px Helvetica": 23.49, "fill E 13px Helvetica": 33.20,
+       "fill E 11px 'Hiragino Sans'": 23.00, "stroke o 32px 'Hiragino Sans'": 58.77}
 READ = """([same, unlisted, characters, system, lines, halves, units, ink]) => {
   const text = document.createElement("canvas").getContext("2d");
   const wide = (font, letters) => { text.font = font; return text.measureText(letters).width; };
@@ -86,11 +87,12 @@ READ = """([same, unlisted, characters, system, lines, halves, units, ink]) => {
     r.units[font] = [...box.children].map((part) => part.getBoundingClientRect().width);
     box.remove();
   }
-  for (const font of ink) {
+  for (const drawing of ink) {
+    const [how, letter, ...font] = drawing.split(" ");
     const picture = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-    picture.font = font;
-    picture.fillText("E", 10, 30);
-    r.ink[font] = picture.getImageData(0, 0, 40, 40).data.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255;
+    picture.font = font.join(" ");
+    picture[`${how}Text`](letter, 10, 30);
+    r.ink[drawing] = picture.getImageData(0, 0, 40, 40).data.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255;
   }
   // Arial has no hyphen but the minus of the keyboard.
   for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
