@@ -593,24 +593,47 @@ class CompositionTests(unittest.TestCase):
     def test_a_named_os_release_is_the_only_one_drawn(self) -> None:
         """Mirror of patch 0217: `os_release` moves only a seed that drew another release of its system."""
         redrawn = set()
-        for persona, releases in {"windows": ("10", "11"), "macos": ("15", "26")}.items():
-            for seed in range(25):
-                config = dict(BASE_CONFIG, fingerprint=f"os-release-{seed}", fingerprint_platform=persona)
-                drawn = resolver.resolve_with_diagnostics(config)
-                self.assertEqual(drawn, resolver.resolve_with_diagnostics(dict(config, os_release="7")))
-                for release in releases:
-                    named = resolver.resolve_with_diagnostics(dict(config, os_release=release))
-                    row = named["diagnostics"]["axes"]["os_release"]["options"][0]
-                    self.assertIn(release, row.split("-"))
-                    if release in drawn["diagnostics"]["axes"]["os_release"]["options"][0].split("-"):
-                        self.assertEqual(drawn["profile"], named["profile"])
-                    else:
-                        redrawn.add(row)
-                    for section in ("gpu", "cpu", "memory"):
-                        self.assertEqual(drawn["profile"].get(section), named["profile"].get(section), section)
+        for seed in range(25):
+            config = dict(BASE_CONFIG, fingerprint=f"os-release-{seed}", fingerprint_platform="windows")
+            drawn = resolver.resolve_with_diagnostics(config)
+            self.assertEqual(drawn, resolver.resolve_with_diagnostics(dict(config, os_release="7")))
+            for release in ("10", "11"):
+                named = resolver.resolve_with_diagnostics(dict(config, os_release=release))
+                row = named["diagnostics"]["axes"]["os_release"]["options"][0]
+                self.assertIn(release, row.split("-"))
+                if release in drawn["diagnostics"]["axes"]["os_release"]["options"][0].split("-"):
+                    self.assertEqual(drawn["profile"], named["profile"])
+                else:
+                    redrawn.add(row)
+                for section in ("gpu", "cpu", "memory"):
+                    self.assertEqual(drawn["profile"].get(section), named["profile"].get(section), section)
         # The second draw reaches every row of a release.
         self.assertEqual(redrawn, {option["id"] for option_set in resolver.load_dispersion()["os_release"]["option_sets"]
-                                   if option_set["key"]["platform"] != "linux" for option in option_set["options"]})
+                                   if option_set["key"]["platform"] == "windows" for option in option_set["options"]})
+
+    def test_a_named_macos_has_the_number_of_one_of_its_updates(self) -> None:
+        """Mirror of patch 0283: a number of the release itself, on the row of 15 or 26."""
+        numbers = set()
+        for seed in range(25):
+            config = dict(BASE_CONFIG, fingerprint=f"mac-release-{seed}", fingerprint_platform="macos")
+            drawn = resolver.resolve_with_diagnostics(config)
+            self.assertEqual(drawn, resolver.resolve_with_diagnostics(dict(config, os_release="7")))
+            named = {release: resolver.resolve_with_diagnostics(dict(config, os_release=release))
+                     for release in ("13", "14", "15", "26", "27", "28")}
+            # A release that the table does not know yet is its latest one.
+            self.assertEqual(named["27"], named["28"])
+            for release, row in {"13": "15", "14": "15", "15": "15", "26": "26", "27": "26"}.items():
+                profile = named[release]["profile"]
+                version = profile["platform"]["version"]
+                self.assertEqual(version.split(".")[0], release)
+                self.assertEqual(named[release]["diagnostics"]["axes"]["os_release"]["options"],
+                                 ["macos-" + version.replace(".", "-")])
+                numbers.add(version)
+                same = named[row]["profile"]
+                self.assertEqual(profile, {**same, "platform": {**same["platform"], "version": version}})
+                for section in ("gpu", "cpu", "memory"):
+                    self.assertEqual(drawn["profile"].get(section), profile.get(section), section)
+        self.assertGreater(len(numbers), 15)
 
     def test_media_catalogue_2_moves_only_the_media_devices(self) -> None:
         """Mirror of patch 0177: `media_catalogue` 2 draws media_topology_v2 instead."""
