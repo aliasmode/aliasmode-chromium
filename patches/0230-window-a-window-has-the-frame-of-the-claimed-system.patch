@@ -12,10 +12,12 @@ Chrome 160 keeps apart what the system calls the window and what the widget
 draws, for the shadows of X11. The frame of the claimed system goes through
 the same place, so moveTo, resizeTo, window.open, the windows API of
 extensions, DevTools and the saved place count with the window that the
-page reads. A maximized window and a fullscreen one have no frame. A profile
-keeps its scale on a display with another one (--force-device-scale-factor);
-there a maximized window was some pixels larger than its page, now it is as on
-a display of that scale.
+page reads. A maximized window and a fullscreen one have no frame. The first
+window of a Windows profile, which fills the claimed work area (0145), has none
+either, wherever a menu bar or a window manager moved it. A profile keeps its
+scale on a display with another one (--force-device-scale-factor); there a
+maximized window was some pixels larger than its page, now it is as on a
+display of that scale.
 
 A page may place a window only on the claimed part of the work area. At the
 edge of the real one the numbers of a popup told the size of this
@@ -273,13 +275,14 @@ index 16704c5554..c3880ba3e9 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb32b6..8d70a027f4 100644
+index ba9beb32b6..55bf9df0a3 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
-@@ -4,7 +4,10 @@
+@@ -4,7 +4,11 @@
  
  #include "ui/display/display_util.h"
  
++#include <algorithm>
 +#include <cmath>
  #include <cstdlib>
 +#include <string>
@@ -287,7 +290,7 @@ index ba9beb32b6..8d70a027f4 100644
  
  #include "base/apostate/profile.h"
  
-@@ -19,6 +22,19 @@
+@@ -19,6 +23,19 @@
  
  namespace display {
  
@@ -307,7 +310,7 @@ index ba9beb32b6..8d70a027f4 100644
  // static
  std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
      const Display& display,
-@@ -60,6 +76,89 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +77,89 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -351,19 +354,20 @@ index ba9beb32b6..8d70a027f4 100644
 +  }
 +  ScreenInfo screen_info;
 +  DisplayToScreenInfo(&screen_info, display);
-+  // Maximized, or the first window of a Windows profile, which fills the
-+  // claimed work area (0145).
-+  const gfx::Rect& area = screen_info.available_rect;
-+  if (window == area || window == display.work_area()) {
-+    return gfx::Insets();
++  if (window == display.work_area()) {
++    return gfx::Insets();  // Maximized.
 +  }
-+  // A border that only this computer has is around the area then, as far as its
-+  // window manager lets it. That one may move the window to the right by the
-+  // border, to keep it on the display.
-+  gfx::Rect with_border = area;
-+  with_border.Inset(-gfx::Insets::TLBR(0, border, border, 2 * border));
-+  if (window.Contains(area) && with_border.Contains(window)) {
-+    return -window.InsetsFrom(area);
++  // The first window of a Windows profile has the size of the claimed work area
++  // (0145), wherever a menu bar or a window manager let it go. A border that
++  // only this computer has is around it, as far as the display has room.
++  const bool to_windows = claimed == "Windows";
++  const gfx::Rect& area = screen_info.available_rect;
++  const int wider = window.width() - area.width();
++  const int higher = window.height() - area.height();
++  if (to_windows && wider >= 0 && wider <= 2 * border && higher >= 0 &&
++      higher <= border) {
++    const int left = std::clamp(area.x() - window.x(), 0, wider);
++    return -gfx::Insets::TLBR(0, left, higher, wider - left);
 +  }
 +
 +  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
@@ -374,7 +378,6 @@ index ba9beb32b6..8d70a027f4 100644
 +  const float edge = 3 + std::round(scale) + std::round(4 * scale);
 +  const int windows_title_bar =
 +      std::lround((edge + 1 + std::round(22 * scale)) / scale);
-+  const bool to_windows = claimed == "Windows";
 +  gfx::Insets frame;
 +  if (to_windows || kOnWindows) {
 +    const int sides = std::lround(2 * edge / scale);
