@@ -1,0 +1,293 @@
+Subject: [PATCH] fonts: the emoji of a macOS profile have the pixels of a Mac
+
+The emoji font of macOS has each picture in nine sizes from 20 to 160 px. A
+Mac takes the next larger one and makes it smaller in whole numbers, the rows
+first, with the middle of the first and of the last pixel in place. The
+weights are those of Lanczos with two lobes, but the pixel at the place itself
+counts as one. Skia chose a picture by the size of the text, which is smaller
+than that of the emoji, and made it smaller by halves and between them.
+
+A digit of that font, and a few signs, have no picture. They are outlines of
+the size of the text that stand as low as the pictures, thin as all letters of
+a font with pictures, in the box of an outline as large as the picture.
+
+The square of an emoji (0240) is only for the font of the system, which has
+the tables sbix and trak. A font with pictures that a page brings has them as
+large as its text, on a Mac too.
+
+---
+diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+index 5bfd3f7..b1fe719 100644
+--- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
++++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+@@ -168,7 +168,8 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+   // The line of the emoji of macOS follows their pictures, see Fontations.
+   const bool emoji =
+       system == System::kMac &&
+-      face.getTableSize(SkSetFourByteTag('C', 'B', 'D', 'T')) > 0;
++      face.getTableSize(SkSetFourByteTag('s', 'b', 'i', 'x')) > 0 &&
++      face.getTableSize(SkSetFourByteTag('t', 'r', 'a', 'k')) > 0;
+   if (ascent > 0 && descent >= 0 && !emoji) {
+     metrics.fAscent = -scaled(ascent);
+     metrics.fDescent = scaled(descent);
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index fe479be..f44806b 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -36,6 +36,8 @@
+ #include <bit>
+ #include <cmath>
+ #include <limits>
++#include <numbers>
++#include <numeric>
+ #include <optional>
+ #include <tuple>
+ #include <utility>
+@@ -1162,7 +1164,6 @@ struct EmojiSquare {
+     explicit EmojiSquare(float size)
+             : fSide(size <= 16 ? 1.25f * size : size < 24 ? 12 + size / 2 : size)
+             , fDepth(size <= 16 ? size / 4 : size < 24 ? 6 - size / 8 : size / 8) {}
+-    SkRect rect() const { return SkRect::MakeLTRB(0, fDepth - fSide, fSide, fDepth); }
+     // The picture itself has whole pixels.
+     int width() const { return SkScalarRoundToInt(fSide); }
+     SkRect picture() const {
+@@ -1174,6 +1175,78 @@ struct EmojiSquare {
+     float fDepth;  // Below the baseline.
+ };
+ 
++// A picture made smaller as Core Graphics does it: in whole numbers, the rows first, with the
++// middle of the first and of the last pixel in place. The weights are those of Lanczos with two
++// lobes, but the pixel at the place itself counts as one.
++sk_sp<SkImage> core_graphics_picture(sk_sp<SkImage> picture, int side) {
++    const int from = picture->width();
++    if (side < 2 || side >= from || picture->height() != from) {
++        return picture;
++    }
++    std::vector<uint8_t> pixels(4 * from * from);
++    if (!picture->readPixels(
++                nullptr, SkImageInfo::MakeN32Premul(from, from), pixels.data(), 4 * from, 0, 0)) {
++        return picture;
++    }
++    struct Sample {
++        int fFirst;
++        std::vector<int> fWeights;
++    };
++    std::vector<Sample> samples;
++    const double scale = (side - 1.0) / (from - 1), step = 1 / scale;
++    double place = 0;
++    for (int i = 0; i < side; ++i, place += step) {
++        double at = (std::floor(place) - place) * scale;
++        const int before = static_cast<int>((at + 2) / scale);
++        Sample sample = {static_cast<int>(place) - before, {}};
++        at -= before * scale;
++        if (at <= -2) {
++            at += scale;
++            ++sample.fFirst;
++        }
++        std::vector<double> weights;
++        for (; at < 2; at += scale) {
++            const double angle = at * std::numbers::pi / 2, sinc = std::sin(angle) / angle;
++            weights.push_back(std::abs(at) < 0.5 * scale ? 1 : sinc * sinc * std::cos(angle));
++        }
++        const double one = 16384 / std::accumulate(weights.begin(), weights.end(), 0.0);
++        for (double weight : weights) {
++            sample.fWeights.push_back(std::lround(weight * one));
++        }
++        // The largest weights take what is missing to one.
++        const int rest = 16384 - std::accumulate(sample.fWeights.begin(), sample.fWeights.end(), 0);
++        const auto top = std::max_element(sample.fWeights.begin(), sample.fWeights.end());
++        const int count = std::count(top, sample.fWeights.end(), *top);
++        std::for_each(top, top + count, [&](int& weight) { weight += rest / count; });
++        top[count / 2] += rest % count;
++        samples.push_back(std::move(sample));
++    }
++    // Makes the lines shorter and turns the picture, so the second call does the columns.
++    const auto shorten = [&](const std::vector<uint8_t>& lines) {
++        const int count = lines.size() / (4 * from);
++        std::vector<uint8_t> out(4 * side * count);
++        for (size_t i = 0; i < out.size(); ++i) {
++            const Sample& sample = samples[i / 4 / count];
++            const uint8_t* line = &lines[4 * from * (i / 4 % count) + i % 4];
++            int sum = 1 << 13;
++            for (int k = 0; k < SkToInt(sample.fWeights.size()); ++k) {
++                sum += sample.fWeights[k] * line[4 * std::clamp(sample.fFirst + k, 0, from - 1)];
++            }
++            out[i] = std::clamp(sum >> 14, 0, 255);
++        }
++        return out;
++    };
++    pixels = shorten(shorten(pixels));
++    SkBitmap smaller;
++    smaller.allocPixels(SkImageInfo::MakeN32Premul(side, side));
++    for (int i = 0; i < side * side; ++i) {
++        uint8_t* pixel = &pixels[4 * i];
++        pixel[3] = *std::max_element(pixel, pixel + 4);
++        memcpy(smaller.getAddr32(i % side, i / side), pixel, 4);
++    }
++    return smaller.asImage();
++}
++
+ }  // namespace
+ 
+ void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library) {
+@@ -1606,10 +1679,11 @@ public:
+                 SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
+ 
+         fDoLinearMetrics = this->isLinearMetrics();
+-        fCoreTextEmoji = fLibrary == SkFontationsLibrary::kCoreText &&
+-                         fontations_ffi::outline_format(*fOutlines) ==
+-                                 fontations_ffi::OutlineFormat::NoOutlines &&
+-                         fontations_ffi::has_any_color_table(*fBridgeFontRef);
++        fCoreTextPictures = fLibrary == SkFontationsLibrary::kCoreText &&
++                            realTypeface.getTableSize(SkSetFourByteTag('s', 'b', 'i', 'x')) > 0;
++        // The pictures of a font that a page brings are as large as its text. It has no tracking.
++        fCoreTextEmoji = fCoreTextPictures &&
++                         realTypeface.getTableSize(SkSetFourByteTag('t', 'r', 'a', 'k')) > 0;
+ 
+         if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
+             SkMask::kBW_Format != fRec.fMaskFormat) {
+@@ -1895,8 +1969,8 @@ protected:
+         if (has_bitmap_glyph) {
+             const bool hasOutlineGlyph = fontations_ffi::outline_format(*fOutlines) !=
+                                          fontations_ffi::OutlineFormat::NoOutlines;
+-            bitmapGlyph =
+-                    fontations_ffi::bitmap_glyph(*fBridgeFontRef, glyph.getGlyphID(), fScale.y());
++            bitmapGlyph = fontations_ffi::bitmap_glyph(
++                    *fBridgeFontRef, glyph.getGlyphID(), this->bitmapSize());
+             const bool hasAlphaMask = fontations_ffi::has_alpha_mask(**bitmapGlyph);
+             const bool hasPng = !fontations_ffi::png_data(**bitmapGlyph).empty();
+             // Embedded bitmaps disabled by the client (FreeType's FT_LOAD_NO_BITMAP).
+@@ -2029,14 +2103,8 @@ protected:
+                 }
+                 bounds = SkRect::Make(img->imageInfo().bounds());
+                 if (fCoreTextEmoji) {
+-                    // The box of CoreText is a trace larger from 24 px on, and
+-                    // SkScalerContext_Mac adds a pixel on each side.
+-                    const float trace = fScale.y() < 24 ? 0 : 1.0f / 1024;
+-                    bounds = EmojiSquare(fScale.y()).rect();
+-                    bounds.fTop -= trace;
+-                    bounds.fRight += trace;
+-                    bounds = fRemainingMatrix.mapRect(bounds).makeOffset(this->offsetOf(glyph));
+-                    mx.bounds = SkRect::Make(bounds.roundOut()).makeOutset(1, 1);
++                    const float side = EmojiSquare(fScale.y()).fSide;
++                    mx.bounds = this->emojiBox(glyph, SkRect::MakeLTRB(0, -side, side, 0));
+                     return mx;
+                 }
+             } else if (fontations_ffi::has_alpha_mask(*bitmap_glyph)) {
+@@ -2081,6 +2149,9 @@ protected:
+             }
+             matrix.mapRect(&bounds);
+             mx.bounds = SkRect::Make(bounds.roundOut());
++            if (fCoreTextPictures) {
++                mx.bounds.outset(1, 1);
++            }
+ 
+             if (SkIsFinite(bitmapMetrics.advance)) {
+                 mx.advance = matrix.mapVector(bitmapMetrics.advance, 0);
+@@ -2091,7 +2162,12 @@ protected:
+             if (fLibrary == SkFontationsLibrary::kCoreText && mx.maskFormat == SkMask::kA8_Format) {
+                 // A pixel more on each side, as in SkScalerContext_Mac.
+                 const SkPath path = this->placedPath(glyph);
+-                const SkRect box = SkRect::Make(path.getBounds().roundOut()).makeOutset(1, 1);
++                SkRect box = SkRect::Make(path.getBounds().roundOut()).makeOutset(1, 1);
++                if (fCoreTextEmoji && !path.isEmpty()) {
++                    // A glyph without a picture has the box of a larger outline.
++                    const float side = EmojiSquare(fScale.y()).fSide;
++                    box = this->emojiBox(glyph, exactPath(glyph.getGlyphID(), side)->getBounds());
++                }
+                 if (!path.getBounds().isEmpty() && fits(box, path)) {
+                     mx.bounds = box;
+                     mx.extraBits = ScalerContextBits::CORETEXT;
+@@ -2102,9 +2178,29 @@ protected:
+         return mx;
+     }
+ 
++    // The size of the text, or the side of the picture that an emoji of this size shows.
++    float bitmapSize() const {
++        return fCoreTextEmoji ? EmojiSquare(fScale.y()).width() : fScale.y();
++    }
++
++    // The box of an emoji whose picture or outline fills `ink` above the line. That of CoreText is
++    // a trace larger from 24 px on, and SkScalerContext_Mac adds a pixel on each side.
++    SkRect emojiBox(const SkGlyph& glyph, SkRect ink) const {
++        const float trace = fScale.y() < 24 ? 0 : 1.0f / 1024;
++        ink.fTop -= trace;
++        ink.fRight += trace;
++        ink = fRemainingMatrix.mapRect(ink.makeOffset(0, EmojiSquare(fScale.y()).fDepth));
++        return SkRect::Make(ink.makeOffset(this->offsetOf(glyph)).roundOut()).makeOutset(1, 1);
++    }
++
++    // Text is smooth, but not in a font with pictures.
++    bool smoothsCoreText() const {
++        return fRec.getHinting() != SkFontHinting::kNone && !fCoreTextPictures;
++    }
++
+     // How far Core Graphics moves the lines of a letter outwards.
+     float coreTextOut(float size) const {
+-        return fRec.getHinting() == SkFontHinting::kNone ? 0 : std::min(0.0058f * size, 0.3f);
++        return this->smoothsCoreText() ? std::min(0.0058f * size, 0.3f) : 0;
+     }
+ 
+     // Core Graphics moves the heights of upright text of 7 to 18 whole pixels. Apple's fonts give
+@@ -2169,13 +2265,13 @@ protected:
+                         .coverage();
+         for (int i = 0; i < SkToInt(coverage.size()); ++i) {
+             int alpha = coverage[i];
+-            if (fRec.getHinting() != SkFontHinting::kNone) {
++            if (this->smoothsCoreText()) {
+                 // SkScalerContext_Mac takes a gamma of 2 out of smooth text.
+                 alpha = 255 - ((255 - alpha) * (255 - alpha) + 128) / 255;
+             }
+             static_cast<uint8_t*>(
+                     imageBuffer)[i / glyph.width() * glyph.rowBytes() + i % glyph.width()] =
+-                    fPreBlend.isApplicable() ? fPreBlend.fG[alpha] : alpha;
++                    fPreBlend.isApplicable() && !fCoreTextPictures ? fPreBlend.fG[alpha] : alpha;
+         }
+     }
+ 
+@@ -2402,7 +2498,8 @@ protected:
+ 
+     void generateBitmapImage(const SkGlyph& glyph, void* imageBuffer) {
+         rust::cxxbridge1::Box<fontations_ffi::BridgeBitmapGlyph> bitmap_glyph =
+-                fontations_ffi::bitmap_glyph(*fBridgeFontRef, glyph.getGlyphID(), fScale.y());
++                fontations_ffi::bitmap_glyph(
++                        *fBridgeFontRef, glyph.getGlyphID(), this->bitmapSize());
+ 
+         // Build source image: either from decoded alpha or PNG data.
+         sk_sp<SkImage> srcImage;
+@@ -2458,7 +2555,11 @@ protected:
+             canvas.translate(upright ? std::floor(at.fX + 0.5f) : at.fX,
+                              upright ? std::floor(at.fY + 0.5f) : at.fY);
+             canvas.concat(fRemainingMatrix);
+-            canvas.drawImageRect(srcImage, EmojiSquare(fScale.y()).picture(), sampling);
++            const EmojiSquare square(fScale.y());
++            if (upright) {
++                srcImage = core_graphics_picture(std::move(srcImage), square.width());
++            }
++            canvas.drawImageRect(srcImage, square.picture(), sampling);
+             return;
+         }
+         canvas.concat(fRemainingMatrix);
+@@ -2562,7 +2663,11 @@ protected:
+                         : fExactOutlines                              ? exactPath(glyphId, size)
+                                          : generatePathForGlyphId(glyphId, size, *fHintingInstance,
+                                                                   scalerMetrics)) {
+-            const SkMatrix& matrix = fRemainingMatrix;
++            SkMatrix matrix = fRemainingMatrix;
++            if (fCoreTextEmoji) {
++                // An emoji without a picture is as low as the pictures.
++                matrix.preTranslate(0, EmojiSquare(fScale.y()).fDepth);
++            }
+             if (auto newpath = path->tryMakeTransform(matrix)) {
+                 return {{
+                     *newpath,
+@@ -2726,7 +2831,8 @@ private:
+     // Paths and widths come from the design units, as those of DirectWrite and CoreText.
+     bool fExactOutlines = false;
+     DirectWriteMode fDirectWrite;
+-    // The font of the emoji of macOS, see EmojiSquare.
++    // A font with pictures, and the font of the emoji of macOS, see EmojiSquare.
++    bool fCoreTextPictures = false;
+     bool fCoreTextEmoji = false;
+     // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
+     // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).

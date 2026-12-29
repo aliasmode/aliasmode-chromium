@@ -1,14 +1,13 @@
 // The width and the box of letters of a web font (DejaVu Sans) and of an emoji, and the colours at their edges, for test_letters.py.
+const sumOf = (pixels) => pixels.reduce((h, value) => Math.imul(h ^ value, 16777619) >>> 0, 2166136261).toString(16);
+const boxOf = (m) => [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
 const read = async () => {
   document.fonts.add(await new FontFace("Letters", "url(letters.ttf)").load());
   const c = document.createElement("canvas").getContext("2d");
   const boxes = {};
   for (const size of [13, 19, 26, 32]) {
     c.font = `${size}px Letters`;
-    boxes[size] = [..."agbjxy01&\u00c5"].map((letter) => {
-      const m = c.measureText(letter);
-      return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
-    });
+    boxes[size] = [..."agbjxy01&\u00c5"].map((letter) => boxOf(c.measureText(letter)));
   }
   // A word drawn in black on white.
   const draw = (font, how, alpha = false) => {
@@ -25,9 +24,7 @@ const read = async () => {
   const words = {};
   for (const font of ["8px", "9.3px", "13.3333px", "17px", "24px", "italic 8px", "italic 13px", "italic 21.7px", "bold 9px", "bold 16px", "bold italic 11px"]) {
     const o = draw(font);
-    const m = o.measureText("Hagjx01&\u00c5");
-    const sum = o.getImageData(0, 0, 300, 150).data.reduce((h, value) => Math.imul(h ^ value, 16777619) >>> 0, 2166136261);
-    words[font] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent, sum.toString(16)];
+    words[font] = [...boxOf(o.measureText("Hagjx01&\u00c5")), sumOf(o.getImageData(0, 0, 300, 150).data)];
   }
   // How many pixels its ink would fill. macOS draws "thin" text thin only where
   // coloured edges are impossible: on a canvas that is not opaque.
@@ -77,21 +74,34 @@ const read = async () => {
   for (const size of [12, 16, 17, 20, 23.5, 24, 26, 31.5, 48.5, 100.25, 300]) {
     c.font = `${size}px 'Apple Color Emoji'`;
     const m = c.measureText("\u{1F600}");
-    emoji[size] = [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent,
-      m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
+    emoji[size] = [...boxOf(m), m.fontBoundingBoxAscent, m.fontBoundingBoxDescent];
   }
+  // The box of what a text leaves on a canvas, how many pixels its ink fills, and a sum of its pixels.
+  const trace = (font, text, at = 10) => {
+    const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    o.font = font;
+    o.fillText(text, at, 56);
+    const { data } = o.getImageData(0, 0, 72, 72);
+    const inked = [...Array(72 * 72).keys()].filter((i) => data[i * 4 + 3]);
+    const columns = inked.map((i) => i % 72);
+    const [left, top, right, bottom] = [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
+    const pixels = o.getImageData(left, top, right - left + 1, bottom - top + 1).data;
+    return [left, top, right, bottom, pixels.reduce((sum, value, i) => sum + (i % 4 === 3 ? value : 0), 0) / 255, sumOf(pixels)];
+  };
   const pictures = {};
+  const digits = {};
   for (const size of [12, 16, 17, 20, 24, 26, 31.5, 40]) {
-    pictures[size] = [10.25, 10.5].map((at) => {
-      const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-      o.font = `${size}px 'Apple Color Emoji'`;
-      o.fillText("\u{1F600}", at, 56);
-      const { data } = o.getImageData(0, 0, 72, 72);
-      const inked = [...Array(72 * 72).keys()].filter((i) => data[i * 4 + 3]);
-      const columns = inked.map((i) => i % 72);
-      return [Math.min(...columns), Math.floor(inked[0] / 72), Math.max(...columns), Math.floor(inked.at(-1) / 72)];
-    });
+    const font = `${size}px 'Apple Color Emoji'`;
+    pictures[size] = [10.25, 10.5].map((at) => trace(font, "\u{1F600}", at));
+    digits[size] = trace(font, "0");
   }
-  return { boxes, words, ink, heights, varied, between, emoji, pictures, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  // A font of the page that has a picture and a digit too.
+  document.fonts.add(await new FontFace("Pictures", "url(pictures.ttf)").load());
+  const own = {};
+  for (const size of [9, 12, 17, 26, 40]) {
+    c.font = `${size}px Pictures`;
+    own[size] = [...["\u{1F600}", "0"].map((text) => boxOf(c.measureText(text))), trace(c.font, "0").at(-1)];
+  }
+  return { boxes, words, ink, heights, varied, between, emoji, pictures, digits, own, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));

@@ -1,4 +1,4 @@
-"""Letters have the widths, boxes and edges that the font library of the claimed system gives them (0235, 0271 to 0274)."""
+"""Letters and emoji are those that the font library of the claimed system gives (0235, 0240, 0271 to 0274, 0284)."""
 from __future__ import annotations
 
 import sys
@@ -44,10 +44,25 @@ STOCK_EMOJI = {
     "26": [26, 1, 28, 24, 5, 26, 8], "31.5": [32, 1, 33, 29, 5, 32, 10], "48.5": [49, 1, 50, 44, 8, 49, 15],
     "100.25": [100, 1, 102, 89, 14, 100, 31], "300": [300, 4.6875, 309.375, 271.875, 42.1875, 300, 94],
 }
-# The first and the last pixel of its picture drawn at 10.25, 56; at 10.5 it stands one pixel further to the right.
+# The first and the last pixel of its picture drawn at 10.25, 56, and the sum of its pixels: a Mac makes the pictures of
+# Apple's font smaller so. At 10.5 it stands one pixel further to the right.
 STOCK_PICTURES = {
-    "12": [10, 44, 24, 58], "16": [10, 40, 29, 59], "17": [10, 39, 30, 59], "20": [10, 37, 31, 58],
-    "24": [10, 35, 33, 58], "26": [10, 33, 35, 58], "31.5": [10, 28, 41, 59], "40": [10, 21, 49, 60],
+    "12": [10, 44, 24, 58, "790a6cbd"], "16": [10, 40, 29, 59, "5d4d152e"], "17": [10, 39, 30, 59, "fce2f11e"],
+    "20": [10, 37, 31, 58, "ee1a7c6d"], "24": [10, 35, 33, 58, "a0aadbcb"], "26": [10, 33, 35, 58, "c76f68c4"],
+    "31.5": [10, 28, 41, 59, "239eab2d"], "40": [10, 21, 49, 60, "deb81bde"],
+}
+# The first and the last pixel of a digit of that font, which has no picture, and how many pixels its ink fills.
+STOCK_DIGITS = {
+    "12": [12, 49, 19, 59, 36.25], "16": [13, 47, 22, 60, 64.44], "17": [13, 46, 23, 60, 72.75],
+    "20": [14, 43, 25, 59, 100.69], "24": [15, 40, 28, 59, 144.99], "26": [15, 38, 30, 59, 170.16],
+    "31.5": [17, 35, 34, 60, 249.77], "40": [19, 29, 40, 61, 402.75],
+}
+# Stock Chrome 160 on macOS 15 with the web font "Pictures": width, left, right, ascent and descent of the picture and of the
+# digit, and the sum of the digit's pixels.
+STOCK_OWN_PICTURES = {
+    "9": [[9, 1, 10, 10, 1], [9, -1, 8, 9, 2], "42a51a18"], "12": [[12, 1, 13, 13, 1], [12, -1, 11, 11, 2], "a1c8799c"],
+    "17": [[17, 1, 18, 18, 1], [17, -2, 15, 15, 2], "7ec22b58"], "26": [[26, 1, 27, 27, 1], [26, -4, 22, 22, 2], "e05c234a"],
+    "40": [[40, 1, 41, 41, 1], [40, -8, 32, 33, 2], "8636f6c7"],
 }
 # Stock Chrome 160 on Windows with WINDOWS_CURVE: width, left, right, ascent and descent of a word by its font, and the
 # sum of its pixels.
@@ -187,5 +202,13 @@ def test_an_emoji_is_as_large_as_on_a_mac(server, binary, record, tmp_path, monk
     monkeypatch.setenv("FONTCONFIG_FILE", str(settings))
     record.update(_read(server, binary, "macos"))
     assert record["emoji"] == STOCK_EMOJI
-    assert record["pictures"] == {size: [[left, top, right, bottom], [left + 1, top, right + 1, bottom]]
-                                  for size, (left, top, right, bottom) in STOCK_PICTURES.items()}
+    for size, (left, top, right, bottom, pixels) in STOCK_PICTURES.items():
+        for moved, (*box, _, drawn) in enumerate(record["pictures"][size]):
+            assert [*box, drawn] == [left + moved, top, right + moved, bottom, pixels], size
+    for size, stock in STOCK_DIGITS.items():
+        assert record["digits"][size][:5] == pytest.approx(stock, rel=0.005), size
+
+
+def test_a_web_font_with_pictures_is_as_large_as_on_a_mac(server, binary, record):
+    record.update(_read(server, binary, "macos"))
+    assert record["own"] == STOCK_OWN_PICTURES
