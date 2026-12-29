@@ -93,12 +93,15 @@ STOCK_INK = {
 # The same for nine letters of cubic curves whose parts run the wrong way: a Mac turns them, up to 1024 steps.
 STOCK_TURNED = [70.50, 85.89, 106.34, 67.19, 144.50, 48.85, 81.76, 98.51, 96.32]
 # And how high two bars are that a font calls "o" and "X", at 7 to 18 px. In "Capitals" the "o" is higher than the "X", as
-# in fonts of capitals; at 650 it is lower, and the "X" ends between two whole units.
+# in fonts of capitals; at 650 it is lower, and the "X" ends between two whole units. In "Thousand", of 1000 units, the last
+# digit of the height decides at 9 and 17 px.
 STOCK_HEIGHTS = {
     "Bars, thin": [3, 4.55, 4, 5.2, 4, 6, 5, 7, 5, 7, 6, 7.8, 6, 9, 7, 10, 7, 10, 7, 10, 8, 12, 8, 12],
     "Bars, filled": [3.01, 4.59, 4, 5.26, 4.01, 6, 5, 7, 5, 7.01, 6, 7.95, 6, 8.56, 7.01, 10, 7, 10, 7, 10.02, 8, 11.22, 8.02, 11.91],
     "Capitals, thin": [4.3, 4.23, 5, 4.92, 6, 5.91, 6.14, 6.04, 7, 6.89, 7.37, 7.25, 8, 7.87, 9, 8.86, 9.21, 9.07, 10, 9.84, 11, 10.82, 11, 10.83],
     "Capitals, filled": [4.35, 4.29, 5, 4.95, 5.6, 5.91, 6.23, 6.14, 6.89, 6.89, 7.47, 7.36, 8.12, 7.87, 8.74, 8.85, 9.36, 9.22, 10.01, 9.84, 10.6, 10.82, 11.24, 11.07],
+    "Thousand, thin": [4.41, 4.34, 5.04, 4.96, 5.67, 5.91, 6.3, 6.2, 7, 6.89, 8, 7.87, 8.19, 8.06, 9, 8.86, 10, 9.84, 10.08, 9.92, 11, 10.83, 11.34, 11.16],
+    "Thousand, filled": [4.45, 4.38, 5.12, 5.04, 5.75, 5.91, 6.38, 6.29, 7.05, 6.89, 7.67, 7.87, 8.31, 8.18, 9, 8.85, 9.59, 9.84, 10.24, 10.09, 10.91, 10.82, 11.51, 11.33],
     "650 Capitals, thin": [4, 4.23, 4, 4.84, 5, 5.44, 5, 6, 6, 7, 7, 8, 7, 7.85, 8, 8.45, 8, 9.06, 9, 9.67, 9, 10.27, 10, 10.87],
     "650 Capitals, filled": [3.95, 4.28, 4.03, 4.95, 5, 5.5, 5.04, 6.14, 6, 6.87, 7, 7.64, 7, 8, 7.89, 8.58, 8, 9.21, 8.89, 9.84, 9, 10.43, 9.91, 11.07],
 }
