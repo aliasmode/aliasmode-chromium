@@ -17,37 +17,90 @@ the GPU was sold with more. Its heap is sized from what the host was sold
 with, and not from the number that the host reports. The amount does not need
 --fingerprint-noise, which a computer without a graphics card does not get.
 
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index 1bf35bb8ab..6397dbbc2e 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -5,6 +5,7 @@
+ #include "base/apostate/profile.h"
+ 
+ #include <algorithm>
++#include <bit>
+ #include <cmath>
+ #include <memory>
+ #include <optional>
+@@ -19,6 +20,7 @@
+ #include "base/base_switches.h"
+ #include "base/command_line.h"
+ #include "base/containers/span.h"
++#include "base/hash/hash.h"
+ #include "base/json/json_reader.h"
+ #include "base/json/json_writer.h"
+ #include "base/logging.h"
+@@ -27,6 +29,7 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/strings/string_split.h"
+ #include "base/strings/string_util.h"
++#include "base/system/sys_info.h"
+ #include "base/values.h"
+ #include "third_party/zlib/zlib.h"
+ 
+@@ -245,6 +248,24 @@ const std::optional<ProxyCredentials>& AdoptedProxyCredentials() {
+ Profile::Profile() = default;
+ Profile::~Profile() = default;
+ 
++uint64_t Profile::ReportedMemory() const {
++  // What the host reports is its own number, the same for all its profiles.
++  // Count it as navigator.deviceMemory does, to the nearest power of two.
++  const uint64_t host = SysInfo::AmountOfTotalPhysicalMemory().InBytes();
++  const uint64_t lower = std::bit_floor(host);
++  uint64_t memory = host - lower > lower / 2 ? lower * 2 : lower;
++  memory = std::min(memory_total_bytes_.value_or(memory), memory);
++  // The firmware and the graphics of a PC keep some of it. Not on a Mac.
++  if (ua_platform_ != "macOS") {
++    constexpr uint64_t kPage = 4096;
++    constexpr uint64_t kMiB = 1024 * 1024;
++    memory -=
++        96 * kMiB + PersistentHash(StrCat({"installed-memory ", source_id_})) %
++                        (224 * kMiB) / kPage * kPage;
++  }
++  return memory;
++}
++
+ Profile::MediaDevice::MediaDevice() = default;
+ Profile::MediaDevice::MediaDevice(const MediaDevice&) = default;
+ Profile::MediaDevice& Profile::MediaDevice::operator=(const MediaDevice&) =
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index 3c67b0ff4c..83be651b1a 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -293,6 +293,9 @@ class BASE_EXPORT Profile {
+     return memory_total_bytes_;
+   }
+ 
++  // AliasMode: the memory that the claimed computer reports.
++  uint64_t ReportedMemory() const;
++
+   // GL_RENDERER and GL_VENDOR as the claimed device's driver reports them.
+   //
+   // These are consumed at the GL binding layer rather than in Blink, because
 diff --git a/gin/isolate_holder.cc b/gin/isolate_holder.cc
-index 79e6b0babd..cd9dbc87f1 100644
+index 79e6b0babd..78d42d5a7d 100644
 --- a/gin/isolate_holder.cc
 +++ b/gin/isolate_holder.cc
-@@ -14,6 +14,7 @@
- #include <utility>
- 
- #include "base/apostate/profile.h"
-+#include "base/apostate/profile_noise.h"
- #include "base/byte_size.h"
- #include "base/check_op.h"
- #include "base/system/sys_info.h"
-@@ -217,10 +218,18 @@ IsolateHolder::getDefaultIsolateParams() {
-       profile ? profile->memory_total_bytes() : std::nullopt;
-   const uint64_t host_memory =
-       base::SysInfo::AmountOfTotalPhysicalMemory().InBytes();
-+  uint64_t memory = std::min(claimed_memory.value_or(host_memory), host_memory);
-+  // The firmware of a PC keeps some of it, which shows below the limit's
-+  // maximum. Not on a Mac.
-+  constexpr uint64_t kMiB = 1024 * 1024;
-+  if (claimed_memory && memory <= 8192 * kMiB &&
-+      profile->ua_platform() != "macOS") {
-+    memory = std::min(memory, 8096 * kMiB) -
-+             base::apostate::ProfileNoiseBits("installed-memory/v1") %
-+                 (224 * kMiB);
-+  }
+@@ -213,13 +213,9 @@ IsolateHolder::getDefaultIsolateParams() {
+   // the browser gives up earlier than stock rather than later. Virtual memory
+   // stays the host's; it is not part of the claim.
+   const base::apostate::Profile* profile = base::apostate::Profile::Get();
+-  const std::optional<uint64_t> claimed_memory =
+-      profile ? profile->memory_total_bytes() : std::nullopt;
+-  const uint64_t host_memory =
+-      base::SysInfo::AmountOfTotalPhysicalMemory().InBytes();
    params->constraints.ConfigureDefaults(
 -      claimed_memory.has_value() ? std::min(*claimed_memory, host_memory)
 -                                 : host_memory,
--      base::SysInfo::AmountOfVirtualMemory().InBytes());
-+      memory, base::SysInfo::AmountOfVirtualMemory().InBytes());
++      profile ? profile->ReportedMemory()
++              : base::SysInfo::AmountOfTotalPhysicalMemory().InBytes(),
+       base::SysInfo::AmountOfVirtualMemory().InBytes());
    params->array_buffer_allocator = g_array_buffer_allocator;
    params->allow_atomics_wait = true;
-   params->external_references = g_reference_table;

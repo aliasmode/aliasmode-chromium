@@ -11,10 +11,10 @@ older programs have for a style (Avenir Black) and by its name in any
 language, so there such a name shows when the family behind it does.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 1bf35bb8ab..8e43cce8f8 100644
+index 6397dbbc2e..4486c5136b 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
-@@ -1190,6 +1190,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
+@@ -1211,6 +1211,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
          profile->font_enumeration_allowlist_.insert(ToLowerASCII(*family));
        }
      }
@@ -32,7 +32,7 @@ index 1bf35bb8ab..8e43cce8f8 100644
    }
  
    if (const DictValue* extensions = dict->FindDict("extensions")) {
-@@ -1550,4 +1561,9 @@ bool Profile::FontFamilyEnumerable(std::string_view family) const {
+@@ -1571,4 +1582,9 @@ bool Profile::FontFamilyEnumerable(std::string_view family) const {
    return font_enumeration_allowlist_.contains(ToLowerASCII(family));
  }
  
@@ -43,10 +43,10 @@ index 1bf35bb8ab..8e43cce8f8 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index 3c67b0ff4c..b5e0236602 100644
+index 83be651b1a..d3f080353d 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
-@@ -645,6 +645,10 @@ class BASE_EXPORT Profile {
+@@ -648,6 +648,10 @@ class BASE_EXPORT Profile {
    // FontFaceCache).
    bool FontFamilyEnumerable(std::string_view family) const;
  
@@ -57,7 +57,7 @@ index 3c67b0ff4c..b5e0236602 100644
    struct SpeechVoice {
      std::string name;
      std::string lang;
-@@ -860,6 +864,7 @@ class BASE_EXPORT Profile {
+@@ -863,6 +867,7 @@ class BASE_EXPORT Profile {
    std::set<std::string> hw_decode_codecs_;
    std::map<std::string, std::string> generic_font_family_map_;
    std::set<std::string> font_enumeration_allowlist_;
