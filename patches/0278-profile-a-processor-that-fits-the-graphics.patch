@@ -1,0 +1,331 @@
+Subject: [PATCH] profile: a processor that fits the graphics
+
+Chrome reads the name of the processor in two places. navigator.cpuPerformance
+gives every page a class from 1 to 4 that Chrome takes from this name and the
+number of processors, and an extension reads the name itself in
+chrome.system.cpu. Some wallets send it home with their fingerprint of the
+device. All profiles of a computer gave the host's name, beside a number of
+processors that this processor may not have.
+
+A profile now has a processor that exists with its graphics and its number of
+processors, picked by the profile where several do. So the class is the one of
+the claimed computer: 4 for every Apple chip with 8 or more processors, where
+a macOS profile on another system read 3, and 3 for an Intel N100. A profile
+that shows the host's graphics gets a processor like the host's. A macOS
+profile without an Apple chip keeps the host's, as without a profile.
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index a6f9aa56d1..06f04e00d2 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -1740,6 +1740,8 @@ _base = {
+     "apostate/claimed_math_ucrt.cc",
+     "apostate/media_devices.cc",
+     "apostate/media_devices.h",
++    "apostate/processor_name.cc",
++    "apostate/processor_name.h",
+     "apostate/profile.cc",
+     "apostate/profile.h",
+     "apostate/profile_noise.cc",
+diff --git a/base/apostate/processor_name.cc b/base/apostate/processor_name.cc
+new file mode 100644
+index 0000000000..eaece25902
+--- /dev/null
++++ b/base/apostate/processor_name.cc
+@@ -0,0 +1,194 @@
++// Copyright 2026 The Apostate Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#include "base/apostate/processor_name.h"
++
++#include <cstdlib>
++#include <limits>
++#include <string_view>
++#include <vector>
++
++#include "base/apostate/profile.h"
++#include "base/hash/hash.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
++#include "base/strings/string_util.h"
++#include "base/system/sys_info.h"
++
++namespace base::apostate {
++
++namespace {
++
++// Part of the renderer string | number of processors | names. A device number
++// comes before the name that several devices share. From "with Radeon Graphics"
++// to "Core(TM) Ultra" it is a part of the host's processor, for a profile that
++// does not name its graphics. The last lines are for a desktop with a card.
++constexpr std::string_view kProcessors = R"(
++ HD Graphics 520|4|Intel(R) Core(TM) i5-6200U CPU @ 2.30GHz|Intel(R) Core(TM) i7-6500U CPU @ 2.50GHz|Intel(R) Core(TM) i5-6300U CPU @ 2.40GHz
++0x0000191B|4|Intel(R) Core(TM) i5-6300HQ CPU @ 2.30GHz
++0x0000191B|8|Intel(R) Core(TM) i7-6700HQ CPU @ 2.60GHz
++ HD Graphics 530|4|Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz|Intel(R) Core(TM) i5-6400 CPU @ 2.70GHz
++ HD Graphics 530|8|Intel(R) Core(TM) i7-6700 CPU @ 3.40GHz|Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz
++ HD Graphics 620|4|Intel(R) Core(TM) i5-7200U CPU @ 2.50GHz|Intel(R) Core(TM) i7-7500U CPU @ 2.70GHz|Intel(R) Core(TM) i5-7300U CPU @ 2.60GHz
++0x0000591B|4|Intel(R) Core(TM) i5-7300HQ CPU @ 2.50GHz
++0x0000591B|8|Intel(R) Core(TM) i7-7700HQ CPU @ 2.80GHz
++ HD Graphics 630|4|Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz|Intel(R) Core(TM) i5-7400 CPU @ 3.00GHz
++ HD Graphics 630|8|Intel(R) Core(TM) i7-7700 CPU @ 3.60GHz|Intel(R) Core(TM) i7-7700K CPU @ 4.20GHz
++ HD Graphics 610|4|Intel(R) Pentium(R) CPU G4560 @ 3.50GHz
++Plus Graphics 640|4|Intel(R) Core(TM) i5-7260U CPU @ 2.20GHz|Intel(R) Core(TM) i7-7660U CPU @ 2.50GHz
++Plus Graphics 650|4|Intel(R) Core(TM) i5-7267U CPU @ 3.10GHz|Intel(R) Core(TM) i7-7567U CPU @ 3.50GHz
++Plus Graphics 655|8|Intel(R) Core(TM) i5-8259U CPU @ 2.30GHz|Intel(R) Core(TM) i7-8559U CPU @ 2.70GHz
++UHD Graphics 600|4|Intel(R) Celeron(R) N4100 CPU @ 1.10GHz|Intel(R) Celeron(R) N4120 CPU @ 1.10GHz
++UHD Graphics 605|4|Intel(R) Pentium(R) Silver N5000 CPU @ 1.10GHz|Intel(R) Pentium(R) Silver N5030 CPU @ 1.10GHz
++0x00009BA8|4|Intel(R) Pentium(R) Gold G6400 CPU @ 4.00GHz
++(CML GT1)|4|Intel(R) Pentium(R) Gold G6400 CPU @ 4.00GHz
++UHD Graphics 610|4|Intel(R) Pentium(R) Gold G5400 CPU @ 3.70GHz
++0x00003EA0|4|Intel(R) Core(TM) i3-8145U CPU @ 2.10GHz
++0x00003EA0|8|Intel(R) Core(TM) i5-8265U CPU @ 1.60GHz|Intel(R) Core(TM) i7-8565U CPU @ 1.80GHz
++UHD Graphics 620|4|Intel(R) Core(TM) i3-8130U CPU @ 2.20GHz
++UHD Graphics 620|8|Intel(R) Core(TM) i5-8250U CPU @ 1.60GHz|Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz
++0x00003E9B|8|Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz|Intel(R) Core(TM) i5-8300H CPU @ 2.30GHz
++0x00003E9B|12|Intel(R) Core(TM) i7-9750H CPU @ 2.60GHz|Intel(R) Core(TM) i7-8750H CPU @ 2.20GHz
++0x00003E9B|16|Intel(R) Core(TM) i9-9880H CPU @ 2.30GHz
++UHD Graphics 630|4|Intel(R) Core(TM) i3-8100 CPU @ 3.60GHz|Intel(R) Core(TM) i3-9100 CPU @ 3.60GHz
++UHD Graphics 630|6|Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz|Intel(R) Core(TM) i5-8500 CPU @ 3.00GHz|Intel(R) Core(TM) i5-9400 CPU @ 2.90GHz|Intel(R) Core(TM) i5-9500 CPU @ 3.00GHz
++UHD Graphics 630|8|Intel(R) Core(TM) i7-9700 CPU @ 3.00GHz|Intel(R) Core(TM) i3-10100 CPU @ 3.60GHz
++UHD Graphics 630|12|Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz|Intel(R) Core(TM) i5-10400 CPU @ 2.90GHz|Intel(R) Core(TM) i5-10500 CPU @ 3.10GHz
++UHD Graphics 630|16|Intel(R) Core(TM) i7-10700 CPU @ 2.90GHz|Intel(R) Core(TM) i9-9900K CPU @ 3.60GHz
++UHD Graphics 630|20|Intel(R) Core(TM) i9-10900 CPU @ 2.80GHz|Intel(R) Core(TM) i9-10900K CPU @ 3.70GHz
++0x00009B41|4|Intel(R) Core(TM) i3-10110U CPU @ 2.10GHz
++0x00009B41|8|Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz|Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz
++UHD Graphics (CML|4|Intel(R) Core(TM) i3-10110U CPU @ 2.10GHz
++UHD Graphics (CML|8|Intel(R) Core(TM) i5-10210U CPU @ 1.60GHz|Intel(R) Core(TM) i7-10510U CPU @ 1.80GHz
++0x00009BC4|8|Intel(R) Core(TM) i5-10300H CPU @ 2.50GHz
++0x00009BC4|12|Intel(R) Core(TM) i7-10750H CPU @ 2.60GHz
++0x00009BC4|16|Intel(R) Core(TM) i7-10870H CPU @ 2.20GHz
++(ICL GT1)|4|Intel(R) Core(TM) i3-1005G1 CPU @ 1.20GHz
++(ICL GT1)|8|Intel(R) Core(TM) i5-1035G1 CPU @ 1.00GHz
++0x00009A60|12|11th Gen Intel(R) Core(TM) i5-11400H @ 2.70GHz
++0x00009A60|16|11th Gen Intel(R) Core(TM) i7-11800H @ 2.30GHz
++0x000046A3|12|12th Gen Intel(R) Core(TM) i5-12450H
++0x000046A3|16|12th Gen Intel(R) Core(TM) i7-12650H
++0x000046B3|8|12th Gen Intel(R) Core(TM) i3-1215U
++0x0000A7A8|12|13th Gen Intel(R) Core(TM) i5-13420H
++0x0000A7A8|16|13th Gen Intel(R) Core(TM) i7-13620H
++0x0000A7A9|8|13th Gen Intel(R) Core(TM) i3-1315U
++0x000046D1|4|Intel(R) N100
++UHD Graphics 710|4|Intel(R) Pentium(R) Gold G7400
++0x00004C8B|12|11th Gen Intel(R) Core(TM) i5-11400 @ 2.60GHz
++UHD Graphics 730|8|12th Gen Intel(R) Core(TM) i3-12100
++UHD Graphics 730|12|12th Gen Intel(R) Core(TM) i5-12400
++UHD Graphics 730|16|13th Gen Intel(R) Core(TM) i5-13400
++UHD Graphics 750|12|11th Gen Intel(R) Core(TM) i5-11500 @ 2.70GHz
++UHD Graphics 750|16|11th Gen Intel(R) Core(TM) i7-11700 @ 2.50GHz|11th Gen Intel(R) Core(TM) i7-11700K @ 3.60GHz
++0x0000A780|20|13th Gen Intel(R) Core(TM) i5-13600K|13th Gen Intel(R) Core(TM) i5-13500|Intel(R) Core(TM) i5-14600K
++0x0000A780|24|13th Gen Intel(R) Core(TM) i7-13700K|13th Gen Intel(R) Core(TM) i7-13700
++0x0000A780|32|13th Gen Intel(R) Core(TM) i9-13900K|Intel(R) Core(TM) i9-14900K
++UHD Graphics 770|12|12th Gen Intel(R) Core(TM) i5-12500
++UHD Graphics 770|16|12th Gen Intel(R) Core(TM) i5-12600K
++UHD Graphics 770|20|12th Gen Intel(R) Core(TM) i7-12700|12th Gen Intel(R) Core(TM) i7-12700K
++UHD Graphics 770|24|12th Gen Intel(R) Core(TM) i9-12900K
++UHD Graphics 770|32|13th Gen Intel(R) Core(TM) i9-13900K
++0x00009A40|8|11th Gen Intel(R) Core(TM) i7-1180G7 @ 1.30GHz
++0x0000A7A0|16|13th Gen Intel(R) Core(TM) i5-1340P|13th Gen Intel(R) Core(TM) i7-1360P
++0x0000A7A0|20|13th Gen Intel(R) Core(TM) i7-13700H
++0x0000A7A1|12|13th Gen Intel(R) Core(TM) i5-1335U|13th Gen Intel(R) Core(TM) i7-1355U
++Iris(R) Xe|8|11th Gen Intel(R) Core(TM) i5-1135G7 @ 2.40GHz|11th Gen Intel(R) Core(TM) i7-1165G7 @ 2.80GHz
++Iris(R) Xe|12|12th Gen Intel(R) Core(TM) i5-1235U|12th Gen Intel(R) Core(TM) i7-1255U
++Iris(R) Xe|16|12th Gen Intel(R) Core(TM) i5-1240P|12th Gen Intel(R) Core(TM) i7-1260P
++Iris(R) Xe|20|12th Gen Intel(R) Core(TM) i7-12700H
++Adreno(TM) X1-45|8|Snapdragon(R) X - X126100 - Qualcomm(R) Oryon(TM) CPU
++Adreno(TM) X1-85|12|Snapdragon(R) X Elite - X1E78100 - Qualcomm(R) Oryon(TM) CPU|Snapdragon(R) X Elite - X1E80100 - Qualcomm(R) Oryon(TM) CPU
++Adreno(TM) X2-90|18|Snapdragon(R) X2 Elite - X2E88100 - Qualcomm(R) Oryon(TM) CPU
++with Radeon Graphics|6|AMD Ryzen 5 4500U with Radeon Graphics
++with Radeon Graphics|8|AMD Ryzen 3 5300U with Radeon Graphics|AMD Ryzen 7 4700U with Radeon Graphics
++with Radeon Graphics|12|AMD Ryzen 5 5500U with Radeon Graphics|AMD Ryzen 5 5600H with Radeon Graphics|AMD Ryzen 5 5600G with Radeon Graphics
++with Radeon Graphics|16|AMD Ryzen 7 5700U with Radeon Graphics|AMD Ryzen 7 5800H with Radeon Graphics|AMD Ryzen 7 5700G with Radeon Graphics
++Radeon Vega|4|AMD Ryzen 3 3200U with Radeon Vega Mobile Gfx
++Radeon Vega|8|AMD Ryzen 5 3500U with Radeon Vega Mobile Gfx
++Radeon 760M|12|AMD Ryzen 5 7640HS w/ Radeon 760M Graphics
++Radeon 780M|16|AMD Ryzen 7 7840HS w/ Radeon 780M Graphics
++Core(TM) Ultra|8|Intel(R) Core(TM) Ultra 5 226V|Intel(R) Core(TM) Ultra 7 258V
++Core(TM) Ultra|14|Intel(R) Core(TM) Ultra 5 125U|Intel(R) Core(TM) Ultra 5 225H
++Core(TM) Ultra|16|Intel(R) Core(TM) Ultra 7 255H
++Core(TM) Ultra|18|Intel(R) Core(TM) Ultra 5 125H
++Core(TM) Ultra|22|Intel(R) Core(TM) Ultra 7 155H
++|2|Intel(R) Celeron(R) G4900 CPU @ 3.10GHz
++|4|Intel(R) Core(TM) i5-7500 CPU @ 3.40GHz|Intel(R) Core(TM) i5-6500 CPU @ 3.20GHz|Intel(R) Core(TM) i3-9100F CPU @ 3.60GHz
++|6|Intel(R) Core(TM) i5-9400F CPU @ 2.90GHz|Intel(R) Core(TM) i5-9600K CPU @ 3.70GHz|Intel(R) Core(TM) i5-8400 CPU @ 2.80GHz
++|8|Intel(R) Core(TM) i7-7700K CPU @ 4.20GHz|Intel(R) Core(TM) i7-6700K CPU @ 4.00GHz|Intel(R) Core(TM) i3-10100F CPU @ 3.60GHz|Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz|12th Gen Intel(R) Core(TM) i3-12100F
++|12|AMD Ryzen 5 3600 6-Core Processor|AMD Ryzen 5 5600X 6-Core Processor|AMD Ryzen 5 5600 6-Core Processor|Intel(R) Core(TM) i5-10400F CPU @ 2.90GHz|12th Gen Intel(R) Core(TM) i5-12400F|11th Gen Intel(R) Core(TM) i5-11400F @ 2.60GHz
++|16|AMD Ryzen 7 5800X 8-Core Processor|AMD Ryzen 7 3700X 8-Core Processor|AMD Ryzen 7 5700X 8-Core Processor|AMD Ryzen 7 7800X3D 8-Core Processor|Intel(R) Core(TM) i7-10700K CPU @ 3.80GHz|13th Gen Intel(R) Core(TM) i5-13400F
++|20|12th Gen Intel(R) Core(TM) i7-12700K|12th Gen Intel(R) Core(TM) i7-12700F|13th Gen Intel(R) Core(TM) i5-13600K|Intel(R) Core(TM) i5-14600KF
++|24|AMD Ryzen 9 5900X 12-Core Processor|AMD Ryzen 9 7900X 12-Core Processor|13th Gen Intel(R) Core(TM) i7-13700K|13th Gen Intel(R) Core(TM) i7-13700F
++|28|Intel(R) Core(TM) i7-14700K|Intel(R) Core(TM) i7-14700KF
++|32|AMD Ryzen 9 5950X 16-Core Processor|AMD Ryzen 9 7950X 16-Core Processor|13th Gen Intel(R) Core(TM) i9-13900K|Intel(R) Core(TM) i9-14900K
++|36|Intel(R) Core(TM) i9-10980XE CPU @ 3.00GHz
++|40|Intel(R) Xeon(R) CPU E5-2690 v2 @ 3.00GHz
++|56|Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz
++)";
++
++}  // namespace
++
++std::string ProcessorName(std::string host) {
++  const Profile* profile = Profile::Get();
++  if (!profile) {
++    return host;
++  }
++  std::string graphics = profile->gpu_renderer().value_or(std::string());
++  if (profile->ua_platform() == "macOS") {
++    // "ANGLE (Apple, ANGLE Metal Renderer: Apple M2, Unspecified Version)"
++    constexpr std::string_view kBefore = "Metal Renderer: ";
++    const size_t start = graphics.find(kBefore);
++    if (start == std::string::npos ||
++        !graphics.substr(start + kBefore.size()).starts_with("Apple ")) {
++      return host;
++    }
++    graphics.erase(0, start + kBefore.size());
++    return graphics.substr(0, graphics.find(','));
++  }
++
++  const std::vector<std::string_view> lines =
++      SplitStringPiece(kProcessors, "\n", KEEP_WHITESPACE, SPLIT_WANT_NONEMPTY);
++  if (graphics.empty()) {
++    // With --fingerprint-gpu-host the graphics are the host's, and the profile
++    // does not name them. The line of the host's processor does.
++    graphics = TrimWhitespaceASCII(host, TRIM_ALL);
++    for (std::string_view line : lines) {
++      if (!graphics.empty() && line.contains(graphics)) {
++        graphics = line.substr(0, line.find('|'));
++        break;
++      }
++    }
++  }
++
++  const int processors = SysInfo::NumberOfProcessors();
++  std::vector<std::string_view> best;
++  int nearest = std::numeric_limits<int>::max();
++  for (std::string_view line : lines) {
++    std::vector<std::string_view> fields =
++        SplitStringPiece(line, "|", KEEP_WHITESPACE, SPLIT_WANT_ALL);
++    if (fields[0].empty() && !best.empty() && !best[0].empty()) {
++      break;
++    }
++    int count = 0;
++    StringToInt(fields[1], &count);
++    if (graphics.contains(fields[0]) &&
++        std::abs(count - processors) < nearest) {
++      nearest = std::abs(count - processors);
++      best = std::move(fields);
++    }
++  }
++  const uint32_t own =
++      PersistentHash(StrCat({"processor ", profile->source_id()}));
++  std::string name(best[2 + own % (best.size() - 2)]);
++  // AMD fills the name with blanks to 47 characters, and Windows keeps them.
++  if (profile->ua_platform() == "Windows" && name.starts_with("AMD ")) {
++    name.resize(47, ' ');
++  }
++  return name;
++}
++
++}  // namespace base::apostate
+diff --git a/base/apostate/processor_name.h b/base/apostate/processor_name.h
+new file mode 100644
+index 0000000000..9a31d8a7d0
+--- /dev/null
++++ b/base/apostate/processor_name.h
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Apostate Authors
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_APOSTATE_PROCESSOR_NAME_H_
++#define BASE_APOSTATE_PROCESSOR_NAME_H_
++
++#include <string>
++
++namespace base::apostate {
++
++// The name of the profile's processor: one that is sold with its graphics and
++// its number of processors. `host` is the host's own name, which is the answer
++// without a profile and for a macOS profile without an Apple chip.
++std::string ProcessorName(std::string host);
++
++}  // namespace base::apostate
++
++#endif  // BASE_APOSTATE_PROCESSOR_NAME_H_
+diff --git a/base/system/sys_info.cc b/base/system/sys_info.cc
+index c177bc9605..f3af39f86e 100644
+--- a/base/system/sys_info.cc
++++ b/base/system/sys_info.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/apostate/processor_name.h"
+ #include "base/base_switches.h"
+ #include "base/command_line.h"
+ #include "base/features.h"
+@@ -28,6 +29,11 @@ namespace {
+ std::optional<ByteSize> g_amount_of_physical_memory_for_testing;
+ }  // namespace
+ 
++// static
++std::string SysInfo::CPUModelName() {
++  return apostate::ProcessorName(CPUModelNameImpl());
++}
++
+ // static
+ int SysInfo::NumberOfEfficientProcessors() {
+   static int number_of_efficient_processors = NumberOfEfficientProcessorsImpl();
+diff --git a/base/system/sys_info.h b/base/system/sys_info.h
+index 4d6a1c3c5b..a0ea9cd106 100644
+--- a/base/system/sys_info.h
++++ b/base/system/sys_info.h
+@@ -290,6 +290,9 @@ class BASE_EXPORT SysInfo {
+   // More detailed info can be obtained from base/cpu.h.
+   static std::string CPUModelName();
+ 
++  // AliasMode: the same of the host, for CPUModelName() to replace.
++  static std::string CPUModelNameImpl();
++
+   // Return the smallest amount of memory (in bytes) which the VM system will
+   // allocate. On some platforms, such as Windows, this may not match the page
+   // size (e.g. x86/x86-64 Windows use a 4KB page size but a 64KB allocation
+diff --git a/base/system/sys_info_linux.cc b/base/system/sys_info_linux.cc
+index 181db77cd8..8ed724592d 100644
+--- a/base/system/sys_info_linux.cc
++++ b/base/system/sys_info_linux.cc
+@@ -77,7 +77,7 @@ ByteSize SysInfo::AmountOfAvailablePhysicalMemory(
+ }
+ 
+ // static
+-std::string SysInfo::CPUModelName() {
++std::string SysInfo::CPUModelNameImpl() {
+ #if BUILDFLAG(IS_CHROMEOS) && defined(ARCH_CPU_ARMEL)
+   const char kCpuModelPrefix[] = "Hardware";
+ #else
+diff --git a/base/system/sys_info_mac.mm b/base/system/sys_info_mac.mm
+index 6e931690ef..1b80bbb158 100644
+--- a/base/system/sys_info_mac.mm
++++ b/base/system/sys_info_mac.mm
+@@ -110,7 +110,7 @@ ByteSize SysInfo::AmountOfAvailablePhysicalMemoryImpl() {
+ }
+ 
+ // static
+-std::string SysInfo::CPUModelName() {
++std::string SysInfo::CPUModelNameImpl() {
+   return StringSysctlByName("machdep.cpu.brand_string").value_or(std::string{});
+ }
+ 
+diff --git a/base/system/sys_info_win.cc b/base/system/sys_info_win.cc
+index fe46d04dbd..f1608164fa 100644
+--- a/base/system/sys_info_win.cc
++++ b/base/system/sys_info_win.cc
+@@ -282,7 +282,7 @@ std::string SysInfo::OperatingSystemArchitecture() {
+ }
+ 
+ // static
+-std::string SysInfo::CPUModelName() {
++std::string SysInfo::CPUModelNameImpl() {
+   return win::OSInfo::GetInstance()->processor_model_name();
+ }
+ 

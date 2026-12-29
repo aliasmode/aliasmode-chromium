@@ -35,6 +35,8 @@
 # a row this run disproves fails it as stale.
 
 # ---------------------------------------------------------------- base, content
+base/system/sys_info_linux.cc	windows-*,macos-*	platform	base/BUILD.gn:2479 adds it under `if (is_linux || is_chromeos)`
+base/system/sys_info_mac.mm	windows-*,linux-*	platform	base/BUILD.gn:2322 adds it under `if (is_mac)`
 base/system/sys_info_posix.cc	windows-*	platform	base/BUILD.gn:1710 adds it under `if (is_posix)`
 base/system/sys_info_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1834 adds it under `if (is_win)`
 content/browser/speech/tts_linux.cc	windows-*,macos-*	platform	content/browser/BUILD.gn:2563 adds it under `if (is_linux)`

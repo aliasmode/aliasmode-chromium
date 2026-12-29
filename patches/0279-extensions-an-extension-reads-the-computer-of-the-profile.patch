@@ -1,0 +1,225 @@
+Subject: [PATCH] extensions: an extension reads the computer of the profile
+
+Three calls told an extension about the host. chrome.runtime.getPlatformInfo(),
+which needs no permission, named its system, so a Windows profile on Linux was
+"linux" to every wallet. chrome.system.cpu gave no time of any processor where
+the profile claims fewer than the host has, and the host's kind of processor.
+chrome.system.memory gave the memory to the byte.
+
+They now describe the claimed computer. The times of the processors count from
+the start that a page sees (0264), with a small load of the profile's own. The
+memory is the one that V8 sizes its heap for (0236), and as much of it is free
+as on the host, less a share of the profile's own. The store and the updates of
+extensions get the claimed system too; the component updater keeps the host's,
+because its files run there.
+
+diff --git a/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc b/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
+index 1512120664..9ed83069d3 100644
+--- a/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
++++ b/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
+@@ -337,7 +337,7 @@ extensions::api::runtime::PlatformNaclArch GetPlatformInfoNaClArch() {
+ }
+ 
+ bool ChromeRuntimeAPIDelegate::GetPlatformInfo(PlatformInfo* info) {
+-  const std::string_view os = update_client::UpdateQueryParams::GetOS();
++  const std::string_view os = update_client::UpdateQueryParams::GetProfileOS();
+   if (os == "mac") {
+     info->os = extensions::api::runtime::PlatformOs::kMac;
+   } else if (os == "win") {
+@@ -354,7 +354,8 @@ bool ChromeRuntimeAPIDelegate::GetPlatformInfo(PlatformInfo* info) {
+     NOTREACHED() << "Platform not supported: " << os;
+   }
+ 
+-  const std::string_view arch = update_client::UpdateQueryParams::GetArch();
++  const std::string_view arch =
++      update_client::UpdateQueryParams::GetProfileArch();
+   if (arch == "arm") {
+     info->arch = extensions::api::runtime::PlatformArch::kArm;
+   } else if (arch == "arm64") {
+@@ -377,7 +378,11 @@ bool ChromeRuntimeAPIDelegate::GetPlatformInfo(PlatformInfo* info) {
+   // optional in the schema specification, so it's okay to omit it.
+   if (base::FeatureList::IsEnabled(
+           extensions_features::kApiRuntimeGetPlatformInfoNaClArch)) {
+-    info->nacl_arch = GetPlatformInfoNaClArch();
++    info->nacl_arch = arch == update_client::UpdateQueryParams::GetArch()
++                          ? GetPlatformInfoNaClArch()
++                      : arch == "arm64"
++                          ? extensions::api::runtime::PlatformNaclArch::kArm
++                          : extensions::api::runtime::PlatformNaclArch::kX86_64;
+   }
+ 
+   return true;
+diff --git a/components/update_client/update_query_params.cc b/components/update_client/update_query_params.cc
+index c0cab3f1d2..ac424850d1 100644
+--- a/components/update_client/update_query_params.cc
++++ b/components/update_client/update_query_params.cc
+@@ -5,6 +5,7 @@
+ #include "components/update_client/update_query_params.h"
+ 
+ #include "base/apostate/chrome_release.h"
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/system/sys_info.h"
+ #include "build/branding_buildflags.h"
+@@ -87,8 +88,9 @@ UpdateQueryParamsDelegate* g_delegate = nullptr;
+ 
+ // static
+ std::string UpdateQueryParams::Get(ProdId prod) {
+-  return absl::StrFormat("os=%s&arch=%s&prod=%s%s&acceptformat=crx3,puff", kOs,
+-                         kArch, GetProdIdString(prod),
++  return absl::StrFormat("os=%s&arch=%s&prod=%s%s&acceptformat=crx3,puff",
++                         GetProfileOS(), GetProfileArch(),
++                         GetProdIdString(prod),
+                          g_delegate ? g_delegate->GetExtraParams() : "");
+ }
+ 
+@@ -119,6 +121,26 @@ std::string_view UpdateQueryParams::GetArch() {
+   return kArch;
+ }
+ 
++// static
++std::string_view UpdateQueryParams::GetProfileOS() {
++  const ::base::apostate::Profile* profile = ::base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform()) {
++    return kOs;
++  }
++  return profile->ua_platform() == "Windows" ? "win"
++         : profile->ua_platform() == "macOS" ? "mac"
++                                             : "linux";
++}
++
++// static
++std::string_view UpdateQueryParams::GetProfileArch() {
++  const ::base::apostate::Profile* profile = ::base::apostate::Profile::Get();
++  if (!profile || !profile->ua_architecture()) {
++    return kArch;
++  }
++  return profile->ua_architecture() == "arm" ? "arm64" : "x64";
++}
++
+ // static
+ std::string UpdateQueryParams::GetProdVersion() {
+   return std::string(version_info::GetVersionNumber());
+diff --git a/components/update_client/update_query_params.h b/components/update_client/update_query_params.h
+index d87115c07b..cc39ba15a6 100644
+--- a/components/update_client/update_query_params.h
++++ b/components/update_client/update_query_params.h
+@@ -42,6 +42,11 @@ class UpdateQueryParams {
+   // include: "x86", "x64", and "arm".
+   static std::string_view GetArch();
+ 
++  // AliasMode: the same two of the profile, for extensions and their store. The
++  // files of a component run on the host, so its updater takes the two above.
++  static std::string_view GetProfileOS();
++  static std::string_view GetProfileArch();
++
+   // Returns the current version of Chrome/Chromium.
+   static std::string GetProdVersion();
+ 
+diff --git a/extensions/browser/api/system_cpu/cpu_info_provider.cc b/extensions/browser/api/system_cpu/cpu_info_provider.cc
+index 51234b3485..6b10917598 100644
+--- a/extensions/browser/api/system_cpu/cpu_info_provider.cc
++++ b/extensions/browser/api/system_cpu/cpu_info_provider.cc
+@@ -4,7 +4,12 @@
+ 
+ #include "extensions/browser/api/system_cpu/cpu_info_provider.h"
+ 
++#include "base/apostate/profile.h"
++#include "base/hash/hash.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/system/sys_info.h"
++#include "base/time/time.h"
+ #include "build/build_config.h"
+ 
+ #if BUILDFLAG(IS_CHROMEOS)
+@@ -15,6 +20,42 @@ namespace extensions {
+ 
+ using api::system_cpu::CpuInfo;
+ 
++namespace {
++
++// AliasMode: the rest of what an extension reads of the claimed processor. The
++// host's times would tell when it was started and join its profiles.
++void DescribeProcessorOfProfile(const base::apostate::Profile& profile,
++                                CpuInfo& info) {
++  const bool arm = profile.ua_architecture() == "arm";
++  info.arch_name = arm ? "arm64" : "x86_64";
++  info.features.clear();
++  if (!arm) {
++    info.features = {"mmx",   "sse",    "sse2",   "sse3",
++                     "ssse3", "sse4_1", "sse4_2", "avx"};
++  }
++
++  // Windows counts in units of 100 ns and by 1/64 s, the others by 1/100 s.
++  const bool windows = profile.ua_platform() == "Windows";
++  const double unit = windows ? 156250 : 1;
++  const int64_t ticks =
++      base::apostate::TimeSinceComputerStart(base::TimeTicks::Now()) /
++      (windows ? base::Seconds(1) / 64 : base::Seconds(1) / 100);
++  for (size_t i = 0; i < info.processors.size(); ++i) {
++    const uint32_t own = base::PersistentHash(base::StrCat(
++        {"processor-load ", profile.source_id(), base::NumberToString(i)}));
++    // 2 to 9% for programs and 1 to 4% for the system.
++    const int64_t user = ticks * (200 + own % 700) / 10'000;
++    const int64_t kernel = ticks * (100 + own / 700 % 300) / 10'000;
++    auto& usage = info.processors[i].usage;
++    usage.user = user * unit;
++    usage.kernel = kernel * unit;
++    usage.idle = (ticks - user - kernel) * unit;
++    usage.total = ticks * unit;
++  }
++}
++
++}  // namespace
++
+ // Static member intialization.
+ base::LazyInstance<scoped_refptr<CpuInfoProvider>>::DestructorAtExit
+     CpuInfoProvider::provider_ = LAZY_INSTANCE_INITIALIZER;
+@@ -41,7 +82,9 @@ bool CpuInfoProvider::QueryInfo() {
+     info_.processors.emplace_back();
+   }
+   // Initialize the ProcessorInfos, or return an empty array if that fails.
+-  if (!QueryCpuTimePerProcessor(&info_.processors)) {
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    DescribeProcessorOfProfile(*profile, info_);
++  } else if (!QueryCpuTimePerProcessor(&info_.processors)) {
+     info_.processors.clear();
+   }
+ 
+diff --git a/extensions/browser/api/system_memory/memory_info_provider.cc b/extensions/browser/api/system_memory/memory_info_provider.cc
+index 6f179536be..e54a653782 100644
+--- a/extensions/browser/api/system_memory/memory_info_provider.cc
++++ b/extensions/browser/api/system_memory/memory_info_provider.cc
+@@ -4,7 +4,12 @@
+ 
+ #include "extensions/browser/api/system_memory/memory_info_provider.h"
+ 
++#include <cmath>
++
++#include "base/apostate/profile.h"
+ #include "base/byte_size.h"
++#include "base/hash/hash.h"
++#include "base/strings/strcat.h"
+ #include "base/system/sys_info.h"
+ 
+ namespace extensions {
+@@ -25,6 +30,18 @@ bool MemoryInfoProvider::QueryInfo() {
+   info_.capacity = base::SysInfo::AmountOfTotalPhysicalMemory().InBytesF();
+   info_.available_capacity =
+       base::SysInfo::AmountOfAvailablePhysicalMemory().InBytesF();
++  // AliasMode: the memory of the claimed computer. 75 to 100% of the share that
++  // is free on the host is free there, in whole pages.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    constexpr double kPage = 4096;
++    const double own = 1 - base::PersistentHash(base::StrCat(
++                               {"free-memory ", profile->source_id()})) %
++                               2'500 / 10'000.0;
++    const double free = info_.available_capacity / info_.capacity * own;
++    info_.capacity = profile->ReportedMemory();
++    info_.available_capacity =
++        std::floor(info_.capacity * free / kPage) * kPage;
++  }
+   return true;
+ }
+ 

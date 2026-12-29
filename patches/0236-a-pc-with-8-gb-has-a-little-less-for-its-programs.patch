@@ -7,9 +7,15 @@ so with 8 GB that limit is always below its maximum, and another number on
 nearly every computer. A profile with 8 GB had the maximum, and on a
 computer with 8 GB or less every profile had the number of that computer.
 
-The heap of such a profile is now sized for 96 to 320 MiB less, an amount
-of its own. A Mac reports all of its memory, so a macOS profile keeps the
+A profile now has 96 to 320 MiB less, an amount of its own, and its heap is
+sized for that. A Mac reports all of its memory, so a macOS profile keeps the
 maximum. More memory gives the maximum as before.
+
+A profile without a memory of its own shows the host's: all older profiles
+on a computer that reports a little less than 8 GB, and every profile where
+the GPU was sold with more. Its heap is sized from what the host was sold
+with, and not from the number that the host reports. The amount does not need
+--fingerprint-noise, which a computer without a graphics card does not get.
 
 diff --git a/gin/isolate_holder.cc b/gin/isolate_holder.cc
 index 79e6b0babd..cd9dbc87f1 100644

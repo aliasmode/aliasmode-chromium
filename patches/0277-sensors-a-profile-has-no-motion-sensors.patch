@@ -1,0 +1,33 @@
+Subject: [PATCH] sensors: a profile has no motion sensors
+
+A laptop that folds to a tablet has an accelerometer, a gyroscope and often a
+light sensor. A page reads them without a question (devicemotion,
+deviceorientation, Accelerometer, AmbientLightSensor), and some protection
+scripts record them. All profiles of such a laptop felt the same tilt, and a
+macOS profile there had sensors that no Mac has.
+
+A profile now has none, as most computers. A page gets what stock Chrome gives
+it there: NotReadableError, and one devicemotion event without values. Without
+a profile nothing changes.
+
+diff --git a/services/device/generic_sensor/platform_sensor_provider.cc b/services/device/generic_sensor/platform_sensor_provider.cc
+index 4a7c4eb06f..93876a9320 100644
+--- a/services/device/generic_sensor/platform_sensor_provider.cc
++++ b/services/device/generic_sensor/platform_sensor_provider.cc
+@@ -7,6 +7,7 @@
+ 
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/functional/bind.h"
+ #include "build/build_config.h"
+ #include "services/device/public/cpp/generic_sensor/sensor_reading_shared_buffer.h"
+@@ -82,7 +83,7 @@ void PlatformSensorProvider::CreateSensor(mojom::SensorType type,
+                                           CreateSensorCallback callback) {
+   DCHECK_CALLED_ON_VALID_THREAD(thread_checker_);
+ 
+-  if (!CreateSharedBufferIfNeeded()) {
++  if (base::apostate::Profile::Get() || !CreateSharedBufferIfNeeded()) {
+     std::move(callback).Run(nullptr);
+     return;
+   }
