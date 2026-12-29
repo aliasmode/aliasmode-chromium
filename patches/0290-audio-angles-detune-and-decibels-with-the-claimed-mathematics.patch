@@ -1,0 +1,517 @@
+Subject: [PATCH] audio: angles, detune and decibels with the claimed mathematics
+
+A few sounds ask the C library: acosf() for the angle of a panner and of its
+cone, exp2f() for the detune of an oscillator or a filter, log2f() for the wave
+table of an oscillator and powf() for the decibels of a compressor. Of 1,240
+short sounds, 76 had another last bit in a macOS profile on Linux than on a Mac
+with an Apple chip, and 8 in a Windows profile than on Windows. Now none has.
+
+The functions are those of base::apostate::math, as for the other mathematics
+that a page can see (0267). It gets exp2f(), and an acosf() for Windows and for
+macOS. exp2f() and log2f() are the same functions on Windows and Linux, and
+Linux's powf() is made of them.
+
+---
+diff --git a/base/apostate/claimed_math.cc b/base/apostate/claimed_math.cc
+index 10ec7c5b3f..229327e72f 100644
+--- a/base/apostate/claimed_math.cc
++++ b/base/apostate/claimed_math.cc
+@@ -153,7 +153,11 @@ float Asin(float x) {
+   return ClaimedLibrary() ? Round(Asin(double{x})) : std::asin(x);
+ }
+ float Acos(float x) {
+-  return ClaimedLibrary() ? Round(Acos(double{x})) : std::acos(x);
++  const Library* claimed = ClaimedLibrary();
++  if (claimed && claimed->acosf && std::abs(x) <= 1) {
++    return claimed->acosf(x);
++  }
++  return claimed ? Round(Acos(double{x})) : std::acos(x);
+ }
+ float Atan(float x) {
+   return ClaimedLibrary() ? Round(Atan(double{x})) : std::atan(x);
+@@ -169,11 +173,19 @@ float Atan2(float y, float x) {
+ float Exp(float x) {
+   return ClaimedLibrary() ? Round(Exp(double{x})) : std::exp(x);
+ }
++float Exp2(float x) {
++  const Library* claimed = ClaimedLibrary();
++  return claimed && std::abs(x) < 120 ? claimed->exp2f(x) : std::exp2(x);
++}
+ float Log(float x) {
+   return ClaimedLibrary() ? Round(Log(double{x})) : std::log(x);
+ }
+ float Log2(float x) {
+-  return ClaimedLibrary() ? Round(Log2(double{x})) : std::log2(x);
++  const Library* claimed = ClaimedLibrary();
++  if (claimed && claimed->log2f && x >= 0x1p-126f && std::isfinite(x)) {
++    return claimed->log2f(x);
++  }
++  return claimed ? Round(Log2(double{x})) : std::log2(x);
+ }
+ float Hypot(float x, float y) {
+   return ClaimedLibrary() ? Round(Hypot(double{x}, double{y}))
+diff --git a/base/apostate/claimed_math.h b/base/apostate/claimed_math.h
+index 861ce245a9..81aaa3528a 100644
+--- a/base/apostate/claimed_math.h
++++ b/base/apostate/claimed_math.h
+@@ -50,6 +50,7 @@ BASE_EXPORT float Acos(float x);
+ BASE_EXPORT float Atan(float x);
+ BASE_EXPORT float Atan2(float y, float x);
+ BASE_EXPORT float Exp(float x);
++BASE_EXPORT float Exp2(float x);
+ BASE_EXPORT float Log(float x);
+ BASE_EXPORT float Log2(float x);
+ BASE_EXPORT float Hypot(float x, float y);
+diff --git a/base/apostate/claimed_math_apple.cc b/base/apostate/claimed_math_apple.cc
+index 27dad58462..2f22cb1f3b 100644
+--- a/base/apostate/claimed_math_apple.cc
++++ b/base/apostate/claimed_math_apple.cc
+@@ -94,6 +94,24 @@ constexpr auto kAcos = std::to_array<double>({
+     0x1.5555555554f7dp-3,
+ });
+ 
++constexpr auto kAcosf = std::to_array<double>({
++    0x1.15e1a450e8b98p-5,
++    0x1.169f766637e01p-6,
++    0x1.fe10bae9583bap-6,
++    0x1.6d55e6da5eec2p-5,
++    0x1.3334481d0bc2fp-4,
++    0x1.555554d58f2f9p-3,
++});
++
++constexpr auto kAcosfNearOne = std::to_array<double>({
++    0x1.ee93cb2957053p-10,
++    0x1.140186da86810p-9,
++    0x1.07e5fa0a35d8bp-7,
++    0x1.b21ec14e82132p-6,
++    0x1.e2b8cc3173f9ep-4,
++    0x1.6a09e64c7c6e1p+0,
++});
++
+ constexpr auto kAcosMiddle = std::to_array<double>({
+     0x1.6ed2e902f3321p-3,
+     -0x1.7cc5c41dc4d17p-2,
+@@ -1452,9 +1470,12 @@ struct Mac {
+         Fma(Fma(r, -0x1.71559dca827ebp+5, 0x1.ec71c53b3b1e8p+5), r * r,
+             Fma(r, -0x1.715476529654cp+6, 0x1.71547652aef42p+7));
+     const double power = y * Fma(tail, r, steps);
+-    // 2^(power / 128)
+     const double n = std::round(power);
+-    const double rest = power - n;
++    return PowerOfTwo(n, power - n);
++  }
++
++  // 2^((n + rest) / 128)
++  ALWAYS_INLINE static float PowerOfTwo(double n, double rest) {
+     const int k = static_cast<int>(n);
+     const size_t entry = static_cast<size_t>(k & 127) * 2;
+     const double root = Fma(kPowers[entry] * kPowers[entry + 1],
+@@ -1465,6 +1486,28 @@ struct Mac {
+         Fma(Fma(0x1.ebfbdff30d656p-17, rest, 0x1.62e4453e10daep-8) * rest,
+             scale, scale));
+   }
++
++  ALWAYS_INLINE static float Exp2f(float x) {
++    constexpr double kShift = 0x1.8p52;
++    const double power = 128.0 * x;
++    const double n = (power + kShift) - kShift;
++    return PowerOfTwo(n, power - n);
++  }
++
++  ALWAYS_INLINE static float Acosf(float x) {
++    if (x == -1) {
++      return 0x1.921fb4p+1f;
++    }
++    if (std::abs(x) > 0.5f) {
++      const double z = 1.0f - std::abs(x);
++      const double angle = std::sqrt(z) * Polynomial(kAcosfNearOne, z);
++      return static_cast<float>(x > 0 ? angle : 2 * kHalfPi - angle);
++    }
++    const double z = double{x} * x;
++    const double angle =
++        std::abs(x) < 0x1p-9f ? x : Fma(x, z * Polynomial(kAcosf, z), x);
++    return static_cast<float>(kHalfPi - angle);
++  }
+ };
+ 
+ }  // namespace
+diff --git a/base/apostate/claimed_math_glibc.cc b/base/apostate/claimed_math_glibc.cc
+index 2b5cc8c9e8..538982a861 100644
+--- a/base/apostate/claimed_math_glibc.cc
++++ b/base/apostate/claimed_math_glibc.cc
+@@ -324,31 +324,7 @@ constexpr auto kLog2 = std::to_array<double>({
+ });
+ // clang-format on
+ 
+-// 1/c and log2(c) for powf().
+-struct ShortLog {
+-  double inverse;
+-  double log;
+-};
+-constexpr auto kShortLog = std::to_array<ShortLog>({
+-    {0x1.661ec79f8f3bep+0, -0x1.efec65b963019p-2},
+-    {0x1.571ed4aaf883dp+0, -0x1.b0b6832d4fca4p-2},
+-    {0x1.49539f0f010bp+0, -0x1.7418b0a1fb77bp-2},
+-    {0x1.3c995b0b80385p+0, -0x1.39de91a6dcf7bp-2},
+-    {0x1.30d190c8864a5p+0, -0x1.01d9bf3f2b631p-2},
+-    {0x1.25e227b0b8eap+0, -0x1.97c1d1b3b7afp-3},
+-    {0x1.1bb4a4a1a343fp+0, -0x1.2f9e393af3c9fp-3},
+-    {0x1.12358f08ae5bap+0, -0x1.960cbbf788d5cp-4},
+-    {0x1.0953f419900a7p+0, -0x1.a6f9db6475fcep-5},
+-    {0x1p+0, 0},
+-    {0x1.e608cfd9a47acp-1, 0x1.338ca9f24f53dp-4},
+-    {0x1.ca4b31f026aap-1, 0x1.476a9543891bap-3},
+-    {0x1.b2036576afce6p-1, 0x1.e840b4ac4e4d2p-3},
+-    {0x1.9c2d163a1aa2dp-1, 0x1.40645f0c6651cp-2},
+-    {0x1.886e6037841edp-1, 0x1.88e9c2c1b9ff8p-2},
+-    {0x1.767dcf5534862p-1, 0x1.ce0a44eb17bccp-2},
+-});
+-
+-struct Linux {
++struct Linux : WindowsAndLinux {
+   struct SineAndCosineInTwo {
+     Two sine;
+     Two cosine;
+@@ -571,30 +547,13 @@ struct Linux {
+   }
+ 
+   ALWAYS_INLINE static float Powf(float x, float y) {
+-    const uint32_t bits = std::bit_cast<uint32_t>(x);
+-    const uint32_t offset = bits - 0x3f330000;
+-    const size_t i = offset >> 19 & 15;
+-    const uint32_t exponent = offset & 0xff800000;
+-    const double z = std::bit_cast<float>(bits - exponent);
+-    // log2(x)
+-    const double r = Fma(z, kShortLog[i].inverse, -1.0);
++    const auto [r, step] = NearestStep(x);
+     const double square = r * r;
+-    const double q =
+-        Fma(Fma(0x1.ec70a6ca7baddp-2, r, -0x1.7154748bef6c8p-1), square,
+-            Fma(0x1.71547652ab82bp0, r,
+-                kShortLog[i].log + (static_cast<int32_t>(exponent) >> 23)));
++    const double q = Fma(Fma(0x1.ec70a6ca7baddp-2, r, -0x1.7154748bef6c8p-1),
++                         square, Fma(0x1.71547652ab82bp0, r, step));
+     const double log = Fma(Fma(0x1.27616c9496e0bp-2, r, -0x1.71969a075c67ap-2),
+                            square * square, q);
+-    // 2^(y log2(x)), in steps of 1/32
+-    constexpr double kShift = 0x1.8p+47;
+-    const double power = y * log;
+-    const double shifted = power + kShift;
+-    const uint64_t n = Bits(shifted);
+-    const double rest = power - (shifted - kShift);
+-    const double scale = Double(kPower[4 * (n & 31)] + (n << 47));
+-    const double p = Fma(Fma(0x1.c6af84b912394p-5, rest, 0x1.ebfce50fac4f3p-3),
+-                         rest * rest, Fma(0x1.62e42ff0c52d6p-1, rest, 1.0));
+-    return static_cast<float>(p * scale);
++    return PowerOfTwo(y * log);
+   }
+ };
+ 
+diff --git a/base/apostate/claimed_math_internal.h b/base/apostate/claimed_math_internal.h
+index 9dce68683b..6bfe909186 100644
+--- a/base/apostate/claimed_math_internal.h
++++ b/base/apostate/claimed_math_internal.h
+@@ -44,6 +44,9 @@ struct Library {
+   float (*atan2f)(float, float) = nullptr;
+   float (*powf)(float, float) = nullptr;
+   float (*cbrtf)(float) = nullptr;
++  float (*acosf)(float) = nullptr;
++  float (*exp2f)(float) = nullptr;
++  float (*log2f)(float) = nullptr;
+ };
+ 
+ const Library& WindowsLibrary();
+@@ -191,6 +194,66 @@ ALWAYS_INLINE Reduced ReduceByHalfPi(double x) {
+   return {r, (c - r) + rest, quadrant & 3};
+ }
+ 
++// 1/c and log2(c)
++struct ShortLog {
++  double inverse;
++  double log;
++};
++inline constexpr auto kShortLog = std::to_array<ShortLog>({
++    {0x1.661ec79f8f3bep+0, -0x1.efec65b963019p-2},
++    {0x1.571ed4aaf883dp+0, -0x1.b0b6832d4fca4p-2},
++    {0x1.49539f0f010bp+0, -0x1.7418b0a1fb77bp-2},
++    {0x1.3c995b0b80385p+0, -0x1.39de91a6dcf7bp-2},
++    {0x1.30d190c8864a5p+0, -0x1.01d9bf3f2b631p-2},
++    {0x1.25e227b0b8eap+0, -0x1.97c1d1b3b7afp-3},
++    {0x1.1bb4a4a1a343fp+0, -0x1.2f9e393af3c9fp-3},
++    {0x1.12358f08ae5bap+0, -0x1.960cbbf788d5cp-4},
++    {0x1.0953f419900a7p+0, -0x1.a6f9db6475fcep-5},
++    {0x1p+0, 0},
++    {0x1.e608cfd9a47acp-1, 0x1.338ca9f24f53dp-4},
++    {0x1.ca4b31f026aap-1, 0x1.476a9543891bap-3},
++    {0x1.b2036576afce6p-1, 0x1.e840b4ac4e4d2p-3},
++    {0x1.9c2d163a1aa2dp-1, 0x1.40645f0c6651cp-2},
++    {0x1.886e6037841edp-1, 0x1.88e9c2c1b9ff8p-2},
++    {0x1.767dcf5534862p-1, 0x1.ce0a44eb17bccp-2},
++});
++
++// The functions that are the same on Windows and Linux: those of Arm's
++// optimized-routines.
++struct WindowsAndLinux {
++  // x = 2^k c (1 + r), and k + log2(c).
++  struct NearStep {
++    double r;
++    double log;
++  };
++  ALWAYS_INLINE static NearStep NearestStep(float x) {
++    const uint32_t bits = std::bit_cast<uint32_t>(x);
++    const uint32_t offset = bits - 0x3f330000;
++    const uint32_t exponent = offset & 0xff800000;
++    const ShortLog& step = kShortLog[offset >> 19 & 15];
++    return {Fma(std::bit_cast<float>(bits - exponent), step.inverse, -1.0),
++            step.log + (static_cast<int32_t>(exponent) >> 23)};
++  }
++
++  ALWAYS_INLINE static float Log2f(float x) {
++    const auto [r, log] = NearestStep(x);
++    const double p = Fma(-0x1.712b6f70a7e4dp-2, r, 0x1.ecabf496832ep-2);
++    return static_cast<float>(Fma(Fma(p, r, -0x1.715479ffae3dep-1), r * r,
++                                  Fma(0x1.715475f35c8b8p0, r, log)));
++  }
++
++  // 2^x, in steps of 1/32.
++  ALWAYS_INLINE static float PowerOfTwo(double x) {
++    constexpr double kShift = 0x1.8p+47;
++    const double step = (x + kShift) - kShift;
++    const double r = x - step;
++    const double p = Fma(Fma(0x1.c6af84b912394p-5, r, 0x1.ebfce50fac4f3p-3),
++                         r * r, Fma(0x1.62e42ff0c52d6p-1, r, 1.0));
++    return static_cast<float>(p * std::exp2(step));
++  }
++  ALWAYS_INLINE static float Exp2f(float x) { return PowerOfTwo(x); }
++};
++
+ // The same function with the instructions of FMA3 for __builtin_fma(), which
+ // is a call into the C library without them.
+ template <auto function, typename Result, typename... Arguments>
+@@ -230,6 +293,15 @@ constexpr Library MakeLibrary() {
+   if constexpr (requires { &T::Cbrtf; }) {
+     library.cbrtf = VERSION(Cbrtf);
+   }
++  if constexpr (requires { &T::Acosf; }) {
++    library.acosf = VERSION(Acosf);
++  }
++  if constexpr (requires { &T::Exp2f; }) {
++    library.exp2f = VERSION(Exp2f);
++  }
++  if constexpr (requires { &T::Log2f; }) {
++    library.log2f = VERSION(Log2f);
++  }
+ #undef VERSION
+   return library;
+ }
+diff --git a/base/apostate/claimed_math_ucrt.cc b/base/apostate/claimed_math_ucrt.cc
+index 8aa564dd5b..9e2aaa72a4 100644
+--- a/base/apostate/claimed_math_ucrt.cc
++++ b/base/apostate/claimed_math_ucrt.cc
+@@ -423,7 +423,7 @@ constexpr auto kLog2Rest = std::to_array<double>({
+ });
+ // clang-format on
+ 
+-struct Windows {
++struct Windows : WindowsAndLinux {
+   // The sine and the cosine of r + rest in [-pi/4, pi/4].
+   ALWAYS_INLINE static double SinPart(double r, double rest) {
+     const double z = r * r;
+@@ -843,6 +843,34 @@ struct Windows {
+     const float step = m * 1.5f / (m * 0.5f / root + root * root);
+     return std::copysign(std::ldexp((step + root) * 0.5f, exponent / 3), x);
+   }
++
++  // Every step has only the 24 bits of a float.
++  ALWAYS_INLINE static float Acosf(float x) {
++    if (x == 1) {
++      return 0;
++    }
++    const auto fma = [](float a, float b, float c) {
++      return __builtin_fmaf(a, b, c);
++    };
++    const float y = std::abs(x);
++    const float z = y < 0.5f ? y * y : 0.5f * (1.0f - y);
++    const float p =
++        fma(fma(fma(-0x1.039cd6p-8f, z, -0x1.b67fc2p-7f), z, -0x1.cf17bap-5f),
++            z, 0x1.7929b8p-3f) *
++        z / fma(-0x1.ac3e1ap-1f, z, 0x1.1adf4ap+0f);
++    if (y < 0.5f) {
++      return static_cast<float>(kHalfPi - (x - (kHalfPiRest - p * x)));
++    }
++    const float root = std::sqrt(z);
++    if (x < 0) {
++      return static_cast<float>(2 * kHalfPi -
++                                2 * ((root * p - kHalfPiRest) + root));
++    }
++    const float head =
++        std::bit_cast<float>(std::bit_cast<uint32_t>(root) & 0xffff0000);
++    const float tail = fma(-head, head, z) / (head + root);
++    return fma(p, 2 * root, 2 * tail) + 2 * head;
++  }
+ };
+ 
+ }  // namespace
+diff --git a/third_party/blink/renderer/modules/webaudio/biquad_filter_handler.cc b/third_party/blink/renderer/modules/webaudio/biquad_filter_handler.cc
+index 0f3b7871f1..d7efd60a7e 100644
+--- a/third_party/blink/renderer/modules/webaudio/biquad_filter_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/biquad_filter_handler.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/containers/span.h"
+ #include "base/synchronization/lock.h"
+ #include "third_party/blink/renderer/core/execution_context/execution_context.h"
+@@ -37,8 +38,9 @@ constexpr double kMaxTailTime = 30.0;
+ double NormalizeFrequency(float frequency, double nyquist, float detune) {
+   const double normalized_frequency = frequency / nyquist;
+   // Detune in Cents multiplies the frequency by 2^(detune / 1200).
+-  return detune ? normalized_frequency * exp2(detune / 1200)
+-                : normalized_frequency;
++  return detune
++             ? normalized_frequency * base::apostate::math::Exp2(detune / 1200)
++             : normalized_frequency;
+ }
+ 
+ // Configure the biquad coefficients with the new filter parameters for the
+diff --git a/third_party/blink/renderer/modules/webaudio/oscillator_handler.cc b/third_party/blink/renderer/modules/webaudio/oscillator_handler.cc
+index 3f3b90c5fb..02f3a9dfb5 100644
+--- a/third_party/blink/renderer/modules/webaudio/oscillator_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/oscillator_handler.cc
+@@ -8,6 +8,7 @@
+ #include <limits>
+ #include <utility>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "base/synchronization/lock.h"
+@@ -34,7 +35,7 @@ constexpr unsigned kNumberOfOutputChannels = 1;
+ // Convert the detune value (in cents) to a frequency scale multiplier:
+ // 2^(d/1200)
+ float DetuneToFrequencyMultiplier(float detune_value) {
+-  return std::exp2(detune_value / 1200);
++  return base::apostate::math::Exp2(detune_value / 1200);
+ }
+ 
+ // Clamp the frequency value to lie with Nyquist frequency. For NaN, arbitrarily
+@@ -325,7 +326,7 @@ bool OscillatorHandler::CalculateSampleAccuratePhaseIncrements(
+     float k = 1.0 / 1200;
+     vector_math::Vsmul(detune_values, k, detune_values);
+     for (unsigned i = 0; i < frames_to_process; ++i) {
+-      detune_values[i] = std::exp2(detune_values[i]);
++      detune_values[i] = base::apostate::math::Exp2(detune_values[i]);
+     }
+ 
+     if (has_frequency_changes) {
+diff --git a/third_party/blink/renderer/modules/webaudio/panner_handler.cc b/third_party/blink/renderer/modules/webaudio/panner_handler.cc
+index d41cead35d..d3e609e502 100644
+--- a/third_party/blink/renderer/modules/webaudio/panner_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/panner_handler.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <array>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/compiler_specific.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/numerics/angle_conversions.h"
+@@ -609,7 +610,7 @@ void PannerHandler::CalculateAzimuthElevation(
+   // value when one of the vectors has zero length.  We know here that
+   // `projected_source` and `listener_right` are "normalized", so the dot
+   // product is good enough.
+-  double azimuth = base::RadToDeg(acos(
++  double azimuth = base::RadToDeg(base::apostate::math::Acos(
+       ClampTo(gfx::DotProduct(projected_source, listener_right), -1.0f, 1.0f)));
+   azimuth = EnsureFinite(azimuth);  // avoid illegal values
+ 
+diff --git a/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc b/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc
+index 1f58d88d56..dd8b003936 100644
+--- a/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc
++++ b/third_party/blink/renderer/modules/webaudio/periodic_wave_handler.cc
+@@ -10,6 +10,7 @@
+ #include <memory>
+ #include <numbers>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/apostate/profile.h"
+ #include "base/bit_cast.h"
+ #include "base/check_op.h"
+@@ -105,7 +106,8 @@ void PeriodicWaveHandler::WaveDataForFundamentalFrequency(
+       fundamental_frequency > 0
+           ? fundamental_frequency / lowest_fundamental_frequency_
+           : 0.5f;
+-  const float cents_above_lowest_frequency = log2f(ratio) * kCentsPerOctave;
++  const float cents_above_lowest_frequency =
++      base::apostate::math::Log2(ratio) * kCentsPerOctave;
+ 
+   // Add one to round-up to the next range just in time to truncate partials
+   // before aliasing occurs.
+@@ -169,7 +171,8 @@ void PeriodicWaveHandler::WaveDataForFundamentalFrequency(
+   alignas(16) std::array<float, 4> cents_above_lowest_frequency;
+ 
+   for (int k = 0; k < 4; ++k) {
+-    cents_above_lowest_frequency[k] = log2f(ratio[k]) * kCentsPerOctave;
++    cents_above_lowest_frequency[k] =
++        base::apostate::math::Log2(ratio[k]) * kCentsPerOctave;
+   }
+ 
+   const __m128 cents = _mm_load_ps(cents_above_lowest_frequency.data());
+@@ -244,7 +247,8 @@ void PeriodicWaveHandler::WaveDataForFundamentalFrequency(
+   alignas(16) std::array<float, 4> cents_above_lowest_frequency;
+ 
+   for (int k = 0; k < 4; ++k) {
+-    cents_above_lowest_frequency[k] = log2f(ratio[k]) * kCentsPerOctave;
++    cents_above_lowest_frequency[k] =
++        base::apostate::math::Log2(ratio[k]) * kCentsPerOctave;
+   }
+ 
+   float32x4_t v_pitch_range =
+diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
+index a892935fc3..5bb46f4b95 100644
+--- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
++++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
+@@ -33,6 +33,7 @@
+ #include <sstream>
+ #include <string>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/notreached.h"
+@@ -166,7 +167,11 @@ bool ClaimsAppleChip() {
+ }
+ 
+ float DecibelsToLinear(float decibels) {
+-  return powf(10, 0.05f * decibels);
++  const float power = 0.05f * decibels;
++  // From the constant 10 the compiler makes a call to exp10f() on macOS.
++  return base::apostate::math::IsOfAnotherSystem()
++             ? base::apostate::math::Pow(10, power)
++             : powf(10, power);
+ }
+ 
+ float LinearToDecibels(float linear) {
+diff --git a/ui/gfx/geometry/vector3d_f.cc b/ui/gfx/geometry/vector3d_f.cc
+index cc4ae3a4ff..497d3f3cc0 100644
+--- a/ui/gfx/geometry/vector3d_f.cc
++++ b/ui/gfx/geometry/vector3d_f.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <cmath>
+ 
++#include "base/apostate/claimed_math.h"
+ #include "base/numerics/angle_conversions.h"
+ #include "base/strings/stringprintf.h"
+ 
+@@ -96,7 +97,7 @@ float AngleBetweenVectorsInDegrees(const gfx::Vector3dF& base,
+                                    const gfx::Vector3dF& other) {
+   // Clamp the resulting value to prevent potential NANs from floating point
+   // precision issues.
+-  return base::RadToDeg(std::acos(fmax(
++  return base::RadToDeg(base::apostate::math::Acos(fmax(
+       fmin(gfx::DotProduct(base, other) / base.Length() / other.Length(), 1.f),
+       -1.f)));
+ }

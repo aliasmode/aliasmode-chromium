@@ -39,7 +39,7 @@ index 60c0bee43b..ca483b98bb 100644
    const bool can_use_lcd_text = alpha_type == kOpaque_SkAlphaType;
    const auto props =
 diff --git a/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc b/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
-index 8f6ec89b68..e3b46e9d2d 100644
+index 8f6ec89b68..1baf6d1e39 100644
 --- a/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
 +++ b/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
 @@ -4,6 +4,7 @@
@@ -59,7 +59,7 @@ index 8f6ec89b68..e3b46e9d2d 100644
 +  // BaseRenderingContext2D::CreateSoftwareSurface().
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
 +  return IsDelegatedCompositingEnabled() &&
-+         (!profile || profile->ua_platform() == "macOS");
++         (!profile || profile->ua_platform().value_or("macOS") == "macOS");
  #else
    return false;
  #endif
