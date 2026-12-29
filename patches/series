@@ -143,7 +143,6 @@
 0149-webgpu-subgroup-sizes-from-the-profile.patch
 0150-fonts-windows-emoji-and-symbol-fallback.patch
 0151-url-windows-profile-parses-file-paths-as-windows.patch
-0152-cpu-performance-tier-without-the-host-cpu-model.patch
 0153-compose-a-seed-keeps-its-machine-across-chrome-updates.patch
 0154-compose-the-gpu-cluster-follows-the-host-cpu-family.patch
 0155-webgpu-a-device-measured-without-an-adapter-has-none.patch
@@ -262,3 +261,5 @@
 0275-webrtc-only-a-public-stun-server-answers-for-the-given-address.patch
 0276-quota-a-profile-has-a-free-disk-space-of-its-own.patch
 0277-sensors-a-profile-has-no-motion-sensors.patch
+0278-profile-a-processor-that-fits-the-graphics.patch
+0279-extensions-an-extension-reads-the-computer-of-the-profile.patch
