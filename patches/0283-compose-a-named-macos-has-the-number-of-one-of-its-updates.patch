@@ -1,0 +1,181 @@
+Subject: [PATCH] compose: a named macOS has the number of one of its updates
+
+The catalogue has three rows for macOS: 26.6.2, 26.5.0 and 15.7.2. A quarter of
+the Macs with Chrome run macOS 27, and 6% run 14 or 13. The emoji, the drawing
+of text and the fonts are those of the computer, so a persona there claimed a
+system that it did not look like.
+
+--fingerprint-os-release now takes 13, 14, 15, 26 and 27 for macOS. Pages tell
+14 from 15, and 27 from 26, by the number and by what the computer itself shows,
+so a release takes the row of its neighbour. The number is one of its updates,
+drawn by the seed, as often as Chrome on Macs sends it. A later release than 27
+is taken for 27. Without the switch nothing changes.
+
+---
+diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
+index c00274250f..b96f245bc4 100644
+--- a/base/apostate/compose.cc
++++ b/base/apostate/compose.cc
+@@ -373,6 +373,61 @@ std::vector<const DispersionOption*> RowsOfRelease(
+   return rows;
+ }
+ 
++// AliasMode (0283): the releases of macOS that a launch can name: the number of
++// the catalogue's rows that it takes, and its updates with how many of 100 Macs
++// of the release have each (Chrome on Macs in the fingerprint network of
++// apify/fingerprint-suite, December 2026; only updates with the emoji of the
++// latest one). The oldest is first: newer shares then move a Mac to a newer
++// update, never back. scripts/profile_resolver.py has the same table.
++struct MacUpdate {
++  std::string_view version;
++  uint32_t weight;
++};
++constexpr MacUpdate kMacOs13[] = {{"13.4.0", 11},
++                                  {"13.5.0", 12},
++                                  {"13.5.2", 4},
++                                  {"13.7.0", 6},
++                                  {"13.7.8", 33}};
++constexpr MacUpdate kMacOs14[] = {
++    {"14.5.0", 22}, {"14.6.0", 11}, {"14.6.1", 19}, {"14.7.0", 2},
++    {"14.7.6", 2},  {"14.8.7", 4},  {"14.8.9", 4}};
++constexpr MacUpdate kMacOs15[] = {{"15.5.0", 10}, {"15.6.0", 9}, {"15.6.1", 13},
++                                  {"15.7.3", 11}, {"15.7.4", 6}, {"15.7.5", 3},
++                                  {"15.7.7", 6},  {"15.7.9", 8}, {"15.8.1", 5},
++                                  {"15.8.2", 2}};
++constexpr MacUpdate kMacOs26[] = {{"26.5.0", 5}, {"26.5.1", 10}, {"26.5.2", 13},
++                                  {"26.6.0", 5}, {"26.6.2", 40}, {"26.7.1", 6},
++                                  {"26.7.2", 3}};
++constexpr MacUpdate kMacOs27[] = {{"27.0.0", 8},
++                                  {"27.0.1", 54},
++                                  {"27.2.0", 37}};
++struct MacRelease {
++  int release;
++  std::string_view row;
++  span<const MacUpdate> updates;
++};
++constexpr MacRelease kMacReleases[] = {{13, "15", kMacOs13},
++                                       {14, "15", kMacOs14},
++                                       {15, "15", kMacOs15},
++                                       {26, "26", kMacOs26},
++                                       {27, "26", kMacOs27}};
++
++// The newest of them that is not newer than the named one, or null.
++const MacRelease* FindMacRelease(std::string_view platform,
++                                 std::string_view release) {
++  int number = 0;
++  if (platform != "macos" || !StringToInt(release, &number)) {
++    return nullptr;
++  }
++  const MacRelease* found = nullptr;
++  for (const MacRelease& mac : kMacReleases) {
++    if (mac.release <= number) {
++      found = &mac;
++    }
++  }
++  return found;
++}
++
+ // The identity one gpu_identity option carries, read back out of its
+ // fragment. The fragment is the only place the pair lives as a unit; the
+ // anchor's member list is what it must agree with, and that agreement is
+@@ -1736,12 +1791,15 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+             High64(Draw(composition.root, axis.label, round)), weights)];
+       };
+       const DispersionOption* chosen = pick(0);
++      const MacRelease* mac = nullptr;
+       if (axis.axis == "os_release" && !request.os_release.empty()) {
++        mac = FindMacRelease(composition.platform, request.os_release);
+         // A seed that drew the named release keeps its row, so a profile that
+         // gets the switch later keeps its system. Another one draws again among
+         // the rows of that release, if the catalogue has any.
+         std::vector<const DispersionOption*> rows = RowsOfRelease(
+-            outcome.options, composition.platform, request.os_release);
++            outcome.options, composition.platform,
++            mac ? mac->row : std::string_view(request.os_release));
+         if (!rows.empty() && std::ranges::find(rows, chosen) == rows.end()) {
+           outcome.options = std::move(rows);
+           chosen = pick(1);
+@@ -1752,9 +1810,21 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+       MergeFragment(composition.profile,
+                     ParseFragment(axis.axis, chosen->value_json),
+                     request.union_array_paths);
++      std::string value(chosen->id);
++      if (mac) {
++        std::vector<uint32_t> weights;
++        for (const MacUpdate& update : mac->updates) {
++          weights.push_back(update.weight);
++        }
++        const size_t drawn = WeightedPick(
++            High64(Draw(composition.root, axis.label, 2)), weights);
++        const std::string_view version = mac->updates[drawn].version;
++        composition.profile.FindDict("platform")->Set("version", version);
++        ReplaceChars(StrCat({"macos-", version}), ".", "-", &value);
++      }
+       composition.surfaces.push_back({
+           .surface = std::string(axis.axis),
+-          .value = std::string(chosen->id),
++          .value = std::move(value),
+           .layer = std::string(kLayerDispersion),
+           .evidence = std::string(chosen->evidence),
+           .limitation = std::string(),
+diff --git a/base/apostate/compose.h b/base/apostate/compose.h
+index 3e2ed2ad53..441a27a5ba 100644
+--- a/base/apostate/compose.h
++++ b/base/apostate/compose.h
+@@ -85,7 +85,7 @@ inline constexpr char kFingerprintPlatform[] = "fingerprint-platform";
+ inline constexpr char kFingerprintAnchor[] = "fingerprint-anchor";
+ 
+ // Draw the release of the persona's system from one release only: 10 or 11 for
+-// Windows, 15 or 26 for macOS. The emoji and the height of the taskbar are the
++// Windows, 13 to 27 for macOS. The emoji and the height of the taskbar are the
+ // host's, so a persona of the host's own system is right only with the host's
+ // release. A seed that draws that release anyway keeps its row, and a release
+ // that the catalogue does not have changes nothing.
+diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
+index 73ebd5a1c6..9756781b64 100644
+--- a/base/apostate/compose_unittest.cc
++++ b/base/apostate/compose_unittest.cc
+@@ -590,6 +590,43 @@ TEST(ApostateComposeTest, ANamedReleaseIsTheOnlyOneDrawn) {
+   EXPECT_EQ(3u, redrawn.size());
+ }
+ 
++// A named macOS has the number of one of its own updates, and a later one than
++// the last is taken for the last.
++TEST(ApostateComposeTest, ANamedMacOsHasTheNumberOfOneOfItsUpdates) {
++  constexpr DispersionOption kRows[] = {
++      {"macos-26-6-2", 70, "catalogue-value", "", PackKind::kNotAPack, nullptr,
++       R"({"platform":{"name":"macOS","version":"26.6.2"}})"},
++      {"macos-15-7-2", 30, "catalogue-value", "", PackKind::kNotAPack, nullptr,
++       R"({"platform":{"name":"macOS","version":"15.7.2"}})"},
++  };
++  static constexpr ConditionKey kMacKey[] = {{"platform", "macos"}};
++  const DispersionOptionSet kSets[] = {
++      {span<const ConditionKey>(kMacKey), span<const DispersionOption>(kRows)},
++  };
++  DispersionAxis release_axis = kOsReleaseAxis;
++  release_axis.option_sets = span<const DispersionOptionSet>(kSets);
++  const DispersionAxis kAxes[] = {release_axis};
++  const auto version = [&](const std::string& seed, std::string_view release) {
++    ComposeRequest request = RequestFor(seed, kAxes, CapableHost());
++    request.platform = "macos";
++    request.os_release = std::string(release);
++    const std::optional<Composition> composed = Compose(request);
++    return *composed->profile.FindDict("platform")->FindString("version");
++  };
++  std::set<std::string> numbers;
++  for (int i = 0; i < 40; ++i) {
++    const std::string seed = "mac-" + NumberToString(i);
++    for (const std::string release : {"13", "14", "15", "26", "27"}) {
++      const std::string number = version(seed, release);
++      EXPECT_TRUE(number.starts_with(release + ".")) << number;
++      numbers.insert(number);
++    }
++    EXPECT_EQ(version(seed, "27"), version(seed, "28"));
++    EXPECT_EQ(version(seed, ""), version(seed, "7"));
++  }
++  EXPECT_GT(numbers.size(), 20u);
++}
++
+ // The property that lets the catalogue grow. Every axis draws from a substream
+ // keyed by its own label, so inserting an axis must leave every other axis's
+ // choice exactly where it was -- otherwise every shipped seed silently means a

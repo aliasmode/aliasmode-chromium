@@ -20,7 +20,9 @@ def _drawn(binary, persona, seed, release):
     return rows.pop("os_release"), {name: rows[name] for name in ("gpu_identity", "cpu", "memory", "panel") if name in rows}
 
 
-@pytest.mark.parametrize("platform, releases", [("windows", ["10", "11"]), ("macos", ["15", "26"])])
+# A named macOS has the number of one of its updates (patch 0283), so its seeds are drawn again; a later release
+# than the table knows is the latest one.
+@pytest.mark.parametrize("platform, releases", [("windows", ["10", "11"]), ("macos", ["13", "14", "15", "26", "27", "28"])])
 def test_a_named_release_is_the_only_one_drawn(binary, record, platform, releases):
     jobs = [(seed, release) for seed in SEEDS for release in [None, "7", *releases]]
     with ThreadPoolExecutor(4) as pool:
@@ -29,7 +31,7 @@ def test_a_named_release_is_the_only_one_drawn(binary, record, platform, release
     for (seed, release), (row, machine) in drawn.items():
         free, same = drawn[seed, None]
         assert machine == same, f"seed {seed}: release {release} moved another part of the machine"
-        if release in releases and release not in free.split("-"):
-            assert release in row.split("-"), f"seed {seed}: release {release} drew {row}"
+        if release in releases and (platform == "macos" or release not in free.split("-")):
+            assert row.split("-")[1] == ("27" if release == "28" else release), f"seed {seed}: release {release} drew {row}"
         else:
             assert row == free

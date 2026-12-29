@@ -1546,6 +1546,26 @@ NOTCH_PANELS = {
 }
 
 
+# The releases of macOS that a launch can name: the release whose rows it takes, and its
+# updates, oldest first, with how many of 100 Macs of the release have each.
+# base/apostate/compose.cc (patch 0283) has the same table.
+MAC_RELEASES = {
+    13: ("15", {"13.4.0": 11, "13.5.0": 12, "13.5.2": 4, "13.7.0": 6, "13.7.8": 33}),
+    14: ("15", {"14.5.0": 22, "14.6.0": 11, "14.6.1": 19, "14.7.0": 2, "14.7.6": 2, "14.8.7": 4, "14.8.9": 4}),
+    15: ("15", {"15.5.0": 10, "15.6.0": 9, "15.6.1": 13, "15.7.3": 11, "15.7.4": 6, "15.7.5": 3, "15.7.7": 6,
+                "15.7.9": 8, "15.8.1": 5, "15.8.2": 2}),
+    26: ("26", {"26.5.0": 5, "26.5.1": 10, "26.5.2": 13, "26.6.0": 5, "26.6.2": 40, "26.7.1": 6, "26.7.2": 3}),
+    27: ("26", {"27.0.0": 8, "27.0.1": 54, "27.2.0": 37}),
+}
+
+
+def _mac_release(platform: str, release: str) -> tuple[str, dict[str, int]] | None:
+    """The newest macOS of MAC_RELEASES that is not newer than the named one."""
+    if platform != "macos" or not release.isdigit():
+        return None
+    return next((MAC_RELEASES[known] for known in sorted(MAC_RELEASES, reverse=True) if known <= int(release)), None)
+
+
 def _derive_work_area(profile: dict[str, Any]) -> None:
     """Turn panel geometry plus furniture insets into the avail_* rectangle."""
     screen = profile.get("screen")
@@ -1888,10 +1908,12 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
             continue
         if table["selection"] == "single":
             index = weighted_pick(root, axis, options)
+            mac = None
             if axis == "os_release" and cfg.get("os_release"):
                 # Mirror of patch 0217: a seed that drew the named release keeps its
                 # row, another one draws again among the rows of that release.
-                release = f"{platform}-{cfg['os_release']}"
+                mac = _mac_release(platform, str(cfg["os_release"]))
+                release = f"{platform}-{mac[0] if mac else cfg['os_release']}"
                 rows = [option for option in options
                         if option["id"] == release or option["id"].startswith(release + "-")]
                 if rows and options[index] not in rows:
@@ -1908,8 +1930,14 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
                           or windows_adds_pack_for_language(option["id"], tag))
         for option in picked:
             profile = _merge(profile, option["value"])
+        names = [option["id"] for option in picked]
+        if axis == "os_release" and mac:
+            updates = [{"id": version, "weight": weight} for version, weight in mac[1].items()]
+            version = updates[weighted_pick(root, axis, updates, 2)]["id"]
+            profile["platform"]["version"] = version
+            names = ["macos-" + version.replace(".", "-")]
         chosen[axis] = {
-            "options": [option["id"] for option in picked],
+            "options": names,
             "evidence": sorted({option["evidence"] for option in picked}),
             "offered": len(options),
         }
