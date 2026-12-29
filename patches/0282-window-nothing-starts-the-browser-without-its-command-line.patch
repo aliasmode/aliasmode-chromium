@@ -14,13 +14,15 @@ person's own network.
   menu of the button, and a button that was pinned to the taskbar. A window
   can say that it is not there for pinning and relaunching, and does so now.
 - macOS: a program that ran when the person signed out opens again after the
-  next sign-in. It no longer does.
+  next sign-in. It no longer does. And Handoff offers the open page to the
+  other devices of the person, which open it on their own network. It is off,
+  as for an incognito window.
 
 All of this only with --user-data-dir. Without it a new start is the same
 browser.
 
 diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
-index 5e144a2..5e0b346 100644
+index 5e144a2..f67a72f 100644
 --- a/chrome/browser/app_controller_mac.mm
 +++ b/chrome/browser/app_controller_mac.mm
 @@ -1307,6 +1307,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
@@ -37,6 +39,19 @@ index 5e144a2..5e0b346 100644
    // AliasMode: with --aliasmode-window-badge, the Dock tile shows the profile
    // number from launch on (DockTileView in dock_icon.mm), not only once a
    // download starts.
+@@ -2554,7 +2561,11 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
+ 
+   // Handoff is not allowed from an incognito profile. To err on the safe side,
+   // also disallow Handoff from a guest profile.
+-  return profile->IsRegularProfile();
++  // AliasMode: and from the profile of a persona. The other devices of the
++  // person would open its page on their own network.
++  return profile->IsRegularProfile() &&
++         !base::CommandLine::ForCurrentProcess()->HasSwitch(
++             switches::kUserDataDir);
+ }
+ 
+ - (BOOL)isProfileReady {
 diff --git a/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc b/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc
 index feb43f6..d294399 100644
 --- a/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc
