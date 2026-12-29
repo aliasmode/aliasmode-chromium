@@ -35,10 +35,10 @@ const read = async () => {
   }
   // How high the "o" and the "X" of a font are, two bars with these names. In "Capitals" the "o" is higher than the "X", as
   // in fonts of capitals; at 650 it is lower, and the "X" ends between two whole units.
-  for (const name of ["Bars", "Capitals"])
+  for (const name of ["Bars", "Capitals", "Thousand"])
     document.fonts.add(await new FontFace(name, `url(${name.toLowerCase()}.ttf)`, { weight: "400 900" }).load());
   const heights = {};
-  for (const font of ["Bars", "Capitals", "650 Capitals"]) for (const how of ["thin", "filled"]) {
+  for (const font of ["Bars", "Capitals", "650 Capitals", "Thousand"]) for (const how of ["thin", "filled"]) {
     const [name, weight = 400] = font.split(" ").reverse();
     heights[`${font}, ${how}`] = Array.from({ length: 12 }, (_, i) => [..."oX"].map((letter) => {
       const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
