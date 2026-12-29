@@ -1,0 +1,564 @@
+Subject: [PATCH] fonts: the parts of a letter are as thick as on a Mac
+
+Core Graphics draws smooth text a little heavier: it moves the lines of an
+outline outwards (0272). For that, the parts of the outline must run the right
+way round. In many fonts of macOS some do not, for example the accents of
+Helvetica Neue, and these became thinner here. A Mac turns them first: a part
+inside of an even number of others runs like most of the outermost ones, and
+the rest the other way. It does this for outlines of cubic curves, or where
+Apple's data about a font says so, but not for a variable font nor for an
+outline of more than 1024 steps.
+
+The edges of large letters were up to 100 levels away from those of a Mac. It
+calculates in doubles from the units of the font, but begins each moved piece
+at floats, and cuts a curve by a formula of its own. The errors decide where
+some curves are cut and whether a line leans, so the sums have its order now.
+Of 3,403 letters in 217 fonts of macOS, 1,566 had a pixel more than 24 levels
+away, and now 180 do, most of them because the font files here are of another
+version.
+
+---
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 2085b38..4bf3ea4 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -25,6 +25,7 @@
+ #include "src/core/SkPathPriv.h"
+ #include "src/core/SkPointPriv.h"
+ #include "src/core/SkScopeExit.h"
++#include "src/core/SkVx.h"
+ #include "src/partition_alloc/raw_ref.h"
+ #include "src/ports/SkTypeface_fontations_priv.h"
+ #include "src/ports/fontations/src/skpath_bridge.h"
+@@ -924,19 +925,17 @@ public:
+         }
+     }
+ 
+-    SkPoint moved(SkPoint point) const {
+-        const double height = -point.fY;
++    double moved(double height) const {
+         if (fPieces.empty() || height < fPieces[0].fFrom) {
+-            return point;
++            return height;
+         }
+         // In a font of capitals "o" can be higher than "X". Then the pieces are not in order, and
+-        // the first one that reaches the height counts, which is a float here.
++        // the first one that reaches the height counts.
+         size_t i = 0;
+         while (i + 1 < fPieces.size() && height > fPieces[i + 1].fFrom + 1e-5) {
+             ++i;
+         }
+-        point.fY = -(fPieces[i].fTo + (height - fPieces[i].fFrom) * fPieces[i].fSlope);
+-        return point;
++        return fPieces[i].fTo + (height - fPieces[i].fFrom) * fPieces[i].fSlope;
+     }
+ 
+ private:
+@@ -969,39 +968,150 @@ private:
+     std::vector<Piece> fPieces;
+ };
+ 
++// Which way an outline runs: twice the area of the polygon of all its points.
++double turn_of(const SkPath& path) {
++    double turn = 0;
++    SkPathEdgeIter edges(path);
++    while (auto edge = edges.next()) {
++        for (int i = 0; i < SkPathPriv::PtsInVerb(SkPathEdgeIter::EdgeToVerb(edge.fEdge)); ++i) {
++            turn += SkPoint::CrossProduct(edge.fPts[i], edge.fPts[i + 1]);
++        }
++    }
++    return turn;
++}
++
++// Whether a point is a corner of an outline or on one of its straight lines.
++bool touches(const SkPath& path, SkPoint point) {
++    if (!path.getBounds().makeOutset(1, 1).contains(point.fX, point.fY)) {
++        return false;
++    }
++    SkPathEdgeIter edges(path);
++    while (auto edge = edges.next()) {
++        const SkVector from = edge.fPts[0] - point, to = edge.fPts[1] - point;
++        if (from.isZero() ||
++            (edge.fEdge == SkPathEdgeIter::Edge::kLine && from.dot(to) <= 0 &&
++             static_cast<double>(from.fX) * to.fY == static_cast<double>(from.fY) * to.fX)) {
++            return true;
++        }
++    }
++    return false;
++}
++
++// The outline of a glyph as Core Graphics gets it. The line back to the start of a contour is not a
++// step of its own. In a font that `turns`, a glyph of up to 1024 steps has its contours turned the
++// right way: one that lies in an even number of others runs as most of the outermost ones do, the
++// rest run the other way. A contour lies in another one if most of its corners do.
++SkPath core_graphics_outline(const SkPath& path, bool turns) {
++    struct Contour {
++        std::vector<SkPathVerb> fVerbs;
++        std::vector<SkPoint> fPoints, fCorners;
++        SkPath fPath;
++        int fDepth = 0;
++    };
++    std::vector<Contour> contours;
++    size_t steps = 0;
++    for (const auto [verb, points, weight] : SkPathPriv::Iterate(path)) {
++        if (verb == SkPathVerb::kMove) {
++            contours.emplace_back();
++        }
++        Contour& contour = contours.back();
++        if (verb != SkPathVerb::kClose) {
++            const SkPoint* first = points + (verb == SkPathVerb::kMove ? 0 : 1);
++            contour.fPoints.insert(
++                    contour.fPoints.end(), first, first + SkPathPriv::PtsInVerb(verb));
++            contour.fCorners.push_back(contour.fPoints.back());
++        } else if (contour.fVerbs.back() == SkPathVerb::kLine &&
++                   contour.fPoints.back() == contour.fPoints.front()) {
++            contour.fVerbs.pop_back();
++            contour.fPoints.pop_back();
++            contour.fCorners.pop_back();
++            --steps;
++        }
++        contour.fVerbs.push_back(verb);
++        ++steps;
++    }
++    if (turns && steps <= 1024) {
++        // A single line has no inside.
++        std::erase_if(contours, [](const Contour& contour) {
++            return contour.fVerbs.size() < 3 ||
++                   (contour.fVerbs.size() == 3 && contour.fVerbs[1] == SkPathVerb::kLine);
++        });
++        for (Contour& contour : contours) {
++            contour.fPath =
++                    SkPath::Raw(contour.fPoints, contour.fVerbs, {}, SkPathFillType::kWinding);
++        }
++        int outer = 0;
++        for (Contour& contour : contours) {
++            for (const Contour& other : contours) {
++                int inside = 0, outside = 0;
++                for (const SkPoint& corner : contour.fCorners) {
++                    if (&other != &contour && !touches(other.fPath, corner)) {
++                        ++(other.fPath.contains(corner) ? inside : outside);
++                    }
++                }
++                contour.fDepth += inside > (outside ? outside + 1 : 0);
++            }
++            outer += contour.fDepth ? 0 : turn_of(contour.fPath) > 0 ? 1 : -1;
++        }
++        for (Contour& contour : contours) {
++            if (((turn_of(contour.fPath) > 0) == (outer >= 0)) != (contour.fDepth % 2 == 0)) {
++                std::reverse(contour.fPoints.begin(), contour.fPoints.end());
++                std::reverse(contour.fVerbs.begin() + 1, contour.fVerbs.end() - 1);
++            }
++        }
++    }
++    std::vector<SkPathVerb> verbs;
++    std::vector<SkPoint> points;
++    for (const Contour& contour : contours) {
++        verbs.insert(verbs.end(), contour.fVerbs.begin(), contour.fVerbs.end());
++        points.insert(points.end(), contour.fPoints.begin(), contour.fPoints.end());
++    }
++    return SkPath::Raw(points, verbs, {}, SkPathFillType::kWinding);
++}
++
+ // The lines that Core Graphics fills for a letter. For smooth text it cuts each curve where it turns
+ // around, moves every piece `out` px to its outer side, across and down, joins them by straight
+ // lines, and the lowest edge of the letter stays where it was. After that a curve becomes two halves
+-// until it bends less than 0.8 px.
++// until it bends less than 0.8 px. It calculates in doubles, but a piece begins at floats. The errors
++// decide where some curves are cut and whether a line leans, so all sums have the same order here.
+ class CoreGraphicsLines {
+ public:
++    // `path` is in units of the font, `scale` makes them pixels, and `matrix` puts them in place.
+     CoreGraphicsLines(const SkPath& path,
++                      double scale,
++                      const SkMatrix& matrix,
+                       const SkIRect& box,
+                       float out,
+                       const CoreGraphicsHeights& heights)
+             : fBox(SkRect::Make(box)), fOut(out), fHeights(heights) {
+-        double area = 0;
+-        SkPathEdgeIter corners(path);
+-        while (auto edge = corners.next()) {
+-            for (int i = 0; i < pointsAfter(edge.fEdge); ++i) {
+-                area += SkPoint::CrossProduct(edge.fPts[i], edge.fPts[i + 1]);
+-            }
+-        }
+-        const bool backwards = area > 0;
+-        const SkPath& outline = backwards ? SkPathPriv::ReversePath(path) : path;
+-        bool first = false, last = false;  // whether these edges of the contour are curves
++        const auto placed = [&](SkPoint point) -> Point {
++            return {matrix.getScaleX() * scale * point.fX + matrix.getSkewX() * scale * point.fY +
++                            matrix.getTranslateX(),
++                    -(matrix.getSkewY() * scale * point.fX + matrix.getScaleY() * scale * point.fY +
++                      matrix.getTranslateY())};
++        };
++        const float mirror =
++                matrix.getScaleX() * matrix.getScaleY() - matrix.getSkewX() * matrix.getSkewY();
++        SkPoint first = {0, 0};
++        Point start = {0, 0};
++        const SkPath& outline = turn_of(path) * mirror > 0 ? SkPathPriv::ReversePath(path) : path;
+         SkPathEdgeIter edges(outline);
+         while (auto edge = edges.next()) {
+-            const bool curve = edge.fEdge != SkPathEdgeIter::Edge::kLine;
++            const SkPoint* points = edge.fPts;
+             if (edge.fIsNewContour) {
+                 fContours.emplace_back();
+-                first = curve;
+-            }
+-            // The line that closes a contour after a curve has no length, and no outer side.
+-            if (curve || edge.fPts[0] != edge.fPts[1] || (backwards ? first : last)) {
+-                this->addEdge(edge.fPts, pointsAfter(edge.fEdge));
++                first = points[0];
++                start = fLast = inFloats(placed(first));
++            }
++            if (edge.fEdge == SkPathEdgeIter::Edge::kLine) {
++                const Point end = points[1] == first ? start : placed(points[1]);
++                this->addPiece(&end, 1);
++            } else if (edge.fEdge == SkPathEdgeIter::Edge::kQuad) {
++                const Point part = inFloats(placed(points[1]) * 2 / 3), end = placed(points[2]);
++                this->addCurve(inFloats(inFloats(fLast / 3) + part), end / 3 + part, end);
++            } else {
++                this->addCurve(placed(points[1]), placed(points[2]), placed(points[3]));
+             }
+-            last = curve;
+         }
+     }
+ 
+@@ -1058,104 +1168,125 @@ public:
+     }
+ 
+ private:
+-    static int pointsAfter(SkPathEdgeIter::Edge edge) {
+-        return SkPathPriv::PtsInVerb(SkPathEdgeIter::EdgeToVerb(edge));
+-    }
+-
+     // The integral of a value that grows from 0 at 0 to 1 at 1 and stays there.
+     static double sumTo(double v) { return v <= 0 ? 0 : v < 1 ? v * v / 2 : v - 0.5; }
+ 
+-    void addEdge(const SkPoint points[], int count) {
+-        SkPoint cubic[4];
+-        std::copy_n(points, count + 1, cubic);
+-        if (count == 2) {
+-            SkConvertQuadToCubic(points, cubic);
+-        }
+-        if (count == 1 || fOut == 0) {
+-            this->addPiece(cubic, count == 1 ? 1 : 3);
+-            return;
+-        }
+-        double across[] = {cubic[0].fX, cubic[1].fX, cubic[2].fX, cubic[3].fX};
+-        if (count == 2) {
+-            // Rounded as there: the place of the cut hangs on whether an error is left.
+-            const float middle = points[1].fX * 2.0 / 3;
+-            across[1] = points[0].fX / 3 + middle;
+-            across[2] = points[2].fX / 3.0 + middle;
+-        }
+-        SkPoint pieces[10], parts[10];
+-        const int cuts = cut(cubic, across, cubic[0].fY - cubic[1].fY, pieces);
+-        for (int i = 0; i <= cuts; ++i) {
+-            const SkPoint* piece = pieces + 3 * i;
+-            const double down[] = {piece[0].fY, piece[1].fY, piece[2].fY, piece[3].fY};
+-            const int more = cut(piece, down, down[1] - down[0], parts);
+-            for (int j = 0; j <= more; ++j) {
+-                this->addPiece(parts + 3 * j, 3);
+-            }
+-        }
++    // In pixels, y up.
++    using Point = skvx::double2;
++
++    static Point inFloats(Point point) {
++        return {static_cast<float>(point[0]), static_cast<float>(point[1])};
+     }
+ 
+-    // Cuts a curve where it turns around in one direction, in which its points are at `way`. `start`
+-    // is how it leaves the first one. Core Graphics takes the other direction for it when it looks
+-    // across, so one of the two cuts is not where the curve turns.
+-    static int cut(const SkPoint curve[4], const double way[4], double start, SkPoint pieces[10]) {
+-        const double first = way[1] - way[0];
+-        const double bend = way[2] - way[1] - first;
+-        const double turn = way[3] - way[0] + 3 * (way[1] - way[2]);
+-        const double root = -bend - std::copysign(std::sqrt(bend * bend - turn * first), bend);
+-        float cuts[2];
+-        int count = 0;
+-        for (const float at : {static_cast<float>((turn == 0 ? first : start) / root),
+-                               static_cast<float>(root / turn)}) {
+-            if (at > 0 && at < 1) {
+-                cuts[count++] = at;
++    // Adds a curve in pieces: cuts it where it turns around, first across, then down.
++    void addCurve(Point p1, Point p2, Point p3, int axis = 0) {
++        const auto add = [&](const Point curve[]) {
++            if (axis == 0 && fOut > 0) {
++                this->addCurve(curve[1], curve[2], curve[3], 1);
++            } else {
++                this->addPiece(curve + 1, 3);
+             }
+-        }
+-        std::sort(cuts, cuts + count);
+-        SkChopCubicAt(curve, pieces, cuts, count);
+-        return count;
++        };
++        Point rest[] = {fLast, p1, p2, p3};
++        double before = 0;
++        for (const double at : fOut > 0 ? findCuts(rest, axis) : std::array<double, 2>{1, 1}) {
++            if (at < 1) {
++                Point parts[7];
++                split(rest, (at - before) / (1 - before), parts);
++                add(parts);
++                std::copy_n(parts + 3, 4, rest);
++                before = at;
++            }
++        }
++        add(rest);
++    }
++
++    // Where a curve turns around in one direction, or 1. Core Graphics takes the way down for one of
++    // the two places also when it looks across, so this one is not where the curve turns.
++    static std::array<double, 2> findCuts(const Point curve[4], int axis) {
++        const double p0 = curve[0][axis], p1 = curve[1][axis];
++        const double p2 = curve[2][axis], p3 = curve[3][axis];
++        const double square = (p2 - p0) * p2 + (p1 - p2) * p1 + (p0 - p1) * p3;
++        const double turn = (p1 - p2) * 3 + (p3 - p0);
++        const double bend = p0 + p2 - (p1 + p1);
++        double one = (p0 - p1) * 0.5 / bend, other = 1;
++        if (turn != 0) {
++            const double root = -(std::copysign(std::sqrt(square), bend) + bend);
++            one = (curve[1][1] - curve[0][1]) / root;
++            other = root / turn;
++        }
++        std::array<double, 2> cuts = {std::min(one, other), std::max(one, other)};
++        for (double& at : cuts) {
++            // Also a curve that does not turn, for which this is not a number.
++            if (!(square >= 0 && at >= 1e-10 && at <= 0.9999999999)) {
++                at = 1;
++            }
++        }
++        return cuts;
++    }
++
++    static void split(const Point curve[4], double at, Point parts[7]) {
++        const Point way = curve[1] - curve[0], back = curve[3] - curve[2];
++        const Point bend = curve[0] - (curve[1] + curve[1]) + curve[2];
++        const Point bendBack = curve[3] - (curve[2] + curve[2]) + curve[1];
++        const Point turn = (curve[2] - curve[1]) * -3 + curve[3] - curve[0];
++        const double rest = 1 - at;
++        parts[0] = curve[0];
++        parts[1] = way * at + curve[0];
++        parts[2] = (way + way + bend * at) * at + curve[0];
++        parts[3] = ((turn * at + bend * 3) * at + way * 3) * at + curve[0];
++        parts[4] = (bendBack * rest - (back + back)) * rest + curve[3];
++        parts[5] = curve[3] - back * rest;
++        parts[6] = curve[3];
+     }
+ 
+     // Adds a line, or a curve that goes only one way across and one way down.
+-    void addPiece(const SkPoint points[], int count) {
+-        const SkVector way = points[count] - points[0];
+-        const SkVector move = {-fOut * SkScalarSignAsScalar(way.fY),
+-                               fOut * SkScalarSignAsScalar(way.fX) - fOut};
+-        SkPoint moved[4];
+-        for (int i = 0; i <= count; ++i) {
+-            moved[i] = fHeights.moved(points[i] + move);
+-        }
+-        fContours.back().push_back(onGrid(moved[0]));
++    void addPiece(const Point points[], int count) {
++        const auto sign = [](double way) { return (way > 0) - (way < 0); };
++        const Point way = points[count - 1] - fLast;
++        const Point move = {fOut * sign(way[1]), -fOut * sign(way[0])}, up = {0, fOut};
++        // The bitmap takes floats.
++        const auto drawn = [this](Point point) -> Point {
++            return inFloats({point[0], fHeights.moved(point[1])});
++        };
++        Point piece[4] = {drawn(inFloats(fLast + move) + up)};
++        for (int i = 0; i < count; ++i) {
++            piece[i + 1] = drawn(points[i] + move + up);
++        }
++        this->addPoint(piece[0]);
+         if (count == 1) {
+-            fContours.back().push_back(onGrid(moved[1]));
++            this->addPoint(piece[1]);
+         } else {
+-            this->addHalves(moved);
++            this->addHalves(piece[0], piece[1], piece[2], piece[3]);
+         }
++        fLast = inFloats(points[count - 1]);
+     }
+ 
+     // Ten times are enough for every letter that fits into a mask.
+-    void addHalves(const SkPoint curve[4], int times = 10) {
+-        const SkVector a = curve[0] - curve[1] - (curve[1] - curve[2]);
+-        const SkVector b = curve[1] - curve[2] - (curve[2] - curve[3]);
++    void addHalves(Point p0, Point p1, Point p2, Point p3, int times = 10) {
++        const auto bends = [](Point bend) { return any(bend * bend > 0.64 / 9); };
++        const Point one = p0 + p2, other = p1 + p3;
+         // Outside of the box a curve covers as much as a line.
+-        if (times == 0 || !SkRect::Intersects(SkRect::BoundsOrEmpty({curve, 4}), fBox) ||
+-            std::max({std::abs(a.fX), std::abs(a.fY), std::abs(b.fX), std::abs(b.fY)}) <=
+-                    0.8f / 3) {
+-            fContours.back().push_back(onGrid(curve[3]));
++        const Point low = min(min(p0, p1), min(p2, p3)), high = max(max(p0, p1), max(p2, p3));
++        if (times == 0 || low[0] > fBox.fRight || high[0] < fBox.fLeft || low[1] > -fBox.fTop ||
++            high[1] < -fBox.fBottom || !(bends(one - (p1 + p1)) || bends(other - (p2 + p2)))) {
++            this->addPoint(p3);
+             return;
+         }
+-        SkPoint halves[7];
+-        SkChopCubicAtHalf(curve, halves);
+-        this->addHalves(halves, times - 1);
+-        this->addHalves(halves + 3, times - 1);
++        const Point middle = (one + other + (p1 + p1) + (p2 + p2)) * 0.125;
++        this->addHalves(p0, (p1 + p0) * 0.5, (p1 + p1 + one) * 0.25, middle, times - 1);
++        this->addHalves(middle, (p2 + p2 + other) * 0.25, (p2 + p3) * 0.5, p3, times - 1);
+     }
+ 
+-    static SkPoint onGrid(SkPoint point) {
+-        return {std::round(point.fX * 4096) / 4096, std::round(point.fY * 4096) / 4096};
++    void addPoint(Point point) {
++        const auto onGrid = [](double v) { return std::floor(v * 4096 + 0.5) / 4096; };
++        fContours.back().push_back(SkPoint::Make(onGrid(point[0]), -onGrid(point[1])));
+     }
+ 
+     const SkRect fBox;
+     const float fOut;
+     const CoreGraphicsHeights& fHeights;
++    Point fLast = {0, 0};  // Floats.
+     std::vector<std::vector<SkPoint>> fContours;
+ };
+ 
+@@ -1616,6 +1747,27 @@ size_t u16_at(const sk_sp<SkData>& table, size_t at) {
+     return at + 1 < bytes.size() ? bytes[at] << 8 | bytes[at + 1] : 0;
+ }
+ 
++// Where Apple's data about the glyphs begins in a `meta` table, or 0.
++size_t apple_glyph_data(const sk_sp<SkData>& meta) {
++    for (size_t entry = 16; entry < 16 + 12 * u16_at(meta, 14); entry += 12) {
++        if ((u16_at(meta, entry) << 16 | u16_at(meta, entry + 2)) ==
++            SkSetFourByteTag('a', 'p', 'p', 'l')) {
++            return u16_at(meta, entry + 6);
++        }
++    }
++    return 0;
++}
++
++// AliasMode: whether macOS turns the contours of the glyphs, see core_graphics_outline(). Apple's
++// data says of a font whether they are right. Without it those of cubic curves are turned.
++bool turns_contours(const SkTypeface& typeface) {
++    const sk_sp<SkData> meta = typeface.copyTableData(SkSetFourByteTag('m', 'e', 't', 'a'));
++    const size_t given = apple_glyph_data(meta);
++    return typeface.getTableSize(SkSetFourByteTag('f', 'v', 'a', 'r')) == 0 &&
++           (given ? !(u16_at(meta, given + 22) & 2)
++                  : typeface.getTableSize(SkSetFourByteTag('C', 'F', 'F', ' ')) > 0);
++}
++
+ // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
+ // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
+ // units of the font.
+@@ -1707,6 +1859,7 @@ public:
+                 if (this->isLinearMetrics()) {
+                     fTracking = core_text_tracking(realTypeface, fScale.y());
+                 }
++                fTurnsContours = turns_contours(realTypeface);
+                 fHeights = this->coreGraphicsHeights(realTypeface);
+             }
+             return;
+@@ -1867,8 +2020,8 @@ public:
+                             SkPathFillType::kWinding);
+     }
+ 
+-    // An outline without hints: the design units times the size, and not in steps of 1/64 px.
+-    std::optional<SkPath> exactPath(SkGlyphID glyphId, float size) {
++    // An outline without hints, in units of the font.
++    std::optional<SkPath> unitsPath(SkGlyphID glyphId) {
+         fontations_ffi::BridgeScalerMetrics scalerMetrics;
+         const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
+                 fontations_ffi::no_hinting_instance();
+@@ -1878,6 +2031,14 @@ public:
+                                         *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
+         const auto path =
+                 generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics, wholeUnits);
++        return path && fLibrary == SkFontationsLibrary::kCoreText
++                       ? std::optional(core_graphics_outline(*path, fTurnsContours))
++                       : path;
++    }
++
++    // That outline times the size, and not in steps of 1/64 px.
++    std::optional<SkPath> exactPath(SkGlyphID glyphId, float size) {
++        const auto path = this->unitsPath(glyphId);
+         if (!path) {
+             return std::nullopt;
+         }
+@@ -2217,13 +2378,7 @@ protected:
+         }
+         const sk_sp<SkData> head = typeface.copyTableData(SkSetFourByteTag('h', 'e', 'a', 'd'));
+         const sk_sp<SkData> meta = typeface.copyTableData(SkSetFourByteTag('m', 'e', 't', 'a'));
+-        size_t given = 0;
+-        for (size_t entry = 16; entry < 16 + 12 * u16_at(meta, 14); entry += 12) {
+-            if ((u16_at(meta, entry) << 16 | u16_at(meta, entry + 2)) ==
+-                SkSetFourByteTag('a', 'p', 'p', 'l')) {
+-                given = u16_at(meta, entry + 6);
+-            }
+-        }
++        const size_t given = apple_glyph_data(meta);
+         const sk_sp<SkData> post =
+                 given ? nullptr : typeface.copyTableData(SkSetFourByteTag('p', 'o', 's', 't'));
+         const double scale = static_cast<double>(size) / fUnitsPerEm;
+@@ -2261,9 +2416,23 @@ protected:
+         const SkMatrix matrix = fRec.getSingleMatrix();
+         const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() +
+                                               matrix.getSkewX() * matrix.getSkewY()));
++        const float out = this->coreTextOut(size);
++        const SkVector offset = this->offsetOf(glyph);
++        // A font that needs its hints is drawn where they put its lines.
+         const std::vector<uint8_t> coverage =
+-                CoreGraphicsLines(
+-                        this->placedPath(glyph), glyph.iRect(), this->coreTextOut(size), fHeights)
++                (fExactOutlines ? CoreGraphicsLines(
++                                          this->unitsPath(glyph.getGlyphID()).value_or(SkPath()),
++                                          fScale.y() * (1.0 / fUnitsPerEm),
++                                          this->placeOfPaths().postTranslate(offset.fX, offset.fY),
++                                          glyph.iRect(),
++                                          out,
++                                          fHeights)
++                                : CoreGraphicsLines(this->placedPath(glyph),
++                                                    1,
++                                                    SkMatrix::I(),
++                                                    glyph.iRect(),
++                                                    out,
++                                                    fHeights))
+                         .coverage();
+         for (int i = 0; i < SkToInt(coverage.size()); ++i) {
+             int alpha = coverage[i];
+@@ -2658,6 +2827,15 @@ protected:
+         return scaled ? std::optional(direct_write_path(*scaled)) : std::nullopt;
+     }
+ 
++    SkMatrix placeOfPaths() const {
++        SkMatrix matrix = fRemainingMatrix;
++        if (fCoreTextEmoji) {
++            // An emoji without a picture is as low as the pictures.
++            matrix.preTranslate(0, EmojiSquare(fScale.y()).fDepth);
++        }
++        return matrix;
++    }
++
+     std::optional<GeneratedPath> generatePathImpl(SkGlyphID glyphId,
+                           fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
+         const float size = fExactOutlines ? fDirectWrite.fRenderSize : fScale.y();
+@@ -2665,11 +2843,7 @@ protected:
+                         : fExactOutlines                              ? exactPath(glyphId, size)
+                                          : generatePathForGlyphId(glyphId, size, *fHintingInstance,
+                                                                   scalerMetrics)) {
+-            SkMatrix matrix = fRemainingMatrix;
+-            if (fCoreTextEmoji) {
+-                // An emoji without a picture is as low as the pictures.
+-                matrix.preTranslate(0, EmojiSquare(fScale.y()).fDepth);
+-            }
++            const SkMatrix matrix = this->placeOfPaths();
+             if (auto newpath = path->tryMakeTransform(matrix)) {
+                 return {{
+                     *newpath,
+@@ -2840,6 +3014,7 @@ private:
+     // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
+     float fTracking = 0;
+     CoreGraphicsHeights fHeights;
++    bool fTurnsContours = false;
+     bool fDoLinearMetrics = false;
+     // Keeping the path extraction target buffers around significantly avoids
+     // allocation churn.

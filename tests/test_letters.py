@@ -1,4 +1,4 @@
-"""Letters and emoji are those that the font library of the claimed system gives (0235, 0240, 0271 to 0274, 0284)."""
+"""Letters and emoji are those that the font library of the claimed system gives (0235, 0240, 0271 to 0274, 0284, 0285)."""
 from __future__ import annotations
 
 import sys
@@ -90,6 +90,8 @@ STOCK_INK = {
     "italic 24px": [878.25, 878.25, 760.96, 488.69],
     "bold 24px": [958.55, 958.55, 1127.82, 1159.73],
 }
+# The same for nine letters of cubic curves whose parts run the wrong way: a Mac turns them, up to 1024 steps.
+STOCK_TURNED = [70.50, 85.89, 106.34, 67.19, 144.50, 48.85, 81.76, 98.51, 96.32]
 # And how high two bars are that a font calls "o" and "X", at 7 to 18 px. In "Capitals" the "o" is higher than the "X", as
 # in fonts of capitals; at 650 it is lower, and the "X" ends between two whole units.
 STOCK_HEIGHTS = {
@@ -162,6 +164,11 @@ def test_a_word_has_the_ink_of_a_mac(server, binary, record, full_hinting):
     record.update(_read(server, binary, "macos"))
     for font, stock in STOCK_INK.items():
         assert record["ink"][font] == pytest.approx(stock, rel=0.005), font
+
+
+def test_the_parts_of_a_letter_are_as_thick_as_on_a_mac(server, binary, record):
+    record.update(_read(server, binary, "macos"))
+    assert record["turned"] == pytest.approx(STOCK_TURNED, abs=0.02)
 
 
 def test_small_letters_have_the_heights_of_a_mac(server, binary, record, full_hinting):
