@@ -260,3 +260,5 @@
 0273-fonts-a-windows-profile-varies-fonts-as-directwrite-does.patch
 0274-fonts-a-macos-profile-varies-fonts-as-core-text-does.patch
 0275-webrtc-only-a-public-stun-server-answers-for-the-given-address.patch
+0276-quota-a-profile-has-a-free-disk-space-of-its-own.patch
+0277-sensors-a-profile-has-no-motion-sensors.patch

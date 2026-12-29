@@ -1,0 +1,64 @@
+Subject: [PATCH] quota: a profile has a free disk space of its own
+
+navigator.storage.estimate() gives every site the same 10 GiB, except a site
+that an extension lets store without a limit. Google Docs Offline, which every
+profile has (0209), does that for docs.google.com and drive.google.com, so these
+pages read the free space of the disk to the byte. All profiles of a computer
+had the same number at the same time.
+
+Such a page now reads 40 to 100% of the free space, a share of the profile's
+own, in whole clusters. What it may store does not change. Without a profile
+nothing changes.
+
+diff --git a/storage/browser/quota/quota_manager_impl.cc b/storage/browser/quota/quota_manager_impl.cc
+index aa23896..75a5ada 100644
+--- a/storage/browser/quota/quota_manager_impl.cc
++++ b/storage/browser/quota/quota_manager_impl.cc
+@@ -14,6 +14,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/barrier_callback.h"
+ #include "base/barrier_closure.h"
+ #include "base/check.h"
+@@ -25,6 +26,7 @@
+ #include "base/functional/callback_helpers.h"
+ #include "base/functional/concurrent_callbacks.h"
+ #include "base/functional/concurrent_closures.h"
++#include "base/hash/hash.h"
+ #include "base/logging.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
+@@ -132,6 +134,22 @@ base::FilePath CreateMediaLicenseBucketPath(const base::FilePath& profile_path,
+   return bucket_directory.Append(kMediaLicenseDirectory);
+ }
+ 
++// AliasMode: the free disk space that a page sees. The real one is the same for
++// all profiles of a computer.
++int64_t FreeSpaceOfProfile(int64_t available_space) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile) {
++    return available_space;
++  }
++  constexpr int64_t kCluster = 4096;
++  constexpr int64_t kWhole = 1'000'000;
++  const int64_t share =
++      kWhole -
++      base::PersistentHash(base::StrCat({"free-disk ", profile->source_id()})) %
++          600'000;
++  return available_space / kCluster * share / kWhole * kCluster;
++}
++
+ int64_t CalculateReportedQuota(int64_t total_space_bytes,
+                                int64_t usage_bytes,
+                                bool is_incognito) {
+@@ -261,7 +279,7 @@ class QuotaManagerImpl::UsageAndQuotaInfoGatherer : public QuotaTask {
+           available_space_ - settings_.must_remain_available;
+       // Constrain the desired quota to something that fits.
+       if (quota > temp_pool_free_space) {
+-        quota = available_space_ + usage_;
++        quota = FreeSpaceOfProfile(available_space_) + usage_;
+       }
+     }
+ 
