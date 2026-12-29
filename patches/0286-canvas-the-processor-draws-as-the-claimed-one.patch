@@ -1,0 +1,187 @@
+Subject: [PATCH] canvas: the processor draws as the claimed one
+
+A canvas that a page reads often, and every canvas of a computer without a
+graphics card, gets its pixels from Skia's processor code. That code rounds in
+another way on ARM than on x86: of 25,500 random drawings in seventeen kinds,
+6,003 differ. A macOS profile claims an Apple chip, but its half-transparent
+colors were those of the Intel or AMD processor it ran on, and a page needs
+only one small picture to see that.
+
+There are four places. For a profile that claims an ARM processor, they now
+compute what they compute on ARM:
+
+- A color times a coverage is divided by 255. The fast pipeline of x86 is off
+  by one for some products.
+- A row of a picture with alpha over another. On x86 it is divided by 256.
+- A turned picture with smoothing has code of its own only on ARM.
+- The estimate of a reciprocal, behind color-dodge, color-burn, hue,
+  saturation, color and luminosity. It also differs between x86 processors.
+
+None of the drawings differs then. Without the switch nothing changes, and it
+costs no measurable time. With it, a plain picture takes four times as long
+(0.5 ms for 1000 x 786 pixels). An x86 processor without AVX2 and FMA rounds in
+more places, and keeps those.
+
+Pictures from files, their encoders and video frames have equal bytes on both,
+except JPEG XL (0287).
+
+---
+diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+index b914a5d09b..9e7e9ee72f 100644
+--- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
++++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+@@ -108,6 +108,7 @@
+ #include "third_party/blink/renderer/platform/wtf/stack_util.h"
+ #include "third_party/blink/renderer/platform/wtf/text/strcat.h"
+ #include "third_party/blink/renderer/platform/wtf/text/wtf_string.h"
++#include "third_party/skia/include/core/SkGraphics.h"
+ #include "tools/v8_context_snapshot/buildflags.h"
+ #include "v8/include/v8-arm-nan.h"
+ #include "v8/include/v8-claimed-pow.h"
+@@ -1021,8 +1022,10 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+ #endif
+ #if defined(ARCH_CPU_X86_64)
+     // AliasMode (0245): the sign of a NaN tells an Apple chip from an x86 one.
++    // So do the colors of a canvas that the processor draws (0286).
+     if (profile->ua_architecture() == "arm") {
+       v8::UseArmNaN();
++      SkGraphics::UseArmArithmetic();
+     }
+ #endif
+   }
+diff --git a/third_party/skia/include/core/SkGraphics.h b/third_party/skia/include/core/SkGraphics.h
+index d09d75056d..7d7c763e60 100644
+--- a/third_party/skia/include/core/SkGraphics.h
++++ b/third_party/skia/include/core/SkGraphics.h
+@@ -29,6 +29,12 @@ public:
+      */
+     static void Init();
+ 
++    /**
++     *  On x86, blended colors are rounded as on ARM, where Skia has other code. For a profile of
++     *  a computer with an Apple chip. Call it before anything is drawn.
++     */
++    static void UseArmArithmetic();
++
+     /**
+      *  Return the max number of bytes that should be used by the font cache.
+      *  If the cache needs to allocate more, it will purge previous entries.
+diff --git a/third_party/skia/src/core/SkGraphics.cpp b/third_party/skia/src/core/SkGraphics.cpp
+index 3fc287335e..dbc75a9eb1 100644
+--- a/third_party/skia/src/core/SkGraphics.cpp
++++ b/third_party/skia/src/core/SkGraphics.cpp
+@@ -9,6 +9,7 @@
+ 
+ #include "src/core/SkContextPriv.h"
+ #include "src/core/SkImageFilter_Base.h"
++#include "src/core/SkOpts.h"
+ #include "src/core/SkResourceCache.h"
+ #include "src/core/SkStrikeCache.h"
+ #include "src/core/SkTypefaceCache.h"
+@@ -18,6 +19,11 @@ void SkGraphics::Init() {
+     SkContexts::GetGlobalSkContext(/*enableRuntimeOpts=*/true);
+ }
+ 
++void SkGraphics::UseArmArithmetic() {
++    Init();
++    SkOpts::UseArmArithmetic();
++}
++
+ ///////////////////////////////////////////////////////////////////////////////
+ 
+ void SkGraphics::DumpMemoryStatistics(SkTraceMemoryDump* dump) {
+diff --git a/third_party/skia/src/core/SkOpts.cpp b/third_party/skia/src/core/SkOpts.cpp
+index 4f4977221b..33d086f7ff 100644
+--- a/third_party/skia/src/core/SkOpts.cpp
++++ b/third_party/skia/src/core/SkOpts.cpp
+@@ -14,6 +14,7 @@
+ #include "src/core/SkCpu.h"
+ #include "src/core/SkMemset.h"
+ #include "src/core/SkOptsTargets.h"
++#include "src/core/Sk4px.h"
+ #include "src/core/SkSwizzlePriv.h"
+ 
+ #define SK_OPTS_TARGET SK_OPTS_TARGET_DEFAULT
+@@ -24,6 +25,31 @@
+ #include "src/opts/SkOpts_RestoreTarget.h"
+ 
+ namespace SkOpts {
++    bool arm_arithmetic = false;
++
++    // Rounds as SkPMSrcOver_neon8() does. The x86 versions divide by 256.
++    static void blit_row_s32a_opaque_arm(SkPMColor* dst, const SkPMColor* src, int count, U8CPU) {
++        Sk4px::MapDstSrc(count, dst, src, [](const Sk4px& d, const Sk4px& s) {
++            return s.saturatedAdd((d * s.alphas().inv()).div255());
++        });
++    }
++
++    // Skia has this one only for ARM: a turned image goes through the raster pipeline on x86.
++    static void S32_alpha_D32_filter_DXDY_arm(const SkBitmapProcState& s,
++                                              const uint32_t* xy,
++                                              int count,
++                                              SkPMColor* colors) {
++        for (; count > 0; --count, xy += 2) {
++            S32_alpha_D32_filter_DX(s, xy, 1, colors++);
++        }
++    }
++
++    void UseArmArithmetic() {
++        arm_arithmetic = true;
++        blit_row_s32a_opaque = blit_row_s32a_opaque_arm;
++        S32_alpha_D32_filter_DXDY = S32_alpha_D32_filter_DXDY_arm;
++    }
++
+     // Define default function pointer values here...
+     // If our global compile options are set high enough, these defaults might even be
+     // CPU-specialized, e.g. a typical x86-64 machine might start with SSE2 defaults.
+diff --git a/third_party/skia/src/core/SkOpts.h b/third_party/skia/src/core/SkOpts.h
+index e420bbf497..5bbd282f14 100644
+--- a/third_party/skia/src/core/SkOpts.h
++++ b/third_party/skia/src/core/SkOpts.h
+@@ -85,6 +85,10 @@ namespace SkOpts {
+ 
+     extern size_t raster_pipeline_lowp_stride;
+     extern size_t raster_pipeline_highp_stride;
++
++    // See SkGraphics::UseArmArithmetic().
++    extern bool arm_arithmetic;
++    void UseArmArithmetic();
+ }  // namespace SkOpts
+ 
+ #endif // SkOpts_DEFINED
+diff --git a/third_party/skia/src/opts/SkRasterPipeline_opts.h b/third_party/skia/src/opts/SkRasterPipeline_opts.h
+index f309eee38b..1fe891f2a9 100644
+--- a/third_party/skia/src/opts/SkRasterPipeline_opts.h
++++ b/third_party/skia/src/opts/SkRasterPipeline_opts.h
+@@ -1840,7 +1840,19 @@ static void restore_memory_contexts(
+     SI F rcp_fast(F v) { return rcp_precise(v); }
+     SI F rsqrt(F v)    { return rcp_precise(sqrt_(v)); }
+ #else
+-    SI F rcp_fast(F v) { return rcp_approx(v); }
++    SI F rcp_fast(F v) {
++#if !defined(SKRP_CPU_NEON)
++        if (SkOpts::arm_arithmetic) {
++            // The estimate of ARM has 8 bits, and the NEON code above refines it once.
++            const U32 bits = sk_bit_cast<U32>(v), top = 0x100 | ((bits >> 15) & 0xff);
++            const U32 estimate = (trunc_(524288.0f / cast(2 * top + 1)) + 1) >> 1;
++            const F e = sk_bit_cast<F>((bits & 0x80000000) | ((253 - ((bits >> 23) & 0xff)) << 23) |
++                                       ((estimate & 0xff) << 15));
++            return nmad(v, e, 2.0f) * e;
++        }
++#endif
++        return rcp_approx(v);
++    }
+     SI F rsqrt(F v)    { return rsqrt_approx(v); }
+ #endif
+ 
+@@ -5814,6 +5826,10 @@ SI U16 div255(U16 v) {
+     // First we compute v + ((v+128)>>8), then one more round of (...+128)>>8 to finish up:
+     return vrshrq_n_u16(vrsraq_n_u16(v, v, 8), 8);
+ #else
++    if (SkOpts::arm_arithmetic) {
++        v += 128;
++        return (v+(v/256))/256;
++    }
+     // Otherwise, use [3], which is never wrong by more than 1:
+     return (v+255)/256;
+ #endif

@@ -100,6 +100,9 @@ MATHEMATICS = """async () => {
     svg: [59, 100, () => matrix(svg.createSVGMatrix().rotate(at(-400, 400)))],
     line: [110, 400, () => { draw(); const p = line.getPointAtLength(line.getTotalLength() / 3); return hex(p.x, p.y); }],
     letters: [111, 400, () => { draw(); return hex(text.getRotationOfChar(0)); }],
+    arc: [112, 400, () => { const flag = () => Math.round(at(0, 1)); line.setAttribute("d",
+        `M0 0 A${at(9, 90)} ${at(9, 90)} ${at(0, 360)} ${flag()} ${flag()} ${at(-90, 90)} ${at(-90, 90)}`);
+      const b = line.getBBox(); return hex(b.x, b.y, b.width, b.height); }],
     pointer: [64, 100, () => { const e = new PointerEvent("pointermove", { tiltX: Math.round(at(-89, 89)), tiltY: Math.round(at(-89, 89)) });
       return hex(e.altitudeAngle, e.azimuthAngle); }],
     hue: [75, 150, () => color(`lch(from lab(50 ${at(-90, 90)} ${at(-90, 90)}) l c rem(h * 4096, 1))`)],
@@ -123,11 +126,11 @@ MATHEMATICS = """async () => {
 MATHEMATICS_OF = {
     "windows": {"known": "calc(-0.34202px)", "sin": "4e55e9a5", "cos": "fd6c5ec3", "tan": "f007be75", "exp": "1263560c", "hypot": "6aa68e71",
                 "asin": "6f0835a9", "acos": "8c10d320", "atan": "41490b76", "rotate": "80166262", "skew": "644fdfe0", "canvas": "b481c7cc",
-                "svg": "d75e1f66", "line": "32fbefdf", "letters": "212bb645", "pointer": "7261b51a", "hue": "ee91b516",
+                "svg": "d75e1f66", "line": "32fbefdf", "letters": "212bb645", "arc": "4e0b1969", "pointer": "7261b51a", "hue": "ee91b516",
                 "polar": "4737371e", "spaces": "0bc346d5", "power": "0.783966 0.259064 0.176239"},
     "macos": {"known": "calc(0.207912px)", "sin": "df1e77c1", "cos": "6991e278", "tan": "f7b1843a", "exp": "786c9821", "hypot": "6aa68e71",
               "asin": "f32cbe8b", "acos": "cb3549ed", "atan": "6487094d", "rotate": "ab00ea67", "skew": "902f2d8a", "canvas": "279eccbb",
-              "svg": "1788a0d3", "line": "22206c02", "letters": "82a7abb1", "pointer": "ea4f5767", "hue": "92075542",
+              "svg": "1788a0d3", "line": "22206c02", "letters": "82a7abb1", "arc": "7e9cc5c2", "pointer": "ea4f5767", "hue": "92075542",
               "polar": "9fbd56e7", "spaces": "fe2bf47b", "power": "0.783958 0.259064 0.17627"},
     "linux": {"known": "calc(0.207912px)", "sin": "a5280b71", "cos": "4d1d7781", "tan": "53b0d0c1", "exp": "786c9821", "hypot": "eb335cd7",
               "asin": "58b0f070", "acos": "c89adcab", "atan": "1c50a821", "rotate": "445ff2ec", "skew": "491f6977", "canvas": "cc10d3e2",
@@ -211,6 +214,58 @@ VECTOR_ANSWERS = {
     "mul64": ("0 7ff80000 0 7ff80000", "0 fff80000 0 fff80000"),
     "sqrt": ("7fc00000 40000000 40000000 40000000", "ffc00000 40000000 40000000 40000000"),
     "strict": ("7fc00000 7fc00000 7fc00000 7fc00000", "ffc00000 ffc00000 ffc00000 ffc00000"),
+}
+PICTURES = """async () => {
+  const canvas = (draw, options) => {
+    const c = Object.assign(document.createElement("canvas"), {width: 48, height: 32}).getContext("2d", {willReadFrequently: true, ...options});
+    const noise = c.createImageData(48, 32);
+    for (let i = 0, s = 99; i < noise.data.length; i++) noise.data[i] = (s = s * 48271 % 2147483647) & 255;
+    c.putImageData(noise, 0, 0); draw(c); return c;
+  };
+  const other = canvas((c) => c.clearRect(20, 4, 9, 9)).canvas;
+  const jxl = "/woHBwAViAYArAHZVBgAgAqVUcYNXs71fPmhw2LaxnWGttq2sIQx8YyDhQC0BgBYMVKbS8JUAaz/D0IM9nMnQPH/gSep/2E3fwBFHwH+evGlDcPnhG/CugC4GAFrkzCARaMAEP5Xig4MxnLXAGcdlSSGJC8uAA==";
+  const file = await createImageBitmap(new Blob([Uint8Array.from(atob(jxl), (c) => c.charCodeAt(0))]), {colorSpaceConversion: "none"});
+  const mode = (name) => (c) => { c.globalCompositeOperation = name; c.fillStyle = "rgba(190, 60, 30, 0.55)"; c.fillRect(5, 4, 38, 23); };
+  const pictures = {
+    image: (c) => c.drawImage(other, 5, 3),
+    turned: (c) => { c.translate(24, 16); c.rotate(0.4); c.drawImage(other, -20, -15); },
+    multiply: mode("multiply"),
+    burn: mode("color-burn"),
+    blur: (c) => { c.filter = "blur(2.5px)"; c.drawImage(other, 5, 3); },
+    p3: (c) => { c.arc(24, 16, 13, 0, 7); c.fill(); },
+    jxl: (c) => c.drawImage(file, 0, 0),
+    gradient: (c) => {
+      let s = 7; const colour = () => `oklch(${(s = s * 48271 % 2147483647) % 100}% ${s % 97 / 400} ${s % 359})`;
+      for (let y = 0; y < 32; y++) {
+        c.fillStyle = c.createLinearGradient(0, 0, 48, 0); c.fillStyle.addColorStop(0, colour()); c.fillStyle.addColorStop(1, colour());
+        c.fillRect(0, y, 48, 1);
+      }
+    },
+  };
+  const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+  return [architecture, Object.fromEntries(Object.entries(pictures).map(([name, draw]) => {
+    let sum = -1;
+    const options = {p3: {colorSpace: "display-p3"}, gradient: {colorType: "float16"}}[name];
+    const {data} = canvas(draw, options).getImageData(0, 0, 48, 32, name === "gradient" ? {pixelFormat: "rgba-float16"} : {});
+    for (const byte of new Uint8Array(data.buffer))
+      for (let k = 0, x = sum ^= byte; k < 8; k++, x = sum) sum = x & 1 ? x >>> 1 ^ 0xedb88320 : x >>> 1;
+    return [name, (~sum >>> 0).toString(16).padStart(8, "0")];
+  }))];
+}"""
+# On ARM and on x86. Behind a color-burn is an estimate that x86 processors do not have in common.
+PICTURES_OF = {
+    "image": ("6125039d", "826fe85a"),
+    "turned": ("ed908e23", "9f1c48ff"),
+    "multiply": ("b4f57ccc", "8b6e228d"),
+    "burn": ("dbf65493", None),
+    "blur": ("b8e2808f", "139d49f3"),
+    "p3": ("d2ecdca3", "c5652633"),
+}
+# These also depend on the C library of the system. That of Linux gives other gradients since glibc 2.41.
+PICTURES_OF_SYSTEM = {
+    "windows": {"jxl": ("f8a4df3b", "696a03a9"), "gradient": ("81affd8c", "81affd8c")},
+    "macos": {"jxl": ("95fc2c53", "0432f0c1"), "gradient": ("097cb0ce", "097cb0ce")},
+    "linux": {"jxl": ("95fc2c53", "0432f0c1"), "gradient": (None, None)},
 }
 SHADERS = """async () => {
   const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
@@ -387,6 +442,14 @@ def test_vector_operations_answer_as_on_the_claimed_processor(opened, record):
     expected = {name: answers[architecture != "arm"] for name, answers in VECTOR_ANSWERS.items()}
     known = {name: value for name, value in expected.items() if value}
     assert {name: first[name] for name in known} == {name: later[name] for name in known} == known
+
+
+def test_a_canvas_has_the_rounding_of_the_claimed_processor(opened, record):
+    system, page = opened
+    record["architecture"], record["pictures"] = architecture, pictures = page.evaluate(PICTURES)
+    expected = {name: values[architecture != "arm"] for name, values in {**PICTURES_OF, **PICTURES_OF_SYSTEM[system]}.items()}
+    known = {name: value for name, value in expected.items() if value}
+    assert {name: pictures[name] for name in known} == known
 
 
 @pytest.mark.parametrize("card", TRANSLATED)

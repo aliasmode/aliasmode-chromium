@@ -1,0 +1,312 @@
+Subject: [PATCH] skia: arcs and gradients as on the claimed system
+
+Skia asks the C library for the points of an arc (atan2f, sinf, cosf, tanf) and
+for the colors of a gradient in OKLab, OKLCH, Lab or LCH (cbrtf, atan2f). A
+canvas draws a gradient in OKLab as soon as one of its colors is an oklch() or a
+color(display-p3), and SVG tells a page the box of an arc.
+
+Of 2,000 random arcs, 347 had another box with the C library of macOS than with
+the one of Linux. Of 1,500 random canvases, 68 had other pixels, and 132 with
+the library of Windows.
+
+The functions are those of base::apostate::math, as for the other mathematics
+that a page can see (0267). It gets cos() without sin(), which is a function of
+its own on macOS.
+
+---
+diff --git a/base/apostate/claimed_math.cc b/base/apostate/claimed_math.cc
+index 8a63f80fab..10ec7c5b3f 100644
+--- a/base/apostate/claimed_math.cc
++++ b/base/apostate/claimed_math.cc
+@@ -134,6 +134,14 @@ SineAndCosine<float> SinAndCos(float x) {
+   const auto [sine, cosine] = SinAndCos(double{x});
+   return {Round(sine), Round(cosine)};
+ }
++float Cos(float x) {
++  const Library* claimed = ClaimedLibrary();
++  if (!claimed) {
++    return std::cos(x);
++  }
++  return claimed->cosf && std::abs(x) < 120 ? claimed->cosf(x)
++                                            : SinAndCos(x).cosine;
++}
+ float Tan(float x) {
+   const Library* claimed = ClaimedLibrary();
+   if (claimed && claimed->tanf && std::abs(x) < 0x1p+26f) {
+diff --git a/base/apostate/claimed_math.h b/base/apostate/claimed_math.h
+index b7a94ec2e2..861ce245a9 100644
+--- a/base/apostate/claimed_math.h
++++ b/base/apostate/claimed_math.h
+@@ -43,6 +43,7 @@ BASE_EXPORT double Log(double x);
+ BASE_EXPORT double Log2(double x);
+ BASE_EXPORT double Hypot(double x, double y);
+ 
++BASE_EXPORT float Cos(float x);
+ BASE_EXPORT float Tan(float x);
+ BASE_EXPORT float Asin(float x);
+ BASE_EXPORT float Acos(float x);
+diff --git a/base/apostate/claimed_math_apple.cc b/base/apostate/claimed_math_apple.cc
+index 71d8b323cf..27dad58462 100644
+--- a/base/apostate/claimed_math_apple.cc
++++ b/base/apostate/claimed_math_apple.cc
+@@ -1354,6 +1354,26 @@ struct Mac {
+                         : SineAndCosine<float>{s, c};
+   }
+ 
++  // cos(x) without sin(x), for |x| < 120.
++  ALWAYS_INLINE static float Cosf(float x) {
++    const double y = std::abs(x);
++    const double n = std::nearbyint(y * 0x1.45f306dc9c883p-1);
++    const double r = Fma(-n, kHalfPi, y);
++    const double z = r * r;
++    const double r3 = r * z;
++    const int quadrant = static_cast<int>(n) + 1;
++    const double cosine =
++        quadrant & 1
++            ? Fma(z,
++                  Fma(z * z,
++                      Fma(z, 0x1.99169fc938f4ap-16, -0x1.6c07f16945df4p-10),
++                      Fma(z, 0x1.55553c7899699p-5, -0x1.ffffffcb82e97p-2)),
++                  1)
++            : Fma(z * r3, Fma(z, -0x1.9943e0fc4818fp-13, 0x1.11073afd145ebp-7),
++                  Fma(r3, -0x1.555545268a02ap-3, r));
++    return static_cast<float>(NegateIf(quadrant & 2, cosine));
++  }
++
+   ALWAYS_INLINE static float Tanf(float x) {
+     const double y = x;
+     if (std::abs(x) < 0x1.921fb6p-1f) {
+diff --git a/base/apostate/claimed_math_internal.h b/base/apostate/claimed_math_internal.h
+index 8e3f349b74..9dce68683b 100644
+--- a/base/apostate/claimed_math_internal.h
++++ b/base/apostate/claimed_math_internal.h
+@@ -39,6 +39,7 @@ struct Library {
+   // Null where 9,997 of 10,000 results are those with double precision,
+   // rounded.
+   SineAndCosine<float> (*sin_and_cosf)(float) = nullptr;
++  float (*cosf)(float) = nullptr;
+   float (*tanf)(float) = nullptr;
+   float (*atan2f)(float, float) = nullptr;
+   float (*powf)(float, float) = nullptr;
+@@ -214,6 +215,9 @@ constexpr Library MakeLibrary() {
+   if constexpr (requires { &T::SinAndCosf; }) {
+     library.sin_and_cosf = VERSION(SinAndCosf);
+   }
++  if constexpr (requires { &T::Cosf; }) {
++    library.cosf = VERSION(Cosf);
++  }
+   if constexpr (requires { &T::Tanf; }) {
+     library.tanf = VERSION(Tanf);
+   }
+diff --git a/third_party/skia/src/core/SkMatrix.cpp b/third_party/skia/src/core/SkMatrix.cpp
+index f23c621440..fa91d8135f 100644
+--- a/third_party/skia/src/core/SkMatrix.cpp
++++ b/third_party/skia/src/core/SkMatrix.cpp
+@@ -23,6 +23,7 @@
+ #include "src/core/SkMatrixPriv.h"
+ #include "src/core/SkMatrixUtils.h"
+ #include "src/core/SkSamplingPriv.h"
++#include "src/core/SkUnitVector.h"
+ #include "src/core/SkVx.h"
+ 
+ #include <algorithm>
+@@ -456,13 +457,13 @@ SkMatrix& SkMatrix::setSinCos(SkScalar sinV, SkScalar cosV) {
+ }
+ 
+ SkMatrix& SkMatrix::setRotate(SkScalar degrees, SkScalar px, SkScalar py) {
+-    SkScalar rad = SkDegreesToRadians(degrees);
+-    return this->setSinCos(SkScalarSinSnapToZero(rad), SkScalarCosSnapToZero(rad), px, py);
++    const SkVector v = SkUnitVector(SkDegreesToRadians(degrees));
++    return this->setSinCos(v.fY, v.fX, px, py);
+ }
+ 
+ SkMatrix& SkMatrix::setRotate(SkScalar degrees) {
+-    SkScalar rad = SkDegreesToRadians(degrees);
+-    return this->setSinCos(SkScalarSinSnapToZero(rad), SkScalarCosSnapToZero(rad));
++    const SkVector v = SkUnitVector(SkDegreesToRadians(degrees));
++    return this->setSinCos(v.fY, v.fX);
+ }
+ 
+ SkMatrix& SkMatrix::preRotate(SkScalar degrees, SkScalar px, SkScalar py) {
+diff --git a/third_party/skia/src/core/SkPathBuilder.cpp b/third_party/skia/src/core/SkPathBuilder.cpp
+index 0e731edc71..e90820f0d0 100644
+--- a/third_party/skia/src/core/SkPathBuilder.cpp
++++ b/third_party/skia/src/core/SkPathBuilder.cpp
+@@ -24,6 +24,7 @@
+ #include "src/core/SkPathEnums.h"
+ #include "src/core/SkPathPriv.h"
+ #include "src/core/SkPathRawShapes.h"
++#include "src/core/SkUnitVector.h"
+ #include "src/core/SkVx.h"
+ 
+ #include <algorithm>
+@@ -376,10 +377,8 @@ static void angles_to_unit_vectors(SkScalar startAngle, SkScalar sweepAngle,
+     SkScalar startRad = SkDegreesToRadians(startAngle),
+              stopRad  = SkDegreesToRadians(startAngle + sweepAngle);
+ 
+-    startV->fY = SkScalarSinSnapToZero(startRad);
+-    startV->fX = SkScalarCosSnapToZero(startRad);
+-    stopV->fY = SkScalarSinSnapToZero(stopRad);
+-    stopV->fX = SkScalarCosSnapToZero(stopRad);
++    *startV = SkUnitVector(startRad);
++    *stopV = SkUnitVector(stopRad);
+ 
+     /*  If the sweep angle is nearly (but less than) 360, then due to precision
+      loss in radians-conversion and/or sin/cos, we may end up with coincident
+@@ -397,8 +396,7 @@ static void angles_to_unit_vectors(SkScalar startAngle, SkScalar sweepAngle,
+             // not sure how much will be enough, so we use a loop
+             do {
+                 stopRad -= deltaRad;
+-                stopV->fY = SkScalarSinSnapToZero(stopRad);
+-                stopV->fX = SkScalarCosSnapToZero(stopRad);
++                *stopV = SkUnitVector(stopRad);
+             } while (*startV == *stopV);
+         }
+     }
+@@ -473,8 +471,8 @@ SkPathBuilder& SkPathBuilder::arcTo(const SkRect& oval, SkScalar startAngle, SkS
+         // We do not use SkScalar[Sin|Cos]SnapToZero here. When sin(startAngle) is 0 and sweepAngle
+         // is very small and radius is huge, the expected behavior here is to draw a line. But
+         // calling SkScalarSinSnapToZero will make sin(endAngle) be 0 which will then draw a dot.
+-        singlePt.set(oval.centerX() + radiusX * SkScalarCos(endAngle),
+-                     oval.centerY() + radiusY * SkScalarSin(endAngle));
++        const auto [sine, cosine] = base::apostate::math::SinAndCos(endAngle);
++        singlePt.set(oval.centerX() + radiusX * cosine, oval.centerY() + radiusY * sine);
+         addPt(singlePt);
+         return *this;
+     }
+@@ -626,8 +624,8 @@ SkPathBuilder& SkPathBuilder::arcTo(SkPoint rad, SkScalar angle, SkPathBuilder::
+     centerPoint.offset(-delta.fY, delta.fX);
+     unitPts[0] -= centerPoint;
+     unitPts[1] -= centerPoint;
+-    SkScalar theta1 = SkScalarATan2(unitPts[0].fY, unitPts[0].fX);
+-    SkScalar theta2 = SkScalarATan2(unitPts[1].fY, unitPts[1].fX);
++    SkScalar theta1 = base::apostate::math::Atan2(unitPts[0].fY, unitPts[0].fX);
++    SkScalar theta2 = base::apostate::math::Atan2(unitPts[1].fY, unitPts[1].fX);
+     SkScalar thetaArc = theta2 - theta1;
+     if (thetaArc < 0 && (arcSweep == SkPathDirection::kCW)) {  // arcSweep flipped from the original implementation
+         thetaArc += SK_ScalarPI * 2;
+@@ -649,12 +647,13 @@ SkPathBuilder& SkPathBuilder::arcTo(SkPoint rad, SkScalar angle, SkPathBuilder::
+     // the arc may be slightly bigger than 1/4 circle, so allow up to 1/3rd
+     int segments = SkScalarCeilToInt(SkScalarAbs(thetaArc / (2 * SK_ScalarPI / 3)));
+     SkScalar thetaWidth = thetaArc / segments;
+-    SkScalar t = SkScalarTan(0.5f * thetaWidth);
++    SkScalar t = base::apostate::math::Tan(0.5f * thetaWidth);
+     if (!SkIsFinite(t)) {
+         return *this;
+     }
+     SkScalar startTheta = theta1;
+-    SkScalar w = SkScalarSqrt(SK_ScalarHalf + SkScalarCos(thetaWidth) * SK_ScalarHalf);
++    SkScalar w =
++            SkScalarSqrt(SK_ScalarHalf + base::apostate::math::Cos(thetaWidth) * SK_ScalarHalf);
+     auto scalar_is_integer = [](SkScalar scalar) -> bool {
+         return scalar == SkScalarFloorToScalar(scalar);
+     };
+@@ -663,14 +662,13 @@ SkPathBuilder& SkPathBuilder::arcTo(SkPoint rad, SkScalar angle, SkPathBuilder::
+         scalar_is_integer(endPt.fX) && scalar_is_integer(endPt.fY);
+ 
+     for (int i = 0; i < segments; ++i) {
+-        SkScalar endTheta    = startTheta + thetaWidth,
+-                 sinEndTheta = SkScalarSinSnapToZero(endTheta),
+-                 cosEndTheta = SkScalarCosSnapToZero(endTheta);
++        SkScalar endTheta = startTheta + thetaWidth;
++        const SkVector end = SkUnitVector(endTheta);
+ 
+-        unitPts[1].set(cosEndTheta, sinEndTheta);
++        unitPts[1] = end;
+         unitPts[1] += centerPoint;
+         unitPts[0] = unitPts[1];
+-        unitPts[0].offset(t * sinEndTheta, -t * cosEndTheta);
++        unitPts[0].offset(t * end.fY, -t * end.fX);
+         SkPoint mapped[2];
+         pointTransform.mapPoints(mapped, unitPts);
+         /*
+diff --git a/third_party/skia/src/core/SkUnitVector.h b/third_party/skia/src/core/SkUnitVector.h
+new file mode 100644
+index 0000000000..d80bf402bd
+--- /dev/null
++++ b/third_party/skia/src/core/SkUnitVector.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a GPL-3.0 license that can be
++// found in the LICENSE file.
++
++#ifndef SkUnitVector_DEFINED
++#define SkUnitVector_DEFINED
++
++#include "base/apostate/claimed_math.h"
++#include "include/core/SkPoint.h"
++#include "include/core/SkScalar.h"
++
++// SkScalarCosSnapToZero() and SkScalarSinSnapToZero() of an angle with the last
++// bits that Chrome has on the claimed system: a page can read the points of an
++// arc.
++inline SkVector SkUnitVector(SkScalar radians) {
++    const auto [sine, cosine] = base::apostate::math::SinAndCos(radians);
++    const auto snap = [](SkScalar v) {
++        return SkScalarNearlyZero(v, SK_ScalarSinCosNearlyZero) ? 0.0f : v;
++    };
++    return {snap(cosine), snap(sine)};
++}
++
++#endif  // SkUnitVector_DEFINED
+diff --git a/third_party/skia/src/shaders/gradients/SkGradientBaseShader.cpp b/third_party/skia/src/shaders/gradients/SkGradientBaseShader.cpp
+index fb760ecbca..3e92d7f799 100644
+--- a/third_party/skia/src/shaders/gradients/SkGradientBaseShader.cpp
++++ b/third_party/skia/src/shaders/gradients/SkGradientBaseShader.cpp
+@@ -8,6 +8,7 @@
+ #include <array>
+ #include "src/shaders/gradients/SkGradientBaseShader.h"
+ 
++#include "base/apostate/claimed_math.h"
+ #include "include/core/SkAlphaType.h"
+ #include "include/core/SkColor.h"
+ #include "include/core/SkColorSpace.h"
+@@ -43,6 +44,8 @@
+ #include <utility>
+ 
+ using namespace skia_private;
++using base::apostate::math::Atan2;  // AliasMode (0288)
++using base::apostate::math::Cbrt;
+ 
+ enum GradientSerializationFlags {
+     // Bits 29:31 used for various boolean flags
+@@ -747,7 +750,7 @@ static SkPMColor4f xyzd50_to_lab(SkPMColor4f xyz, bool* /*hueIsPowerless*/) {
+     SkPMColor4f f;
+     for (int i = 0; i < 3; ++i) {
+         float v = xyz[i] / D50[i];
+-        f[i] = (v > e) ? std::cbrtf(v) : (k * v + 16) / 116;
++        f[i] = (v > e) ? Cbrt(v) : (k * v + 16) / 116;
+     }
+ 
+     return {(116 * f[1]) - 16, 500 * (f[0] - f[1]), 200 * (f[1] - f[2]), xyz.fA};
+@@ -757,7 +760,7 @@ static SkPMColor4f xyzd50_to_lab(SkPMColor4f xyz, bool* /*hueIsPowerless*/) {
+ // first component. This simplifies the hue handling for HueMethod and premul/unpremul.
+ static SkPMColor4f xyzd50_to_hcl(SkPMColor4f xyz, bool* hueIsPowerless) {
+     SkPMColor4f Lab = xyzd50_to_lab(xyz, hueIsPowerless);
+-    float hue = sk_float_radians_to_degrees(atan2f(Lab[2], Lab[1]));
++    float hue = sk_float_radians_to_degrees(Atan2(Lab[2], Lab[1]));
+     float chroma = sqrtf(Lab[1] * Lab[1] + Lab[2] * Lab[2]);
+     // The LCH math produces small-ish (but not tiny) chroma values for achromatic colors:
+     constexpr float kMaxChromaForPowerlessHue = 1e-2f;
+@@ -772,9 +775,9 @@ static SkPMColor4f lin_srgb_to_oklab(SkPMColor4f rgb, bool* /*hueIsPowerless*/)
+     float l = 0.4122214708f * rgb.fR + 0.5363325363f * rgb.fG + 0.0514459929f * rgb.fB;
+     float m = 0.2119034982f * rgb.fR + 0.6806995451f * rgb.fG + 0.1073969566f * rgb.fB;
+     float s = 0.0883024619f * rgb.fR + 0.2817188376f * rgb.fG + 0.6299787005f * rgb.fB;
+-    l = std::cbrtf(l);
+-    m = std::cbrtf(m);
+-    s = std::cbrtf(s);
++    l = Cbrt(l);
++    m = Cbrt(m);
++    s = Cbrt(s);
+     return {0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s,
+             1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s,
+             0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s,
+@@ -785,7 +788,7 @@ static SkPMColor4f lin_srgb_to_oklab(SkPMColor4f rgb, bool* /*hueIsPowerless*/)
+ // the first component. This simplifies the hue handling for HueMethod and premul/unpremul.
+ static SkPMColor4f lin_srgb_to_okhcl(SkPMColor4f rgb, bool* hueIsPowerless) {
+     SkPMColor4f OKLab = lin_srgb_to_oklab(rgb, hueIsPowerless);
+-    float hue = sk_float_radians_to_degrees(atan2f(OKLab[2], OKLab[1]));
++    float hue = sk_float_radians_to_degrees(Atan2(OKLab[2], OKLab[1]));
+     float chroma = sqrtf(OKLab[1] * OKLab[1] + OKLab[2] * OKLab[2]);
+     // The OKLCH math produces very small chroma values for achromatic colors:
+     constexpr float kMaxChromaForPowerlessHue = 1e-6f;
