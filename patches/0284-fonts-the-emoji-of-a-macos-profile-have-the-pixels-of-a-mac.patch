@@ -31,7 +31,7 @@ index 5bfd3f7339..b1fe719101 100644
      metrics.fAscent = -scaled(ascent);
      metrics.fDescent = scaled(descent);
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index e3d84b0aa8..51f0b1664c 100644
+index e3d84b0aa8..0d4f654df1 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -36,6 +36,8 @@
@@ -184,7 +184,7 @@ index e3d84b0aa8..51f0b1664c 100644
  
              if (SkIsFinite(bitmapMetrics.advance)) {
                  mx.advance = matrix.mapVector(bitmapMetrics.advance, 0);
-@@ -2091,7 +2162,12 @@ protected:
+@@ -2091,20 +2162,47 @@ protected:
              if (fLibrary == SkFontationsLibrary::kCoreText && mx.maskFormat == SkMask::kA8_Format) {
                  // A pixel more on each side, as in SkScalerContext_Mac.
                  const SkPath path = this->placedPath(glyph);
@@ -198,7 +198,12 @@ index e3d84b0aa8..51f0b1664c 100644
                  if (!path.getBounds().isEmpty() && fits(box, path)) {
                      mx.bounds = box;
                      mx.extraBits = ScalerContextBits::CORETEXT;
-@@ -2102,9 +2178,29 @@ protected:
+                     mx.computeFromPath = false;
++                    // A Mac gives Skia no outline of a font with pictures: this box is what a page measures.
++                    mx.neverRequestPath = fCoreTextPictures;
+                 }
+             }
+         }
          return mx;
      }
  
@@ -229,7 +234,7 @@ index e3d84b0aa8..51f0b1664c 100644
      }
  
      // Core Graphics moves the heights of upright text of 7 to 18 whole pixels. Apple's fonts give
-@@ -2169,13 +2265,13 @@ protected:
+@@ -2169,13 +2267,13 @@ protected:
                          .coverage();
          for (int i = 0; i < SkToInt(coverage.size()); ++i) {
              int alpha = coverage[i];
@@ -245,7 +250,7 @@ index e3d84b0aa8..51f0b1664c 100644
          }
      }
  
-@@ -2402,7 +2498,8 @@ protected:
+@@ -2402,7 +2500,8 @@ protected:
  
      void generateBitmapImage(const SkGlyph& glyph, void* imageBuffer) {
          rust::cxxbridge1::Box<fontations_ffi::BridgeBitmapGlyph> bitmap_glyph =
@@ -255,7 +260,7 @@ index e3d84b0aa8..51f0b1664c 100644
  
          // Build source image: either from decoded alpha or PNG data.
          sk_sp<SkImage> srcImage;
-@@ -2458,7 +2555,11 @@ protected:
+@@ -2458,7 +2557,11 @@ protected:
              canvas.translate(upright ? std::floor(at.fX + 0.5f) : at.fX,
                               upright ? std::floor(at.fY + 0.5f) : at.fY);
              canvas.concat(fRemainingMatrix);
@@ -268,7 +273,7 @@ index e3d84b0aa8..51f0b1664c 100644
              return;
          }
          canvas.concat(fRemainingMatrix);
-@@ -2567,7 +2668,11 @@ protected:
+@@ -2567,7 +2670,11 @@ protected:
                          : fExactOutlines                              ? exactPath(glyphId, size)
                                           : generatePathForGlyphId(glyphId, size, *fHintingInstance,
                                                                    scalerMetrics)) {
@@ -281,7 +286,7 @@ index e3d84b0aa8..51f0b1664c 100644
              if (auto newpath = path->tryMakeTransform(matrix)) {
                  return {{
                      *newpath,
-@@ -2731,7 +2836,8 @@ private:
+@@ -2731,7 +2838,8 @@ private:
      // Paths and widths come from the design units, as those of DirectWrite and CoreText.
      bool fExactOutlines = false;
      DirectWriteMode fDirectWrite;

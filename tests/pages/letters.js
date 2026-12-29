@@ -95,6 +95,10 @@ const read = async () => {
     pictures[size] = [10.25, 10.5].map((at) => trace(font, "\u{1F600}", at));
     digits[size] = trace(font, "0");
   }
+  // The ink of letters of cubic curves whose parts run the wrong way: a ring with a dot, a sign above a letter, two boxes over
+  // each other as crossing parts and as one in the other, a line that is no box, three rings, and a sign above 1024 and 1025 steps.
+  document.fonts.add(await new FontFace("Turned", "url(turned.otf)").load());
+  const turned = [..."ABCDFHIMN"].map((letter) => trace("16px Turned", letter)[4]);
   // A font of the page that has a picture and a digit too.
   document.fonts.add(await new FontFace("Pictures", "url(pictures.ttf)").load());
   const own = {};
@@ -102,6 +106,6 @@ const read = async () => {
     c.font = `${size}px Pictures`;
     own[size] = [...["\u{1F600}", "0"].map((text) => boxOf(c.measureText(text))), trace(c.font, "0").at(-1)];
   }
-  return { boxes, words, ink, heights, varied, between, emoji, pictures, digits, own, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  return { boxes, words, ink, heights, varied, between, emoji, pictures, digits, turned, own, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));
