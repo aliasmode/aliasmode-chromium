@@ -19,7 +19,7 @@ version.
 
 ---
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 2085b38..4bf3ea4 100644
+index 2085b38..d285591 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -25,6 +25,7 @@
@@ -45,7 +45,8 @@ index 2085b38..4bf3ea4 100644
 -        // the first one that reaches the height counts, which is a float here.
 +        // the first one that reaches the height counts.
          size_t i = 0;
-         while (i + 1 < fPieces.size() && height > fPieces[i + 1].fFrom + 1e-5) {
+-        while (i + 1 < fPieces.size() && height > fPieces[i + 1].fFrom + 1e-5) {
++        while (i + 1 < fPieces.size() && height > fPieces[i + 1].fFrom) {
              ++i;
          }
 -        point.fY = -(fPieces[i].fTo + (height - fPieces[i].fFrom) * fPieces[i].fSlope);
@@ -208,14 +209,14 @@ index 2085b38..4bf3ea4 100644
 -            if (curve || edge.fPts[0] != edge.fPts[1] || (backwards ? first : last)) {
 -                this->addEdge(edge.fPts, pointsAfter(edge.fEdge));
 +                first = points[0];
-+                start = fLast = inFloats(placed(first));
++                start = fLast = this->kept(placed(first));
 +            }
 +            if (edge.fEdge == SkPathEdgeIter::Edge::kLine) {
 +                const Point end = points[1] == first ? start : placed(points[1]);
 +                this->addPiece(&end, 1);
 +            } else if (edge.fEdge == SkPathEdgeIter::Edge::kQuad) {
-+                const Point part = inFloats(placed(points[1]) * 2 / 3), end = placed(points[2]);
-+                this->addCurve(inFloats(inFloats(fLast / 3) + part), end / 3 + part, end);
++                const Point part = this->kept(placed(points[1]) * 2 / 3), end = placed(points[2]);
++                this->addCurve(this->kept(this->kept(fLast / 3) + part), end / 3 + part, end);
 +            } else {
 +                this->addCurve(placed(points[1]), placed(points[2]), placed(points[3]));
              }
@@ -223,7 +224,7 @@ index 2085b38..4bf3ea4 100644
          }
      }
  
-@@ -1058,104 +1168,125 @@ public:
+@@ -1058,104 +1168,128 @@ public:
      }
  
  private:
@@ -282,6 +283,9 @@ index 2085b38..4bf3ea4 100644
 -                               static_cast<float>(root / turn)}) {
 -            if (at > 0 && at < 1) {
 -                cuts[count++] = at;
++    // Where a piece ends, for the next one: only smooth text has it in floats.
++    Point kept(Point point) const { return fOut > 0 ? inFloats(point) : point; }
++
 +    // Adds a curve in pieces: cuts it where it turns around, first across, then down.
 +    void addCurve(Point p1, Point p2, Point p3, int axis = 0) {
 +        const auto add = [&](const Point curve[]) {
@@ -366,7 +370,7 @@ index 2085b38..4bf3ea4 100644
 +        const auto drawn = [this](Point point) -> Point {
 +            return inFloats({point[0], fHeights.moved(point[1])});
 +        };
-+        Point piece[4] = {drawn(inFloats(fLast + move) + up)};
++        Point piece[4] = {drawn(this->kept(fLast + move) + up)};
 +        for (int i = 0; i < count; ++i) {
 +            piece[i + 1] = drawn(points[i] + move + up);
 +        }
@@ -378,7 +382,7 @@ index 2085b38..4bf3ea4 100644
 -            this->addHalves(moved);
 +            this->addHalves(piece[0], piece[1], piece[2], piece[3]);
          }
-+        fLast = inFloats(points[count - 1]);
++        fLast = this->kept(points[count - 1]);
      }
  
      // Ten times are enough for every letter that fits into a mask.
@@ -418,11 +422,11 @@ index 2085b38..4bf3ea4 100644
      const SkRect fBox;
      const float fOut;
      const CoreGraphicsHeights& fHeights;
-+    Point fLast = {0, 0};  // Floats.
++    Point fLast = {0, 0};
      std::vector<std::vector<SkPoint>> fContours;
  };
  
-@@ -1616,6 +1747,27 @@ size_t u16_at(const sk_sp<SkData>& table, size_t at) {
+@@ -1616,6 +1750,27 @@ size_t u16_at(const sk_sp<SkData>& table, size_t at) {
      return at + 1 < bytes.size() ? bytes[at] << 8 | bytes[at + 1] : 0;
  }
  
@@ -450,7 +454,7 @@ index 2085b38..4bf3ea4 100644
  // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
  // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
  // units of the font.
-@@ -1707,6 +1859,7 @@ public:
+@@ -1707,6 +1862,7 @@ public:
                  if (this->isLinearMetrics()) {
                      fTracking = core_text_tracking(realTypeface, fScale.y());
                  }
@@ -458,7 +462,7 @@ index 2085b38..4bf3ea4 100644
                  fHeights = this->coreGraphicsHeights(realTypeface);
              }
              return;
-@@ -1867,8 +2020,8 @@ public:
+@@ -1867,8 +2023,8 @@ public:
                              SkPathFillType::kWinding);
      }
  
@@ -469,7 +473,7 @@ index 2085b38..4bf3ea4 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
                  fontations_ffi::no_hinting_instance();
-@@ -1878,6 +2031,14 @@ public:
+@@ -1878,6 +2034,14 @@ public:
                                          *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
          const auto path =
                  generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics, wholeUnits);
@@ -484,7 +488,7 @@ index 2085b38..4bf3ea4 100644
          if (!path) {
              return std::nullopt;
          }
-@@ -2217,13 +2378,7 @@ protected:
+@@ -2217,13 +2381,7 @@ protected:
          }
          const sk_sp<SkData> head = typeface.copyTableData(SkSetFourByteTag('h', 'e', 'a', 'd'));
          const sk_sp<SkData> meta = typeface.copyTableData(SkSetFourByteTag('m', 'e', 't', 'a'));
@@ -499,7 +503,7 @@ index 2085b38..4bf3ea4 100644
          const sk_sp<SkData> post =
                  given ? nullptr : typeface.copyTableData(SkSetFourByteTag('p', 'o', 's', 't'));
          const double scale = static_cast<double>(size) / fUnitsPerEm;
-@@ -2261,9 +2416,23 @@ protected:
+@@ -2261,9 +2419,23 @@ protected:
          const SkMatrix matrix = fRec.getSingleMatrix();
          const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() +
                                                matrix.getSkewX() * matrix.getSkewY()));
@@ -525,7 +529,7 @@ index 2085b38..4bf3ea4 100644
                          .coverage();
          for (int i = 0; i < SkToInt(coverage.size()); ++i) {
              int alpha = coverage[i];
-@@ -2658,6 +2827,15 @@ protected:
+@@ -2658,6 +2830,15 @@ protected:
          return scaled ? std::optional(direct_write_path(*scaled)) : std::nullopt;
      }
  
@@ -541,7 +545,7 @@ index 2085b38..4bf3ea4 100644
      std::optional<GeneratedPath> generatePathImpl(SkGlyphID glyphId,
                            fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
          const float size = fExactOutlines ? fDirectWrite.fRenderSize : fScale.y();
-@@ -2665,11 +2843,7 @@ protected:
+@@ -2665,11 +2846,7 @@ protected:
                          : fExactOutlines                              ? exactPath(glyphId, size)
                                           : generatePathForGlyphId(glyphId, size, *fHintingInstance,
                                                                    scalerMetrics)) {
@@ -554,7 +558,7 @@ index 2085b38..4bf3ea4 100644
              if (auto newpath = path->tryMakeTransform(matrix)) {
                  return {{
                      *newpath,
-@@ -2840,6 +3014,7 @@ private:
+@@ -2840,6 +3017,7 @@ private:
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;
      CoreGraphicsHeights fHeights;
