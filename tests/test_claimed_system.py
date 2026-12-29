@@ -539,6 +539,16 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
 
 
+def test_the_first_window_fills_the_claimed_work_area(server, binary, record):
+    """A window manager moves it by the border that only this computer draws, and a page read a window larger than its screen (0230)."""
+    if not sys.platform.startswith("linux"):
+        pytest.skip("only Linux draws such a border")
+    launch = harness.Launch("windows", "42", headed=True, args=["--fingerprint-screen-width=1280", "--fingerprint-screen-height=720"])
+    screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
+    assert [screen[name] for name in ("screenX", "screenY", "outerWidth", "outerHeight", "innerWidth")] == [
+        screen[name] for name in ("availLeft", "availTop", "availWidth", "availHeight", "availWidth")]
+
+
 def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
     """Its page gets the size that it asks for, the next one the size of the last, and no window more than a quarter of the screen (0253)."""
     system, page = opened
