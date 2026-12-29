@@ -1,7 +1,8 @@
 """What an extension loaded with --load-extension hears when the browser starts, over three launches of one profile.
 
 Patches 0178 and 0197: the first launch is an install, the next one a browser start, and a launch with another
-version an update and a browser start, as for an extension from the store.
+version an update and a browser start, as for an extension from the store. Patch 0280: a package of the store is told
+that it is installed, not in development.
 """
 
 from __future__ import annotations
@@ -21,7 +22,10 @@ import pytest
 import harness
 
 BACKGROUND = """
-const say = (text) => fetch(`http://127.0.0.1:PORT/event?text=${encodeURIComponent(text)}`);
+const say = async (text) => {
+  const { installType } = await chrome.management.getSelf();
+  fetch(`http://127.0.0.1:PORT/event?text=${encodeURIComponent(`${installType} ${text}`)}`);
+};
 chrome.runtime.onInstalled.addListener((details) => say(`installed ${details.reason}`));
 chrome.runtime.onStartup.addListener(() => say("startup"));
 """
@@ -72,6 +76,7 @@ def test_a_restart_is_a_browser_start_for_the_extension(binary, pytestconfig, re
         def version(number):
             (extension / "manifest.json").write_text(json.dumps({
                 "manifest_version": 3, "name": "start", "version": number,
+                "update_url": "https://clients2.google.com/service/update2/crx",
                 "background": {"service_worker": "background.js"}, "host_permissions": ["http://127.0.0.1/*"]}))
 
         version("1.0")
@@ -80,4 +85,5 @@ def test_a_restart_is_a_browser_start_for_the_extension(binary, pytestconfig, re
         launches.append(_launch(binary, profile, extension, heard, headed))
     server.shutdown()
     record["launches"] = launches
-    assert launches == [["installed install"], ["startup"], ["startup"], ["installed update", "startup"]]
+    assert launches == [["normal installed install"], ["normal startup"], ["normal startup"],
+                        ["normal installed update", "normal startup"]]
