@@ -11,8 +11,10 @@ gives. Some parts still followed the real computer:
 - Filters. A BiquadFilterNode without automation runs in Accelerate on a Mac and
   keeps its last two outputs as doubles. Elsewhere it rounds them to floats.
 - Sums. Convolutions (ConvolverNode, HRTF panners, oversampling WaveShaperNode)
-  add in another order in Accelerate. On a Mac a Windows or Linux profile now
-  uses the code that Chrome runs there.
+  add in another order in Accelerate, and so does the sum of squares that sets
+  the loudness of a ConvolverNode. On a Mac a Windows or Linux profile now uses
+  the code that Chrome runs there. A macOS profile on another computer adds as
+  Accelerate does on an Apple chip.
 - Code that Chrome has in another form for ARM. The ARM code of an oscillator
   rounds the position in the wave table to a float before it uses it. Ramps and
   curves of an AudioParam have no vector code on ARM. A decoded file at another
@@ -21,9 +23,7 @@ gives. Some parts still followed the real computer:
 - Mixing six channels to two. Accelerate rounds a product and its sum once. A
   macOS profile on another computer now does so too.
 
-A macOS profile on another computer still adds convolutions as the ARM code of
-Chrome does, not as Accelerate, whose order is more complicated. Without a
-profile nothing changes.
+Without a profile nothing changes.
 
 diff --git a/media/base/sinc_resampler.cc b/media/base/sinc_resampler.cc
 index 301fd78..07d8f66 100644
@@ -488,11 +488,20 @@ index 07daa12..6bc640e 100644
 -#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
 +#endif  // defined(ARCH_CPU_X86_FAMILY)
 diff --git a/third_party/blink/renderer/platform/audio/vector_math.cc b/third_party/blink/renderer/platform/audio/vector_math.cc
-index 876bd43..68f69e3 100644
+index 876bd43..7c9e64b 100644
 --- a/third_party/blink/renderer/platform/audio/vector_math.cc
 +++ b/third_party/blink/renderer/platform/audio/vector_math.cc
-@@ -30,10 +30,13 @@
+@@ -25,15 +25,22 @@
+ 
+ #include "third_party/blink/renderer/platform/audio/vector_math.h"
+ 
++#include <algorithm>
++#include <array>
++#include <bit>
+ #include <cmath>
+ 
  #include "base/compiler_specific.h"
++#include "base/cpu.h"
  #include "base/numerics/safe_conversions.h"
  #include "build/build_config.h"
 +#include "third_party/blink/renderer/platform/audio/audio_utilities.h"
@@ -506,7 +515,7 @@ index 876bd43..68f69e3 100644
  #include "third_party/blink/renderer/platform/audio/cpu/arm/vector_math_neon.h"
  #elif defined(ARCH_CPU_X86_FAMILY)
  #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_x86.h"
-@@ -46,6 +49,24 @@ namespace blink::vector_math {
+@@ -46,6 +53,24 @@ namespace blink::vector_math {
  namespace {
  #if BUILDFLAG(IS_MAC)
  namespace impl = mac;
@@ -531,7 +540,90 @@ index 876bd43..68f69e3 100644
  #elif defined(CPU_ARM_NEON)
  namespace impl = neon;
  #elif defined(ARCH_CPU_X86_FAMILY)
-@@ -58,7 +79,12 @@ namespace impl = scalar;
+@@ -53,12 +78,95 @@ namespace impl = x86;
+ #else
+ namespace impl = scalar;
+ #endif
++
++#if !BUILDFLAG(IS_MAC)
++// AliasMode: the two sums of Accelerate whose last bits depend on the order, as
++// it adds them on an Apple chip. A product is rounded only together with its
++// sum. Conv() keeps three sums that take the taps in turn. The second four of
++// every 16 results take the taps of a group of eight in another order.
++ALWAYS_INLINE void ConvOfAppleChip(base::span<const float> source,
++                                   base::span<const float> filter,
++                                   base::span<float> dest) {
++  static constexpr std::array<std::array<uint8_t, 8>, 2> kOrder = {
++      {{0, 1, 2, 3, 4, 5, 6, 7}, {0, 1, 2, 4, 5, 6, 7, 3}}};
++  for (size_t frame = 0; frame < dest.size(); frame += 4) {
++    std::array<std::array<float, 4>, 3> sums;
++    sums.fill({-0.0f, -0.0f, -0.0f, -0.0f});
++    for (size_t first = 0; first < filter.size(); first += 8) {
++      size_t turn = first ? 2 : 0;
++      for (const size_t tap : kOrder[frame % 16 == 4]) {
++        const float gain = filter[filter.size() - 1 - first - tap];
++        const auto input = source.subspan(frame + first + tap).first<4>();
++        std::array<float, 4>& sum = sums[turn++ % 3];
++        for (size_t i = 0; i < 4; ++i) {
++          sum[i] = std::fma(input[i], gain, sum[i]);
++        }
++      }
++    }
++    const auto output = dest.subspan(frame).first<4>();
++    for (size_t i = 0; i < 4; ++i) {
++      output[i] = sums[0][i] + (sums[1][i] + sums[2][i]);
++    }
++  }
++}
++
++#if defined(ARCH_CPU_X86_64)
++__attribute__((target("avx,fma"))) void ConvOfAppleChipWithFma(
++    base::span<const float> source,
++    base::span<const float> filter,
++    base::span<float> dest) {
++  ConvOfAppleChip(source, filter, dest);
++}
++#endif
++
++// Vsvesq() adds rows of four numbers. Up to eight sums take the rows in turn,
++// and the last rows come after the sums were added to each other.
++float VsvesqOfAppleChip(base::span<const float> source) {
++  std::array<std::array<float, 4>, 8> sums = {};
++  const auto add = [&](size_t sum, size_t count) {
++    size_t i = 0;
++    for (const float number : source.take_first(count)) {
++      sums[sum][i] = std::fma(number, number, sums[sum][i]);
++      ++i;
++    }
++  };
++  const auto merge = [&](size_t sum, size_t other) {
++    for (size_t i = 0; i < 4; ++i) {
++      sums[sum][i] += sums[other][i];
++    }
++  };
++  const size_t rows = source.size() / 4;
++  const size_t grouped = rows / 8 * 8;
++  const size_t in_turn = grouped ? grouped - 4 : rows < 4 ? rows / 2 * 2 : 4;
++  for (size_t row = 0; row < in_turn; ++row) {
++    add(row % 8, 4);
++  }
++  for (size_t sum = 0; sum < 4; ++sum) {
++    merge(sum, sum + 4);
++  }
++  for (size_t row = in_turn; row < grouped; ++row) {
++    add(row % 4, 4);
++  }
++  merge(0, 2);
++  merge(1, 3);
++  merge(0, 1);
++  while (!source.empty()) {
++    add(0, std::min<size_t>(4, std::bit_floor(source.size())));
++  }
++  return (sums[0][0] + sums[0][1]) + (sums[0][2] + sums[0][3]);
++}
++#endif
+ }  // namespace
+ 
  void PrepareFilterForConv(base::span<const float> filter,
                            AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
@@ -545,7 +637,7 @@ index 876bd43..68f69e3 100644
    x86::PrepareFilterForConv(filter, &prepared_filter);
  #endif
  }
-@@ -68,6 +94,12 @@ void Conv(base::span<const float> source,
+@@ -68,6 +176,25 @@ void Conv(base::span<const float> source,
            base::span<float> dest,
            const AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
@@ -554,11 +646,24 @@ index 876bd43..68f69e3 100644
 +    elsewhere::Conv(source, filter, dest, prepared_filter.as_span());
 +    return;
 +  }
++#else
++  if (audio_utilities::ClaimsAppleChip() && filter.size() % 8 == 0 &&
++      dest.size() % 16 == 0) {
++#if defined(ARCH_CPU_X86_64)
++    const base::CPU& cpu = base::CPU::GetInstanceNoAllocation();
++    if (cpu.has_avx() && cpu.has_fma3()) {
++      ConvOfAppleChipWithFma(source, filter, dest);
++      return;
++    }
++#endif
++    ConvOfAppleChip(source, filter, dest);
++    return;
++  }
 +#endif
    impl::Conv(source, filter, dest, prepared_filter.as_span());
  }
  
-@@ -111,6 +143,20 @@ void Vmul(base::span<const float> source1,
+@@ -111,6 +238,20 @@ void Vmul(base::span<const float> source1,
  }
  
  void Vsma(base::span<const float> source, float scale, base::span<float> dest) {
@@ -579,7 +684,7 @@ index 876bd43..68f69e3 100644
    impl::Vsma(source, scale, dest);
  }
  
-@@ -127,6 +173,11 @@ void Vsadd(base::span<const float> source,
+@@ -127,6 +268,15 @@ void Vsadd(base::span<const float> source,
  }
  
  float Vsvesq(base::span<const float> source) {
@@ -587,11 +692,15 @@ index 876bd43..68f69e3 100644
 +  if (ClaimsAnotherPlatform()) {
 +    return elsewhere::Vsvesq(source);
 +  }
++#else
++  if (audio_utilities::ClaimsAppleChip()) {
++    return VsvesqOfAppleChip(source);
++  }
 +#endif
    return impl::Vsvesq(source);
  }
  
-@@ -136,6 +187,12 @@ void Zvmul(base::span<const float> real1,
+@@ -136,6 +286,12 @@ void Zvmul(base::span<const float> real1,
             base::span<const float> imag2,
             base::span<float> real_dest,
             base::span<float> imag_dest) {

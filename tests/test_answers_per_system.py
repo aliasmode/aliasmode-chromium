@@ -96,6 +96,28 @@ SOUNDS = """async () => {
   r.mixed = await hash(new Float32Array([...mixed.getChannelData(0), ...mixed.getChannelData(1)]));
   [, r.compressed] = await render((context, wave) => {
     const compressor = context.createDynamicsCompressor(); wave("sawtooth", 440).connect(compressor); return compressor; });
+  r.echoes = [];
+  const filled = (context, length, value) => {
+    const buffer = context.createBuffer(1, length, 44100); buffer.getChannelData(0).forEach((_, i, data) => { data[i] = value(i); }); return buffer; };
+  for (const disableNormalization of [false, true])
+    r.echoes.push((await render((context, wave) => {
+      const echo = new ConvolverNode(context, { disableNormalization, buffer: filled(context, 3001, (i) => noise(i) * (1 - i / 3001)) });
+      wave("sawtooth", 440).connect(echo); return echo; }))[1]);
+  r.echoes.push((await render((context) => {
+    const echo = new ConvolverNode(context, { disableNormalization: true, buffer: filled(context, 100, (i) => -1 / (i + 1)) });
+    const player = context.createBufferSource(); player.buffer = filled(context, 5000, (i) => i % 700 > 400 ? noise(i) : 0); player.connect(echo); player.start(); return echo; }))[1]);
+  r.shaped = [];
+  for (const oversample of ["2x", "4x"])
+    r.shaped.push((await render((context, wave) => {
+      const shaper = new WaveShaperNode(context, { curve: new Float32Array([-1, -0.3, 0, 0.8, 1]), oversample }); wave("sawtooth", 440).connect(shaper); return shaper; }))[1]);
+  // Angles, detuned notes and decibels ask the C library.
+  const many = async (count, build) => {
+    const all = []; for (let i = 0; i < count; i++) all.push((await render((context, wave) => build(context, wave("sawtooth", 440), i)))[1]);
+    return hash(new TextEncoder().encode(all.join())); };
+  r.panned = await many(40, (context, saw, i) => saw.connect(new PannerNode(context, {
+    positionX: 5 * noise(i), positionY: i && 5 * noise(i + 50), positionZ: i && 5 * noise(i + 99), coneInnerAngle: 60, coneOuterAngle: 300, coneOuterGain: 0.2 })));
+  r.detuned = await many(8, (context, saw, i) => { saw.detune.setValueAtTime(1200 * noise(i), 0); saw.detune.linearRampToValueAtTime(1200 * noise(i + 9), 0.1); return saw; });
+  r.pressed = await many(40, (context, saw, i) => saw.connect(new DynamicsCompressorNode(context, { threshold: 45 * noise(i) - 45, ratio: 10 + 9 * noise(i + 50) })));
   for (const fftSize of [256, 2048, 8192]) {
     const [analyser] = await render((context, wave) => {
       const node = context.createAnalyser(); node.fftSize = fftSize; wave("sawtooth", 997).connect(node); return node; });
@@ -130,19 +152,26 @@ ARM = {
     "modulated": "e05d2b19f5bc", "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
     "low": "1391e3590f45", "ramps": ["088b289a44be", "83252f9915d1", "6a90fa08d286"], "resampled": "8e9b01eed4db",
 }
-# The decibels of a Linux profile are those of the C library of this computer: glibc 2.41 changed them.
+# On an Intel Mac a convolution ("echoes", "shaped") follows the place in memory, so there is no value for it.
+PC = {"echoes": ["54a095cf6931", "b1e3a4907c5b", "e9e777c03ff0"], "shaped": ["212d9645be53", "90f43d98c3e3"], "detuned": "ee261d0b7e1d"}
+# The decibels and the angles of a Linux profile are those of the C library of this computer: glibc 2.41 changed them.
 HEARD = {
-    ("windows", "x86"): {**X64, "decibels": ["2ad66ca575ef", "a8fb4e2b49a7", "9cf84e3cd631"]},
-    ("linux", "x86"): X64,
+    ("windows", "x86"): {
+        **X64, **PC, "decibels": ["2ad66ca575ef", "a8fb4e2b49a7", "9cf84e3cd631"], "panned": "0d7b5eb8619d", "pressed": "be269acfac22",
+    },
+    ("linux", "x86"): {**X64, **PC},
     ("macos", "arm"): {
         **ARM, "filters": {
             "lowpass": "50e75aa2582d", "highpass": "fb8ccc49ff07", "bandpass": "45ddd21c582f", "lowshelf": "c05a27a1f2fe",
             "highshelf": "4177031356a0", "peaking": "71c28d1efa57", "notch": "8a0c296780fc", "allpass": "6d9e7596829c"},
         "compressed": "576164fd4846", "mixed": "dae0234678b9",
+        "echoes": ["1f1665387f29", "f7b1586e6068", "fe227054605e"], "shaped": ["51eb578a2e02", "9c53fd0c0460"],
+        "panned": "e11cd3461c12", "detuned": "7897f3b3641e", "pressed": "a103e936c758",
     },
     ("macos", "x86"): {
         **X64, "filters": {"lowpass": "3ec6a00d8d40", "allpass": "d829aa4455b7"}, "mixed": "dae0234678b9",
         "decibels": ["2ad66ca575ef", "16ac16926816", "7907ea7472d1"],
+        "panned": "4ee67f593d7f", "detuned": "8523396c3c30", "pressed": "be269acfac22",
     },
     ("windows", "arm"): {**ARM, "filters": {"lowpass": "77b1fc00088a", "allpass": "979622fc6b38"}, "mixed": "7ab118436b39"},
 }
