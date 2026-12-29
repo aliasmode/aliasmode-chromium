@@ -1,0 +1,124 @@
+Subject: [PATCH] window: nothing starts the browser without its command line
+
+The persona of a profile and its proxy are on the command line. What starts
+the program again without it opens another browser on the same screen, on the
+person's own network.
+
+- An installed web app leaves shortcuts, file types and a start at sign-in on
+  the computer. They name the folder of the profile and nothing else: its
+  sessions open without the persona and the proxy. The app is installed as
+  before, and opens from the browser, but the computer gets none of these.
+- "Create shortcut" makes a link on the desktop that starts the program on
+  another folder. The menu item is off.
+- Windows: a middle click on the taskbar button, the program's name in the
+  menu of the button, and a button that was pinned to the taskbar. A window
+  can say that it is not there for pinning and relaunching, and does so now.
+- macOS: a program that ran when the person signed out opens again after the
+  next sign-in. It no longer does.
+
+All of this only with --user-data-dir. Without it a new start is the same
+browser.
+
+diff --git a/chrome/browser/app_controller_mac.mm b/chrome/browser/app_controller_mac.mm
+index 5e144a2..5e0b346 100644
+--- a/chrome/browser/app_controller_mac.mm
++++ b/chrome/browser/app_controller_mac.mm
+@@ -1307,6 +1307,13 @@ class AppControllerProfileObserver : public ProfileAttributesStorage::Observer,
+ 
+   [self setUpdateCheckInterval];
+ 
++  // AliasMode: macOS opens the running programs again after the next sign-in,
++  // without this command line, so without its identity and its proxy.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kUserDataDir)) {
++    [NSApp disableRelaunchOnLogin];
++  }
++
+   // AliasMode: with --aliasmode-window-badge, the Dock tile shows the profile
+   // number from launch on (DockTileView in dock_icon.mm), not only once a
+   // download starts.
+diff --git a/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc b/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc
+index feb43f6..d294399 100644
+--- a/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc
++++ b/chrome/browser/ui/shortcuts/desktop_shortcuts_utils.cc
+@@ -4,14 +4,18 @@
+ 
+ #include "chrome/browser/ui/shortcuts/desktop_shortcuts_utils.h"
+ 
++#include "base/command_line.h"
+ #include "chrome/browser/shortcuts/shortcut_creator.h"
++#include "chrome/common/chrome_switches.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
+ 
+ namespace shortcuts {
+ 
+ bool CanCreateDesktopShortcut(content::WebContents* web_contents) {
+-  if (!web_contents) {
++  // AliasMode: the shortcut would start the browser without this command line.
++  if (!web_contents || base::CommandLine::ForCurrentProcess()->HasSwitch(
++                           switches::kUserDataDir)) {
+     return false;
+   }
+ 
+diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+index f30fa63..78287ec 100644
+--- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
++++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+@@ -19,6 +19,7 @@
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/web_applications/extensions/web_app_extension_shortcut.h"
+ #include "chrome/browser/web_applications/web_app_helpers.h"
++#include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/prefs/pref_service.h"
+ #include "extensions/browser/extension_registry.h"
+@@ -53,6 +54,14 @@ void BrowserWindowPropertyManager::UpdateWindowProperties() {
+   const BrowserWindowInterface* browser = view_->browser();
+   Profile* profile = const_cast<Profile*>(browser->GetProfile());
+ 
++  // AliasMode: a pin of this window, or a middle click on its taskbar button,
++  // would start the browser without this command line, so without its identity
++  // and its proxy. Windows reads this before the app id.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kUserDataDir)) {
++    ui::win::PreventWindowFromPinning(hwnd_);
++  }
++
+   // Set the app user model id for this application to that of the application
+   // name. See http://crbug.com/41308099.
+   std::wstring app_id =
+diff --git a/chrome/browser/web_applications/os_integration/os_integration_manager.cc b/chrome/browser/web_applications/os_integration/os_integration_manager.cc
+index f41cd96..c184932 100644
+--- a/chrome/browser/web_applications/os_integration/os_integration_manager.cc
++++ b/chrome/browser/web_applications/os_integration/os_integration_manager.cc
+@@ -13,6 +13,7 @@
+ #include "base/atomic_ref_count.h"
+ #include "base/barrier_callback.h"
+ #include "base/barrier_closure.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -55,6 +56,7 @@
+ #include "chrome/browser/web_applications/web_app_registry_update.h"
+ #include "chrome/browser/web_applications/web_app_sync_bridge.h"
+ #include "chrome/browser/web_applications/web_app_ui_manager.h"
++#include "chrome/common/chrome_switches.h"
+ #include "chrome/common/pref_names.h"
+ #include "components/keep_alive_registry/keep_alive_registry.h"
+ #include "components/keep_alive_registry/keep_alive_types.h"
+@@ -473,7 +475,12 @@ void OsIntegrationManager::StartSubManagerExecutionIfRequired(
+       &OsIntegrationManager::WriteStateToDB, weak_ptr_factory_.GetWeakPtr(),
+       app_id, std::move(desired_states), std::move(on_all_execution_done));
+ 
+-  if (AreOsHooksSuppressedForTesting()) {
++  // AliasMode: what the hooks leave on the computer starts the browser on the
++  // folder of this profile without the rest of this command line, so without
++  // its identity and its proxy.
++  if (AreOsHooksSuppressedForTesting() ||
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          switches::kUserDataDir)) {
+     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+         FROM_HERE, std::move(write_state_to_db));
+     return;

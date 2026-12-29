@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Web app</title>
+<script>
+  // A web app that a person can install.
+  const at = location.origin + location.pathname;
+  const icon = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512"><rect width="512" height="512" fill="teal"/></svg>');
+  const link = document.head.appendChild(document.createElement("link"));
+  link.rel = "manifest";
+  link.href = URL.createObjectURL(new Blob([JSON.stringify({
+    name: "Web app", start_url: at, id: at, scope: location.origin + "/", display: "standalone",
+    icons: [{ src: icon, sizes: "512x512", type: "image/svg+xml" }],
+  })], { type: "application/manifest+json" }));
+</script>
