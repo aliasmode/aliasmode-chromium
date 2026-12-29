@@ -272,3 +272,4 @@
 0286-canvas-the-processor-draws-as-the-claimed-one.patch
 0287-jxl-a-picture-is-decoded-as-on-the-claimed-system.patch
 0288-skia-arcs-and-gradients-as-on-the-claimed-system.patch
+0289-canvas-without-alpha-pixels-come-back-as-on-the-claimed-system.patch

@@ -1,0 +1,65 @@
+Subject: [PATCH] canvas: without alpha, pixels come back as on the claimed system
+
+A canvas element that the processor draws has an image pool under it on macOS,
+and none on Windows and Linux when the graphics card composes the page. A page
+sees which: in a canvas without alpha, the pixels of putImageData() come back
+as they were written on a Mac, and divided by their alpha on the other systems.
+So do the pixels that toDataURL() and drawImage() take from such a canvas.
+
+A macOS profile on another system now keeps the pixels as they are, and a
+profile of another system on a Mac does without the pool.
+
+---
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index 60c0bee43b..ca483b98bb 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -14,6 +14,7 @@
+ #include <string>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/byte_size.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+@@ -674,9 +675,14 @@ void BaseRenderingContext2D::CreateSoftwareSurface() {
+   const viz::SharedImageFormat format = color_params_.GetSharedImageFormat();
+   const SkAlphaType alpha_type = color_params_.GetAlphaType();
+   const gfx::ColorSpace color_space = color_params_.GetGfxColorSpace();
++  // AliasMode: on macOS a canvas element always has a pool here
++  // (UseMappableSharedImagesForCanvas2D()), and a page can read whether it has.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const bool has_pool = image_pool_ || (HostAsHTMLCanvasElement() && profile &&
++                                        profile->ua_platform() == "macOS");
+   const auto info = SkImageInfo::Make(
+       size.width(), size.height(), viz::ToClosestSkColorType(format),
+-      image_pool_ ? alpha_type : kPremul_SkAlphaType,
++      has_pool ? alpha_type : kPremul_SkAlphaType,
+       color_space.ToSkColorSpace());
+   const bool can_use_lcd_text = alpha_type == kOpaque_SkAlphaType;
+   const auto props =
+diff --git a/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc b/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
+index 8f6ec89b68..e3b46e9d2d 100644
+--- a/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
++++ b/third_party/blink/renderer/platform/graphics/gpu/canvas_utils.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "third_party/blink/renderer/platform/graphics/gpu/canvas_utils.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+@@ -129,7 +130,11 @@ bool UseMappableSharedImagesForCanvas2D() {
+   // SharedImages as the backing for 2D canvases. Note that we know that in
+   // this case they will have SCANOUT usage added as well (see the method
+   // below).
+-  return IsDelegatedCompositingEnabled();
++  // AliasMode: only a macOS profile, see
++  // BaseRenderingContext2D::CreateSoftwareSurface().
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return IsDelegatedCompositingEnabled() &&
++         (!profile || profile->ua_platform() == "macOS");
+ #else
+   return false;
+ #endif

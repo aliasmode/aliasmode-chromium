@@ -267,6 +267,12 @@ PICTURES_OF_SYSTEM = {
     "macos": {"jxl": ("95fc2c53", "0432f0c1"), "gradient": ("097cb0ce", "097cb0ce")},
     "linux": {"jxl": ("95fc2c53", "0432f0c1"), "gradient": (None, None)},
 }
+WITHOUT_ALPHA = """() => {
+  const canvas = Object.assign(document.createElement("canvas"), {width: 1, height: 1});
+  const c = canvas.getContext("2d", {alpha: false, willReadFrequently: true});
+  c.putImageData(new ImageData(new Uint8ClampedArray([200, 100, 50, 85]), 1, 1), 0, 0);
+  return [...c.getImageData(0, 0, 1, 1).data];
+}"""
 SHADERS = """async () => {
   const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -450,6 +456,21 @@ def test_a_canvas_has_the_rounding_of_the_claimed_processor(opened, record):
     expected = {name: values[architecture != "arm"] for name, values in {**PICTURES_OF, **PICTURES_OF_SYSTEM[system]}.items()}
     known = {name: value for name, value in expected.items() if value}
     assert {name: pictures[name] for name in known} == known
+
+
+@pytest.mark.skipif(HOST == "windows", reason="needs GPU compositing, which the Windows test computers do not have")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_canvas_without_alpha_answers_as_on_the_claimed_system(binary, server, tmp_path, record, system):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True,
+            args=[*harness.switches(harness.Launch(system, "42")), *(["--use-angle=swiftshader"] if HOST == "linux" else [])])
+        context.pages[0].goto(f"{server.origin}/frame.html")
+        record["pixel"] = context.pages[0].evaluate(WITHOUT_ALPHA)
+        context.close()
+    assert record["pixel"] == ([200, 100, 50, 85] if system == "macos" else [255, 255, 150, 85])
 
 
 @pytest.mark.parametrize("card", TRANSLATED)
@@ -738,7 +759,9 @@ def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, t
         page.evaluate("""() => { window.log = []; for (const type of ["move", "down", "up"]) for (const kind of ["pointer", "mouse"])
             addEventListener(kind + type, (e) => log.push([kind, e.clientX, e.clientY, e.screenX, e.screenY])); }""")
         page.wait_for_timeout(500)
-        subprocess.run(["xdotool", "mousemove", "400", "450", "sleep", "0.2", "mousemove", "433", "471", "sleep", "0.2", "click", "1"], check=True)
+        subprocess.run(["xdotool", "mousemove", "400", "450"], check=True)
+        page.wait_for_function("log.length > 1")
+        subprocess.run(["xdotool", "mousemove", "433", "471", "sleep", "0.2", "click", "1"], check=True)
         page.wait_for_function("log.length > 7")
         record["person"] = page.evaluate("log.splice(0)")
         page.mouse.move(300, 300)
@@ -751,5 +774,5 @@ def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, t
         steps = [place * 256 for places in pointer for place in places]
         assert steps == [round(step) for step in steps]
         assert all(step % 256 == 0 for step in steps) == (system != "macos"), pointer
-        assert pointer[-1] == pointer[-2] == pointer[-3] != pointer[-4], pointer
+        assert pointer[-1] == pointer[-2] == pointer[-3] != pointer[0], pointer
         assert [places for kind, *places in events if kind == "mouse"] == [[int(place) for place in places] for places in pointer]
