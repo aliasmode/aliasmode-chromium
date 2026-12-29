@@ -212,6 +212,45 @@ VECTOR_ANSWERS = {
     "sqrt": ("7fc00000 40000000 40000000 40000000", "ffc00000 40000000 40000000 40000000"),
     "strict": ("7fc00000 7fc00000 7fc00000 7fc00000", "ffc00000 ffc00000 ffc00000 ffc00000"),
 }
+PICTURES = """async () => {
+  const canvas = (draw, options) => {
+    const c = Object.assign(document.createElement("canvas"), {width: 48, height: 32}).getContext("2d", {willReadFrequently: true, ...options});
+    const noise = c.createImageData(48, 32);
+    for (let i = 0, s = 99; i < noise.data.length; i++) noise.data[i] = (s = s * 48271 % 2147483647) & 255;
+    c.putImageData(noise, 0, 0); draw(c); return c;
+  };
+  const other = canvas((c) => c.clearRect(20, 4, 9, 9)).canvas;
+  const jxl = "/woHBwAViAYArAHZVBgAgAqVUcYNXs71fPmhw2LaxnWGttq2sIQx8YyDhQC0BgBYMVKbS8JUAaz/D0IM9nMnQPH/gSep/2E3fwBFHwH+evGlDcPnhG/CugC4GAFrkzCARaMAEP5Xig4MxnLXAGcdlSSGJC8uAA==";
+  const file = await createImageBitmap(new Blob([Uint8Array.from(atob(jxl), (c) => c.charCodeAt(0))]), {colorSpaceConversion: "none"});
+  const mode = (name) => (c) => { c.globalCompositeOperation = name; c.fillStyle = "rgba(190, 60, 30, 0.55)"; c.fillRect(5, 4, 38, 23); };
+  const pictures = {
+    image: (c) => c.drawImage(other, 5, 3),
+    turned: (c) => { c.translate(24, 16); c.rotate(0.4); c.drawImage(other, -20, -15); },
+    multiply: mode("multiply"),
+    burn: mode("color-burn"),
+    blur: (c) => { c.filter = "blur(2.5px)"; c.drawImage(other, 5, 3); },
+    p3: (c) => { c.arc(24, 16, 13, 0, 7); c.fill(); },
+    jxl: (c) => c.drawImage(file, 0, 0),
+  };
+  const {architecture} = await navigator.userAgentData.getHighEntropyValues(["architecture"]);
+  return [architecture, Object.fromEntries(Object.entries(pictures).map(([name, draw]) => {
+    let sum = -1;
+    for (const byte of canvas(draw, name === "p3" ? {colorSpace: "display-p3"} : {}).getImageData(0, 0, 48, 32).data)
+      for (let k = 0, x = sum ^= byte; k < 8; k++, x = sum) sum = x & 1 ? x >>> 1 ^ 0xedb88320 : x >>> 1;
+    return [name, (~sum >>> 0).toString(16).padStart(8, "0")];
+  }))];
+}"""
+# On ARM and on x86. Behind a color-burn is an estimate that x86 processors do not have in common.
+PICTURES_OF = {
+    "image": ("6125039d", "826fe85a"),
+    "turned": ("ed908e23", "9f1c48ff"),
+    "multiply": ("b4f57ccc", "8b6e228d"),
+    "burn": ("dbf65493", None),
+    "blur": ("b8e2808f", "139d49f3"),
+    "p3": ("d2ecdca3", "c5652633"),
+}
+# A JPEG XL picture also depends on two functions of the system's C library.
+JXL_OF = {"windows": ("f8a4df3b", "696a03a9"), "macos": ("95fc2c53", "0432f0c1"), "linux": ("95fc2c53", "0432f0c1")}
 SHADERS = """async () => {
   const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)), 0, 8)]
     .map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -387,6 +426,14 @@ def test_vector_operations_answer_as_on_the_claimed_processor(opened, record):
     expected = {name: answers[architecture != "arm"] for name, answers in VECTOR_ANSWERS.items()}
     known = {name: value for name, value in expected.items() if value}
     assert {name: first[name] for name in known} == {name: later[name] for name in known} == known
+
+
+def test_a_canvas_has_the_rounding_of_the_claimed_processor(opened, record):
+    system, page = opened
+    record["architecture"], record["pictures"] = architecture, pictures = page.evaluate(PICTURES)
+    expected = {name: values[architecture != "arm"] for name, values in {**PICTURES_OF, "jxl": JXL_OF[system]}.items()}
+    known = {name: value for name, value in expected.items() if value}
+    assert {name: pictures[name] for name in known} == known
 
 
 @pytest.mark.parametrize("card", TRANSLATED)

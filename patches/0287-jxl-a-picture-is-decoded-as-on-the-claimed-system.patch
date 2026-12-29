@@ -1,0 +1,289 @@
+Subject: [PATCH] jxl: a picture is decoded as on the claimed system
+
+The pixels of a JPEG XL picture depend on the system in two places:
+
+- The decoder asks the C library for powf() and cbrtf(). The cube root of its
+  default bias is one step higher on Windows than elsewhere, and this alone
+  changes about a quarter of all lossy pictures. They now come from
+  base::apostate::math, as the other mathematics that a page can see (0267).
+- Its 128-bit vectors multiply and add in two steps on x86, but in one on ARM,
+  as the wider ones do on both. A profile that claims an ARM processor now has
+  one step there too, if the computer's processor can (FMA, since 2013).
+
+Of 690 random pictures, 172 differed between Chrome on Windows and on Linux, and
+27 between Chrome on an ARM and on an x86 computer. The kind of x86 processor
+makes no difference.
+
+---
+diff --git a/base/apostate/claimed_math.cc b/base/apostate/claimed_math.cc
+index aeceb89..8a63f80 100644
+--- a/base/apostate/claimed_math.cc
++++ b/base/apostate/claimed_math.cc
+@@ -183,5 +183,24 @@ float Pow(float x, float y) {
+   }
+   return Round(std::pow(double{x}, double{y}));
+ }
++float Cbrt(float x) {
++  const Library* claimed = ClaimedLibrary();
++  if (!claimed) {
++    return std::cbrt(x);
++  }
++  return claimed->cbrtf && std::isfinite(x) && x != 0
++             ? claimed->cbrtf(x)
++             : Round(std::cbrt(double{x}));
++}
+ 
+ }  // namespace base::apostate::math
++
++// For the JPEG XL decoder, which is in Rust.
++extern "C" {
++BASE_EXPORT float claimed_powf(float x, float y) {
++  return base::apostate::math::Pow(x, y);
++}
++BASE_EXPORT float claimed_cbrtf(float x) {
++  return base::apostate::math::Cbrt(x);
++}
++}
+diff --git a/base/apostate/claimed_math.h b/base/apostate/claimed_math.h
+index e652b92..b7a94ec 100644
+--- a/base/apostate/claimed_math.h
++++ b/base/apostate/claimed_math.h
+@@ -53,6 +53,7 @@ BASE_EXPORT float Log(float x);
+ BASE_EXPORT float Log2(float x);
+ BASE_EXPORT float Hypot(float x, float y);
+ BASE_EXPORT float Pow(float x, float y);
++BASE_EXPORT float Cbrt(float x);
+ 
+ }  // namespace base::apostate::math
+ 
+diff --git a/base/apostate/claimed_math_internal.h b/base/apostate/claimed_math_internal.h
+index beda8da..8e3f349 100644
+--- a/base/apostate/claimed_math_internal.h
++++ b/base/apostate/claimed_math_internal.h
+@@ -42,6 +42,7 @@ struct Library {
+   float (*tanf)(float) = nullptr;
+   float (*atan2f)(float, float) = nullptr;
+   float (*powf)(float, float) = nullptr;
++  float (*cbrtf)(float) = nullptr;
+ };
+ 
+ const Library& WindowsLibrary();
+@@ -222,6 +223,9 @@ constexpr Library MakeLibrary() {
+   if constexpr (requires { &T::Powf; }) {
+     library.powf = VERSION(Powf);
+   }
++  if constexpr (requires { &T::Cbrtf; }) {
++    library.cbrtf = VERSION(Cbrtf);
++  }
+ #undef VERSION
+   return library;
+ }
+diff --git a/base/apostate/claimed_math_ucrt.cc b/base/apostate/claimed_math_ucrt.cc
+index d14a27b..8aa564d 100644
+--- a/base/apostate/claimed_math_ucrt.cc
++++ b/base/apostate/claimed_math_ucrt.cc
+@@ -828,6 +828,21 @@ struct Windows {
+     return static_cast<float>(Double(Bits(Fma(r, scale, scale)) +
+                                      (static_cast<uint64_t>(m >> 6) << 52)));
+   }
++
++  ALWAYS_INLINE static float Cbrtf(float x) {
++    int exponent;
++    float m = std::frexp(std::abs(x), &exponent);
++    while (exponent % 3) {
++      exponent++;
++      m *= 0.5f;
++    }
++    // One step of Halley's method from a quotient of polynomials.
++    const float root =
++        ((m * 0x1.f3482cp-3f + 0x1.ea8826p-1f) * m + 0x1.43419ep-4f) /
++        (m + 0x1.1e54b4p-2f);
++    const float step = m * 1.5f / (m * 0.5f / root + root * root);
++    return std::copysign(std::ldexp((step + root) * 0.5f, exponent / 3), x);
++  }
+ };
+ 
+ }  // namespace
+diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+index 738d827..a205c3c 100644
+--- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
++++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+@@ -118,6 +118,11 @@
+ #include "gin/public/v8_snapshot_file_type.h"
+ #endif
+ 
++#if defined(ARCH_CPU_X86_64)
++// In jxl_simd (0287).
++extern "C" void jxl_simd_fuse_128();
++#endif
++
+ namespace blink {
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -1015,10 +1020,12 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+ #endif
+ #if defined(ARCH_CPU_X86_64)
+     // AliasMode (0245): the sign of a NaN tells an Apple chip from an x86 one.
+-    // So do the colors of a canvas that the processor draws (0286).
++    // So do the colors of a canvas that the processor draws (0286) and those of
++    // a JPEG XL picture (0287).
+     if (profile->ua_architecture() == "arm") {
+       v8::UseArmNaN();
+       SkGraphics::UseArmArithmetic();
++      jxl_simd_fuse_128();
+     }
+ #endif
+   }
+diff --git a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/group.rs b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/group.rs
+index a6b691c..d20e09c 100644
+--- a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/group.rs
++++ b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/group.rs
+@@ -6,7 +6,6 @@
+ use jxl_simd::{F32SimdVec, I32SimdVec, SimdDescriptor, SimdMask, simd_function};
+ use jxl_transforms::transform::*;
+ use jxl_transforms::transform_map::*;
+-use num_traits::Float;
+ 
+ use crate::bit_reader::BitReader;
+ use crate::entropy_coding::decode::{Codes, Histograms, SymbolReader, unpack_signed};
+@@ -21,7 +20,8 @@ use crate::image::{Image, ImageRect, Rect};
+ use crate::render::low_memory_pipeline::row_buffers::RowBuffer;
+ use crate::util::tracing_wrappers::*;
+ use crate::util::{
+-    CacheLine, CeilLog2, ShiftRightCeil, SmallVec, num_cache_lines_for, slice_from_cachelines_mut,
++    CacheLine, CeilLog2, ShiftRightCeil, SmallVec, claimed_powf, num_cache_lines_for,
++    slice_from_cachelines_mut,
+ };
+ use crate::{BLOCK_DIM, BLOCK_SIZE, GROUP_DIM};
+ 
+@@ -801,8 +801,8 @@ pub fn decode_vardct_group(
+     pixels: &mut Option<[Image<f32>; 3]>,
+     buffers: &mut VarDctBuffers,
+ ) -> Result<(), Error> {
+-    let x_dm_multiplier = (1.0 / (1.25)).powf(frame_header.x_qm_scale as f32 - 2.0);
+-    let b_dm_multiplier = (1.0 / (1.25)).powf(frame_header.b_qm_scale as f32 - 2.0);
++    let x_dm_multiplier = claimed_powf(1.0 / (1.25), frame_header.x_qm_scale as f32 - 2.0);
++    let b_dm_multiplier = claimed_powf(1.0 / (1.25), frame_header.b_qm_scale as f32 - 2.0);
+ 
+     let block_group_rect = frame_header.block_group_rect(group);
+     debug!(?block_group_rect);
+diff --git a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/quant_weights.rs b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/quant_weights.rs
+index cce241e..1d58ec4 100644
+--- a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/quant_weights.rs
++++ b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/frame/quant_weights.rs
+@@ -18,7 +18,7 @@ use crate::error::Result;
+ use crate::frame::LfGlobalState;
+ use crate::frame::modular::decode_quant_table;
+ use crate::headers::frame_header::FrameHeader;
+-use crate::util::f16;
++use crate::util::{claimed_powf, f16};
+ use crate::{BLOCK_DIM, BLOCK_SIZE};
+ 
+ pub const INV_LF_QUANT: [f32; 3] = [4096.0, 512.0, 256.0];
+@@ -1174,7 +1174,7 @@ fn interpolate_vec(scaled_pos: f32, array: &[f32]) -> f32 {
+     let idx = idxf32 as usize;
+     let a = array[idx];
+     let b = array[1..][idx];
+-    (b / a).powf(frac) * a
++    claimed_powf(b / a, frac) * a
+ }
+ 
+ fn interpolate(pos: f32, max: f32, array: &[f32]) -> f32 {
+@@ -1182,7 +1182,7 @@ fn interpolate(pos: f32, max: f32, array: &[f32]) -> f32 {
+     let idx = scaled_pos as usize;
+     let a = array[idx];
+     let b = array[idx + 1];
+-    a * (b / a).powf(scaled_pos - idx as f32)
++    a * claimed_powf(b / a, scaled_pos - idx as f32)
+ }
+ 
+ fn mult(v: f32) -> f32 {
+diff --git a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/render/stages/xyb.rs b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/render/stages/xyb.rs
+index 31d18e6..a1685c4 100644
+--- a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/render/stages/xyb.rs
++++ b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/render/stages/xyb.rs
+@@ -13,7 +13,7 @@ use crate::color::tf::{self, TransferFunction};
+ use crate::error::Result;
+ use crate::headers::{FileHeader, OpsinInverseMatrix};
+ use crate::render::{ErasedLocalState, RenderPipelineInPlaceStage};
+-use crate::util::{Matrix3x3, inv_3x3_matrix, mul_3x3_matrix};
++use crate::util::{Matrix3x3, claimed_cbrtf, inv_3x3_matrix, mul_3x3_matrix};
+ 
+ const SRGB_LUMINANCES: [f32; 3] = [0.2126, 0.7152, 0.0722];
+ 
+@@ -156,7 +156,7 @@ impl XybParams {
+         let intensity_scale = 255.0 / intensity_target;
+         Self {
+             mat: opsin.inverse_matrix,
+-            bias_cbrt: opsin.opsin_biases.map(|x| x.cbrt()),
++            bias_cbrt: opsin.opsin_biases.map(|x| claimed_cbrtf(x)),
+             scaled_bias: opsin.opsin_biases.map(|x| x * intensity_scale),
+             intensity_scale,
+         }
+diff --git a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/util/mod.rs b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/util/mod.rs
+index 44fe73a..77e7e07 100644
+--- a/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/util/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/jxl-v0_8/src/util/mod.rs
+@@ -34,3 +34,10 @@ pub use shift_right_ceil::*;
+ pub use smallvec::*;
+ pub use vec_helpers::*;
+ pub use xorshift128plus::*;
++
++// The functions of the C library, with the last bits that they have on the claimed system.
++#[allow(unsafe_code)]
++unsafe extern "C" {
++    pub safe fn claimed_powf(x: f32, y: f32) -> f32;
++    pub safe fn claimed_cbrtf(x: f32) -> f32;
++}
+diff --git a/third_party/rust/chromium_crates_io/vendor/jxl_simd-v0_8/src/x86_64/sse42.rs b/third_party/rust/chromium_crates_io/vendor/jxl_simd-v0_8/src/x86_64/sse42.rs
+index 22f7edd..7714d4c 100644
+--- a/third_party/rust/chromium_crates_io/vendor/jxl_simd-v0_8/src/x86_64/sse42.rs
++++ b/third_party/rust/chromium_crates_io/vendor/jxl_simd-v0_8/src/x86_64/sse42.rs
+@@ -8,12 +8,28 @@ use std::ops::{
+     Add, AddAssign, BitAnd, BitAndAssign, BitOr, BitOrAssign, BitXor, BitXorAssign, Div, DivAssign,
+     Mul, MulAssign, Neg, Sub, SubAssign,
+ };
++use std::sync::atomic::{AtomicBool, Ordering};
+ 
+ use super::super::{
+     F32SimdVec, I16SimdVec, I32SimdVec, SimdDescriptor, SimdMask, SimdMask16, U8SimdVec, U16SimdVec,
+ };
+ use crate::{U32SimdVec, U64SimdVec, impl_f32_array_interface, impl_i16_array_interface};
+ 
++/// Whether these vectors multiply and add in one step, as NEON's and the wider ones always do.
++static FUSED: AtomicBool = AtomicBool::new(false);
++
++/// Every pixel becomes the one of an ARM processor, if this processor has fma.
++#[unsafe(no_mangle)]
++pub extern "C" fn jxl_simd_fuse_128() {
++    FUSED.store(is_x86_feature_detected!("fma"), Ordering::Relaxed);
++}
++
++#[target_feature(enable = "fma")]
++#[inline]
++fn fused(a: __m128, b: __m128, c: __m128) -> __m128 {
++    _mm_fmadd_ps(a, b, c)
++}
++
+ // Safety invariant: this type is only ever constructed if sse4.2 is available.
+ #[derive(Clone, Copy, Debug)]
+ pub struct Sse42Descriptor(());
+@@ -410,10 +426,18 @@ impl F32SimdVec for F32VecSse42 {
+     }
+ 
+     fn_sse42!(this: F32VecSse42, fn mul_add(mul: F32VecSse42, add: F32VecSse42) -> F32VecSse42 {
++        if FUSED.load(Ordering::Relaxed) {
++            // SAFETY: jxl_simd_fuse_128() checked for fma.
++            return F32VecSse42(unsafe { fused(this.0, mul.0, add.0) }, this.1);
++        }
+         this * mul + add
+     });
+ 
+     fn_sse42!(this: F32VecSse42, fn neg_mul_add(mul: F32VecSse42, add: F32VecSse42) -> F32VecSse42 {
++        if FUSED.load(Ordering::Relaxed) {
++            // SAFETY: jxl_simd_fuse_128() checked for fma.
++            return F32VecSse42(unsafe { fused(this.neg().0, mul.0, add.0) }, this.1);
++        }
+         add - this * mul
+     });
+ 
