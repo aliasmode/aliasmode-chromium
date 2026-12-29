@@ -59,6 +59,7 @@ chrome/install_static/install_util.cc	linux-*,macos-*	platform	chrome/install_st
 chrome/browser/browser_process_platform_part_mac.mm	windows-*,linux-*	platform	chrome/browser/BUILD.gn:1823 adds it under `if (is_mac)` (line 1820)
 chrome/common/media/cdm_host_file_path.cc	linux-*	config	chrome/common/BUILD.gn:430 adds it under `if (enable_cdm_host_verification)`, which media/media_options.gni:288 allows on Windows and macOS only and their build/args set
 chrome/browser/chrome_browser_main_win.cc	linux-*,macos-*	platform	chrome/browser/BUILD.gn:1729 adds it under `if (is_win)` (line 1727)
+chrome/browser/password_manager/password_manager_util_win.cc	linux-*,macos-*	platform	chrome/browser/password_manager/BUILD.gn:78 adds it under `if (is_win)` (line 71)
 services/device/public/cpp/geolocation/allowed_system_geolocation_source.cc	linux-*	platform	patches/0175-geolocation-a-switch-serves-the-profile-location.patch adds it under `if (os_level_geolocation_permission_supported)` in services/device/public/cpp/geolocation/BUILD.gn, which buildflags.gni sets to `is_chromeos || is_apple || is_win`
 
 # ----------------------------------------------------------------------- blink
@@ -129,6 +130,7 @@ third_party/angle/src/libANGLE/renderer/metal/ProgramExecutableMtl.mm	windows-*,
 third_party/angle/src/libANGLE/renderer/metal/ProgramMtl.mm	windows-*,linux-*	platform	third_party/angle/src/libANGLE/renderer/metal/metal_backend.gni:28 lists it; third_party/angle/src/libANGLE/renderer/metal/BUILD.gn:14 asserts `is_mac || is_ios` and :150 builds it, and third_party/angle/gni/angle.gni:250 sets `angle_enable_metal = is_apple`
 third_party/angle/src/libANGLE/renderer/metal/mtl_msl_utils.mm	windows-*,linux-*	platform	third_party/angle/src/libANGLE/renderer/metal/metal_backend.gni:69 lists it; third_party/angle/src/libANGLE/renderer/metal/BUILD.gn:14 asserts `is_mac || is_ios` and :150 builds it, and third_party/angle/gni/angle.gni:250 sets `angle_enable_metal = is_apple`
 chrome/browser/ui/views/frame/browser_desktop_window_tree_host_win.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1299 builds it in a source_set defined under `if (is_win)` (line 1285)
+chrome/browser/ui/views/frame/browser_window_property_manager_win.cc	linux-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:1834 builds it in a source_set defined under `if (is_win)` (line 1723)
 content/browser/renderer_host/render_widget_host_view_aura.cc	macos-*	platform	content/browser/BUILD.gn:3548 takes it out of the sources in the `else` branch of `if (use_aura)` (line 3541)
 content/browser/renderer_host/render_widget_host_view_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2765 adds it under `if (is_mac)` (line 2711)
 components/input/web_input_event_builders_mac.mm	windows-*,linux-*	platform	components/input/BUILD.gn:153 adds it under `if (is_mac)` (line 149)

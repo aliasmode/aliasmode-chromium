@@ -1,0 +1,36 @@
+Subject: [PATCH] windows: a start does not try to sign in
+
+Chrome wants to know at the first tab whether the person can confirm with the
+Windows password. It finds out with a sign-in with an empty password, and
+keeps the answer in the profile. So every new profile left a failed sign-in in
+the log of Windows, and ten of them within ten minutes lock the account: this
+is the default rule of Windows 11.
+
+The question is now answered from what the profile already knows, and an
+account counts as one with a password until then. AuthenticateUser() still
+asks Windows when the person wants to see a password.
+
+diff --git a/chrome/browser/password_manager/password_manager_util_win.cc b/chrome/browser/password_manager/password_manager_util_win.cc
+index 0d21181df9..7a5a582921 100644
+--- a/chrome/browser/password_manager/password_manager_util_win.cc
++++ b/chrome/browser/password_manager/password_manager_util_win.cc
+@@ -378,14 +378,11 @@ bool AuthenticateUser(gfx::NativeWindow window,
+ }
+ 
+ bool CanAuthenticateWithScreenLock(PrefService* local_state) {
+-  WCHAR cur_username[CREDUI_MAX_USERNAME_LENGTH + 1] = {};
+-  DWORD cur_username_length = std::size(cur_username);
+-  if (!GetUserNameEx(NameSamCompatible, cur_username, &cur_username_length)) {
+-    DLOG(ERROR) << "Unable to obtain username " << GetLastError();
+-    return false;
+-  }
+-
+-  return DeviceAuthenticationPresent(cur_username, local_state);
++  // AliasMode: DeviceAuthenticationPresent() tries to sign in with an empty
++  // password. Each new profile asks this at its first tab, and ten failed
++  // sign-ins lock the account.
++  return base::win::IsEnrolledToDomain() ||
++         !local_state->GetBoolean(password_manager::prefs::kOsPasswordBlank);
+ }
+ 
+ }  // namespace password_manager_util_win
