@@ -1,0 +1,31 @@
+Subject: [PATCH] extensions: a store package of --load-extension is installed
+
+AliasMode loads the extensions of a profile with --load-extension.
+chrome.management.getSelf() needs no permission and told each of them the
+install type "development". Popular ones read it: some send it to their server
+with every request, some switch to a debug mode. The same package from the Web
+Store reads "normal".
+
+An extension of --load-extension whose update_url is the Web Store's now reads
+"normal" too. Any other one, and "Load unpacked", stay "development".
+
+diff --git a/extensions/browser/api/management/management_api.cc b/extensions/browser/api/management/management_api.cc
+index 07e7e01fb5..b5cbfdb7a2 100644
+--- a/extensions/browser/api/management/management_api.cc
++++ b/extensions/browser/api/management/management_api.cc
+@@ -232,8 +232,14 @@ management::ExtensionInfo CreateExtensionInfo(
+     case ManifestLocation::kInternal:
+       info.install_type = management::ExtensionInstallType::kNormal;
+       break;
+-    case ManifestLocation::kUnpacked:
+     case ManifestLocation::kCommandLine:
++      // AliasMode: the app loads packages of the Web Store this way.
++      if (extension_urls::IsWebstoreUpdateUrl(update_url)) {
++        info.install_type = management::ExtensionInstallType::kNormal;
++        break;
++      }
++      [[fallthrough]];
++    case ManifestLocation::kUnpacked:
+       info.install_type = management::ExtensionInstallType::kDevelopment;
+       break;
+     case ManifestLocation::kExternalPref:
