@@ -1,0 +1,78 @@
+Subject: [PATCH] input: raw movement of the mouse as on the claimed system
+
+A page can ask for the pointer with movement that the system does not
+accelerate: requestPointerLock({unadjustedMovement: true}). Chrome on Windows and
+macOS gives it. Chrome on Linux refuses with a NotSupportedError, so the request
+told a Windows or macOS profile on Linux, and a Linux profile elsewhere.
+
+The answer now follows the claimed system. On Linux a Windows or macOS profile
+gets the pointer with the usual movement.
+
+---
+diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
+index 15dced4..baea372 100644
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -13,6 +13,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/auto_reset.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+@@ -24,6 +25,7 @@
+ #include "base/files/file_path.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/functional/function_ref.h"
+ #include "base/hash/hash.h"
+ #include "base/i18n/rtl.h"
+ #include "base/lazy_instance.h"
+@@ -419,6 +421,25 @@ gfx::Rect ClampPopupBounds(const gfx::Rect& bounds) {
+   return clamped;
+ }
+ 
++// AliasMode (0295): what a page hears when it asks for the pointer. Chrome on
++// Linux refuses movement without the acceleration of the system, Chrome on
++// Windows and macOS has it.
++blink::mojom::PointerLockResult AskForPointer(
++    bool raw,
++    base::FunctionRef<blink::mojom::PointerLockResult(bool raw)> ask) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!raw || !profile || !profile->ua_platform()) {
++    return ask(raw);
++  }
++  if (profile->ua_platform() == "Linux") {
++    return blink::mojom::PointerLockResult::kUnsupportedOptions;
++  }
++  const blink::mojom::PointerLockResult result = ask(true);
++  return result == blink::mojom::PointerLockResult::kUnsupportedOptions
++             ? ask(false)
++             : result;
++}
++
+ }  // namespace
+ 
+ ///////////////////////////////////////////////////////////////////////////////
+@@ -3900,7 +3921,9 @@ void RenderWidgetHostImpl::RequestMouseLockChange(
+     return;
+   }
+ 
+-  std::move(response).Run(view_->ChangePointerLock(unadjusted_movement));
++  std::move(response).Run(AskForPointer(unadjusted_movement, [this](bool raw) {
++    return view_->ChangePointerLock(raw);
++  }));
+ }
+ 
+ void RenderWidgetHostImpl::UnlockPointer() {
+@@ -4130,7 +4153,8 @@ bool RenderWidgetHostImpl::GotResponseToPointerLockRequest(
+   }
+ 
+   blink::mojom::PointerLockResult result =
+-      view_->LockPointer(pointer_lock_raw_movement_);
++      AskForPointer(pointer_lock_raw_movement_,
++                    [this](bool raw) { return view_->LockPointer(raw); });
+ 
+   if (result != blink::mojom::PointerLockResult::kSuccess) {
+     std::move(request_pointer_lock_callback_)

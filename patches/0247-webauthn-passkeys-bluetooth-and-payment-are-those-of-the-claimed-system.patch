@@ -11,7 +11,8 @@ stock Chrome, and came from the machine the browser runs on:
   passkey can come from a phone nearby (hybridTransport).
 - Secure Payment Confirmation exists on Windows and macOS and not on Linux. Its
   keys are in the hardware of every Mac and of nearly every Windows computer.
-- BarcodeDetector.getSupportedFormats() has eleven formats on a Mac.
+- BarcodeDetector.getSupportedFormats() has eleven formats on a Mac, and detect()
+  works. Where nothing reads codes, it finds none in any picture.
 
 They now follow the platform that the profile claims. What only the computer
 knows stays its own answer: Windows Hello and Bluetooth of a Windows computer,
@@ -163,6 +164,73 @@ index 0aae875..e0892ca 100644
  #if BUILDFLAG(IS_MAC)
    if (base::FeatureList::IsEnabled(
            device::kWebAuthnICloudKeychainUseDeviceConfiguredForPasskeys) &&
+diff --git a/third_party/blink/renderer/modules/shapedetection/barcode_detector.cc b/third_party/blink/renderer/modules/shapedetection/barcode_detector.cc
+index c781319..ee2985d 100644
+--- a/third_party/blink/renderer/modules/shapedetection/barcode_detector.cc
++++ b/third_party/blink/renderer/modules/shapedetection/barcode_detector.cc
+@@ -8,6 +8,7 @@
+ #include <cmath>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/location.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/task/sequenced_task_runner.h"
+@@ -113,6 +114,21 @@ shape_detection::mojom::blink::BarcodeFormat IdlEnumToBarcodeFormat(
+   }
+ }
+ 
++// AliasMode (0247): where nothing reads codes, a macOS profile finds none. No
++// Mac says that the detector is missing.
++void AnswerWithoutService(
++    ScriptPromiseResolver<IDLSequence<DetectedBarcode>>* resolver,
++    const char* error) {
++#if !BUILDFLAG(IS_MAC)
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "macOS") {
++    resolver->Resolve(HeapVector<Member<DetectedBarcode>>());
++    return;
++  }
++#endif
++  resolver->RejectWithDOMException(DOMExceptionCode::kNotSupportedError, error);
++}
++
+ }  // anonymous namespace
+ 
+ BarcodeDetector* BarcodeDetector::Create(ExecutionContext* context,
+@@ -217,8 +233,7 @@ ScriptPromise<IDLSequence<DetectedBarcode>> BarcodeDetector::detect(
+   }
+ 
+   if (!service_.is_bound()) {
+-    resolver->RejectWithDOMException(DOMExceptionCode::kNotSupportedError,
+-                                     "Barcode detection service unavailable.");
++    AnswerWithoutService(resolver, "Barcode detection service unavailable.");
+     return promise;
+   }
+ 
+@@ -304,8 +319,7 @@ void BarcodeDetector::OnBitmapResized(
+   }
+   if (!service_.is_bound()) {
+     detect_requests_.erase(resolver);
+-    resolver->RejectWithDOMException(DOMExceptionCode::kNotSupportedError,
+-                                     "Barcode detection service unavailable.");
++    AnswerWithoutService(resolver, "Barcode detection service unavailable.");
+     return;
+   }
+   service_->Detect(
+@@ -361,10 +375,8 @@ void BarcodeDetector::OnConnectionError() {
+     // Enter into resolver's context to support creating DOMException.
+     ScriptState::Scope script_state_scope(resolver->GetScriptState());
+ 
+-    resolver->Reject(V8ThrowDOMException::CreateOrDie(
+-        resolver->GetScriptState()->GetIsolate(),
+-        DOMExceptionCode::kNotSupportedError,
+-        "Barcode Detection not implemented."));
++    AnswerWithoutService(resolver->DowncastTo<IDLSequence<DetectedBarcode>>(),
++                         "Barcode Detection not implemented.");
+   }
+ }
+ 
 diff --git a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc b/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc
 index 1d1bb92..7c4b634 100644
 --- a/third_party/blink/renderer/modules/shapedetection/barcode_detector_statics.cc

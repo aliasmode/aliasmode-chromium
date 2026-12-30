@@ -10,6 +10,43 @@ The numbers are now those of the claimed system, as 0221 does it for the wheel o
 a script. A page scrolls by them: a notch in a macOS profile goes 100 pixels far
 on Windows and Linux.
 
+The keys Space and Page Down, and a click beside the handle of a scroll bar, move
+a page by its height less 40 pixels on macOS, and by seven eighths of its height
+elsewhere. That is the way of the claimed system now, too.
+
+diff --git a/cc/input/scroll_utils.cc b/cc/input/scroll_utils.cc
+index e0caedf..d46c713 100644
+--- a/cc/input/scroll_utils.cc
++++ b/cc/input/scroll_utils.cc
+@@ -5,7 +5,9 @@
+ #include "cc/input/scroll_utils.h"
+ 
+ #include <algorithm>
++#include <limits>
+ 
++#include "base/apostate/profile.h"
+ #include "ui/gfx/geometry/size_f.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+ 
+@@ -50,8 +52,16 @@ int ScrollUtils::CalculateMaxPageSnap(int length) {
+ // static
+ int ScrollUtils::CalculatePageStep(int length) {
+   const int min_page_step = length * kMinFractionToStepWhenPaging;
+-  const int page_step =
+-      std::max(min_page_step, length - kMaxOverlapBetweenPages);
++  // AliasMode (0238): macOS keeps 40 pixels of a page in view, the others an
++  // eighth of it.
++  int max_overlap = kMaxOverlapBetweenPages;
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && profile->ua_platform()) {
++    max_overlap = *profile->ua_platform() == "macOS"
++                      ? 40
++                      : std::numeric_limits<int>::max();
++  }
++  const int page_step = std::max(min_page_step, length - max_overlap);
+   return std::max(page_step, 1);
+ }
+ 
 diff --git a/components/input/web_input_event_builders_mac.mm b/components/input/web_input_event_builders_mac.mm
 index 670e144..121d43e 100644
 --- a/components/input/web_input_event_builders_mac.mm
