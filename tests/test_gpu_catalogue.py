@@ -43,7 +43,7 @@ def test_the_browser_draws_the_gpu_of_the_table(binary, record, platform, catalo
             "fingerprint": seed, "fingerprint_platform": platform, "gpu_catalogue": catalogue,
             "host_platform": facts["host platform"], "host_backend": BACKENDS[facts["host platform"]],
             "host_logical_cores": int(facts["host cores"]), "host_total_bytes": int(facts["host memory"]),
-            "host_architecture": "arm" if facts["host platform"] == "macos" else "x86",
+            "host_architecture": "arm" if harness.host_facts()["machine"].lower() in ("arm64", "aarch64") else "x86",
         })["diagnostics"]["axes"]
         wanted[seed] = {name: (axes[name].get("options") or ["(inherited)"])[0] for name in (axis, "cpu", "memory")}
     got = {seed: rows for seed, (_, rows) in drawn.items()}

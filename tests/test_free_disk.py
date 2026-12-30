@@ -14,7 +14,8 @@ BACKGROUND = """
 chrome.runtime.onMessage.addListener((message, sender, answer) => { navigator.storage.estimate().then(answer); return true; });
 """
 PAGE = """
-chrome.runtime.sendMessage("read").then((estimate) => fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify(estimate)}));
+const ask = () => chrome.runtime.sendMessage("read").catch(() => new Promise((done) => setTimeout(done, 100)).then(ask)); // until the worker is there
+ask().then((estimate) => fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify(estimate)}));
 """
 
 
