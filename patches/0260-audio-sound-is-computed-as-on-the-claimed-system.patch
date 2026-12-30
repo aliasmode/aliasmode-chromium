@@ -13,8 +13,8 @@ gives. Some parts still followed the real computer:
 - Sums. Convolutions (ConvolverNode, HRTF panners, oversampling WaveShaperNode)
   add in another order in Accelerate, and so does the sum of squares that sets
   the loudness of a ConvolverNode. On a Mac a Windows or Linux profile now uses
-  the code that Chrome runs there. A macOS profile on another computer adds as
-  Accelerate does on an Apple chip.
+  the code that Chrome runs there. A macOS profile on another computer, also on
+  an Intel Mac when it claims an Apple chip, adds as Accelerate does on one.
 - Code that Chrome has in another form for ARM. The ARM code of an oscillator
   rounds the position in the wave table to a float before it uses it. Ramps and
   curves of an AudioParam have no vector code on ARM. A decoded file at another
@@ -143,7 +143,7 @@ index da9a01b..81dcc1c 100644
    // Get index to next element being sure to wrap the index around if needed.
    __m128i v_read1 = _mm_add_epi32(v_read0, _mm_set1_epi32(1));
 diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
-index edaa81c..a892935 100644
+index edaa81c..0d5ec86 100644
 --- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
 +++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
 @@ -25,9 +25,15 @@
@@ -162,7 +162,7 @@ index edaa81c..a892935 100644
  #include "base/check_op.h"
  #include "base/notreached.h"
  #include "build/build_config.h"
-@@ -43,6 +49,122 @@
+@@ -43,6 +49,140 @@
  
  namespace blink::audio_utilities {
  
@@ -282,10 +282,28 @@ index edaa81c..a892935 100644
 +  return claims;
 +}
 +
++bool ClaimsThisMac() {
++#if BUILDFLAG(IS_MAC)
++  static const bool claims = [] {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++#if defined(ARCH_CPU_X86_64)
++    if (ClaimsAppleChip()) {
++      return false;
++    }
++#endif
++    return !profile || !profile->ua_platform() ||
++           *profile->ua_platform() == "macOS";
++  }();
++  return claims;
++#else
++  return false;
++#endif
++}
++
  float DecibelsToLinear(float decibels) {
    return powf(10, 0.05f * decibels);
  }
-@@ -50,7 +172,8 @@ float DecibelsToLinear(float decibels) {
+@@ -50,7 +190,8 @@ float DecibelsToLinear(float decibels) {
  float LinearToDecibels(float linear) {
    DCHECK_GE(linear, 0);
  
@@ -296,10 +314,10 @@ index edaa81c..a892935 100644
  
  double DiscreteTimeConstantForSampleRate(double time_constant,
 diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.h b/third_party/blink/renderer/platform/audio/audio_utilities.h
-index 0ae257a..51ee870 100644
+index 0ae257a..1a968dd 100644
 --- a/third_party/blink/renderer/platform/audio/audio_utilities.h
 +++ b/third_party/blink/renderer/platform/audio/audio_utilities.h
-@@ -47,6 +47,10 @@ enum SampleFrameRounding {
+@@ -47,6 +47,15 @@ enum SampleFrameRounding {
    kRoundUp
  };
  
@@ -307,11 +325,16 @@ index 0ae257a..51ee870 100644
 +// Chrome has in another form for ARM then takes that form on every computer.
 +PLATFORM_EXPORT bool ClaimsAppleChip();
 +
++// AliasMode: true on a Mac of the kind that the profile claims. Accelerate then
++// gives the right sounds itself. An Intel Mac adds in another order than an
++// Apple chip.
++PLATFORM_EXPORT bool ClaimsThisMac();
++
  // Standard functions for converting to and from decibel values from linear.
  PLATFORM_EXPORT float LinearToDecibels(float);
  PLATFORM_EXPORT float DecibelsToLinear(float);
 diff --git a/third_party/blink/renderer/platform/audio/biquad.cc b/third_party/blink/renderer/platform/audio/biquad.cc
-index d40df95..08b27aa 100644
+index d40df95..a0b55d6 100644
 --- a/third_party/blink/renderer/platform/audio/biquad.cc
 +++ b/third_party/blink/renderer/platform/audio/biquad.cc
 @@ -35,6 +35,7 @@
@@ -351,7 +374,7 @@ index d40df95..08b27aa 100644
 +  }
 +
  #if BUILDFLAG(IS_MAC)
-+  if (KeepsDoubles()) {
++  if (audio_utilities::ClaimsThisMac()) {
      // Set up filter state.  This is needed in case we're switching from
      // filtering with variable coefficients (i.e., with automations) to
      // fixed coefficients (without automations).
@@ -488,10 +511,10 @@ index 07daa12..6bc640e 100644
 -#endif  // defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
 +#endif  // defined(ARCH_CPU_X86_FAMILY)
 diff --git a/third_party/blink/renderer/platform/audio/vector_math.cc b/third_party/blink/renderer/platform/audio/vector_math.cc
-index 876bd43..7c9e64b 100644
+index 876bd43..143234d 100644
 --- a/third_party/blink/renderer/platform/audio/vector_math.cc
 +++ b/third_party/blink/renderer/platform/audio/vector_math.cc
-@@ -25,15 +25,22 @@
+@@ -25,15 +25,21 @@
  
  #include "third_party/blink/renderer/platform/audio/vector_math.h"
  
@@ -507,7 +530,6 @@ index 876bd43..7c9e64b 100644
 +#include "third_party/blink/renderer/platform/audio/audio_utilities.h"
  
  #if BUILDFLAG(IS_MAC)
-+#include "base/apostate/profile.h"
  #include "third_party/blink/renderer/platform/audio/mac/vector_math_mac.h"
 -#elif defined(CPU_ARM_NEON)
 +#endif
@@ -515,37 +537,32 @@ index 876bd43..7c9e64b 100644
  #include "third_party/blink/renderer/platform/audio/cpu/arm/vector_math_neon.h"
  #elif defined(ARCH_CPU_X86_FAMILY)
  #include "third_party/blink/renderer/platform/audio/cpu/x86/vector_math_x86.h"
-@@ -46,6 +53,24 @@ namespace blink::vector_math {
+@@ -44,22 +50,107 @@
+ namespace blink::vector_math {
+ 
  namespace {
- #if BUILDFLAG(IS_MAC)
- namespace impl = mac;
-+
 +// AliasMode: Accelerate adds in another order than Chrome's own code. Those of
 +// the functions below whose last bits depend on it take the code that Chrome
-+// runs elsewhere when the profile claims another platform.
++// runs elsewhere, or the order of an Apple chip, unless the profile claims the
++// kind of Mac that it runs on.
 +#if defined(CPU_ARM_NEON)
 +namespace elsewhere = neon;
-+#else
++#elif defined(ARCH_CPU_X86_FAMILY)
 +namespace elsewhere = x86;
++#else
++namespace elsewhere = scalar;
 +#endif
-+
-+bool ClaimsAnotherPlatform() {
-+  static const bool claims = [] {
-+    const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+    return profile && profile->ua_platform() &&
-+           *profile->ua_platform() != "macOS";
-+  }();
-+  return claims;
-+}
- #elif defined(CPU_ARM_NEON)
- namespace impl = neon;
- #elif defined(ARCH_CPU_X86_FAMILY)
-@@ -53,12 +78,95 @@ namespace impl = x86;
+ #if BUILDFLAG(IS_MAC)
+ namespace impl = mac;
+-#elif defined(CPU_ARM_NEON)
+-namespace impl = neon;
+-#elif defined(ARCH_CPU_X86_FAMILY)
+-namespace impl = x86;
  #else
- namespace impl = scalar;
+-namespace impl = scalar;
++namespace impl = elsewhere;
  #endif
 +
-+#if !BUILDFLAG(IS_MAC)
 +// AliasMode: the two sums of Accelerate whose last bits depend on the order, as
 +// it adds them on an Apple chip. A product is rounded only together with its
 +// sum. Conv() keeps three sums that take the taps in turn. The second four of
@@ -621,32 +638,29 @@ index 876bd43..7c9e64b 100644
 +  }
 +  return (sums[0][0] + sums[0][1]) + (sums[0][2] + sums[0][3]);
 +}
-+#endif
  }  // namespace
  
  void PrepareFilterForConv(base::span<const float> filter,
                            AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
 -#if defined(ARCH_CPU_X86_FAMILY) && !BUILDFLAG(IS_MAC)
+-  x86::PrepareFilterForConv(filter, &prepared_filter);
 +#if defined(ARCH_CPU_X86_FAMILY)
-+#if BUILDFLAG(IS_MAC)
-+  if (!ClaimsAnotherPlatform()) {
-+    return;
++  if (!audio_utilities::ClaimsThisMac()) {
++    x86::PrepareFilterForConv(filter, &prepared_filter);
 +  }
-+#endif
-   x86::PrepareFilterForConv(filter, &prepared_filter);
  #endif
  }
-@@ -68,6 +176,25 @@ void Conv(base::span<const float> source,
+ 
+@@ -68,7 +159,23 @@ void Conv(base::span<const float> source,
            base::span<float> dest,
            const AudioFloatArray& prepared_filter) {
    // Only contiguous convolution is implemented by all implementations.
-+#if BUILDFLAG(IS_MAC)
-+  if (ClaimsAnotherPlatform()) {
-+    elsewhere::Conv(source, filter, dest, prepared_filter.as_span());
+-  impl::Conv(source, filter, dest, prepared_filter.as_span());
++  if (audio_utilities::ClaimsThisMac()) {
++    impl::Conv(source, filter, dest, prepared_filter.as_span());
 +    return;
 +  }
-+#else
 +  if (audio_utilities::ClaimsAppleChip() && filter.size() % 8 == 0 &&
 +      dest.size() % 16 == 0) {
 +#if defined(ARCH_CPU_X86_64)
@@ -659,20 +673,19 @@ index 876bd43..7c9e64b 100644
 +    ConvOfAppleChip(source, filter, dest);
 +    return;
 +  }
-+#endif
-   impl::Conv(source, filter, dest, prepared_filter.as_span());
++  elsewhere::Conv(source, filter, dest, prepared_filter.as_span());
  }
  
-@@ -111,6 +238,20 @@ void Vmul(base::span<const float> source1,
+ void Vadd(base::span<const float> source1,
+@@ -111,7 +218,18 @@ void Vmul(base::span<const float> source1,
  }
  
  void Vsma(base::span<const float> source, float scale, base::span<float> dest) {
-+#if BUILDFLAG(IS_MAC)
-+  if (ClaimsAnotherPlatform()) {
-+    elsewhere::Vsma(source, scale, dest);
+-  impl::Vsma(source, scale, dest);
++  if (audio_utilities::ClaimsThisMac()) {
++    impl::Vsma(source, scale, dest);
 +    return;
 +  }
-+#else
 +  // AliasMode: Accelerate rounds a product and its sum once.
 +  if (audio_utilities::ClaimsAppleChip()) {
 +    for (size_t k = 0; k < dest.size(); ++k) {
@@ -680,36 +693,33 @@ index 876bd43..7c9e64b 100644
 +    }
 +    return;
 +  }
-+#endif
-   impl::Vsma(source, scale, dest);
++  elsewhere::Vsma(source, scale, dest);
  }
  
-@@ -127,6 +268,15 @@ void Vsadd(base::span<const float> source,
+ void Vsmul(base::span<const float> source,
+@@ -127,7 +245,11 @@ void Vsadd(base::span<const float> source,
  }
  
  float Vsvesq(base::span<const float> source) {
-+#if BUILDFLAG(IS_MAC)
-+  if (ClaimsAnotherPlatform()) {
-+    return elsewhere::Vsvesq(source);
+-  return impl::Vsvesq(source);
++  if (audio_utilities::ClaimsThisMac()) {
++    return impl::Vsvesq(source);
 +  }
-+#else
-+  if (audio_utilities::ClaimsAppleChip()) {
-+    return VsvesqOfAppleChip(source);
-+  }
-+#endif
-   return impl::Vsvesq(source);
++  return audio_utilities::ClaimsAppleChip() ? VsvesqOfAppleChip(source)
++                                            : elsewhere::Vsvesq(source);
  }
  
-@@ -136,6 +286,12 @@ void Zvmul(base::span<const float> real1,
+ void Zvmul(base::span<const float> real1,
+@@ -136,7 +258,11 @@ void Zvmul(base::span<const float> real1,
             base::span<const float> imag2,
             base::span<float> real_dest,
             base::span<float> imag_dest) {
-+#if BUILDFLAG(IS_MAC)
-+  if (ClaimsAnotherPlatform()) {
-+    elsewhere::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
+-  impl::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
++  if (audio_utilities::ClaimsThisMac()) {
++    impl::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
 +    return;
 +  }
-+#endif
-   impl::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
++  elsewhere::Zvmul(real1, imag1, real2, imag2, real_dest, imag_dest);
  }
  
+ }  // namespace blink::vector_math
