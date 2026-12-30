@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 
 import pytest
@@ -39,7 +40,9 @@ def test_an_extension_reads_the_computer_of_the_profile(server, binary, record, 
     def read(seed, *args):
         return harness.read_page(server, binary, "frame.html", [f"--fingerprint={seed}", *args, f"--load-extension={tmp_path}"])
 
-    claim = (f"--fingerprint-platform={system}", "--fingerprint-hardware-concurrency=8")
+    # A profile has no more processors than its computer.
+    cores = ["--fingerprint-hardware-concurrency=8"] if os.cpu_count() >= 8 else []
+    claim = (f"--fingerprint-platform={system}", *cores)
     host, first, again, other = record["read"] = [read("host"), read(41, *claim), read(41, *claim), read(42, *claim)]
     mac = system == "macos"
     arm = mac or platform.machine().lower() in ("arm64", "aarch64")

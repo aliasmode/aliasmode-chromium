@@ -224,6 +224,8 @@ def test_the_profiler_has_the_clock_of_the_claimed_system(opened, record):
 def test_a_wait_ends_at_a_tick_on_windows_only(opened, record):
     """The ticks are 15.6 ms apart."""
     system, page, _ = opened
+    if system == "windows" and sys.platform == "win32":
+        pytest.skip("other programs can make the ticks of a Windows computer finer, for Google Chrome too")
     record["waits"] = page.evaluate("""async () => {
         const waits = [];
         for (let i = 0; i < 20; i++) {
