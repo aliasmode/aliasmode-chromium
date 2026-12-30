@@ -19,7 +19,9 @@ the folder.
 In Blink, mac_fonts.cc is mac/font_cache_mac.mm and mac/font_matcher_mac.mm
 over this collection: the family and its nearest style, system-ui, src:
 local(), the bold and the slant that Chrome makes itself, and the font for a
-character that a font lacks, by the kind and the style of that font.
+character that a font lacks, by the kind and the style of that font. As a
+Mac does, it remembers up to 512 of those fonts, and one for all ideographs,
+so an answer depends on what the page asked before.
 
 What only a Mac did is now done for each profile that claims one:
 
@@ -101,10 +103,10 @@ index 64d8ea57a3..0fa7e0a6de 100644
      public += [ "ext/platform_canvas.h" ]
 diff --git a/skia/ext/mac_font_collection.cc b/skia/ext/mac_font_collection.cc
 new file mode 100644
-index 0000000000..5293d72c46
+index 0000000000..d4ec45473d
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.cc
-@@ -0,0 +1,434 @@
+@@ -0,0 +1,465 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -209,6 +211,27 @@ index 0000000000..5293d72c46
 +  };
 +  return std::pair(rank(candidate), std::abs(candidate - desired)) <
 +         std::pair(rank(chosen), std::abs(chosen - desired));
++}
++
++// The weight that Core Text gives to a font of the weight classes 100 to 900,
++// and the name of that weight in a kind.
++struct WeightClass {
++  int core_text_weight;
++  std::string_view name;
++};
++
++const WeightClass& ClassOfWeight(int weight) {
++  static constexpr auto kClasses =
++      std::to_array<WeightClass>({{-6000, "-light"},
++                                  {-4000, "-light"},
++                                  {-2300, "-light"},
++                                  {0, ""},
++                                  {2000, "-medium"},
++                                  {3000, "-bold"},
++                                  {4000, "-bold"},
++                                  {6000, "-heavy"},
++                                  {8000, "-heavy"}});
++  return kClasses[static_cast<size_t>(std::clamp((weight - 50) / 100, 0, 8))];
 +}
 +
 +}  // namespace
@@ -356,6 +379,18 @@ index 0000000000..5293d72c46
 +             : NearestMember(it->second, 400, italic ? kItalic : 0);
 +}
 +
++const MacFont* MacFontCollection::SystemFontStyle(bool italic,
++                                                  int weight) const {
++  const MacFont* font = SystemFont(italic);
++  if (!font) {
++    return nullptr;
++  }
++  // The slanted one is regular or bold.
++  return italic
++             ? NearestStyle(*font, kItalic, weight >= 600 ? 4000 : 0)
++             : NearestStyle(*font, 0, ClassOfWeight(weight).core_text_weight);
++}
++
 +const MacFontCollection::Range* MacFontCollection::FindRange(
 +    std::string_view table,
 +    SkUnichar character) const {
@@ -382,40 +417,43 @@ index 0000000000..5293d72c46
 +  return it == first_fonts_.end() ? nullptr : &fonts_[it->second];
 +}
 +
-+const MacFont* MacFontCollection::FontForCharacter(std::string_view kind,
-+                                                   std::string_view family,
++const MacFont* MacFontCollection::FontForCharacter(const MacFont& font,
 +                                                   std::string_view language,
-+                                                   uint32_t traits,
-+                                                   int core_text_weight,
 +                                                   SkUnichar character) const {
-+  const std::string own_table = base::StrCat({kind, " ", language});
-+  const std::string kind_table = base::StrCat({kind, " *"});
-+  for (std::string_view table :
-+       {std::string_view(own_table), std::string_view(kind_table),
-+        std::string_view("* *")}) {
++  const std::string_view list =
++      std::string_view(font.kind).substr(0, font.kind.find('-'));
++  const std::string language_table = base::StrCat({list, " ", language});
++  const std::string list_table = base::StrCat({list, " *"});
++  std::string kind_table = base::StrCat({font.kind, " *"});
++  if (!ranges_.contains(kind_table)) {
++    kind_table = list_table;
++  }
++  for (const std::string& table :
++       {language_table, kind_table, std::string("* *")}) {
 +    if (const Range* range = FindRange(table, character)) {
 +      return range->font < 0 ? nullptr
 +                             : &fonts_[static_cast<size_t>(range->font)];
 +    }
 +  }
-+  auto order = orders_.find(own_table);
++  auto order = orders_.find(language_table);
 +  if (order == orders_.end()) {
-+    order = orders_.find(kind_table);
++    order = orders_.find(list_table);
 +  }
 +  if (order == orders_.end()) {
 +    return nullptr;
 +  }
-+  // A Mac asks each family for the style of the text. When none has the
++  // A Mac asks each family for the style of the font. When none has the
 +  // character there, the plain fonts are left.
 +  for (const bool in_style : {true, false}) {
 +    for (size_t number : order->second) {
 +      const MacFont* candidate = &fonts_[number];
-+      if (candidate->family == family) {
++      if (candidate->family == font.family) {
 +        continue;
 +      }
-+      if (in_style && (candidate->traits != traits ||
-+                       candidate->core_text_weight != core_text_weight)) {
-+        candidate = NearestStyle(*candidate, traits, core_text_weight);
++      if (in_style && (candidate->traits != font.traits ||
++                       candidate->core_text_weight != font.core_text_weight)) {
++        candidate =
++            NearestStyle(*candidate, font.traits, font.core_text_weight);
 +      }
 +      if (candidate && HasCharacter(*candidate, character)) {
 +        return candidate;
@@ -426,41 +464,36 @@ index 0000000000..5293d72c46
 +}
 +
 +// static
-+std::string_view MacFontCollection::KindOf(const SkTypeface& typeface) {
++MacFont MacFontCollection::FontOfPage(const SkTypeface& typeface) {
 +  // isFixedPitch of `post`, then the high byte of sFamilyClass of `OS/2`.
 +  std::array<uint8_t, 4> fixed_pitch = {};
 +  typeface.getTableData(SkSetFourByteTag('p', 'o', 's', 't'), 12,
 +                        fixed_pitch.size(), fixed_pitch.data());
-+  if (std::ranges::any_of(fixed_pitch, std::identity())) {
-+    return "mono";
-+  }
 +  uint8_t family_class = 0;
 +  typeface.getTableData(SkSetFourByteTag('O', 'S', '/', '2'), 30, 1,
 +                        &family_class);
-+  switch (family_class) {
-+    case 1:
-+    case 2:
-+    case 3:
-+    case 4:
-+    case 5:
-+    case 7:
-+      return "serif";
-+    case 9:
-+      return "ornament";
-+    case 10:
-+      return "script";
-+    default:
-+      return "sans";
++  std::string_view list = "sans";
++  if (std::ranges::any_of(fixed_pitch, std::identity())) {
++    list = "mono";
++  } else if (family_class == 7 || (family_class >= 1 && family_class <= 5)) {
++    list = "serif";
++  } else if (family_class == 9) {
++    list = "ornament";
++  } else if (family_class == 10) {
++    list = "script";
 +  }
-+}
 +
-+// static
-+uint32_t MacFontCollection::TraitsOf(const SkTypeface& typeface) {
 +  const SkFontStyle style = typeface.fontStyle();
-+  return (style.slant() != SkFontStyle::kUpright_Slant ? kItalic : 0u) |
-+         (style.weight() > SkFontStyle::kMedium_Weight ? kBold : 0u) |
-+         (style.width() >= SkFontStyle::kExpanded_Width ? kExpanded : 0u) |
-+         (style.width() <= SkFontStyle::kCondensed_Width ? kCondensed : 0u);
++  const bool italic = style.slant() != SkFontStyle::kUpright_Slant;
++  const WeightClass& weight = ClassOfWeight(style.weight());
++  return {
++      .traits =
++          (italic ? kItalic : 0u) |
++          (style.weight() > SkFontStyle::kMedium_Weight ? kBold : 0u) |
++          (style.width() >= SkFontStyle::kExpanded_Width ? kExpanded : 0u) |
++          (style.width() <= SkFontStyle::kCondensed_Width ? kCondensed : 0u),
++      .core_text_weight = weight.core_text_weight,
++      .kind = base::StrCat({list, weight.name, italic ? "-italic" : ""})};
 +}
 +
 +const MacFont* MacFontCollection::FontForTextEmoji(SkUnichar character) const {
@@ -541,10 +574,10 @@ index 0000000000..5293d72c46
 +}  // namespace skia
 diff --git a/skia/ext/mac_font_collection.h b/skia/ext/mac_font_collection.h
 new file mode 100644
-index 0000000000..1b4a525f2b
+index 0000000000..02d49ef64f
 --- /dev/null
 +++ b/skia/ext/mac_font_collection.h
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,167 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -582,8 +615,10 @@ index 0000000000..1b4a525f2b
 +  // As CSS counts it, and kCTFontWeightTrait in ten-thousandths.
 +  int weight = 0;
 +  int core_text_weight = 0;
-+  // "sans", "serif", "mono", "script", "ornament" or "ui": a Mac looks for a
-+  // character that the font lacks in the order of its kind.
++  // "sans", "serif", "mono", "script", "ornament" or "ui", then the weight and
++  // the slant, as in "sans-bold-italic". A Mac looks for a character that the
++  // font lacks in the order of the first part. Some characters have their own
++  // font in each kind.
 +  std::string kind;
 +  std::string family;
 +};
@@ -631,24 +666,23 @@ index 0000000000..1b4a525f2b
 +  // The font of system-ui, which has its weight and width as axes.
 +  const MacFont* SystemFont(bool italic) const;
 +
++  // The style of it that Core Text sees in text of this CSS weight.
++  const MacFont* SystemFontStyle(bool italic, int weight) const;
++
 +  // The font that a Mac in this language, "ja", "ko", "zh-Hans", "zh-Hant" or
 +  // "zh-HK", asks before all others. Null in other languages.
 +  const MacFont* FirstFont(std::string_view language) const;
 +
-+  // CTFontCreateForString(): the font for a character that a font of this kind
-+  // and family and the first font lack, in the nearest style that has it, or
-+  // null. `language` is that of the system, as above or "ar", "ur" or any
-+  // other.
-+  const MacFont* FontForCharacter(std::string_view kind,
-+                                  std::string_view family,
++  // CTFontCreateForString(): the font for a character that `font` and the first
++  // font lack, in the style of `font` if one has it there, or null. `language`
++  // is that of the system, as above or "ar", "ur" or any other.
++  const MacFont* FontForCharacter(const MacFont& font,
 +                                  std::string_view language,
-+                                  uint32_t traits,
-+                                  int core_text_weight,
 +                                  SkUnichar character) const;
 +
-+  // The kind that Core Text gives to a font of a page, and its traits.
-+  static std::string_view KindOf(const SkTypeface& typeface);
-+  static uint32_t TraitsOf(const SkTypeface& typeface);
++  // The kind, the traits and the weight that Core Text gives to a font of a
++  // page.
++  static MacFont FontOfPage(const SkTypeface& typeface);
 +
 +  // The font that has an emoji without colours, or null.
 +  const MacFont* FontForTextEmoji(SkUnichar character) const;
@@ -853,7 +887,7 @@ index 3b77755639..ba5e1dd57a 100644
    // On Windows, 'Courier New' (truetype font) is always present and
    // 'Courier' is a bitmap font. On Mac on the other hand 'Courier' is
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 8f9e576634..62ab22cf0c 100644
+index 8f9e576634..6c66093ee0 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -93,7 +93,7 @@
@@ -930,7 +964,17 @@ index 8f9e576634..62ab22cf0c 100644
      if (system == FontMetrics::System::kMac) {
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
      }
-@@ -551,7 +564,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -504,6 +517,9 @@ void FontCache::Trace(Visitor* visitor) const {
+   visitor->Trace(font_platform_data_cache_);
+   visitor->Trace(font_data_cache_);
+   visitor->Trace(font_fallback_map_);
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  visitor->Trace(mac_character_fonts_);
++#endif
+ #if BUILDFLAG(IS_MAC)
+   visitor->Trace(character_fallback_cache_);
+ #endif
+@@ -551,7 +567,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
                                   AlternateFontName::kNoAlternate);
      }
  #if !BUILDFLAG(IS_MAC)
@@ -941,7 +985,7 @@ index 8f9e576634..62ab22cf0c 100644
  #endif
    }
  
-@@ -628,6 +643,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+@@ -628,6 +646,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
        }
        return family.GetString();
      }
@@ -956,40 +1000,21 @@ index 8f9e576634..62ab22cf0c 100644
  #endif
      shown.emplace_back(name);
    }
-@@ -678,6 +701,9 @@ void FontCache::Invalidate() {
+@@ -678,6 +704,9 @@ void FontCache::Invalidate() {
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
    reaches_listed_family_.clear();
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+  mac_ideograph_fonts_.clear();
++  mac_character_fonts_.clear();
 +#endif
  #if BUILDFLAG(IS_ANDROID)
    android_character_fallback_cache_.clear();
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.h b/third_party/blink/renderer/platform/fonts/font_cache.h
-index cd7376d348..c43781f5f5 100644
+index cd7376d348..4b99109fb9 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.h
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.h
-@@ -36,6 +36,7 @@
- #include <string>
- 
- #include "base/gtest_prod_util.h"
-+#include "base/memory/raw_ptr.h"
- #include "base/memory/stack_allocated.h"
- #include "build/build_config.h"
- #include "third_party/blink/renderer/platform/fonts/font_cache_client.h"
-@@ -71,6 +72,10 @@
- class SkString;
- class SkTypeface;
- 
-+namespace skia {
-+struct MacFont;
-+}
-+
- namespace blink {
- 
- class FontDescription;
-@@ -173,7 +178,17 @@ class PLATFORM_EXPORT FontCache final {
+@@ -173,7 +173,17 @@ class PLATFORM_EXPORT FontCache final {
    static constexpr bool UsesWindowsFonts() { return false; }
  #endif
  
@@ -1008,7 +1033,7 @@ index cd7376d348..c43781f5f5 100644
    // AliasMode: the English name of the family that macOS finds under `name`,
    // which may be a name of the family in any language or of one of its fonts,
    // or null.
-@@ -416,6 +431,20 @@ class PLATFORM_EXPORT FontCache final {
+@@ -416,6 +426,20 @@ class PLATFORM_EXPORT FontCache final {
                                                          FontFallbackPriority);
  #endif
  
@@ -1029,14 +1054,13 @@ index cd7376d348..c43781f5f5 100644
  #if BUILDFLAG(IS_LINUX)
    // Apostate: CreateTypeface for a family name under a Windows persona,
    // resolving the name the way Windows does. See font_cache_skia.cc.
-@@ -495,6 +524,12 @@ class PLATFORM_EXPORT FontCache final {
+@@ -495,6 +519,11 @@ class PLATFORM_EXPORT FontCache final {
  
    Member<FontFallbackMap> font_fallback_map_;
  
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+  // The font that a style found for its first ideograph, by typeface, traits,
-+  // weight, size and orientation.
-+  HashMap<String, raw_ptr<const skia::MacFont>> mac_ideograph_fonts_;
++  // CharacterFallbackCache of a process that UsesMacFonts().
++  HeapHashMap<String, WeakMember<const SimpleFontData>> mac_character_fonts_;
 +#endif
 +
  #if BUILDFLAG(IS_ANDROID)
@@ -1127,10 +1151,10 @@ index 75f30c28c1..5f80215603 100644
                                             fallback_priority);
 diff --git a/third_party/blink/renderer/platform/fonts/mac_fonts.cc b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
 new file mode 100644
-index 0000000000..86dc3ba368
+index 0000000000..03e9641025
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,433 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1152,6 +1176,7 @@ index 0000000000..86dc3ba368
 +#include <string_view>
 +
 +#include "base/apostate/profile_noise.h"
++#include "base/strings/strcat.h"
 +#include "base/strings/string_util.h"
 +#include "base/strings/stringprintf.h"
 +#include "skia/ext/mac_font_collection.h"
@@ -1166,6 +1191,7 @@ index 0000000000..86dc3ba368
 +#include "third_party/blink/renderer/platform/text/layout_locale.h"
 +#include "third_party/blink/renderer/platform/wtf/vector.h"
 +#include "third_party/skia/include/core/SkFontParameters.h"
++#include "third_party/skia/include/core/SkString.h"
 +#include "third_party/skia/include/core/SkTypeface.h"
 +#include "third_party/skia/include/core/SkTypes.h"
 +
@@ -1333,6 +1359,102 @@ index 0000000000..86dc3ba368
 +  return system_language;
 +}
 +
++// Whether a Mac has a CTFont for this font (FontPlatformData::CtFont()).
++bool HasCoreTextFont(const SkTypeface& typeface) {
++  return Fonts().FindFont(typeface) || !IsDrawnWithoutCoreText(typeface);
++}
++
++// GetAlternateFontPlatformData(): a font with the character, which `data`
++// lacks. The font of `data` and its own style decide which font it is, and the
++// style of the text, which face of that font.
++const FontPlatformData* AlternateFont(const FontDescription& font_description,
++                                      UChar32 character,
++                                      const FontPlatformData& data) {
++  const SkTypeface& primary = *data.Typeface();
++  const auto has_character = [character](const MacFont* candidate) {
++    const sk_sp<SkTypeface> typeface =
++        candidate ? Fonts().GetTypeface(*candidate) : nullptr;
++    return typeface && typeface->unicharToGlyph(character);
++  };
++  const bool has_ct_font = HasCoreTextFont(primary);
++  const MacFont* font = has_ct_font
++                            ? Fonts().FindFont(primary)
++                            : Fonts().MatchFamily("Times", 400, /*traits=*/0);
++  MacFont font_of_page;
++  uint32_t traits = 0;
++  if (has_ct_font) {
++    // Core Text answers with the font itself when it has the character, as one
++    // may that a page uses for other characters only.
++    if (primary.unicharToGlyph(character)) {
++      return &data;
++    }
++    if (!font) {
++      font_of_page = MacFontCollection::FontOfPage(primary);
++      font = &font_of_page;
++    } else if (const bool italic = font->traits & MacFontCollection::kItalic;
++               font == Fonts().SystemFont(italic)) {
++      font = Fonts().SystemFontStyle(
++          italic, static_cast<int>(font_description.Weight()));
++    }
++    traits = font->traits;
++    if (data.SyntheticBold()) {
++      traits |= MacFontCollection::kBold;
++    }
++    if (data.SyntheticItalic()) {
++      traits |= MacFontCollection::kItalic;
++    }
++  } else if (font_description.Style() != kNormalSlopeValue) {
++    traits = MacFontCollection::kItalic;
++  }
++  if (!font) {
++    return nullptr;
++  }
++  const int weight = CoreTextWeight(font_description.Weight());
++
++  const MacFont* found = nullptr;
++  const std::string_view language =
++      FallbackLanguage(font_description, character);
++  if (!has_ct_font && has_character(font)) {
++    found = font;
++  } else if (const MacFont* first = Fonts().FirstFont(language);
++             first && first->family != font->family &&
++             HasCharacterOrItsParts(*first, character)) {
++    found = first;
++  } else {
++    found = Fonts().FontForCharacter(*font, language, character);
++  }
++  if (!found) {
++    return nullptr;
++  }
++  // GetSubstituteFont(): an emoji that is text has no colours.
++  if (unicode::IsEmoji(character) && found->family == kColorEmojiFont) {
++    if (const MacFont* text_font = Fonts().FontForTextEmoji(character)) {
++      found = text_font;
++    }
++  }
++  if (!has_ct_font || traits != found->traits ||
++      weight != found->core_text_weight) {
++    if (const MacFont* nearest = Fonts().NearestStyle(*found, traits, weight);
++        has_character(nearest)) {
++      found = nearest;
++    }
++  }
++
++  const sk_sp<SkTypeface> typeface =
++      TypefaceFor(*found, font_description, /*style=*/{}, /*settings=*/nullptr);
++  if (!typeface) {
++    return nullptr;
++  }
++  const uint32_t missing = traits & ~found->traits;
++  return MakeGarbageCollected<FontPlatformData>(
++      typeface, std::string(),
++      NoisedSize(font_description.EffectiveFontSize(), found->family),
++      /*synthetic_bold=*/missing & MacFontCollection::kBold,
++      /*synthetic_italic=*/missing & MacFontCollection::kItalic,
++      font_description.TextRendering(), ResolvedFontFeatures(),
++      data.Orientation());
++}
++
 +}  // namespace
 +
 +// static
@@ -1416,114 +1538,53 @@ index 0000000000..86dc3ba368
 +    }
 +  }
 +
-+  // GetAlternateFontPlatformData(): the traits and the kind of the font that
-+  // lacks the character.
++  // A Mac remembers which font a style got for a character, and one font for
++  // all ideographs, until it knows 512 (CharacterFallbackCache). So an answer
++  // depends on what the page asked before.
 +  const FontPlatformData& data = font_data_to_substitute->PlatformData();
-+  const SkTypeface& primary = *data.Typeface();
-+  const MacFont* font = Fonts().FindFont(primary);
-+  const bool has_ct_font = font || !IsDrawnWithoutCoreText(primary);
-+  uint32_t traits = 0;
-+  if (has_ct_font) {
-+    // Core Text answers with the font itself when it has the character, as one
-+    // may that a page uses for other characters only.
-+    if (primary.unicharToGlyph(character)) {
-+      return font_data_to_substitute;
-+    }
-+    traits = font ? font->traits : MacFontCollection::TraitsOf(primary);
-+    if (font && font_description.Weight() >= kBoldThreshold &&
-+        font == Fonts().SystemFont(traits & MacFontCollection::kItalic)) {
-+      traits |= MacFontCollection::kBold;
-+    }
-+    if (data.SyntheticBold()) {
-+      traits |= MacFontCollection::kBold;
-+    }
-+    if (data.SyntheticItalic()) {
-+      traits |= MacFontCollection::kItalic;
-+    }
-+  } else {
-+    font = Fonts().MatchFamily("Times", 400, /*traits=*/0);
-+    if (font_description.Style() != kNormalSlopeValue) {
-+      traits = MacFontCollection::kItalic;
-+    }
-+  }
-+  const int weight = CoreTextWeight(font_description.Weight());
-+
-+  // An ideograph first asks the font that another one in this style found
-+  // (CharacterFallbackCache).
-+  const MacFont* found = nullptr;
 +  const bool is_ideographic =
-+      has_ct_font && character >= 0x3006 && unicode::IsIdeographic(character);
-+  const String key = String::FromUtf8(
-+      base::StringPrintf("%u %u %d %g %d", primary.uniqueID(), traits, weight,
-+                         font_description.EffectiveFontSize(),
-+                         static_cast<int>(font_description.Orientation())));
-+  if (is_ideographic) {
-+    const auto it = mac_ideograph_fonts_.find(key);
-+    if (it != mac_ideograph_fonts_.end() &&
-+        Fonts().GetTypeface(*it->value)->unicharToGlyph(character)) {
-+      found = it->value;
++      character >= 0x3006 && unicode::IsIdeographic(character);
++  String key;
++  if (HasCoreTextFont(*data.Typeface())) {
++    // Two fonts of one name are one to it.
++    SkString name;
++    if (!data.Typeface()->getPostScriptName(&name)) {
++      name.printf("%u", data.Typeface()->uniqueID());
 +    }
++    key = String::FromUtf8(base::StrCat(
++        {std::string_view(name.c_str(), name.size()),
++         base::StringPrintf(
++             " %d %d %d %g %d %d %d %d ", font_description.Weight().RawValue(),
++             font_description.Style().RawValue(),
++             static_cast<int>(font_description.Orientation()),
++             font_description.EffectiveFontSize(), data.SyntheticBold(),
++             data.SyntheticItalic(), is_ideographic ? 0 : character,
++             is_ideographic ? 0 : static_cast<int>(fallback_priority)),
++         FallbackLanguage(font_description, character)}));
 +  }
-+  if (!found) {
-+    const auto has_character = [character](const MacFont* candidate) {
-+      const sk_sp<SkTypeface> typeface =
-+          candidate ? Fonts().GetTypeface(*candidate) : nullptr;
-+      return typeface && typeface->unicharToGlyph(character);
-+    };
-+    const std::string_view family =
-+        font ? std::string_view(font->family) : std::string_view();
-+    const std::string_view language =
-+        FallbackLanguage(font_description, character);
-+    if (has_character(font)) {
-+      found = font;
-+    } else if (const MacFont* first = Fonts().FirstFont(language);
-+               first && first->family != family &&
-+               HasCharacterOrItsParts(*first, character)) {
-+      found = first;
-+    } else {
-+      found =
-+          Fonts().FontForCharacter(font ? std::string_view(font->kind)
-+                                        : MacFontCollection::KindOf(primary),
-+                                   family, language, traits, weight, character);
-+    }
-+    if (!found) {
-+      return nullptr;
-+    }
-+    // GetSubstituteFont(): an emoji that is text has no colours.
-+    if (unicode::IsEmoji(character) && found->family == kColorEmojiFont) {
-+      if (const MacFont* text_font = Fonts().FontForTextEmoji(character)) {
-+        found = text_font;
-+      }
-+    }
-+    if (!has_ct_font || traits != found->traits ||
-+        weight != found->core_text_weight) {
-+      if (const MacFont* nearest = Fonts().NearestStyle(*found, traits, weight);
-+          has_character(nearest)) {
-+        found = nearest;
-+      }
-+    }
-+    if (is_ideographic) {
-+      constexpr size_t kMostIdeographFonts = 512;
-+      if (mac_ideograph_fonts_.size() >= kMostIdeographFonts) {
-+        mac_ideograph_fonts_.clear();
-+      }
-+      mac_ideograph_fonts_.insert(key, found);
++  if (!key.IsNull()) {
++    const auto it = mac_character_fonts_.find(key);
++    if (it != mac_character_fonts_.end() && it->value &&
++        (!is_ideographic ||
++         it->value->PlatformData().Typeface()->unicharToGlyph(character))) {
++      return it->value.Get();
 +    }
 +  }
 +
-+  const sk_sp<SkTypeface> typeface =
-+      TypefaceFor(*found, font_description, /*style=*/{}, /*settings=*/nullptr);
-+  if (!typeface) {
++  const FontPlatformData* alternate_font =
++      AlternateFont(font_description, character, data);
++  if (!alternate_font) {
 +    return nullptr;
 +  }
-+  const uint32_t missing = traits & ~found->traits;
-+  return FontDataFromFontPlatformData(MakeGarbageCollected<FontPlatformData>(
-+      typeface, std::string(),
-+      NoisedSize(font_description.EffectiveFontSize(), found->family),
-+      /*synthetic_bold=*/missing & MacFontCollection::kBold,
-+      /*synthetic_italic=*/missing & MacFontCollection::kItalic,
-+      font_description.TextRendering(), ResolvedFontFeatures(),
-+      data.Orientation()));
++  const SimpleFontData* fallback = FontDataFromFontPlatformData(alternate_font);
++  if (!key.IsNull()) {
++    constexpr wtf_size_t kMostFonts = 512;
++    if (mac_character_fonts_.size() >= kMostFonts) {
++      mac_character_fonts_.clear();
++    }
++    mac_character_fonts_.insert(key, fallback);
++  }
++  return fallback;
 +}
 +
 +}  // namespace blink

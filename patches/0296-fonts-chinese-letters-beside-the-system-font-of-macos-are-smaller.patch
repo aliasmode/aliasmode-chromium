@@ -1,0 +1,61 @@
+Subject: [PATCH] fonts: Chinese letters beside the system font of macOS are smaller
+
+A Chinese letter in a text of system-ui has a font of its own on macOS. It has the
+letters of PingFang, which are 1000 units wide, but its em has 1028 units below
+20 px and 1064 units from there on. So the letter is 15.875 px wide at 16 px and
+94.36 px at 100 px, in all weights and styles: measured on macOS 15.
+
+The folder with the fonts of macOS (0242) has these faces with an em of 1000 units,
+and a page measured 16.32 px and 100.4 px. The scaler now knows the em that they
+have there, so it also draws the letters as much smaller as a Mac does.
+
+---
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 4978bea6dc..1f0a8b9634 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -1808,6 +1808,15 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+     return from + (s16(values + 2 * next) - from) * (size - below) / (above - below);
+ }
+ 
++// AliasMode: the units of the em that macOS gives a font at the size of the text. Beside its
++// system font it draws Chinese with faces of their own: the letters of PingFang in a larger em,
++// one for text and one for titles.
++float core_text_units_per_em(const SkTypeface& typeface, float textSize, float unitsPerEm) {
++    SkString family;
++    typeface.getFamilyName(&family);
++    return family.startsWith(".PingFang") ? (textSize < 20 ? 1028 : 1064) : unitsPerEm;
++}
++
+ }  // namespace
+ 
+ class SkFontationsScalerContext : public SkScalerContext {
+@@ -1859,6 +1868,7 @@ public:
+                         *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
+             }
+             if (fLibrary == SkFontationsLibrary::kCoreText) {
++                fUnitsPerEm = core_text_units_per_em(realTypeface, fRec.fTextSize, fUnitsPerEm);
+                 if (this->isLinearMetrics()) {
+                     fTracking = core_text_tracking(realTypeface, fScale.y());
+                 }
+@@ -2032,8 +2042,9 @@ public:
+         const bool wholeUnits = fLibrary == SkFontationsLibrary::kCoreText &&
+                                 fontations_ffi::is_varied_composite_glyph(
+                                         *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
+-        const auto path =
+-                generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics, wholeUnits);
++        const auto path = generatePathForGlyphId(glyphId,
++                                                 fontations_ffi::units_per_em_or_zero(*fBridgeFontRef),
++                                                 *noHints, scalerMetrics, wholeUnits);
+         return path && fLibrary == SkFontationsLibrary::kCoreText
+                        ? std::optional(core_graphics_outline(*path, fTurnsContours))
+                        : path;
+@@ -3008,7 +3019,7 @@ private:
+     rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
+     std::optional<rust::Box<fontations_ffi::BridgeHintingInstance>> fDesignInstance;
+     const SkFontationsLibrary fLibrary;
+-    const float fUnitsPerEm;
++    float fUnitsPerEm;  // of the font, but see core_text_units_per_em()
+     // How much DirectWrite's bold grows a glyph, in em.
+     const float fSimulatedBold;
+     const bool fSimulatedOblique;

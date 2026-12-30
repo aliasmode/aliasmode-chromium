@@ -116,7 +116,7 @@ index 7c3dba80d6..91d61dc62f 100644
        pixel_geometry, renderer_preferences_.text_contrast,
        renderer_preferences_.text_gamma);
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 9f22a70883..b4c8c4853b 100644
+index 28fed597e7..1eb14377f7 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -513,6 +513,8 @@ FontCache::FontCache() {

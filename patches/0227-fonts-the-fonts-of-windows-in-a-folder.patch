@@ -1057,10 +1057,10 @@ index 13710b2793..41771a13fb 100644
  const char* FirstAvailableFont(
 diff --git a/third_party/blink/renderer/platform/fonts/windows_fonts.cc b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
 new file mode 100644
-index 0000000000..fccfaeb750
+index 0000000000..8eea310e8a
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
-@@ -0,0 +1,294 @@
+@@ -0,0 +1,300 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1163,9 +1163,11 @@ index 0000000000..fccfaeb750
 +                                           "Malgun Gothic",
 +                                           "Mongolian Baiti",
 +                                           "Leelawadee UI",
++                                           "Calibri",
 +                                           "Sans Serif Collection",
 +                                           "SimSun-ExtB",
-+                                           "SimSun-ExtG"};
++                                           "SimSun-ExtG",
++                                           "MingLiU-ExtB"};
 +
 +// The family that comes before all others for a few blocks, or null.
 +const char* SystemFallbackForBlock(UChar32 character) {
@@ -1318,9 +1320,13 @@ index 0000000000..fccfaeb750
 +  }
 +
 +  // What DirectWrite finds. It has nothing for a character that is not to be
-+  // seen, and for four Tibetan signs although Nirmala UI has them.
-+  if (u_hasBinaryProperty(character, UCHAR_DEFAULT_IGNORABLE_CODE_POINT) ||
-+      (character >= 0x0FD5 && character <= 0x0FD8)) {
++  // seen, but for those of shorthand, for four Tibetan signs although Nirmala
++  // UI has them, and for a page whose first font is Helvetica.
++  if ((u_hasBinaryProperty(character, UCHAR_DEFAULT_IGNORABLE_CODE_POINT) &&
++       ublock_getCode(character) != UBLOCK_SHORTHAND_FORMAT_CONTROLS) ||
++      (character >= 0x0FD5 && character <= 0x0FD8) ||
++      EqualIgnoringAsciiCase(font_description.Family().FamilyName(),
++                             "helvetica")) {
 +    return nullptr;
 +  }
 +  const auto system_font =

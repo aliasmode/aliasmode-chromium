@@ -32,6 +32,8 @@ SAME = {
 CHARACTERS = {
     "\u0e01": "Tahoma", "\uac00": "Malgun Gothic", "\u0915": "Nirmala UI", "\u1000": "Myanmar Text",
     "\u13a0": "Gadugi", "\u1200": "Ebrima", "\ua000": "Microsoft Yi Baiti", "\u2654": "Segoe UI Symbol",
+    # Letters that the fonts of a Windows Server lack.
+    **({} if WINDOWS else {"\U0001df00": "Calibri", "\U0002f840": "MingLiU-ExtB", "\U0001bca0": "Sans Serif Collection"}),
 }
 # 1000ex, 1000cap, 1000ch, 1000ic and 100lh: numbers in steps of 1/64 px, in whole pixels for a font with small bitmaps,
 # without a descent, and between the masters of a variable font, which only Windows 11 has.
@@ -45,6 +47,7 @@ UNITS = {
 # The whole pixels of single letters where a font has small bitmaps.
 LETTERS = {
     "13px 'MS Gothic'": {"0": 7, "水": 14}, "15px 'MS PGothic'": {" ": 5, "0": 8, "H": 10},
+    "100px Helvetica": {"\U00013000": 75},  # a box: with this name, Chrome finds no more fonts than it knows itself
     "13px 'MS PGothic'": {"ｱ": 7, "Ａ": 9}, "13px 'Cambria Math'": {"Q": 9}, "bold 17.5px SimSun": {" ": 10, "水": 18},
 }
 READ = """([same, characters, units, letters]) => {

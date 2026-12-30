@@ -170,7 +170,7 @@ index 474d8e0a43..f49c66e1b4 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 62ab22cf0c..9f22a70883 100644
+index 6c66093ee0..28fed597e7 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -145,6 +145,15 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
@@ -199,7 +199,7 @@ index 62ab22cf0c..9f22a70883 100644
      const AtomicString& adjusted =
          AdjustFamilyNameToAvoidUnsupportedFonts(family);
      if (adjusted != family) {
-@@ -545,6 +557,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -548,6 +560,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
    TRACE_EVENT0("fonts", "FontCache::GetFontPlatformData");
  
    if (creation_params.CreationType() == FontFaceCreationType::kFamily) {
