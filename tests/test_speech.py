@@ -27,6 +27,7 @@ SPEAK = """async () => {
     speechSynthesis.speak(text);
   });
   const voice = voices.find((voice) => voice.name === "Google US English");
+  await say(voice, 2);  // starts the page of the extension, which takes seconds on a slow computer
   return { voice: voice && [voice.lang, voice.localService], normal: await say(voice), fast: await say(voice, 2) };
 }"""
 
