@@ -1,0 +1,111 @@
+Subject: [PATCH] network: a refused connection takes as long as on the claimed system
+
+Windows asks a server that refuses a connection four more times, each time half
+a second after its answer, and only then reports the refusal: after two seconds
+and five travel times. Linux and macOS report the first answer. On Windows,
+Chrome turns the repeats off for loopback addresses and for no others, so the
+time of a closed port of any server told a Windows profile on Linux or macOS
+from Windows.
+
+There, a Windows profile now reports the refusal of an address that is not
+loopback after that time. On Windows, a profile of another system keeps the
+repeats: the socket option that stops them stops the repeats of lost packets
+too.
+
+---
+diff --git a/net/socket/tcp_client_socket.cc b/net/socket/tcp_client_socket.cc
+index 32e17bd..7b406d8 100644
+--- a/net/socket/tcp_client_socket.cc
++++ b/net/socket/tcp_client_socket.cc
+@@ -7,6 +7,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+@@ -330,6 +331,7 @@ void TCPClientSocket::DoDisconnect() {
+     start_connect_attempt_ = std::nullopt;
+   }
+ 
++  refusal_timer_.Stop();
+   total_received_bytes_ = 0;
+ 
+   // If connecting or already connected, record that the socket has been
+@@ -495,6 +497,12 @@ void TCPClientSocket::DidCompleteConnect(int result) {
+   DCHECK_NE(result, ERR_IO_PENDING);
+   DCHECK(!connect_callback_.is_null());
+ 
++  // It runs if the computer is suspended while a refusal waits.
++  refusal_timer_.Stop();
++  if (DelayRefusal(result)) {
++    return;
++  }
++
+   result = DoConnectLoop(result);
+   if (result != ERR_IO_PENDING) {
+     socket_->EndLoggingMultipleConnectAttempts(result);
+@@ -502,6 +510,28 @@ void TCPClientSocket::DidCompleteConnect(int result) {
+   }
+ }
+ 
++bool TCPClientSocket::DelayRefusal(int result) {
++#if BUILDFLAG(IS_WIN)
++  return false;
++#else
++  // Windows asks four more times, each time half a second after the answer.
++  // Chrome turns that off for loopback addresses alone.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (result != ERR_CONNECTION_REFUSED || !start_connect_attempt_ || !profile ||
++      profile->ua_platform() != "Windows" ||
++      addresses_[current_address_index_].address().IsLoopback()) {
++    return false;
++  }
++  const base::TimeDelta answer =
++      base::TimeTicks::Now() - *start_connect_attempt_;
++  start_connect_attempt_.reset();
++  refusal_timer_.Start(FROM_HERE, 4 * (base::Milliseconds(500) + answer),
++                       base::BindOnce(&TCPClientSocket::DidCompleteConnect,
++                                      base::Unretained(this), result));
++  return true;
++#endif
++}
++
+ void TCPClientSocket::DidCompleteRead(int result) {
+   DCHECK(!read_callback_.is_null());
+ 
+diff --git a/net/socket/tcp_client_socket.h b/net/socket/tcp_client_socket.h
+index 3f54f75..eb8da80 100644
+--- a/net/socket/tcp_client_socket.h
++++ b/net/socket/tcp_client_socket.h
+@@ -14,6 +14,7 @@
+ #include "base/memory/weak_ptr.h"
+ #include "base/power_monitor/power_observer.h"
+ #include "base/time/time.h"
++#include "base/timer/timer.h"
+ #include "build/build_config.h"
+ #include "net/base/address_list.h"
+ #include "net/base/completion_once_callback.h"
+@@ -175,6 +176,11 @@ class NET_EXPORT TCPClientSocket : public TransportClientSocket,
+   void DoDisconnect();
+ 
+   void DidCompleteConnect(int result);
++
++  // For a Windows profile on another system: true if |result| is a refusal
++  // that Windows reports later. DidCompleteConnect() is then called again.
++  bool DelayRefusal(int result);
++
+   void DidCompleteRead(int result);
+   void DidCompleteWrite(int result);
+   void DidCompleteReadWrite(CompletionOnceCallback callback, int result);
+@@ -228,6 +234,9 @@ class NET_EXPORT TCPClientSocket : public TransportClientSocket,
+   // The time when the latest connect attempt was started.
+   std::optional<base::TimeTicks> start_connect_attempt_;
+ 
++  // Runs until a delayed refusal is reported.
++  base::OneShotTimer refusal_timer_;
++
+   handles::NetworkHandle network_;
+ 
+   base::WeakPtrFactory<TCPClientSocket> weak_ptr_factory_{this};

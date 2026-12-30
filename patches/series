@@ -274,3 +274,6 @@
 0288-skia-arcs-and-gradients-as-on-the-claimed-system.patch
 0289-canvas-without-alpha-pixels-come-back-as-on-the-claimed-system.patch
 0290-audio-angles-detune-and-decibels-with-the-claimed-mathematics.patch
+0291-timers-a-wait-ends-as-on-the-claimed-system.patch
+0292-network-a-refused-connection-takes-as-long-as-on-the-claimed-system.patch
+0293-input-the-time-of-an-event-is-counted-as-on-the-claimed-system.patch
