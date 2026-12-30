@@ -889,11 +889,12 @@ def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server
         page.evaluate("""() => { window.keys = [];
             for (const type of ['keydown', 'keypress']) addEventListener(type, (e) => keys.push(e.timeStamp)); }""")
         cdp, now = context.new_cdp_session(page), time.time()
-        for kind, late in (("rawKeyDown", 0), ("char", .003)):
-            cdp.send("Input.dispatchKeyEvent", {"type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "text": "a", "timestamp": now + late})
+        # Windows sends the character of a key as a message of its own. The times given here are those of the other systems.
+        late = 0 if system == "windows" != HOST else .003
+        for kind, stamp in (("rawKeyDown", now), ("char", now + late)):
+            cdp.send("Input.dispatchKeyEvent", {"type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "text": "a", "timestamp": stamp})
         press, character = page.evaluate("keys")
         context.close()
-    # Windows sends the character of a key as a message of its own.
     assert (press < character) == (system == "windows"), (press, character)
     for events in record.values():
         for times in ([own for own, *_ in events], [copy for _, *copies in events for copy in copies]):

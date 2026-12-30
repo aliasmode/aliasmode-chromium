@@ -9,15 +9,16 @@ first mouse moves that a Windows or macOS profile ran on Linux.
 The time is now counted as on the claimed system where an event enters the
 process of the page, and so is that of its copy in getCoalescedEvents(). A Linux
 profile has whole milliseconds, on every computer and for events of a DevTools
-client too. Where the computer gave a whole one, a Windows profile has the moment
-at which the browser got the event, and a macOS profile a part of a millisecond
-less. Events of one moment get the same part, such as the keydown and the keypress
-of a key. On a Windows computer these came up to 4 ms apart, as Windows sends a
-message of its own for the character; on macOS and Linux both have one time.
+client too. A Windows profile on another system has the moment at which the browser
+got the event, and a macOS profile a part of a millisecond less where the computer
+gave a whole one. Events of one moment get the same part.
+
+Windows sends a message of its own for the character that a key types, so there the
+keypress comes up to 4 ms after the keydown. On macOS and Linux both have one time.
 
 ---
 diff --git a/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc b/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
-index db54a65..c07b3c6 100644
+index db54a65..f6fd387 100644
 --- a/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
 +++ b/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
 @@ -8,17 +8,20 @@
@@ -41,7 +42,7 @@ index db54a65..c07b3c6 100644
  #include "base/task/common/task_annotator.h"
  #include "base/task/single_thread_task_runner.h"
  #include "base/time/time.h"
-@@ -171,6 +174,41 @@ void SuppressEvent(
+@@ -171,6 +174,45 @@ void SuppressEvent(
    }
  }
  
@@ -59,13 +60,17 @@ index db54a65..c07b3c6 100644
 +  if (profile->ua_platform() == "Linux") {
 +    return time - part;
 +  }
++  if (profile->ua_platform() == "Windows") {
++#if BUILDFLAG(IS_WIN)
++    return time;
++#else
++    const base::TimeTicks arrived =
++        event.GetEventLatencyMetadata().arrived_in_browser_main_timestamp;
++    return arrived.is_null() ? time : arrived;
++#endif
++  }
 +  if (!part.is_zero()) {
 +    return time;
-+  }
-+  const base::TimeTicks arrived =
-+      event.GetEventLatencyMetadata().arrived_in_browser_main_timestamp;
-+  if (profile->ua_platform() == "Windows" && !arrived.is_null()) {
-+    return arrived;
 +  }
 +  // Events of one moment get the same part.
 +  const uint32_t own =
@@ -83,7 +88,7 @@ index db54a65..c07b3c6 100644
  }  // namespace
  
  #if BUILDFLAG(IS_ANDROID)
-@@ -699,6 +737,20 @@ void WidgetInputHandlerManager::DispatchEvent(
+@@ -699,6 +741,20 @@ void WidgetInputHandlerManager::DispatchEvent(
    if (!base::TimeTicks::IsConsistentAcrossProcesses()) {
      event->EventPointer()->SetTimeStamp(base::TimeTicks::Now());
    }
