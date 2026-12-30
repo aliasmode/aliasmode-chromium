@@ -26,9 +26,10 @@ CLOCKS = """async () => {
     caller.addTrack(canvas.captureStream(30).getVideoTracks()[0]);
     await caller.setLocalDescription(); await called.setRemoteDescription(caller.localDescription);
     await called.setLocalDescription(); await caller.setRemoteDescription(called.localDescription);
-    const pictures = new MediaStreamTrackProcessor({track: await arrived}).readable.getReader(), {value} = await pictures.read();
-    const seen = {now: Date.now(), call: Date.now() - value.timestamp / 1000};
-    value.close(); clearInterval(timer); caller.close(); called.close();
+    const pictures = new MediaStreamTrackProcessor({track: await arrived}).readable.getReader();
+    const {value} = await Promise.race([pictures.read(), new Promise((resolve) => { setTimeout(resolve, 20000, {}); })]);
+    const seen = value ? {now: Date.now(), call: Date.now() - value.timestamp / 1000} : {};
+    value?.close(); clearInterval(timer); caller.close(); called.close();
 
     const adapter = await navigator.gpu?.requestAdapter();
     if (!adapter?.features.has("timestamp-query")) return seen;
@@ -65,7 +66,7 @@ def starts(server, binary, tmp_path_factory):
 def test_each_start_of_a_browser_has_its_own_moment(starts, record, clock):
     record.update(starts)
     if clock not in starts["real"]:
-        pytest.skip("no WebGPU timestamps on this computer")
+        pytest.skip("no WebGPU timestamps on this computer, or no call works, as on GitHub's Mac runners")
     moments = [round(seen[clock] / 1000) for seen in starts.values()]
     assert len(set(moments)) == 4, "two browsers name one second as the start of the computer"
     if clock == "call":
@@ -75,8 +76,8 @@ def test_each_start_of_a_browser_has_its_own_moment(starts, record, clock):
 
 def test_the_two_clocks_agree_as_without_a_profile(starts, record):
     record.update(starts)
-    if "card" not in starts["real"] or abs(starts["real"]["card"] - starts["real"]["call"]) > 5000:
-        pytest.skip("the card of this computer has another clock")
+    if not {"call", "card"} <= set(starts["real"]) or abs(starts["real"]["card"] - starts["real"]["call"]) > 5000:
+        pytest.skip("this computer has one of the clocks only, or its card counts from another moment")
     for name, seen in starts.items():
         assert abs(seen["card"] - seen["call"]) < 5000, name
 

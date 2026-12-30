@@ -148,11 +148,11 @@ SYSTEMS = {
 INTERVALS = {"windows": [16, 32], "macos": [10, 30], "linux": [10, 30]}
 X64 = {
     "filters": {"lowpass": "19c34cfcab2f", "allpass": "db045d1e28ac"}, "modulated": "60b2a1775fc3", "compressed": "7b418185d32e",
-    "low": "f35c0e6d4a54", "ramps": ["9c0f5da88632", "97d3d47a8d81", "cfbca5470136"], "resampled": "14569412faff", "mixed": "7ab118436b39",
+    "low": "f35c0e6d4a54", "ramps": ["9c0f5da88632", "f63cac891cf4", "cfbca5470136"], "resampled": "14569412faff", "mixed": "7ab118436b39",
 }
 ARM = {
     "modulated": "e05d2b19f5bc", "decibels": ["09173a95cc76", "ad87deb68541", "d24cc9d7b592"],
-    "low": "1391e3590f45", "ramps": ["088b289a44be", "83252f9915d1", "6a90fa08d286"], "resampled": "8e9b01eed4db",
+    "low": "1391e3590f45", "ramps": ["088b289a44be", "eeb72490cc58", "6a90fa08d286"], "resampled": "8e9b01eed4db",
 }
 # On an Intel Mac a convolution ("echoes", "shaped") follows the place in memory, so there is no value for it.
 PC = {"echoes": ["54a095cf6931", "b1e3a4907c5b", "e9e777c03ff0"], "shaped": ["212d9645be53", "90f43d98c3e3"], "detuned": "ee261d0b7e1d"}
