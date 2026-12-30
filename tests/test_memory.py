@@ -42,7 +42,8 @@ def test_the_heap_limit_fits_the_memory(server, binary, record, system):
     if system == "macos":
         assert set(small) <= {MOST}
     else:
-        assert all(LEAST <= limit < MOST for limit in small) and len(set(small)) == len(small)
+        # A page reads one of about 450 numbers, so two of these profiles can meet by chance.
+        assert all(LEAST <= limit < MOST for limit in small) and len(set(small)) >= len(small) - 1
 
 
 @pytest.mark.skipif(sys.platform != "linux" or not shutil.which("cc"), reason="LD_PRELOAD makes the small computer")

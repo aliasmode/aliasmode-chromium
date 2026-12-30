@@ -288,7 +288,11 @@ SHADERS = """async () => {
     const text = gl.getExtension("WEBGL_debug_shaders").getTranslatedShaderSource(shader);
     read.push(text.startsWith("// INITIAL HLSL BEGIN"), await hash(text), gl.getShaderInfoLog(shader).includes("fall-through"));
   }
-  return read;
+  const shader = gl.createShader(gl.FRAGMENT_SHADER);
+  gl.shaderSource(shader, `#version 300 es
+    precision highp float; uniform sampler2D s[${gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS) + 1}]; out vec4 o; void main() { o = texture(s[0], vec2(0)); }`);
+  gl.compileShader(shader);
+  return [...read, gl.getShaderParameter(shader, gl.COMPILE_STATUS)];
 }"""
 PAGE = """<!doctype html><meta name="color-scheme" content="light dark"><body>
 <p id=text style="font:16px Arial;width:400px;user-select:text">one two  three four</p><i id=colour>x</i>
@@ -494,7 +498,8 @@ def test_a_translated_shader_is_the_one_of_the_claimed_card(binary, server, tmp_
         pytest.skip("this computer has no WebGL")  # A server without a display.
     renderer, *read = record["read"]
     (vertex, fragment), hlsl = TRANSLATED[card], system == "windows"
-    assert maker in renderer.lower() and read == [hlsl, vertex, False, hlsl, fragment, hlsl]
+    # Of a shader with too many textures, OpenGL refuses to compile it, and the others to link its program.
+    assert maker in renderer.lower() and read == [hlsl, vertex, False, hlsl, fragment, hlsl, "opengl" not in card]
 
 
 def new_title_bar(page) -> int:
