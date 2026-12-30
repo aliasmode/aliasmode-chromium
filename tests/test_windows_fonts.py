@@ -66,6 +66,15 @@ READ = """([same, characters, units, letters]) => {
   }
   // The bold that Windows makes itself is a fiftieth of an em wider.
   r.bold = ["", "bold "].map((style) => wide(`${style}1000px 'MS Gothic'`, "x"));
+  // Its slant makes the box of the font wider, from which a text field has its width.
+  r.fields = ["100px SimSun", "italic 100px SimSun", "italic 100px 'Cambria Math'"].map((font) => {
+    const field = document.body.appendChild(document.createElement("input"));
+    Object.assign(field.style, { font, padding: 0, border: 0 });
+    field.size = 1;
+    const { width } = field.getBoundingClientRect();
+    field.remove();
+    return width;
+  });
   return r;
 }"""
 LOCAL = """async (names) => {
@@ -99,6 +108,7 @@ def test_a_font_answers_as_on_windows(page, record):
     for letter, (width, other) in record["characters"].items():
         assert width == pytest.approx(other, abs=0.01), f"U+{ord(letter):04X} is not from {CHARACTERS[letter]}"
     assert record["bold"] == pytest.approx([500, 519.53], abs=0.01)
+    assert record["fields"] == [101, 135, 624]
     assert record["letters"] == LETTERS
     for font, widths in UNITS.items():
         assert record["units"][font] == pytest.approx(widths, abs=0.02), font
