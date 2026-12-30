@@ -19,7 +19,8 @@ chrome.runtime.onMessage.addListener((message, sender, answer) => {
 PAGE = """
 const gl = document.createElement("canvas").getContext("webgl");
 const renderer = gl && gl.getParameter(gl.getExtension("WEBGL_debug_renderer_info").UNMASKED_RENDERER_WEBGL);
-chrome.runtime.sendMessage("read").then((read) => fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify(
+const ask = () => chrome.runtime.sendMessage("read").catch(() => new Promise((done) => setTimeout(done, 100)).then(ask)); // until the worker is there
+ask().then((read) => fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify(
   {...read, renderer, processors: navigator.hardwareConcurrency, tier: navigator.cpuPerformance})}));
 """
 GIB = 1024**3

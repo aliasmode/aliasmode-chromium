@@ -12,7 +12,8 @@ Chrome 160 keeps apart what the system calls the window and what the widget
 draws, for the shadows of X11. The frame of the claimed system goes through
 the same place, so moveTo, resizeTo, window.open, the windows API of
 extensions, DevTools and the saved place count with the window that the
-page reads. A maximized window and a fullscreen one have no frame. The first
+page reads. A maximized window and a fullscreen one have no frame, but a popup
+of macOS or Linux keeps its title bar where it fills the display. The first
 window of a Windows profile, which fills the claimed work area (0145), has none
 either, wherever a menu bar or a window manager moved it. A profile keeps its
 scale on a display with another one (--force-device-scale-factor); there a
@@ -275,7 +276,7 @@ index 16704c5554..c3880ba3e9 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb32b6..55bf9df0a3 100644
+index ba9beb32b6..ca3a2812b9 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,11 @@
@@ -310,7 +311,7 @@ index ba9beb32b6..55bf9df0a3 100644
  // static
  std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
      const Display& display,
-@@ -60,6 +77,89 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -60,6 +77,90 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -354,13 +355,14 @@ index ba9beb32b6..55bf9df0a3 100644
 +  }
 +  ScreenInfo screen_info;
 +  DisplayToScreenInfo(&screen_info, display);
-+  if (window == display.work_area()) {
-+    return gfx::Insets();  // Maximized.
++  const bool to_windows = claimed == "Windows";
++  // Maximized. On macOS and Linux a popup keeps its title bar then.
++  if (window == display.work_area() && (to_windows || !title_bar)) {
++    return gfx::Insets();
 +  }
 +  // The first window of a Windows profile has the size of the claimed work area
 +  // (0145), wherever a menu bar or a window manager let it go. A border that
 +  // only this computer has is around it, as far as the display has room.
-+  const bool to_windows = claimed == "Windows";
 +  const gfx::Rect& area = screen_info.available_rect;
 +  const int wider = window.width() - area.width();
 +  const int higher = window.height() - area.height();
