@@ -537,6 +537,13 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     read(popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("resizeTo(600, 480)")
     read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
+    popup.evaluate("moveTo(0, 0); resizeTo(9999, 9999)")  # it fills the display, but is not maximized
+    for _ in range(50):
+        popup.wait_for_timeout(100)
+        size = record["filled"] = popup.evaluate("[outerWidth, outerHeight, innerWidth, innerHeight]")
+        if size[0] > 600 and [size[0] - size[2], size[1] - size[3]] == [width, resized_height]:
+            break
+    assert size[0] > 600 and [size[0] - size[2], size[1] - size[3]] == [width, resized_height]
 
 
 @pytest.mark.skipif(HOST == "windows", reason="a Windows profile has the real frame there")
