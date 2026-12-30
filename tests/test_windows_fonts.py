@@ -78,7 +78,7 @@ def page(binary, server, tmp_path):
 
     if not (WINDOWS or FOLDER):
         pytest.skip("set ALIASMODE_WINDOWS_FONTS to a folder with the fonts of Windows 11")
-    args = harness.switches(harness.Launch("windows", "42"))
+    args = [*harness.switches(harness.Launch("windows", "42")), "--force-device-scale-factor=1"]  # as measured, also on a small screen
     if FOLDER and not WINDOWS:
         args.append(f"--aliasmode-windows-fonts={FOLDER}")
     with sync_playwright() as playwright:
