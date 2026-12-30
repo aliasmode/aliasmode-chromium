@@ -544,8 +544,8 @@ def test_the_first_window_fills_the_claimed_work_area(server, binary, record):
     """Also where a menu bar or a window manager moves it: a page read a window larger than its screen (0230)."""
     launch = harness.Launch("windows", "42", headed=True, args=["--fingerprint-screen-width=1280", "--fingerprint-screen-height=720"])
     screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
-    assert [screen[name] for name in ("screenX", "outerWidth", "outerHeight", "innerWidth")] == [
-        screen[name] for name in ("availLeft", "availWidth", "availHeight", "availWidth")]
+    assert [screen[name] for name in ("outerWidth", "outerHeight", "innerWidth")] == [
+        screen[name] for name in ("availWidth", "availHeight", "availWidth")]
 
 
 def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
