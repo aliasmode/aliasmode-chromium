@@ -17,7 +17,7 @@ child command lines on Linux and macOS are unchanged. A page cannot read
 a command line.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index c396a95eae..1bf35bb8ab 100644
+index c396a95eae..925f55beed 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -8,8 +8,10 @@
@@ -44,7 +44,7 @@ index c396a95eae..1bf35bb8ab 100644
  
  namespace base::apostate {
  
-@@ -100,6 +106,43 @@ constexpr std::string_view kAuthenticableSchemes[] = {
+@@ -100,6 +106,55 @@ constexpr std::string_view kAuthenticableSchemes[] = {
      "", "http", "https", "socks", "socks4", "socks5",
  };
  
@@ -54,6 +54,18 @@ index c396a95eae..1bf35bb8ab 100644
 +constexpr std::string_view kPackedPrefix = "z1.";
 +constexpr size_t kMaxPackedJsonBytes = 16 * 1024 * 1024;
 +
++// Base64Decode() reads a base::Feature since Chrome 161. A payload is read
++// before the feature list exists.
++bool DecodeBase64(std::string_view encoded, std::string* decoded) {
++  const std::optional<std::vector<uint8_t>> bytes =
++      Base64DecodeEarlyStartup(encoded);
++  if (!bytes) {
++    return false;
++  }
++  decoded->assign(bytes->begin(), bytes->end());
++  return true;
++}
++
 +// The JSON a payload carries. A payload is base64 of the JSON, which is what
 +// an operator passes and what the browser keeps, or the packed form
 +// Profile::PackPayloadForChild makes: "z1.<JSON byte count>.<base64 of the
@@ -61,7 +73,7 @@ index c396a95eae..1bf35bb8ab 100644
 +// cannot be confused.
 +bool DecodePayload(std::string_view encoded, std::string* json) {
 +  if (!encoded.starts_with(kPackedPrefix)) {
-+    return Base64Decode(encoded, json);
++    return DecodeBase64(encoded, json);
 +  }
 +  const std::vector<std::string_view> parts = SplitStringPiece(
 +      encoded.substr(kPackedPrefix.size()), ".", KEEP_WHITESPACE,
@@ -70,7 +82,7 @@ index c396a95eae..1bf35bb8ab 100644
 +  std::string compressed;
 +  if (parts.size() != 2 || !StringToSizeT(parts[0], &json_bytes) ||
 +      json_bytes > kMaxPackedJsonBytes ||
-+      !Base64Decode(parts[1], &compressed)) {
++      !DecodeBase64(parts[1], &compressed)) {
 +    return false;
 +  }
 +  std::string out(json_bytes, '\0');
@@ -88,7 +100,7 @@ index c396a95eae..1bf35bb8ab 100644
  // The mutable side of AdoptedProxyCredentials().
  //
  // Written once, in the browser, from the startup hook -- before any child
-@@ -309,7 +352,7 @@ void Profile::SetForTesting(const Profile* profile) {
+@@ -309,7 +364,7 @@ void Profile::SetForTesting(const Profile* profile) {
  // static
  bool Profile::PayloadDescribesDevice(const std::string& encoded) {
    std::string json;
@@ -97,7 +109,7 @@ index c396a95eae..1bf35bb8ab 100644
      return true;
    }
    std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
-@@ -336,7 +379,7 @@ bool Profile::PayloadDescribesDevice(const std::string& encoded) {
+@@ -336,7 +391,7 @@ bool Profile::PayloadDescribesDevice(const std::string& encoded) {
  // static
  std::string Profile::LocaleInPayload(const std::string& encoded) {
    std::string json;
@@ -106,7 +118,7 @@ index c396a95eae..1bf35bb8ab 100644
      return std::string();
    }
    std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
-@@ -372,8 +415,8 @@ std::optional<std::string> Profile::PayloadWithSuppliedCredentials(
+@@ -372,8 +427,8 @@ std::optional<std::string> Profile::PayloadWithSuppliedCredentials(
      const std::string& composed) {
    std::string supplied_json;
    std::string composed_json;
@@ -117,7 +129,7 @@ index c396a95eae..1bf35bb8ab 100644
      return std::nullopt;
    }
    std::optional<DictValue> dict =
-@@ -591,7 +634,7 @@ std::optional<std::string> Profile::PayloadWithoutCredentials(
+@@ -591,7 +646,7 @@ std::optional<std::string> Profile::PayloadWithoutCredentials(
    credentials->reset();
  
    std::string json;
@@ -126,7 +138,7 @@ index c396a95eae..1bf35bb8ab 100644
      return std::nullopt;
    }
    std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
-@@ -631,7 +674,7 @@ std::optional<std::string> Profile::PayloadWithCredentials(
+@@ -631,7 +686,7 @@ std::optional<std::string> Profile::PayloadWithCredentials(
      payload.Set("device_profile", DictValue());
    } else {
      std::string json;
@@ -135,7 +147,7 @@ index c396a95eae..1bf35bb8ab 100644
        return std::nullopt;
      }
      std::optional<DictValue> dict = JSONReader::ReadDict(json, JSON_PARSE_RFC);
-@@ -750,10 +793,47 @@ void Profile::AppendLaunchProxyCredentials(CommandLine* command_line) {
+@@ -750,10 +805,47 @@ void Profile::AppendLaunchProxyCredentials(CommandLine* command_line) {
    command_line->AppendSwitchASCII(::switches::kApostateProfile, *payload);
  }
  
@@ -143,7 +155,7 @@ index c396a95eae..1bf35bb8ab 100644
 +std::string Profile::PackPayloadForChild(const std::string& encoded) {
 +  std::string json;
 +  if (encoded.empty() || encoded.starts_with(kPackedPrefix) ||
-+      !Base64Decode(encoded, &json) || json.empty() ||
++      !DecodeBase64(encoded, &json) || json.empty() ||
 +      json.size() > kMaxPackedJsonBytes) {
 +    return encoded;
 +  }

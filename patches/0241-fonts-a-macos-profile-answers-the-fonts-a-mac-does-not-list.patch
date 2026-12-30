@@ -11,10 +11,10 @@ older programs have for a style (Avenir Black) and by its name in any
 language, so there such a name shows when the family behind it does.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 6397dbbc2e..4486c5136b 100644
+index 61311add03..e18e242c2b 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
-@@ -1211,6 +1211,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
+@@ -1223,6 +1223,17 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
          profile->font_enumeration_allowlist_.insert(ToLowerASCII(*family));
        }
      }
@@ -32,7 +32,7 @@ index 6397dbbc2e..4486c5136b 100644
    }
  
    if (const DictValue* extensions = dict->FindDict("extensions")) {
-@@ -1571,4 +1582,9 @@ bool Profile::FontFamilyEnumerable(std::string_view family) const {
+@@ -1583,4 +1594,9 @@ bool Profile::FontFamilyEnumerable(std::string_view family) const {
    return font_enumeration_allowlist_.contains(ToLowerASCII(family));
  }
  
