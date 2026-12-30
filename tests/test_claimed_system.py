@@ -168,6 +168,7 @@ HARDWARE = """async () => {
     payment: [caps["extension:payment"], await PaymentRequest.securePaymentConfirmationAvailability(),
       await PaymentRequest.getSecurePaymentConfirmationCapabilities().then((c) => c.browserBoundKeyHardware, (e) => e.name)],
     barcodes: window.BarcodeDetector ? (await BarcodeDetector.getSupportedFormats()).join() : null,
+    codes: window.BarcodeDetector ? (await new BarcodeDetector().detect(new ImageData(50, 50))).length : null,
   };
 }"""
 # Vector operations: relaxed ones, whose result WebAssembly leaves to the processor for some inputs, and NaN in vectors.
@@ -391,7 +392,7 @@ def test_the_hardware_is_what_every_computer_of_the_claimed_system_has(opened, r
     record.update(page.evaluate(HARDWARE))
     stock = request.node.callspec.params["opened"] == "google-chrome"
     if system == "macos":
-        assert record["barcodes"] == "aztec,code_128,code_39,code_93,data_matrix,ean_13,ean_8,itf,pdf417,qr_code,upc_e"
+        assert record["barcodes"] == "aztec,code_128,code_39,code_93,data_matrix,ean_13,ean_8,itf,pdf417,qr_code,upc_e" and record["codes"] == 0
         if not stock:  # a virtual Mac may have no Bluetooth and no Secure Enclave
             assert record["authenticator"] == [True, True, True] and record["phone"] and record["bluetooth"]
             assert record["payment"] == [True, "available", True]
@@ -740,6 +741,67 @@ def test_a_notch_of_the_wheel_is_the_one_of_the_claimed_system(binary, server, t
     step = {"windows": 100, "macos": 4.000244140625 * 25, "linux": 120}[system]
     assert down == [0, step, 0, -120, 0]
     assert sideways == ([step, 0, -120, 0, 0] if system == "macos" else down)
+
+
+@pytest.mark.skipif(not (HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")), reason="presses keys on an X display")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_num_lock_and_delete_are_those_of_the_claimed_system(binary, server, tmp_path, record, system):
+    """macOS has no Num Lock: its key is Clear there, and no event tells that it is on. Only Linux has a character for Delete."""
+    from playwright.sync_api import sync_playwright
+
+    def hand(*command):
+        subprocess.run(["xdotool", *command], check=True)
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=False, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--window-position=20,20", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.evaluate("""() => { document.body.style.height = "9000px"; window.locks = []; window.keys = []; window.deletes = [];
+            for (const type of ["mousedown", "keydown", "keypress", "keyup"]) addEventListener(type, (e) => {
+                if (e.key === "Delete") deletes.push([type, e.keyCode]); else if (/press|up/.test(type)) return;
+                else if (e.code === "NumLock") keys.push([e.key, e.code, e.keyCode]); else locks.push(e.getModifierState("NumLock")); }); }""")
+        page.wait_for_timeout(500)
+        for number in (1, 2):  # the second press leaves the display as it was
+            hand("mousemove", "400", "450", "click", "1", "key", "a", "key", "Num_Lock")
+            page.wait_for_function("(number) => locks.length === 2 * number && keys.length === number", arg=number)
+        hand("key", "Delete")
+        page.wait_for_function("deletes.at(-1)?.[0] === 'keyup'")
+        record["locks"], record["keys"], record["deletes"] = page.evaluate("[locks, keys, deletes]")
+        context.close()
+    name = ["Clear", "NumLock", 12] if system == "macos" else ["NumLock", "NumLock", 144]
+    assert record["keys"] == [name, name]
+    assert record["deletes"] == [["keydown", 46], *([["keypress", 127]] if system == "linux" else []), ["keyup", 46]]
+    before, after = record["locks"][:2], record["locks"][2:]
+    assert (before == after == [False, False]) if system == "macos" else (before[0] == before[1] != after[0] == after[1])
+
+
+def test_raw_movement_of_the_mouse_is_there_on_the_claimed_system(opened, record):
+    system, page = opened
+    page.bring_to_front()
+    record["raw"] = page.evaluate("""document.body.requestPointerLock({unadjustedMovement: true}).then(
+        () => { document.exitPointerLock(); return "locked"; }, (e) => e.name)""")
+    assert record["raw"] == ("NotSupportedError" if system == "linux" else "locked")
+
+
+@pytest.mark.skipif(HOST != "linux", reason="opens the share window of the system")
+def test_a_share_ends_where_the_system_has_no_window_for_it(opened, record):
+    """The browser stopped a page that asked it for the missing service."""
+    system, page = opened
+    record["share"] = page.evaluate("navigator.share?.({title: 'x'}).catch((e) => `${e.name}: ${e.message}`)")
+    assert record["share"] == (None if system == "linux" else "AbortError: Share canceled")
+
+
+def test_a_page_step_is_the_one_of_the_claimed_system(opened, record):
+    """Of a page 40 pixels stay in view on macOS, elsewhere an eighth."""
+    system, page = opened
+    page.evaluate("document.body.style.height = '9000px'")
+    page.keyboard.press("PageDown")
+    page.wait_for_function("scrollY && (window.last === scrollY || ((window.last = scrollY), false))", polling=200)
+    height, scale, step = record["step"] = page.evaluate("[document.documentElement.clientHeight, devicePixelRatio, scrollY]")
+    eighth = height * 0.875
+    assert abs(step - (max(eighth, height - 40 / scale) if system == "macos" else eighth)) <= 1
 
 
 @pytest.mark.skipif(not (HOST == "windows" and os.environ.get("APOSTATE_TOUCH_SCREEN") == "1"),

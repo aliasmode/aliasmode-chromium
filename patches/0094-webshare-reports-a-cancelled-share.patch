@@ -2,16 +2,18 @@ Subject: [PATCH] webshare: a failed share reads as a user cancel
 
 When the profile claims Windows or macOS on a build with no share
 backend, navigator.share() rejects with the AbortError message of a
-share the user dismissed. The upstream message names the Web Share
+share the user dismissed. The page does not ask the browser for the missing
+service: Chrome stops a page that asks for one, so a click on a share button
+ended in "Aw, Snap!". The upstream message names the Web Share
 interface, which no Windows or macOS Chrome can produce. The text comes
 from the same function as a real cancel, so the two always match. With
 no profile, or another claimed platform, the upstream text stays.
 
 diff --git a/third_party/blink/renderer/modules/webshare/navigator_share.cc b/third_party/blink/renderer/modules/webshare/navigator_share.cc
-index 770a977c99..1ec3568bf5 100644
+index 770a977c99..9a32603e27 100644
 --- a/third_party/blink/renderer/modules/webshare/navigator_share.cc
 +++ b/third_party/blink/renderer/modules/webshare/navigator_share.cc
-@@ -6,8 +6,11 @@
+@@ -6,9 +6,15 @@
  
  #include <stdint.h>
  
@@ -21,9 +23,13 @@ index 770a977c99..1ec3568bf5 100644
  
 +#include "base/apostate/profile.h"
  #include "base/files/safe_base_name.h"
++#include "base/location.h"
++#include "base/task/single_thread_task_runner.h"
++#include "base/time/time.h"
  #include "build/build_config.h"
  #include "services/network/public/mojom/permissions_policy/permissions_policy_feature.mojom-blink.h"
-@@ -175,9 +178,46 @@ void NavigatorShare::ShareClientImpl::Callback(mojom::blink::ShareError error) {
+ #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
+@@ -175,9 +181,45 @@ void NavigatorShare::ShareClientImpl::Callback(mojom::blink::ShareError error) {
  }
  
  void NavigatorShare::ShareClientImpl::OnConnectionError() {
@@ -32,12 +38,11 @@ index 770a977c99..1ec3568bf5 100644
 +  //
 +  // Patch 0065 enables the WebShare runtime feature whenever the profile
 +  // claims a platform whose Chrome ships it, so navigator.share exists on a
-+  // Linux build under a Windows or macOS persona. share() then asks the
-+  // browser for blink::mojom::ShareService, which chrome/browser/webshare/
-+  // BUILD.gn builds only for is_win || is_chromeos || is_mac. On Linux there
-+  // is no binder for it, the pipe closes, and this runs. So this function is
-+  // reached by exactly the launches 0065 created, and the condition below is
-+  // deliberately the same test 0065 makes.
++  // Linux build under a Windows or macOS persona. chrome/browser/webshare/
++  // BUILD.gn builds blink::mojom::ShareService only for is_win || is_chromeos
++  // || is_mac, so on Linux share() closes the pipe itself, and this runs. So
++  // this function is reached by exactly the launches 0065 created, and the
++  // condition below is deliberately the same test 0065 makes.
 +  //
 +  // The DOMException name upstream already produces here is the right one:
 +  // ShareError::CANCELED maps to kAbortError as well, so a cancelled share on
@@ -71,3 +76,35 @@ index 770a977c99..1ec3568bf5 100644
  }
  
  NavigatorShare& NavigatorShare::From(Navigator& navigator) {
+@@ -294,9 +336,19 @@ ScriptPromise<IDLUndefined> NavigatorShare::share(
+ 
+   if (!service_remote_.is_bound()) {
+     // See https://bit.ly/2S0zRAS for task types.
++    const auto task_runner = window->GetTaskRunner(TaskType::kMiscPlatformAPI);
++    auto receiver = service_remote_.BindNewPipeAndPassReceiver(task_runner);
++#if BUILDFLAG(IS_LINUX)
++    // Apostate: Linux has no share service, and the browser stops a page that
++    // asks for it. The pipe closes after the time in which a person dismisses
++    // the window of a share, and OnConnectionError() runs.
++    task_runner->PostDelayedTask(
++        FROM_HERE, BindOnce([](decltype(receiver)) {}, std::move(receiver)),
++        base::Milliseconds(1500));
++#else
+     window->GetFrame()->GetBrowserInterfaceBroker().GetInterface(
+-        service_remote_.BindNewPipeAndPassReceiver(
+-            window->GetTaskRunner(TaskType::kMiscPlatformAPI)));
++        std::move(receiver));
++#endif
+     service_remote_.set_disconnect_handler(
+         BindOnce(&NavigatorShare::OnConnectionError, WrapWeakPersistent(this)));
+     DCHECK(service_remote_.is_bound());
+@@ -363,7 +415,9 @@ ScriptPromise<IDLUndefined> NavigatorShare::share(
+   clients_.insert(client);
+   auto promise = resolver->Promise();
+ 
++#if !BUILDFLAG(IS_LINUX)
+   activation_update_scope = UserActivationUpdateScope::kCurrentRenderer;
++#endif
+   service_remote_->Share(
+       data->hasTitle() ? data->title() : g_empty_string,
+       data->hasText() ? data->text() : g_empty_string, url, std::move(files),
