@@ -1,12 +1,13 @@
 Subject: [PATCH] audio: Mac ARM FFT complex multiply from the profile
 
-Under a macOS ARM profile on a non-Mac host, the complex multiply in Web
-Audio's FFT rounds the first product and fuses the second into it, as a
-Mac ARM machine does. The host's vector math rounds both products
-separately, so convolution and other FFT-based output differs from a Mac
-in its low bits. NaN results follow the Mac ARM rules too. x86 hosts
-with AVX and FMA run the same arithmetic with hardware fused
-multiply-add, and other profiles keep the existing vector code.
+Under a macOS ARM profile on any other computer, the complex multiply in
+Web Audio's FFT rounds the first product and fuses the second into it,
+as a Mac ARM machine does. The host's vector math rounds both products
+separately, and so does Accelerate on an Intel Mac, so convolution and
+other FFT-based output differs from a Mac ARM machine in its low bits.
+NaN results follow the Mac ARM rules too. x86 hosts with AVX and FMA run
+the same arithmetic with hardware fused multiply-add, and other profiles
+keep the existing vector code.
 
 diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
 index 05310ef7f7..d5786ae3f6 100644
@@ -38,7 +39,7 @@ index 9d1bd987bd..bfabeeca5e 100644
      : fft_size_(CheckedFftSize(fft_size)),
        rust_fft_(blink::rust_fft::rustfft_new_for_profile(fft_size_,
                                                           MacArmMode())) {
-+#if !BUILDFLAG(IS_MAC)
++#if !BUILDFLAG(IS_MAC) || defined(ARCH_CPU_X86_64)
 +  if (MacArmMode()) {
 +    mac_arm_multiply_ = mac_arm_fft_multiply::Portable;
 +#if defined(ARCH_CPU_X86_64)
@@ -88,8 +89,8 @@ index 6921c26a8d..4bf7116b53 100644
                                        const FFTFrame& frame2,
                                        double x);
  
-+  // Selected once from the existing immutable process profile. Native Mac
-+  // keeps vDSP; all other profiles keep the existing vector backend.
++  // Selected once from the existing immutable process profile. A Mac with an
++  // Apple chip keeps vDSP; all other profiles keep the existing vector backend.
 +  using ComplexMultiply = void (*)(base::span<const float>,
 +                                  base::span<const float>,
 +                                  base::span<const float>,
