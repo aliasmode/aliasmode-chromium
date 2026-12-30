@@ -51,6 +51,18 @@ CHARACTERS = {
     "Snell Roundhand": {"\u05d0": 64.05, "\uac00": "AppleMyungjo", "\u2654": "Apple Symbols", "\u2713": "Zapf Dingbats"},
     "Marker Felt": {"\u05d0": 64.05, "\u2654": "Menlo", "\u2713": "Zapf Dingbats"},
 }
+# The width of a character that the font lacks. The style of that font decides which font a Mac takes, and the style of
+# the text, which face of it. Page is a font of the page, in one style.
+STYLES = {
+    "100 100px Helvetica": {"\u2095": 30.73}, "300 100px Helvetica": {"\u2095": 34.15}, "500 100px Helvetica": {"\u2095": 37.31},
+    "bold 100px Helvetica": {"\u2095": 39.7, "\u061d": 74.87, "\u254c": 53.71}, "italic 100px Helvetica": {"\u2095": 35.94, "\u2680": 68.36},
+    "300 italic 100px Helvetica": {"\u18b2": 73.2}, "bold italic 100px Helvetica": {"\u2706": 78.9, "\u04fa": 51.04},
+    "900 100px Helvetica": {"\u2095": 43.46}, "italic 100px 'Courier New'": {"\u2706": 78.9},
+    "bold 100px 'Snell Roundhand'": {"\u2604": 65.86}, "900 100px system-ui": {"\u0180": 61.1},
+    "italic 100px system-ui": {"\u0191": 100}, "bold 100px Page": {"\u254c": 60.2}, "italic 100px Page": {"\u2680": 60.2},
+    # Chinese letters beside the system font are smaller, and those of small text less so.
+    "16px system-ui": {"\u4e2d": 15.88}, "bold 100px system-ui": {"\u4e2d": 94.36},
+}
 # The width of a text in the system font, which has its own shapes for small text, and the height of a line.
 SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
 LINES = {"100px Arial": 115, "100px Times": 115, "100px Helvetica": 115, "100px Courier": 115, "100px Menlo": 117,
@@ -104,6 +116,24 @@ READ = """([same, unlisted, characters, system, lines, halves, units, ink]) => {
   for (const letter of ["\\u2010", "\\u2011"]) r.hyphen[letter.codePointAt().toString(16)] = [letter, "-"].map((l) => wide("100px Arial", l));
   return r;
 }"""
+READ_STYLES = """async (styles) => {
+  document.fonts.add(await new FontFace("Page", "url(thousand.ttf)").load());
+  const text = document.createElement("canvas").getContext("2d");
+  return Object.fromEntries(Object.entries(styles).map(([font, letters]) => {
+    text.font = font;
+    return [font, Object.fromEntries(Object.keys(letters).map((letter) => [letter, text.measureText(letter).width]))];
+  }));
+}"""
+# One em of each size: an ideograph that Hiragino has, one that PingFang has as well, and the second one again after 600
+# other characters. PingFang is a little wider.
+REMEMBER = """() => {
+  const text = document.createElement("canvas").getContext("2d");
+  const wide = (size, letter) => { text.font = `${size}px Helvetica`; return text.measureText(letter).width / size; };
+  const alone = wide(61, "\\u4e00"), after = [wide(63, "\\u3006"), wide(63, "\\u4e00")];
+  wide(65, "\\u3006");
+  for (let i = 0; i < 600; i++) wide(65, String.fromCharCode(0xa000 + i));
+  return { alone, after, later: wide(65, "\\u4e00") };
+}"""
 LOCAL = """async (names) => {
   const found = [];
   for (const name of names) await new FontFace("f", `local("${name}")`).load().then(() => found.push(name), () => {});
@@ -147,6 +177,18 @@ def test_a_font_answers_as_on_a_mac(page, record):
     for font, widths in UNITS.items():
         # The PingFang of a Mac is a variable font, whose letters are parts of a unit wide. The one in the folder has whole units.
         assert record["units"][font] == pytest.approx(widths, abs=4), font
+
+
+def test_the_style_of_a_font_decides_which_font_has_a_character(page, record):
+    record.update(page.evaluate(READ_STYLES, STYLES))
+    wrong = {f"{font} U+{ord(letter):04X}": (record[font][letter], width) for font, letters in STYLES.items() for letter, width in letters.items()
+             if record[font][letter] != pytest.approx(width, abs=0.02)}
+    assert not wrong
+
+
+def test_a_mac_remembers_one_font_for_all_ideographs(page, record):
+    record.update(page.evaluate(REMEMBER))
+    assert record == {"alone": pytest.approx(1.004, abs=1e-4), "after": pytest.approx([1, 1], abs=1e-4), "later": pytest.approx(1.004, abs=1e-4)}
 
 
 def test_a_font_is_local_under_its_full_names(page, record):
