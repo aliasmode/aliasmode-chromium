@@ -470,7 +470,7 @@ index 1f58d88d56..dd8b003936 100644
  
    float32x4_t v_pitch_range =
 diff --git a/third_party/blink/renderer/platform/audio/audio_utilities.cc b/third_party/blink/renderer/platform/audio/audio_utilities.cc
-index a892935fc3..5bb46f4b95 100644
+index 0d5ec86935..7e859e2188 100644
 --- a/third_party/blink/renderer/platform/audio/audio_utilities.cc
 +++ b/third_party/blink/renderer/platform/audio/audio_utilities.cc
 @@ -33,6 +33,7 @@
@@ -481,7 +481,7 @@ index a892935fc3..5bb46f4b95 100644
  #include "base/apostate/profile.h"
  #include "base/check_op.h"
  #include "base/notreached.h"
-@@ -166,7 +167,11 @@ bool ClaimsAppleChip() {
+@@ -184,7 +185,11 @@ bool ClaimsThisMac() {
  }
  
  float DecibelsToLinear(float decibels) {
