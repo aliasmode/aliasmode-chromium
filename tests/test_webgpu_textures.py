@@ -8,6 +8,7 @@ Google Chrome runs the tests too when CHROME_BIN names one, or google-chrome is 
 from __future__ import annotations
 
 import os
+import platform
 import shutil
 import sys
 
@@ -22,6 +23,8 @@ CARDS = {
     "macos-metal-apple-850a91233555": (BC | PHONES, {"maxBufferSize": 4294967292, "maxStorageBuffersPerShaderStage": 10}),
     "windows-d3d11-nvidia-0947761dfbe9": (BC, {"maxBufferSize": 2147483648, "maxStorageBuffersPerShaderStage": 16}),
 }
+# Linux here and an Intel Mac without a card draw with SwiftShader.
+SWIFTSHADER = sys.platform.startswith("linux") or (sys.platform == "darwin" and platform.machine() == "x86_64")
 # The name in WebGPU, the name in the WebGL test, and that of the same blocks in the other colour space.
 NAMES = {
     "astc-4x4-unorm": ("astc 4x4", "astc 4x4 srgb"), "astc-4x4-unorm-srgb": ("astc 4x4 srgb", "astc 4x4"),
@@ -186,7 +189,7 @@ def test_a_texture_shows_what_the_page_writes_into_it(seen, record):
                 continue
             error, drawn = record[f"{name} {way}"] = answer
             # SwiftShader ignores the colour space of a view of a compressed texture.
-            if way != "twin" or not sys.platform.startswith("linux"):
+            if way != "twin" or not SWIFTSHADER:
                 assert not error and drawn == pytest.approx(wanted[way], abs=2), (name, way)
 
 

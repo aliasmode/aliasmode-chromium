@@ -374,7 +374,8 @@ def read_page(server: ProbeServer, binary: str, page: str, args: list[str], *, t
     token = secrets.token_hex(8)
     user_data_dir = tempfile.mkdtemp(prefix="apostate-page-")
     command = [binary, f"--user-data-dir={user_data_dir}", "--no-first-run", "--no-default-browser-check", "--headless=new",
-               *args, *(["--no-sandbox"] if _sandbox_unavailable() else []), f"{server.origin}/{page}?token={token}"]
+               *(["--use-mock-keychain"] if sys.platform == "darwin" else []), *args,
+               *(["--no-sandbox"] if _sandbox_unavailable() else []), f"{server.origin}/{page}?token={token}"]
     process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         return server.wait(token, timeout)

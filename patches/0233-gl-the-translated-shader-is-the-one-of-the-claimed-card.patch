@@ -15,6 +15,10 @@ and these warnings. Nothing is drawn with it, and a page that does not ask
 pays nothing. On the 19 shaders of the test the text is the one of Chrome 160
 on Windows and on a Mac with an Apple chip, byte for byte.
 
+A shader with more textures than the card has is refused when it is compiled on
+OpenGL, and when the program is linked on Direct3D and Metal. It was refused where
+the host does it.
+
 What Direct3D adds to the text when a program is linked, the shader with its
 inputs and outputs filled in, is not there. A Linux profile with an OpenGL card
 (0256) has the text of Mesa's driver on every host; one with a Vulkan card still
@@ -87,7 +91,7 @@ index 451467d..079ce19 100644
  
                  fclose(file);
 diff --git a/third_party/angle/src/libANGLE/Shader.cpp b/third_party/angle/src/libANGLE/Shader.cpp
-index a235ff3..7de5e4f 100644
+index a235ff3..4e2ecb9 100644
 --- a/third_party/angle/src/libANGLE/Shader.cpp
 +++ b/third_party/angle/src/libANGLE/Shader.cpp
 @@ -32,6 +32,7 @@
@@ -313,6 +317,18 @@ index a235ff3..7de5e4f 100644
      // Find a shader in Blob Cache
      Compiler *compiler = context->getCompiler();
      setShaderKey(context, options, compiler->getShaderOutputType(),
+@@ -737,6 +888,11 @@ void Shader::compile(const Context *context, angle::JobResultExpectancy resultEx
+     // Ask the backend to prepare the translate task
+     std::shared_ptr<rx::ShaderTranslateTask> translateTask =
+         mImplementation->compile(context, &options);
++    if (mClaimedSource)
++    {
++        // AliasMode: OpenGL refuses a shader with too many textures, Direct3D and Metal the program.
++        options.validateResourceUseCount = GetClaimedTextVendor() >= kOpenGLCard;
++    }
+ 
+     // Prepare the complete compile task
+     const size_t maxComputeWorkGroupInvocations =
 diff --git a/third_party/angle/src/libANGLE/Shader.h b/third_party/angle/src/libANGLE/Shader.h
 index 45f37c6..378ffcb 100644
 --- a/third_party/angle/src/libANGLE/Shader.h

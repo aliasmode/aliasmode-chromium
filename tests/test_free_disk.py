@@ -11,6 +11,8 @@ import shutil
 import harness
 
 BACKGROUND = """
+// On a slow computer the page opens before the extension is there.
+chrome.tabs.query({}, (tabs) => tabs.forEach((tab) => chrome.tabs.reload(tab.id)));
 chrome.runtime.onMessage.addListener((message, sender, answer) => { navigator.storage.estimate().then(answer); return true; });
 """
 PAGE = """
