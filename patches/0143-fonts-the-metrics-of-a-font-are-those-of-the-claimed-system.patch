@@ -11,7 +11,8 @@ MetricsForClaimedSystem() gives the numbers that its font library takes:
 - Windows: usWinAscent and usWinDescent and what the hhea line has beyond
   them, or the typo numbers of a font with USE_TYPO_METRICS; the heights
   of letters from the OS/2 table, in whole units also in a variable font,
-  from the outlines of "x" and "H", or a half and seven tenths of the em.
+  from the outlines of "x" and "H", or a half and seven tenths of the em; the
+  widest character of a font that DirectWrite slants itself, with the slant.
 - macOS: always the hhea line, whose gap may be below zero; the top of the
   "x" as it is drawn, simulated bold included, or two thirds of the ascent;
   for capitals the number of the OS/2 table, or the middle between the tops
@@ -29,7 +30,7 @@ number is another one.
 Nothing changes when the claimed system is the computer's own.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 76b58297ea..4a184bbffa 100644
+index 76b58297ea..4dac56aa3f 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -29,6 +29,13 @@
@@ -54,7 +55,7 @@ index 76b58297ea..4a184bbffa 100644
  #include "third_party/skia/include/core/SkTypeface.h"
  
  namespace blink {
-@@ -47,6 +55,168 @@ namespace blink {
+@@ -47,6 +55,177 @@ namespace blink {
  static const size_t kMaxVDMXTableSize = 1024 * 1024;  // 1 MB
  #endif
  
@@ -168,9 +169,18 @@ index 76b58297ea..4a184bbffa 100644
 +  }
 +
 +  // The widest character, and the average one, which only Linux takes from the
-+  // font.
-+  metrics.fXMin = head.S16(36) * scale;
-+  metrics.fXMax = head.S16(40) * scale;
++  // font. DirectWrite itself slants a font with bitmap strikes, and its box.
++  float left = head.S16(36);
++  float right = head.S16(40);
++  if (system == System::kWindows &&
++      face.fontStyle().slant() == SkFontStyle::kOblique_Slant &&
++      face.getTableSize(SkSetFourByteTag('E', 'B', 'D', 'T')) > 0) {
++    constexpr float kSlant = 0x5700 / 65536.0f;
++    left = std::ceil(left + kSlant * head.S16(38));
++    right = std::ceil(right + kSlant * head.S16(42));
++  }
++  metrics.fXMin = left * scale;
++  metrics.fXMax = right * scale;
 +  metrics.fMaxCharWidth = metrics.fXMax - metrics.fXMin;
 +  metrics.fAvgCharWidth = system == System::kLinux ? os2.S16(2) * scale : 0;
 +
@@ -223,7 +233,7 @@ index 76b58297ea..4a184bbffa 100644
  void FontMetrics::AscentDescentWithHacks(
      float& ascent,
      float& descent,
-@@ -58,8 +228,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -58,8 +237,7 @@ void FontMetrics::AscentDescentWithHacks(
    SkTypeface* face = font.getTypeface();
    DCHECK(face);
  
@@ -233,7 +243,7 @@ index 76b58297ea..4a184bbffa 100644
  
    if (ascent_override)
      metrics.fAscent = -platform_data.size() * ascent_override.value();
-@@ -77,7 +246,8 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -77,7 +255,8 @@ void FontMetrics::AscentDescentWithHacks(
    static const uint32_t kVdmxTag = SkSetFourByteTag('V', 'D', 'M', 'X');
    int pixel_size = ClampTo<int>(platform_data.size() + 0.5);
    // TODO(xiaochengh): How do we support ascent/descent override with VDMX?
@@ -243,7 +253,7 @@ index 76b58297ea..4a184bbffa 100644
        (font.getHinting() == SkFontHinting::kFull ||
         font.getHinting() == SkFontHinting::kNormal)) {
      size_t vdmx_size = face->getTableSize(kVdmxTag);
-@@ -126,7 +296,7 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -126,7 +305,7 @@ void FontMetrics::AscentDescentWithHacks(
      // the descent part of the glyph may be truncated when displayed in a
      // 'overflow: hidden' container.  To avoid that, borrow 1 unit from the
      // ascent when possible.
@@ -252,7 +262,7 @@ index 76b58297ea..4a184bbffa 100644
          platform_data.GetFontRenderStyle().use_subpixel_positioning &&
          ascent >= 1) {
        ++descent;
-@@ -144,9 +314,10 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -144,9 +323,10 @@ void FontMetrics::AscentDescentWithHacks(
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.
    String family_name = platform_data.FontFamilyName();

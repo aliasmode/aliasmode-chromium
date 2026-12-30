@@ -1067,10 +1067,10 @@ index cd7376d348..4b99109fb9 100644
    AndroidCharacterFallbackCache android_character_fallback_cache_;
  #endif
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 17a3879a74..5bfd3f7339 100644
+index 487017a686..238e7c11f1 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-@@ -324,7 +324,6 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -333,7 +333,6 @@ void FontMetrics::AscentDescentWithHacks(
  #endif
    }
  
@@ -1078,7 +1078,7 @@ index 17a3879a74..5bfd3f7339 100644
    // We are preserving this ascent hack to match Safari's ascent adjustment
    // in their SimpleFontDataMac.mm, for details see crbug.com/445830.
    // We need to adjust Times, Helvetica, and Courier to closely match the
-@@ -332,13 +331,14 @@ void FontMetrics::AscentDescentWithHacks(
+@@ -341,13 +340,14 @@ void FontMetrics::AscentDescentWithHacks(
    // web standard. The AppKit adjustment of 20% is too big and is
    // incorrectly added to line spacing, so we use a 15% adjustment instead
    // and add it to the ascent.

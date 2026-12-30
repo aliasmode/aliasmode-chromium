@@ -17,7 +17,7 @@ large as its text, on a Mac too.
 
 ---
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 5bfd3f7339..b1fe719101 100644
+index 238e7c11f1..3814bd7661 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -168,7 +168,8 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {

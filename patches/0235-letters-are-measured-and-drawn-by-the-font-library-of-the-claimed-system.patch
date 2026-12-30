@@ -181,7 +181,7 @@ index cdb97c7947..790cb145b7 100644
    }();
    (void)curve_set;
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
-index 4a184bbffa..a0a18fb7bf 100644
+index 4dac56aa3f..4d495b82e9 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 @@ -46,6 +46,7 @@
@@ -217,7 +217,7 @@ index 4a184bbffa..a0a18fb7bf 100644
    };
  
    // The line. DirectWrite takes usWinAscent and usWinDescent, and the gap is
-@@ -185,7 +193,14 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+@@ -194,7 +202,14 @@ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
                              ? std::round(number / scale)
                          : symbols ? 0
                                    : LetterTop(design, letter);
