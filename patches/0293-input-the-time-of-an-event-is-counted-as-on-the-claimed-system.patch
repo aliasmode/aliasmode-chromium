@@ -1,0 +1,88 @@
+Subject: [PATCH] input: the time of an event is counted as on the claimed system
+
+X11 and Wayland give the time of a mouse move, a key or a wheel step in whole
+milliseconds. So on Linux the timeStamp of all events that the user makes in a
+page stands on one fraction of a millisecond. macOS gives finer times, and Chrome
+for Windows reads its own clock when it gets the message. A page saw from the
+first mouse moves that a Windows or macOS profile ran on Linux.
+
+The time is now counted as on the claimed system where an event enters the
+process of the page, and so is that of its copy in getCoalescedEvents(). A Linux
+profile has whole milliseconds, on every computer and for events of a DevTools
+client too. Where the computer gave a whole one, a Windows profile has the moment
+at which the browser got the event, and a macOS profile a part of a millisecond
+less. Events of one moment get the same part, such as the keydown and the keypress
+of a key.
+
+---
+diff --git a/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc b/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
+index 86aca97909..a1ebb75b74 100644
+--- a/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
++++ b/third_party/blink/renderer/platform/widget/input/widget_input_handler_manager.cc
+@@ -8,17 +8,20 @@
+ 
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
++#include "base/hash/hash.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notreached.h"
+ #include "base/rand_util.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/task/common/task_annotator.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/time/time.h"
+@@ -166,6 +169,34 @@ void SuppressEvent(
+   }
+ }
+ 
++// The time of an input event as the claimed system counts it, which a page
++// reads. X11 and Wayland give whole milliseconds and macOS parts of one. Chrome
++// for Windows reads its own clock when it gets the message.
++base::TimeTicks ClaimedEventTime(const WebInputEvent& event) {
++  const base::TimeTicks time = event.TimeStamp();
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform() || time.is_null()) {
++    return time;
++  }
++  const base::TimeDelta count = time - base::TimeTicks();
++  const base::TimeDelta part = count % base::Milliseconds(1);
++  if (profile->ua_platform() == "Linux") {
++    return time - part;
++  }
++  if (!part.is_zero()) {
++    return time;
++  }
++  const base::TimeTicks arrived =
++      event.GetEventLatencyMetadata().arrived_in_browser_main_timestamp;
++  if (profile->ua_platform() == "Windows" && !arrived.is_null()) {
++    return arrived;
++  }
++  // Events of one moment get the same part.
++  const uint32_t own =
++      base::PersistentHash(base::NumberToString(count.InMilliseconds()));
++  return time - base::Microseconds(own % 1000);
++}
++
+ }  // namespace
+ 
+ #if BUILDFLAG(IS_ANDROID)
+@@ -747,6 +778,10 @@ void WidgetInputHandlerManager::DispatchEvent(
+   if (!base::TimeTicks::IsConsistentAcrossProcesses()) {
+     event->EventPointer()->SetTimeStamp(base::TimeTicks::Now());
+   }
++  event->EventPointer()->SetTimeStamp(ClaimedEventTime(event->Event()));
++  for (const auto& copy : event->GetCoalescedEventsPointers()) {
++    copy->SetTimeStamp(ClaimedEventTime(*copy));
++  }
+ 
+   // TODO(b/224960731): Fix tests and add
+   // `DCHECK(!arrived_in_browser_main_timestamp.is_null())`.

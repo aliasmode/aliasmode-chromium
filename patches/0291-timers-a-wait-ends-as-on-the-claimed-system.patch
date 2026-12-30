@@ -1,0 +1,141 @@
+Subject: [PATCH] timers: a wait ends as on the claimed system
+
+Windows ends a wait at a tick of its clock, 15.625 ms apart, unless Chrome asks
+it for more precision, which it does for a setTimeout() below 32 ms alone. So a
+postTask() or an AbortSignal.timeout() of 1 ms takes 15.6 ms on Windows, and a
+setTimeout() of 50 ms takes 62.5 ms. On Linux they take 1.1 and 50.2 ms. One
+line of a page told a Windows profile on Linux or macOS from Windows, and a
+Linux or macOS profile on Windows from its system.
+
+In a process that runs pages, such a wait of a Windows profile on another system
+now ends at a tick too. Where the ticks stand is the profile's own. On Windows,
+every wait of a profile of another system asks for the precision.
+
+Atomics.wait() keeps the clock of the computer.
+
+---
+diff --git a/base/message_loop/message_pump.cc b/base/message_loop/message_pump.cc
+index d281a23595..b8f891da99 100644
+--- a/base/message_loop/message_pump.cc
++++ b/base/message_loop/message_pump.cc
+@@ -4,12 +4,19 @@
+ 
+ #include "base/message_loop/message_pump.h"
+ 
++#include <algorithm>
++#include <optional>
++
++#include "base/apostate/profile.h"
+ #include "base/check.h"
++#include "base/command_line.h"
++#include "base/hash/hash.h"
+ #include "base/message_loop/io_watcher.h"
+ #include "base/message_loop/message_pump_default.h"
+ #include "base/message_loop/message_pump_for_io.h"
+ #include "base/message_loop/message_pump_for_ui.h"
+ #include "base/notreached.h"
++#include "base/strings/strcat.h"
+ #include "base/task/current_thread.h"
+ #include "base/task/task_features.h"
+ #include "base/threading/platform_thread.h"
+@@ -42,6 +49,36 @@ std::atomic<uint64_t> g_align_wake_ups_and_leeway =
+ 
+ MessagePump::MessagePumpFactory* message_pump_for_ui_factory_ = nullptr;
+ 
++#if !BUILDFLAG(IS_WIN)
++constexpr TimeDelta kWindowsTick = Microseconds(15625);
++
++// The leeway that Chrome has on Windows. It is longer than a tick, so a precise
++// task never waits for the tick of another one.
++constexpr TimeDelta kWindowsLeeway = Milliseconds(16);
++
++// A tick of the clock of a Windows profile, in a process that runs pages.
++// Where its ticks stand is the profile's own.
++const std::optional<TimeTicks>& GetWindowsTick() {
++  static const std::optional<TimeTicks> tick =
++      []() -> std::optional<TimeTicks> {
++    if (!CommandLine::InitializedForCurrentProcess() ||
++        CommandLine::ForCurrentProcess()->GetSwitchValueASCII("type") !=
++            "renderer") {
++      return std::nullopt;
++    }
++    const apostate::Profile* profile = apostate::Profile::Get();
++    if (!profile || profile->ua_platform() != "Windows") {
++      return std::nullopt;
++    }
++    return TimeTicks() +
++           Microseconds(
++               PersistentHash(StrCat({"clock tick ", profile->source_id()})) %
++               kWindowsTick.InMicroseconds());
++  }();
++  return tick;
++}
++#endif  // !BUILDFLAG(IS_WIN)
++
+ #if BUILDFLAG(IS_POSIX)
+ class MessagePumpForIOFdWatchImpl : public IOWatcher::FdWatch,
+                                     public MessagePumpForIO::FdWatcher {
+@@ -227,8 +264,13 @@ void MessagePump::OverrideAlignWakeUpsState(bool enabled, TimeDelta leeway) {
+ 
+ // static
+ void MessagePump::ResetAlignWakeUpsState() {
+-  OverrideAlignWakeUpsState(FeatureList::IsEnabled(kAlignWakeUps),
+-                            kTaskLeewayParam.Get());
++  TimeDelta leeway = kTaskLeewayParam.Get();
++#if !BUILDFLAG(IS_WIN)
++  if (GetWindowsTick()) {
++    leeway = std::max(leeway, kWindowsLeeway);
++  }
++#endif  // !BUILDFLAG(IS_WIN)
++  OverrideAlignWakeUpsState(FeatureList::IsEnabled(kAlignWakeUps), leeway);
+ }
+ 
+ // static
+@@ -280,6 +322,11 @@ TimeTicks MessagePump::AdjustDelayedRunTime(TimeTicks earliest_time,
+         earliest_time.SnappedToNextTick(TimeTicks(), leeway);
+     return std::min(aligned_run_time, latest_time);
+   }
++  // Windows ends a wait at a tick of its clock, and a page can time that. A
++  // precise task, which has no later time, gets a finer clock there.
++  if (GetWindowsTick() && latest_time > run_time) {
++    return run_time.SnappedToNextTick(*GetWindowsTick(), kWindowsTick);
++  }
+   return run_time;
+ #endif  // BUILDFLAG(IS_WIN)
+ }
+diff --git a/base/task/sequence_manager/sequence_manager_impl.cc b/base/task/sequence_manager/sequence_manager_impl.cc
+index 41e2ae19dc..f4b4706a99 100644
+--- a/base/task/sequence_manager/sequence_manager_impl.cc
++++ b/base/task/sequence_manager/sequence_manager_impl.cc
+@@ -12,8 +12,10 @@
+ #include <string_view>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/callback_list.h"
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/compiler_specific.h"
+ #include "base/debug/crash_logging.h"
+ #include "base/debug/stack_trace.h"
+@@ -675,7 +677,19 @@ bool SequenceManagerImpl::NextWakeUpNeedsHighRes() {
+   // going idle).
+   DCHECK_GE(MessagePump::GetLeewayIgnoringThreadOverride(),
+             Milliseconds(Time::kMinLowResolutionThresholdMs));
+-  return wake_up->delay_policy == subtle::DelayPolicy::kPrecise;
++  // Only Windows ends a wait at a tick 15.6 ms apart, and a page can time that.
++  static const bool page_of_another_system = [] {
++    if (!CommandLine::InitializedForCurrentProcess() ||
++        CommandLine::ForCurrentProcess()->GetSwitchValueASCII("type") !=
++            "renderer") {
++      return false;
++    }
++    const apostate::Profile* profile = apostate::Profile::Get();
++    return profile && profile->ua_platform() &&
++           profile->ua_platform() != "Windows";
++  }();
++  return page_of_another_system ||
++         wake_up->delay_policy == subtle::DelayPolicy::kPrecise;
+ }
+ #endif  // BUILDFLAG(IS_WIN)
+ 

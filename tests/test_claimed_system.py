@@ -797,3 +797,34 @@ def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, t
         assert all(step % 256 == 0 for step in steps) == (system != "macos"), pointer
         assert pointer[-1] == pointer[-2] == pointer[-3] != pointer[0], pointer
         assert [places for kind, *places in events if kind == "mouse"] == [[int(place) for place in places] for places in pointer]
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server, tmp_path, record, system):
+    """Linux counts whole milliseconds: all events of a page have the same part of a millisecond."""
+    from playwright.sync_api import sync_playwright
+
+    hand = HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")
+    places = range(300, 500, 10)
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=not hand, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--window-position=20,20", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.evaluate("""() => { window.times = [];
+            addEventListener('pointermove', (e) => times.push([e.timeStamp, ...e.getCoalescedEvents().map((copy) => copy.timeStamp)])); }""")
+        page.wait_for_timeout(500)
+        if hand:
+            subprocess.run(["xdotool", *(word for place in places for word in ("mousemove", str(place), "450", "sleep", "0.03"))], check=True)
+            page.wait_for_function("times.length > 11")
+            record["hand"] = page.evaluate("times.splice(0)")
+        for place in places:
+            page.mouse.move(place, 300)
+        page.wait_for_function("times.length > 11")
+        record["script"] = page.evaluate("times")
+        context.close()
+    for events in record.values():
+        for times in ([own for own, *_ in events], [copy for _, *copies in events for copy in copies]):
+            parts = {round(time * 10) % 10 for time in times}
+            assert times and (len(parts) < 3) == (system == "linux"), times

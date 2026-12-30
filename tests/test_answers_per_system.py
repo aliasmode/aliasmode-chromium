@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
+import statistics
 import sys
 
 import pytest
@@ -217,6 +219,34 @@ def test_the_profiler_has_the_clock_of_the_claimed_system(opened, record):
     page.goto(page.url.replace("frame", "profiled"))
     record["intervals"] = page.evaluate(PROFILER)
     assert record["intervals"] == INTERVALS[system]
+
+
+def test_a_wait_ends_at_a_tick_on_windows_only(opened, record):
+    """The ticks are 15.6 ms apart."""
+    system, page, _ = opened
+    record["waits"] = page.evaluate("""async () => {
+        const waits = [];
+        for (let i = 0; i < 20; i++) {
+            const start = performance.now(); await scheduler.postTask(() => 0, { delay: 1 }); waits.push(performance.now() - start); }
+        return waits; }""")
+    assert (statistics.median(record["waits"]) > 10) == (system == "windows")
+
+
+def test_a_refused_connection_takes_as_long_as_on_the_claimed_system(opened, record):
+    """Windows asks a server that refuses a connection four more times, half a second apart."""
+    system, page, _ = opened
+    if HOST == "windows" != system:
+        pytest.skip("Windows asks again for every profile")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route, socket.socket() as closed:
+        route.connect(("192.0.2.1", 9))  # sends nothing: it only names this computer's own address
+        closed.bind((route.getsockname()[0], 0))
+        address = "http://%s:%d/" % closed.getsockname()
+    with page.expect_event("requestfailed") as failed:
+        record["time"] = page.evaluate("""async (address) => {
+            const start = performance.now(); await fetch(address).catch(() => 0); return performance.now() - start; }""", address)
+    if failed.value.failure != "net::ERR_CONNECTION_REFUSED":
+        pytest.skip(f"this computer's own address does not refuse: {failed.value.failure}")
+    assert (record["time"] >= 2000) == (system == "windows")
 
 
 def test_a_name_for_vertical_text_is_a_font_on_windows_only(opened, record):
