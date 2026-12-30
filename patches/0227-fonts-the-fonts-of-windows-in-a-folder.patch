@@ -1057,10 +1057,10 @@ index 13710b2..41771a1 100644
  const char* FirstAvailableFont(
 diff --git a/third_party/blink/renderer/platform/fonts/windows_fonts.cc b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
 new file mode 100644
-index 0000000..8eea310
+index 0000000..01edb39
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,310 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1091,6 +1091,7 @@ index 0000000..8eea310
 +#include "third_party/blink/renderer/platform/fonts/simple_font_data.h"
 +#include "third_party/blink/renderer/platform/fonts/win/font_fallback_win.h"
 +#include "third_party/blink/renderer/platform/text/character.h"
++#include "third_party/blink/renderer/platform/text/layout_locale.h"
 +#include "third_party/skia/include/core/SkFontMgr.h"
 +#include "third_party/skia/include/core/SkString.h"
 +#include "third_party/skia/include/core/SkTypeface.h"
@@ -1148,7 +1149,8 @@ index 0000000..8eea310
 +
 +// The families that IDWriteFontFallback::MapCharacters() tries for a character
 +// that Chrome's own lists have no font for, measured on Windows 11 for every
-+// character: it is one order, whatever the language and the font to replace.
++// character: it is one order, whatever the font to replace, and only nine
++// circled numbers have another one in Chinese.
 +constexpr const char* kSystemFallback[] = {"Segoe UI",
 +                                           "Javanese Text",
 +                                           "Segoe UI Symbol",
@@ -1169,8 +1171,15 @@ index 0000000..8eea310
 +                                           "SimSun-ExtG",
 +                                           "MingLiU-ExtB"};
 +
-+// The family that comes before all others for a few blocks, or null.
-+const char* SystemFallbackForBlock(UChar32 character) {
++// The family that comes before all others for a few characters, or null.
++const char* SystemFallbackForCharacter(UChar32 character,
++                                       const LayoutLocale* locale) {
++  if (character == 0x24FF || (character >= 0x3248 && character <= 0x324F)) {
++    const UScriptCode script = locale ? locale->GetScript() : USCRIPT_COMMON;
++    return script == USCRIPT_SIMPLIFIED_HAN || script == USCRIPT_TRADITIONAL_HAN
++               ? "Yu Gothic UI"
++               : nullptr;
++  }
 +  switch (ublock_getCode(character)) {
 +    case UBLOCK_CJK_COMPATIBILITY_IDEOGRAPHS:
 +    case UBLOCK_CJK_COMPATIBILITY_FORMS:
@@ -1347,7 +1356,8 @@ index 0000000..8eea310
 +    const FontPlatformData* data = font_with_character(found, family);
 +    return data ? FontDataFromFontPlatformData(data) : nullptr;
 +  };
-+  if (const char* family = SystemFallbackForBlock(character)) {
++  if (const char* family = SystemFallbackForCharacter(
++          character, font_description.Locale())) {
 +    if (const SimpleFontData* data = system_font(family)) {
 +      return data;
 +    }
