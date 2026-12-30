@@ -259,14 +259,15 @@ def test_the_depth_of_calls_does_not_tell_the_length_of_the_arguments(binary, se
             closed = ",".join(map(str, range(20000, 20000 + count)))
             context = playwright.chromium.launch_persistent_context(
                 str(tmp_path / str(count)), executable_path=binary, headless=True,
-                args=[*harness.switches(harness.Launch(HOST, "42")), f"--aliasmode-closed-loopback-ports={closed}"])
+                # The compiler makes the frames of a hot function smaller, at a moment that depends on the load.
+                args=[*harness.switches(harness.Launch(HOST, "42")), f"--aliasmode-closed-loopback-ports={closed}",
+                      "--js-flags=--jitless"])
             page = context.pages[0]
             page.goto(f"{server.origin}/frame.html")
-            depths.append(page.evaluate("""async () => {
-                let depth, most = 0; const call = () => { depth++; call(); };
-                for (let i = 0; i < 60; i++) {
-                    depth = 0; try { call(); } catch {} most = Math.max(most, depth); await new Promise((done) => setTimeout(done)); }
-                return most; }"""))
+            depths.append(page.evaluate("""() => {
+                let depth = 0; const call = () => { depth++; call(); };
+                try { call(); } catch {}
+                return depth; }"""))
             context.close()
     assert depths[0] == pytest.approx(depths[1], abs=50)
 
