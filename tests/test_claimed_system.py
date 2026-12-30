@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -885,7 +886,15 @@ def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server
             page.mouse.move(place, 300)
         page.wait_for_function("times.length > 11")
         record["script"] = page.evaluate("times")
+        page.evaluate("""() => { window.keys = [];
+            for (const type of ['keydown', 'keypress']) addEventListener(type, (e) => keys.push(e.timeStamp)); }""")
+        cdp, now = context.new_cdp_session(page), time.time()
+        for kind, late in (("rawKeyDown", 0), ("char", .003)):
+            cdp.send("Input.dispatchKeyEvent", {"type": kind, "key": "a", "code": "KeyA", "windowsVirtualKeyCode": 65, "text": "a", "timestamp": now + late})
+        press, character = page.evaluate("keys")
         context.close()
+    # Windows sends the character of a key as a message of its own.
+    assert (press < character) == (system == "windows"), (press, character)
     for events in record.values():
         for times in ([own for own, *_ in events], [copy for _, *copies in events for copy in copies]):
             parts = {round(time * 10) % 10 for time in times}
