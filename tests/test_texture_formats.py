@@ -28,6 +28,8 @@ CARDS = {
 PHONES = {"WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_etc", "WEBGL_compressed_texture_etc1"}
 # Drawing in software lacks these, and Chrome 160 lists one more than the captured Chrome 152.
 SOFTWARE_LACKS = {"EXT_disjoint_timer_query", "EXT_disjoint_timer_query_webgl2", "WEBGL_provoking_vertex"}
+# Metal draws no views at once, and 0104 lists no extension whose method would fail.
+METAL_LACKS = {"OVR_multiview2"} if sys.platform == "darwin" else set()
 NEWER = {"WEBGL_shader_pixel_local_storage"}
 
 ASTC, ETC, PUNCH = "4220755ffb97853a0747cb68fd39dc00", "4a4a2ef000000013", "4b286ef200000013"
@@ -174,7 +176,7 @@ def test_a_claimed_card_lists_the_extensions_that_were_measured_on_it(seen, reco
         own, listed = set(measured["webgl1" if kind == "webgl" else kind]["extensions"]), set(row["listed"])
         record[kind] = [sorted(own - listed), sorted(listed - own)]
         # Fingerprint Pro reports a Windows profile without KHR_parallel_shader_compile as tampered with.
-        assert own - listed <= SOFTWARE_LACKS and listed - own <= NEWER, kind
+        assert own - listed <= SOFTWARE_LACKS | METAL_LACKS and listed - own <= NEWER, kind
 
 
 def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record):
