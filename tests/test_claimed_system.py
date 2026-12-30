@@ -542,7 +542,7 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
 @pytest.mark.skipif(HOST == "windows", reason="a Windows profile has the real frame there")
 def test_the_first_window_fills_the_claimed_work_area(server, binary, record):
     """Also where a menu bar or a window manager moves it: a page read a window larger than its screen (0230)."""
-    launch = harness.Launch("windows", "42", headed=True, args=["--fingerprint-screen-width=1280", "--fingerprint-screen-height=720"])
+    launch = harness.Launch("windows", "42", headed=True, args=["--fingerprint-screen-width=800", "--fingerprint-screen-height=600"])
     screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
     assert [screen[name] for name in ("outerWidth", "outerHeight", "innerWidth")] == [
         screen[name] for name in ("availWidth", "availHeight", "availWidth")]
