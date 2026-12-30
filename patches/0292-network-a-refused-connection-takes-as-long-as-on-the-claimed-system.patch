@@ -14,7 +14,7 @@ too.
 
 ---
 diff --git a/net/socket/tcp_client_socket.cc b/net/socket/tcp_client_socket.cc
-index 32e17bd..7b406d8 100644
+index 32e17bd..ca1e1a4 100644
 --- a/net/socket/tcp_client_socket.cc
 +++ b/net/socket/tcp_client_socket.cc
 @@ -7,6 +7,7 @@
@@ -25,7 +25,32 @@ index 32e17bd..7b406d8 100644
  #include "base/check_op.h"
  #include "base/functional/bind.h"
  #include "base/functional/callback_helpers.h"
-@@ -330,6 +331,7 @@ void TCPClientSocket::DoDisconnect() {
+@@ -276,6 +277,24 @@ int TCPClientSocket::DoConnect() {
+ }
+ 
+ int TCPClientSocket::DoConnectComplete(int result) {
++#if !BUILDFLAG(IS_WIN)
++  // Windows asks four more times, each time half a second after the answer.
++  // Chrome turns that off for loopback addresses alone.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (result == ERR_CONNECTION_REFUSED && start_connect_attempt_ && profile &&
++      profile->ua_platform() == "Windows" &&
++      !addresses_[current_address_index_].address().IsLoopback()) {
++    const base::TimeDelta answer =
++        base::TimeTicks::Now() - *start_connect_attempt_;
++    start_connect_attempt_.reset();
++    next_connect_state_ = CONNECT_STATE_CONNECT_COMPLETE;
++    refusal_timer_.Start(FROM_HERE, 4 * (base::Milliseconds(500) + answer),
++                         base::BindOnce(&TCPClientSocket::DidCompleteConnect,
++                                        base::Unretained(this), result));
++    return ERR_IO_PENDING;
++  }
++#endif
++
+   if (start_connect_attempt_) {
+     EmitConnectAttemptHistograms(result);
+     start_connect_attempt_ = std::nullopt;
+@@ -330,6 +349,7 @@ void TCPClientSocket::DoDisconnect() {
      start_connect_attempt_ = std::nullopt;
    }
  
@@ -33,50 +58,18 @@ index 32e17bd..7b406d8 100644
    total_received_bytes_ = 0;
  
    // If connecting or already connected, record that the socket has been
-@@ -495,6 +497,12 @@ void TCPClientSocket::DidCompleteConnect(int result) {
+@@ -495,6 +515,9 @@ void TCPClientSocket::DidCompleteConnect(int result) {
    DCHECK_NE(result, ERR_IO_PENDING);
    DCHECK(!connect_callback_.is_null());
  
 +  // It runs if the computer is suspended while a refusal waits.
 +  refusal_timer_.Stop();
-+  if (DelayRefusal(result)) {
-+    return;
-+  }
 +
    result = DoConnectLoop(result);
    if (result != ERR_IO_PENDING) {
      socket_->EndLoggingMultipleConnectAttempts(result);
-@@ -502,6 +510,28 @@ void TCPClientSocket::DidCompleteConnect(int result) {
-   }
- }
- 
-+bool TCPClientSocket::DelayRefusal(int result) {
-+#if BUILDFLAG(IS_WIN)
-+  return false;
-+#else
-+  // Windows asks four more times, each time half a second after the answer.
-+  // Chrome turns that off for loopback addresses alone.
-+  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  if (result != ERR_CONNECTION_REFUSED || !start_connect_attempt_ || !profile ||
-+      profile->ua_platform() != "Windows" ||
-+      addresses_[current_address_index_].address().IsLoopback()) {
-+    return false;
-+  }
-+  const base::TimeDelta answer =
-+      base::TimeTicks::Now() - *start_connect_attempt_;
-+  start_connect_attempt_.reset();
-+  refusal_timer_.Start(FROM_HERE, 4 * (base::Milliseconds(500) + answer),
-+                       base::BindOnce(&TCPClientSocket::DidCompleteConnect,
-+                                      base::Unretained(this), result));
-+  return true;
-+#endif
-+}
-+
- void TCPClientSocket::DidCompleteRead(int result) {
-   DCHECK(!read_callback_.is_null());
- 
 diff --git a/net/socket/tcp_client_socket.h b/net/socket/tcp_client_socket.h
-index 3f54f75..eb8da80 100644
+index 3f54f75..b6f0e03 100644
 --- a/net/socket/tcp_client_socket.h
 +++ b/net/socket/tcp_client_socket.h
 @@ -14,6 +14,7 @@
@@ -87,19 +80,7 @@ index 3f54f75..eb8da80 100644
  #include "build/build_config.h"
  #include "net/base/address_list.h"
  #include "net/base/completion_once_callback.h"
-@@ -175,6 +176,11 @@ class NET_EXPORT TCPClientSocket : public TransportClientSocket,
-   void DoDisconnect();
- 
-   void DidCompleteConnect(int result);
-+
-+  // For a Windows profile on another system: true if |result| is a refusal
-+  // that Windows reports later. DidCompleteConnect() is then called again.
-+  bool DelayRefusal(int result);
-+
-   void DidCompleteRead(int result);
-   void DidCompleteWrite(int result);
-   void DidCompleteReadWrite(CompletionOnceCallback callback, int result);
-@@ -228,6 +234,9 @@ class NET_EXPORT TCPClientSocket : public TransportClientSocket,
+@@ -228,6 +229,9 @@ class NET_EXPORT TCPClientSocket : public TransportClientSocket,
    // The time when the latest connect attempt was started.
    std::optional<base::TimeTicks> start_connect_attempt_;
  

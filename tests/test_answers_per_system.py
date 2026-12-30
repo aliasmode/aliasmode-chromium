@@ -249,6 +249,28 @@ def test_a_refused_connection_takes_as_long_as_on_the_claimed_system(opened, rec
     assert (record["time"] >= 2000) == (system == "windows")
 
 
+def test_the_depth_of_calls_does_not_tell_the_length_of_the_arguments(binary, server, tmp_path, record):
+    """macOS keeps the arguments of a page's process on the stack that the page's calls use."""
+    from playwright.sync_api import sync_playwright
+
+    depths = record["depths"] = []
+    with sync_playwright() as playwright:
+        for count in (1, 4000):
+            closed = ",".join(map(str, range(20000, 20000 + count)))
+            context = playwright.chromium.launch_persistent_context(
+                str(tmp_path / str(count)), executable_path=binary, headless=True,
+                args=[*harness.switches(harness.Launch(HOST, "42")), f"--aliasmode-closed-loopback-ports={closed}"])
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            depths.append(page.evaluate("""async () => {
+                let depth, most = 0; const call = () => { depth++; call(); };
+                for (let i = 0; i < 60; i++) {
+                    depth = 0; try { call(); } catch {} most = Math.max(most, depth); await new Promise((done) => setTimeout(done)); }
+                return most; }"""))
+            context.close()
+    assert depths[0] == pytest.approx(depths[1], abs=50)
+
+
 def test_a_name_for_vertical_text_is_a_font_on_windows_only(opened, record):
     system, page, _ = opened
     if system == "windows" and not (WINDOWS_FONTS or HOST == "windows"):
