@@ -25,6 +25,10 @@ SAME = {
     "900 100px Avenir": "100px 'Avenir Heavy'",
     "100px 'ヒラギノ角ゴ ProN'": "100px 'Hiragino Kaku Gothic ProN'",
     "100px '苹方-简'": "100px 'PingFang SC'",
+    "100px 'কোহিনূর বাংলা'": "100px 'Kohinoor Bangla'",
+    "100px 'ਮੁਕਤਾ ਮਾਹੀ'": "100px 'Mukta Mahee'",
+    "100px 'نوٹو نستعلیق اردو'": "100px 'Noto Nastaliq Urdu'",
+    "100px 'Apple SD 산돌고딕 Neo'": "100px 'Times New Roman'",
     "100px BlinkMacSystemFont": "100px system-ui",
     "100px 'No Such Font'": "100px Times",
     "100px serif": "100px Times",
@@ -38,12 +42,14 @@ SAME = {
 }
 # Families that a Mac has and does not list.
 UNLISTED = ["Athelas", "Seravek", "Charter", "Marion", "Superclarendon", "Iowan Old Style"]
-# The font that a Mac takes for a character that the named one lacks.
+# The font that a Mac takes for a character that the named one lacks, or its width where that font answers to no name.
 CHARACTERS = {
     "Arial": {"\u0e01": "Thonburi", "\uac00": "Apple SD Gothic Neo", "\u0905": "Kohinoor Devanagari", "\u1000": "Noto Sans Myanmar",
               "\u13a0": "Galvji", "\u1200": "Kefa", "\u2654": "Menlo", "\u2713": "Lucida Grande", "\u0e81": "Lao Sangam MN"},
     "Times New Roman": {"\u0e01": "Thonburi", "\uac00": "AppleMyungjo", "\u0905": "ITF Devanagari", "\u1000": "Noto Serif Myanmar",
                         "\u13a0": "Galvji", "\u1200": "Kefa", "\u2654": "Menlo", "\u2713": "Zapf Dingbats", "\u0e81": "Lao MN"},
+    "Snell Roundhand": {"\u05d0": 64.05, "\uac00": "AppleMyungjo", "\u2654": "Apple Symbols", "\u2713": "Zapf Dingbats"},
+    "Marker Felt": {"\u05d0": 64.05, "\u2654": "Menlo", "\u2713": "Zapf Dingbats"},
 }
 # The width of a text in the system font, which has its own shapes for small text, and the height of a line.
 SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
@@ -65,7 +71,7 @@ READ = """([same, unlisted, characters, system, lines, halves, units, ink]) => {
   for (const [one, other] of Object.entries(same)) r.same[one] = [one, other].map((font) => wide(font, "Hamburgefonstiv 0123"));
   for (const name of unlisted) r.unlisted[name] = [name, "No Such Font"].map((family) => wide(`100px '${family}'`, "Hamburgefonstiv 0123"));
   for (const [base, letters] of Object.entries(characters)) for (const [letter, font] of Object.entries(letters))
-    r.characters[`${base} ${letter}`] = [base, font].map((family) => wide(`100px '${family}'`, letter));
+    r.characters[`${base} ${letter}`] = [base, font].map((family) => family.length ? wide(`100px '${family}'`, letter) : family);
   for (const font of system) r.system[font] = wide(`${font} system-ui`, "Hamburgefonstiv 0123");
   for (const font of lines) {
     const line = document.createElement("p");
