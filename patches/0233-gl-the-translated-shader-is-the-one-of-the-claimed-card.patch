@@ -364,6 +364,27 @@ index 14fa99f5ed..7f54031831 100644
      ShaderProgramManager *mResourceManager;
  };
  
+diff --git a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+index b583db6e2c..10bac8c195 100644
+--- a/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
++++ b/third_party/angle/src/libANGLE/renderer/gl/renderergl_utils.cpp
+@@ -2547,10 +2547,14 @@ void InitializeFeatures(const FunctionsGL *functions, angle::FeaturesGL *feature
+     // (http://crbug.com/586988689) and on Mesa >= 25.0 (or unknown Mesa version) due to a driver
+     // shader linking bug with sample-qualified varyings (http://crbug.com/594075916).
+     // TODO(crbug.com/594075916): Add an upper Mesa version bound once an upstream fix lands.
++    // AliasMode (0233): Chrome has the extension with every card of Direct3D 11 and Metal, so a
++    // profile that claims one of those keeps it.
++    const GLint claimedCard         = GetProfileLimit("APOSTATE_SHADER_TEXT_VENDOR");
++    const bool claimsAnotherBackend = claimedCard > 0 && claimedCard < 0x10000;
+     ANGLE_FEATURE_CONDITION(
+         features, disableShaderMultisampleInterpolation,
+-        isPowerVR ||
+-            (isMesa && (mesaVersion[0] == 0 || mesaVersion >= (std::array<int, 3>{25, 0, 0}))));
++        isPowerVR || (isMesa && !claimsAnotherBackend &&
++                      (mesaVersion[0] == 0 || mesaVersion >= (std::array<int, 3>{25, 0, 0}))));
+ 
+     ANGLE_FEATURE_CONDITION(
+         features, disableSemaphoreFd,
 diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
 index f7454c18c9..b7a8c8af8b 100644
 --- a/ui/gl/angle_platform_impl.cc
