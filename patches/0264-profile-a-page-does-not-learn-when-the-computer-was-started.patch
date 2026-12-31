@@ -18,7 +18,8 @@ outside of the window, wake on whole seconds of the same clock. The time of day
 at such a moment, modulo a second, was the same in all profiles too, such as
 783.3 ms. These seconds now count from the start of the claimed computer, and so
 do the 64 ticks per second of the timers of a call. All pages of a browser still
-wake together.
+wake together. The pictures of a computer without a monitor, which has no clock
+to draw them by, start from there as well.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
 index bb573ca..546c979 100644
@@ -155,6 +156,31 @@ index 23d04b1..406e90a 100644
        "fingerprint-webrtc-ip",
        // Read in the network service, where it decides whether WebRTC's UDP
        // sockets are relayed through the configured proxy, sent directly, or
+diff --git a/components/viz/common/frame_sinks/delay_based_time_source.cc b/components/viz/common/frame_sinks/delay_based_time_source.cc
+index 19b7132..3ce244e 100644
+--- a/components/viz/common/frame_sinks/delay_based_time_source.cc
++++ b/components/viz/common/frame_sinks/delay_based_time_source.cc
+@@ -9,6 +9,7 @@
+ #include <cstdint>
+ #include <string>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+@@ -27,7 +28,11 @@ DelayBasedTimeSource::DelayBasedTimeSource(
+     base::SingleThreadTaskRunner* task_runner)
+     : client_(nullptr),
+       active_(false),
+-      timebase_(base::TimeTicks()),
++      // AliasMode (0264): a computer without a monitor draws on a grid that
++      // starts here. From TimeTicks() on it told a page the start of this
++      // computer, modulo one picture.
++      timebase_(base::TimeTicks() -
++                base::apostate::TimeSinceComputerStart(base::TimeTicks())),
+       interval_(BeginFrameArgs::DefaultInterval()),
+       last_tick_time_(base::TimeTicks() - interval_),
+       task_runner_(task_runner),
 diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
 index 13a7107..ac918f9 100644
 --- a/gpu/command_buffer/service/dawn_instance.cc

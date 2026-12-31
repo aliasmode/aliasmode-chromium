@@ -1,6 +1,7 @@
 """A page does not learn when the computer was started (0264, 0266).
 
 The timers of a hidden frame wake on whole seconds of the same clock, so the time of day at which they wake tells it too.
+So do the pictures of a computer without a monitor, one every 16.666 ms.
 
 Three clocks of a page count from that moment: the time of a picture that arrives over a call, the timestamps of WebGPU
 and, on Linux, the timestamp query of WebGL. The time of day minus such a clock is one exact moment for all profiles of
@@ -156,9 +157,9 @@ WAKES = r"""() => new Promise((done) => {
 })"""
 
 
-def _apart(one, other):
-    """How far two moments are from each other within a second, in milliseconds."""
-    return abs((one - other + 500) % 1000 - 500)
+def _apart(one, other, grid=1000):
+    """How far two moments are from each other within a second, or another step of a grid, in milliseconds."""
+    return abs((one - other + grid / 2) % grid - grid / 2)
 
 
 def test_the_timers_of_a_hidden_frame_do_not_tell_it(server, binary, record, tmp_path):
@@ -176,3 +177,29 @@ def test_the_timers_of_a_hidden_frame_do_not_tell_it(server, binary, record, tmp
         assert statistics.median(_apart(wake, wakes[0]) for wake in wakes) < 20, f"{name}: the timers still wake on a grid of whole seconds"
     middle = {name: sorted(wakes, key=lambda wake: wake % 1000)[len(wakes) // 2] for name, wakes in record.items()}
     assert max(_apart(middle["first"], middle[name]) for name in ("again", "other")) > 5, "the starts share one part of the second"
+
+
+# The time of day of each picture that a page draws.
+PICTURES = """() => new Promise((done) => {
+    const seen = [], next = (now) => {
+        seen.push(performance.timeOrigin + now);
+        if (seen.length < 60) requestAnimationFrame(next); else done(seen.slice(20));
+    };
+    requestAnimationFrame(next);
+})"""
+
+
+def test_the_pictures_of_a_computer_without_a_monitor_do_not_tell_it(server, binary, record, tmp_path):
+    """Chrome draws them on a grid of 16.666 ms, and without a monitor nothing but the browser says where it starts."""
+    from playwright.sync_api import sync_playwright
+
+    grid = 16.666
+    with sync_playwright() as playwright:
+        for seed in ("42", "43", "44", "45"):
+            context = playwright.chromium.launch_persistent_context(str(tmp_path / seed), executable_path=binary, headless=True, args=harness.switches(harness.Launch("windows", seed)))
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            pictures = page.evaluate(PICTURES)
+            context.close()
+            record[seed] = pictures[0] + statistics.median((picture - pictures[0] + grid / 2) % grid - grid / 2 for picture in pictures)
+    assert max(_apart(record["42"], record[seed], grid) for seed in ("43", "44", "45")) > 0.5, "the starts share one part of a picture's time"

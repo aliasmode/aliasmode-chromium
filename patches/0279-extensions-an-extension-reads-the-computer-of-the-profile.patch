@@ -11,7 +11,8 @@ the start that a page sees (0264), with a small load of the profile's own. The
 memory is the one that V8 sizes its heap for (0236), and as much of it is free
 as on the host, less a share of the profile's own. The store and the updates of
 extensions get the claimed system too; the component updater keeps the host's,
-because its files run there.
+because its files run there. The memory that an update request names is the
+claimed one in both.
 
 diff --git a/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc b/chrome/browser/extensions/api/runtime/chrome_runtime_api_delegate.cc
 index 1512120..9ed8306 100644
@@ -49,6 +50,33 @@ index 1512120..9ed8306 100644
    }
  
    return true;
+diff --git a/components/update_client/protocol_serializer.cc b/components/update_client/protocol_serializer.cc
+index 98db35f..baae0bc 100644
+--- a/components/update_client/protocol_serializer.cc
++++ b/components/update_client/protocol_serializer.cc
+@@ -11,6 +11,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/byte_size.h"
+ #include "base/check.h"
+ #include "base/containers/flat_map.h"
+@@ -45,8 +46,12 @@ namespace {
+ 
+ // Returns the amount of physical memory in GB, rounded to the nearest GB.
+ int GetPhysicalMemoryGB() {
+-  return base::ClampRound(
+-      base::SysInfo::AmountOfTotalPhysicalMemory().InGiBF());
++  // AliasMode (0279): every profile of a computer named the same number here.
++  const auto* profile = base::apostate::Profile::Get();
++  const base::ByteSize memory =
++      profile ? base::ByteSize(profile->ReportedMemory())
++              : base::SysInfo::AmountOfTotalPhysicalMemory();
++  return base::ClampRound(memory.InGiBF());
+ }
+ 
+ std::string GetOSVersion() {
 diff --git a/components/update_client/update_query_params.cc b/components/update_client/update_query_params.cc
 index c0cab3f..ac42485 100644
 --- a/components/update_client/update_query_params.cc
