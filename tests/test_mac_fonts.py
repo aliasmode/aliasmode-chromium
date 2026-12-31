@@ -59,7 +59,7 @@ STYLES = {
     "300 italic 100px Helvetica": {"\u18b2": 73.2}, "bold italic 100px Helvetica": {"\u2706": 78.9, "\u04fa": 51.04},
     "900 100px Helvetica": {"\u2095": 43.46}, "italic 100px 'Courier New'": {"\u2706": 78.9},
     "bold 100px 'Snell Roundhand'": {"\u2604": 65.86}, "900 100px system-ui": {"\u0180": 61.1},
-    "italic 100px system-ui": {"\u0191": 100}, "bold 100px Page": {"\u254c": 60.2}, "italic 100px Page": {"\u2680": 60.2},
+    "bold 100px Page": {"\u254c": 60.2}, "italic 100px Page": {"\u2680": 60.2},
     # Chinese letters beside the system font are smaller, and those of small text less so.
     "16px system-ui": {"\u4e2d": 15.88}, "bold 100px system-ui": {"\u4e2d": 94.36},
     # The face of a hidden font for each weight.
@@ -186,6 +186,19 @@ def test_the_style_of_a_font_decides_which_font_has_a_character(page, record):
     wrong = {f"{font} U+{ord(letter):04X}": (record[font][letter], width) for font, letters in STYLES.items() for letter, width in letters.items()
              if record[font][letter] != pytest.approx(width, abs=0.02)}
     assert not wrong
+
+
+# macOS lists the fonts beside its system font once, for the first text that needs one. Only the upright system font has
+# U+0191 and U+A730.
+@pytest.mark.parametrize("first, widths", [("100px system-ui", [100, 100]), ("italic 100px system-ui", [61.1, 40.36])], ids=["upright", "slanted"])
+def test_the_first_text_decides_which_fonts_slanted_system_text_gets(page, record, first, widths):
+    record["widths"] = page.evaluate("""(first) => {
+      const text = document.createElement("canvas").getContext("2d");
+      const width = (font, letter) => { text.font = font; return text.measureText(letter).width; };
+      width(first, "\u16a0");
+      return ["\u0191", "\ua730"].map((letter) => width("italic 100px system-ui", letter));
+    }""", first)
+    assert record["widths"] == pytest.approx(widths, abs=0.05)
 
 
 def test_a_mac_remembers_one_font_for_all_ideographs(page, record):
