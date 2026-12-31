@@ -34,18 +34,21 @@ def test_a_picture_of_the_whole_page_leaves_no_trace(binary, server, record, tmp
             page = context.pages[0]
             page.goto(f"{server.origin}/whole-page-picture.html")
             page.wait_for_timeout(800)
+            window = page.screenshot()
             before = page.evaluate("[seen.splice(0).length, numbers(), innerWidth - document.documentElement.clientWidth, devicePixelRatio]")
             pictures = []
             for _ in range(2):
                 pictures.append(image.open(io.BytesIO(page.screenshot(full_page=True))).convert("RGB"))
                 page.wait_for_timeout(500)
             record.update(before=before, seen=page.evaluate("seen"), after=page.evaluate("numbers()"), sizes=[p.size for p in pictures])
+            same_window = page.screenshot() == window
         finally:
             context.close()
     assert before[0] > 0
     assert record["seen"] == []
     assert record["after"] == before[1]
-    # The picture shows the whole page, and no scroll bar of the window lies over it.
+    assert same_window, "the window looks different after the pictures"
+    # The picture shows the whole page, and no scroll bar of the window, of an element or of a frame lies over it.
     for picture in pictures:
         assert [round(length / before[3]) for length in picture.size] == [1600, 3000]
         for y in range(picture.height):

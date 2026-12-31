@@ -7,8 +7,8 @@ loaded again, so clientWidth grew by 15. It got the size 1x1 and back, with resi
 events and media queries. The free area of the screen became the whole screen, with
 two change events of window.screen.
 
-The scroll bars of the window stay in the layout and are only not painted into the
-picture, so the 1x1 step, which was there to remove them, is not needed. An
+All scroll bars stay in the layout and are only not painted into the picture, so
+the 1x1 step, which was there to remove them, is not needed. An
 emulation that does not name a screen keeps the free area. The page keeps its exact
 size while a picture is made: at a scale of 125% its size in DIPs, rounded, was one
 pixel larger.
@@ -20,7 +20,7 @@ it lost blur and visibilitychange, and right after window.open() it already read
 of a page is still running.
 
 diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
-index 3a6b092..e78b888 100644
+index 3a6b092..ece5ccb 100644
 --- a/content/browser/devtools/protocol/page_handler.cc
 +++ b/content/browser/devtools/protocol/page_handler.cc
 @@ -1621,21 +1621,11 @@ void PageHandler::CaptureScreenshot(
@@ -30,8 +30,8 @@ index 3a6b092..e78b888 100644
 -    // Hiding scrollbar is needed to avoid scrollbar artefacts on the
 -    // screenshot. Details: https://crbug.com/1003629.
 -    modified_web_prefs.hide_scrollbars = true;
-+    // Apostate: this also keeps the scroll bars of the window out of the
-+    // picture. hide_scrollbars would take them out of the page.
++    // Apostate: this also keeps all scroll bars out of the picture.
++    // hide_scrollbars would take them out of the page.
      modified_web_prefs.record_whole_document = true;
      host_->render_view_host()->GetDelegate()->SetWebPreferences(
          modified_web_prefs);
@@ -300,6 +300,20 @@ index 49f21ce..9a12220 100644
    gfx::Size original_visible_viewport_size_;
    gfx::Rect original_view_screen_rect_;
    gfx::Rect original_window_screen_rect_;
+diff --git a/third_party/blink/renderer/core/frame/settings.json5 b/third_party/blink/renderer/core/frame/settings.json5
+index 2f3c04b..d033043 100644
+--- a/third_party/blink/renderer/core/frame/settings.json5
++++ b/third_party/blink/renderer/core/frame/settings.json5
+@@ -536,7 +536,8 @@
+     {
+       name: "mainFrameClipsContent",
+       initial: true,
+-      invalidate: ["ViewportPaintProperties"],
++      // Apostate: "Paint" for the scroll bars, see ScrollableAreaPainter.
++      invalidate: ["ViewportPaintProperties", "Paint"],
+     },
+ 
+     // For android.webkit.WebSettings.setUseWideViewport()
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 index 16436fe..e061703 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
@@ -392,7 +406,7 @@ index a472731..f0feefc 100644
        RETURN_SCROLLBAR_MODE(mojom::blink::ScrollbarMode::kAlwaysOff);
      }
 diff --git a/third_party/blink/renderer/core/paint/scrollable_area_painter.cc b/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
-index 635a05e..037de01 100644
+index 635a05e..77de0c8 100644
 --- a/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
 +++ b/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
 @@ -6,6 +6,8 @@
@@ -404,15 +418,36 @@ index 635a05e..037de01 100644
  #include "third_party/blink/renderer/core/frame/visual_viewport.h"
  #include "third_party/blink/renderer/core/layout/custom_scrollbar.h"
  #include "third_party/blink/renderer/core/layout/layout_view.h"
-@@ -229,6 +231,11 @@ bool ScrollableAreaPainter::PaintOverflowControls(
-   if (box.Style().Visibility() != EVisibility::kVisible) {
-     return false;
+@@ -285,18 +287,21 @@ bool ScrollableAreaPainter::PaintOverflowControls(
+                                           box, DisplayItem::kOverflowControls);
    }
-+  // Apostate: a picture of the whole page is no window with scroll bars.
-+  if (IsA<LayoutView>(box) && box.GetFrame()->IsOutermostMainFrame() &&
-+      !box.GetFrame()->GetSettings()->GetMainFrameClipsContent()) {
-+    return false;
+ 
+-  if (scrollable_area_.HorizontalScrollbar()) {
+-    PaintScrollbar(paint_info, *scrollable_area_.HorizontalScrollbar(),
+-                   paint_offset, paint_info.GetCullRect());
+-  }
+-  if (scrollable_area_.VerticalScrollbar()) {
+-    PaintScrollbar(paint_info, *scrollable_area_.VerticalScrollbar(),
+-                   paint_offset, paint_info.GetCullRect());
+-  }
++  // Apostate: a picture of the whole page shows no scroll bars.
++  if (box.GetFrame()->GetSettings()->GetMainFrameClipsContent()) {
++    if (scrollable_area_.HorizontalScrollbar()) {
++      PaintScrollbar(paint_info, *scrollable_area_.HorizontalScrollbar(),
++                     paint_offset, paint_info.GetCullRect());
++    }
++    if (scrollable_area_.VerticalScrollbar()) {
++      PaintScrollbar(paint_info, *scrollable_area_.VerticalScrollbar(),
++                     paint_offset, paint_info.GetCullRect());
++    }
+ 
+-  // We fill our scroll corner with white if we have a scrollbar that doesn't
+-  // run all the way up to the edge of the box.
+-  PaintScrollCorner(paint_info, paint_offset, paint_info.GetCullRect());
++    // We fill our scroll corner with white if we have a scrollbar that doesn't
++    // run all the way up to the edge of the box.
++    PaintScrollCorner(paint_info, paint_offset, paint_info.GetCullRect());
 +  }
  
-   // Overflow controls are painted in the following paint phases:
-   // - Overlay overflow controls of self-painting layers or reordered overlay
+   // Paint our resizer last, since it sits on top of the scroll corner.
+   PaintResizer(paint_info, paint_offset, paint_info.GetCullRect());
