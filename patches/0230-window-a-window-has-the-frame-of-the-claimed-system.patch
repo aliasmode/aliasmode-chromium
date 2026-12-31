@@ -276,7 +276,7 @@ index 16704c5554..c3880ba3e9 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb32b6..ca3a2812b9 100644
+index 26da8715f9..5942143f02 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,11 @@
@@ -311,7 +311,7 @@ index ba9beb32b6..ca3a2812b9 100644
  // static
  std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
      const Display& display,
-@@ -60,6 +77,90 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -70,6 +87,90 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  

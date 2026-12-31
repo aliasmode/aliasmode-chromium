@@ -664,7 +664,8 @@ def wayland():
 @pytest.mark.skipif(not shutil.which("sway"), reason="starts a Wayland desktop (sway)")
 @pytest.mark.parametrize("system", SYSTEMS)
 def test_a_window_has_a_place_under_wayland(binary, server, tmp_path, record, system, wayland):
-    """No Wayland desktop tells a program where its windows are, and Chrome on Linux says 0,0 (0297)."""
+    """No Wayland desktop tells a program where its windows are, and Chrome on Linux says 0,0 (0297). Nor does it
+    tell about its bars: there the whole screen is free (0202)."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
@@ -674,6 +675,8 @@ def test_a_window_has_a_place_under_wayland(binary, server, tmp_path, record, sy
                   "--window-size=900,600", "--window-position=120,60", "--force-device-scale-factor=1"])
         page = context.pages[0]
         page.goto(f"{server.origin}/frame.html")
+        record["bars"] = page.evaluate("[screen.availLeft, screen.availTop, screen.width - screen.availWidth, screen.height - screen.availHeight]")
+        assert any(record["bars"]) == (system != "linux"), record["bars"]
         with page.expect_popup() as opening:
             page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=300,top=200')")
         popup = opening.value
