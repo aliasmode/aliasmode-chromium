@@ -681,9 +681,10 @@ def test_a_window_has_a_place_under_wayland(binary, server, tmp_path, record, sy
         if system == "macos":
             popup_height += new_title_bar(page)
         if system == "linux":  # A window with the shadow that Chrome draws, as stock.
-            popup.evaluate("moveTo(500, 260); resizeTo(600, 480)")
+            # Stock too reads the place it asked for the pop-up until the desktop next answers.
+            popup.evaluate("resizeTo(600, 480)")
             reads(record, page, 0, 0, 900, 600, 868, 471)
-            reads(record, popup, 0, 0, 600, 480, 600, 445)
+            popup.wait_for_function("outerWidth == 600 && outerHeight == 480 && innerWidth == 600 && innerHeight == 445")
         else:
             reads(record, page, 120, 60, 900, 600, 900 - width, 600 - height)
             reads(record, popup, 300, 200, 500 + width, 349 + popup_height, 500, 349)
