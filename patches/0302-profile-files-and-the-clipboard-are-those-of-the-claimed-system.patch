@@ -1,0 +1,653 @@
+Subject: [PATCH] profile: files and the clipboard are those of the claimed system
+
+A profile that claims another system than the computer's still took two things
+from the computer. The type of a chosen or dropped file came from the computer's
+own file types: on a Linux computer a Windows profile read application/zip for a
+ZIP (Windows: application/x-zip-compressed), text/vnd.trolltech.linguist for a
+.ts file and image/heif for a .heic file. And pasted rich text had the frame of
+the computer's clipboard, or none, where Chrome on Windows gives a page
+<html><body><!--StartFragment--> around it and Chrome on macOS
+<meta charset='utf-8'> before it.
+
+Such a profile now asks a table of the claimed system's types (Windows 11,
+macOS 15, a Linux desktop) instead of the computer, and reads pasted HTML in the
+frame of the claimed system. The computer's clipboard stays as it is, and a
+profile of the computer's own system reads as before.
+
+diff --git a/content/browser/renderer_host/clipboard_host_impl.cc b/content/browser/renderer_host/clipboard_host_impl.cc
+index db2d017..dc74e87 100644
+--- a/content/browser/renderer_host/clipboard_host_impl.cc
++++ b/content/browser/renderer_host/clipboard_host_impl.cc
+@@ -10,6 +10,7 @@
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/containers/fixed_flat_set.h"
+ #include "base/containers/flat_set.h"
+ #include "base/files/file_path.h"
+@@ -72,6 +73,63 @@ namespace content {
+ 
+ namespace {
+ 
++// What Chrome puts around the HTML it copies, as a page of that system reads
++// it.
++constexpr std::u16string_view kWindowsHtmlStart =
++    u"<html>\r\n<body>\r\n<!--StartFragment-->";
++constexpr std::u16string_view kWindowsHtmlEnd =
++    u"<!--EndFragment-->\r\n</body>\r\n</html>";
++constexpr std::u16string_view kMacHtmlStart = u"<meta charset='utf-8'>";
++
++#if BUILDFLAG(IS_WIN)
++constexpr std::string_view kThisSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++constexpr std::string_view kThisSystem = "macOS";
++#else
++constexpr std::string_view kThisSystem = "Linux";
++#endif
++
++// A page that is told another system reads the clipboard's HTML framed as on
++// that system: this computer's frame would name it. The clipboard itself stays
++// as it is, for the other programs.
++void FrameHtmlAsClaimedSystem(std::u16string& markup,
++                              uint32_t& fragment_start,
++                              uint32_t& fragment_end) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (markup.empty() || !profile || !profile->ua_platform() ||
++      *profile->ua_platform() == kThisSystem) {
++    return;
++  }
++  std::u16string_view copied = markup;
++#if BUILDFLAG(IS_WIN)
++  // Another program's HTML has its own frame and stays.
++  if (!copied.starts_with(kWindowsHtmlStart) ||
++      !copied.ends_with(kWindowsHtmlEnd)) {
++    return;
++  }
++  copied.remove_prefix(kWindowsHtmlStart.size());
++  copied.remove_suffix(kWindowsHtmlEnd.size());
++#elif BUILDFLAG(IS_MAC)
++  if (copied.starts_with(kMacHtmlStart)) {
++    copied.remove_prefix(kMacHtmlStart.size());
++  }
++#endif
++  std::u16string framed;
++  uint32_t start = 0;
++  if (*profile->ua_platform() == "Windows") {
++    framed = base::StrCat({kWindowsHtmlStart, copied, kWindowsHtmlEnd});
++    start = kWindowsHtmlStart.size();
++  } else if (*profile->ua_platform() == "macOS") {
++    framed = base::StrCat({kMacHtmlStart, copied});
++  } else {
++    framed = copied;
++  }
++  fragment_start = start;
++  fragment_end = *profile->ua_platform() == "Windows" ? start + copied.size()
++                                                      : framed.size();
++  markup = std::move(framed);
++}
++
+ class FrameClipboardContext : public ClipboardHostImpl::Context {
+  public:
+   explicit FrameClipboardContext(RenderFrameHost& render_frame_host)
+@@ -589,6 +647,7 @@ void ClipboardHostImpl::OnReadHtml(ui::ClipboardBuffer clipboard_buffer,
+                                    GURL src_url,
+                                    uint32_t fragment_start,
+                                    uint32_t fragment_end) {
++  FrameHtmlAsClaimedSystem(markup, fragment_start, fragment_end);
+   ClipboardPasteData clipboard_paste_data;
+   clipboard_paste_data.html = std::move(markup);
+ 
+diff --git a/net/base/mime_util.cc b/net/base/mime_util.cc
+index ea16947..cb4438a 100644
+--- a/net/base/mime_util.cc
++++ b/net/base/mime_util.cc
+@@ -13,6 +13,7 @@
+ #include <type_traits>
+ #include <unordered_set>
+ 
++#include "base/apostate/profile.h"
+ #include "base/base64.h"
+ #include "base/check_op.h"
+ #include "base/containers/span.h"
+@@ -269,9 +270,8 @@ static const MimeInfo kSecondaryMappings[] = {
+ };
+ 
+ // Finds mime type of |ext| from |mappings|.
+-template <size_t num_mappings>
+ static std::optional<std::string_view> FindMimeType(
+-    const MimeInfo (&mappings)[num_mappings],
++    base::span<const MimeInfo> mappings,
+     const std::string& ext) {
+   for (const auto& mapping : mappings) {
+     for (std::string_view extension :
+@@ -285,6 +285,35 @@ static std::optional<std::string_view> FindMimeType(
+   return std::nullopt;
+ }
+ 
++#include "net/base/mime_util_claimed_types.inc"
++
++// The system this build runs on, as a profile names it.
++#if BUILDFLAG(IS_WIN)
++constexpr std::string_view kThisSystem = "Windows";
++#elif BUILDFLAG(IS_MAC)
++constexpr std::string_view kThisSystem = "macOS";
++#else
++constexpr std::string_view kThisSystem = "Linux";
++#endif
++
++// The types of the system a profile claims, when it is another one than this
++// computer's; empty without such a claim. Asking this computer would name it in
++// File.type and in the type of an upload.
++static base::span<const MimeInfo> ClaimedSystemMappings() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform() ||
++      *profile->ua_platform() == kThisSystem) {
++    return {};
++  }
++  if (*profile->ua_platform() == "Windows") {
++    return kClaimedWindowsMappings;
++  }
++  if (*profile->ua_platform() == "macOS") {
++    return kClaimedMacMappings;
++  }
++  return kClaimedLinuxMappings;
++}
++
+ static base::FilePath::StringType StringToFilePathStringType(
+     std::string_view string_piece) {
+ #if BUILDFLAG(IS_WIN)
+@@ -391,8 +420,17 @@ bool MimeUtil::GetMimeTypeFromExtensionHelper(
+     return true;
+   }
+ 
+-  if (include_platform_types && GetPlatformMimeTypeFromExtension(ext, result))
+-    return true;
++  if (include_platform_types) {
++    const base::span<const MimeInfo> claimed = ClaimedSystemMappings();
++    if (claimed.empty()) {
++      if (GetPlatformMimeTypeFromExtension(ext, result)) {
++        return true;
++      }
++    } else if ((mime_type = FindMimeType(claimed, ext_narrow_str))) {
++      *result = mime_type.value();
++      return true;
++    }
++  }
+ 
+   mime_type = FindMimeType(kSecondaryMappings, ext_narrow_str);
+   if (mime_type) {
+diff --git a/net/base/mime_util_claimed_types.inc b/net/base/mime_util_claimed_types.inc
+new file mode 100644
+index 0000000..cbae5b3
+--- /dev/null
++++ b/net/base/mime_util_claimed_types.inc
+@@ -0,0 +1,468 @@
++// The file types of a claimed system, by file name ending: only where the system
++// says something else than the browser's own lists. Read from Windows 11, from
++// macOS 15 and from a Linux computer with shared-mime-info.
++
++constexpr MimeInfo kClaimedWindowsMappings[] = {
++    {"image/3FR", "3fr"},
++    {"video/3gpp2", "3g2,3gp2"},
++    {"video/3gpp", "3gp,3gpp"},
++    {"application/x-compressed",
++     "7z,bz2,cpio,mtree,nupkg,rar,tbz2,tgz,txz,tzst,uu,xar,xz,zst"},
++    {"audio/vnd.dlna.adts", "aac,adt,adts"},
++    {"audio/vnd.dolby.dd-raw", "ac3"},
++    {"application/windows-accountpicture", "accountpicture-ms"},
++    {"audio/aiff", "aif,aifc,aiff"},
++    {"application/windows-appcontent+xml", "appcontent-ms"},
++    {"application/x-ms-application", "application"},
++    {"image/ARI", "ari"},
++    {"image/ARW", "arw"},
++    {"video/x-ms-asf", "asf,asx"},
++    {"audio/basic", "au,snd"},
++    {"video/avi", "avi"},
++    {"image/BAY", "bay"},
++    {"image/CAP", "cap"},
++    {"application/vnd.ms-pki.seccat", "cat"},
++    {"application/x-x509-ca-cert", "cer,crt,der"},
++    {"text/x-ms-contact", "contact"},
++    {"image/CR2", "cr2"},
++    {"image/CR3", "cr3"},
++    {"application/pkix-crl", "crl"},
++    {"image/CRW", "crw"},
++    {"image/DCR", "dcr"},
++    {"image/DCS", "dcs"},
++    {"image/vnd.ms-dds", "dds"},
++    {"image/bmp", "dib"},
++    {"application/x-msdownload", "dll,exe"},
++    {"image/DNG", "dng"},
++    {"image/DRF", "drf"},
++    {"application/x-dtcp1", "dtcp-ip"},
++    {"video/x-ms-dvr", "dvr-ms"},
++    {"audio/ec3", "ec3"},
++    {"image/EIP", "eip"},
++    {"image/x-emf", "emf"},
++    {"image/ERF", "erf"},
++    {"image/FFF", "fff"},
++    {"application/fractals", "fif"},
++    {"audio/x-flac", "flac"},
++    {"text/x-ms-group", "group"},
++    {"application/x-gzip", "gz"},
++    {"application/mac-binhex40", "hqx"},
++    {"application/hta", "hta"},
++    {"text/x-component", "htc"},
++    {"image/IIQ", "iiq"},
++    {"image/jpeg", "jpe"},
++    {"image/JXL", "jxl"},
++    {"image/vnd.ms-photo", "jxr,wdp"},
++    {"image/K25", "k25"},
++    {"image/KDC", "kdc"},
++    {"application/x-latex", "latex"},
++    {"application/windows-library+xml", "library-ms"},
++    {"audio/l16", "lpcm"},
++    {"video/mpeg", "m1v,m2v,mod,mp2v,mpe,mpeg,mpg,mpv2,tod"},
++    {"video/vnd.dlna.mpeg-tts", "m2t,m2ts,mts,ts,tts"},
++    {"audio/x-mpegurl", "m3u"},
++    {"audio/mp4", "m4a"},
++    {"video/mp4", "m4v,mp4v"},
++    {"application/x-troff-man", "man"},
++    {"image/MEF", "mef"},
++    {"message/rfc822", "mht,mhtml"},
++    {"audio/mid", "mid,midi,rmi"},
++    {"audio/x-matroska", "mka"},
++    {"video/x-matroska", "mkv"},
++    {"image/MOS", "mos"},
++    {"video/quicktime", "mov"},
++    {"audio/mpeg", "mp2,mpa"},
++    {"image/MRW", "mrw"},
++    {"application/epub+zip", "msepub"},
++    {"image/NEF", "nef"},
++    {"image/NRW", "nrw"},
++    {"video/ogg", "ogm,ogx"},
++    {"image/ORF", "orf"},
++    {"image/ORI", "ori"},
++    {"application/opensearchdescription+xml", "osdx"},
++    {"application/pkcs10", "p10"},
++    {"application/x-pkcs12", "p12,pfx"},
++    {"application/x-pkcs7-certificates", "p7b,spc"},
++    {"application/pkcs7-mime", "p7c,p7m"},
++    {"application/x-pkcs7-certreqresp", "p7r"},
++    {"application/pkcs7-signature", "p7s"},
++    {"image/PEF", "pef"},
++    {"application/vnd.ms-pki.pko", "pko"},
++    {"application/pics-rules", "prf"},
++    {"application/PowerShell", "psc1"},
++    {"image/PTX", "ptx"},
++    {"image/PXN", "pxn"},
++    {"image/RAF", "raf"},
++    {"application/rat-file", "rat"},
++    {"image/RAW", "raw"},
++    {"image/RW2", "rw2"},
++    {"image/RWL", "rwl"},
++    {"text/scriptlet", "sct,wsc"},
++    {"application/windows-search-connector+xml", "searchconnector-ms"},
++    {"application/x-stuffit", "sit"},
++    {"image/SR2", "sr2"},
++    {"image/SRW", "srw"},
++    {"application/vnd.ms-pki.certstore", "sst"},
++    {"application/x-tar", "tar"},
++    {"video/vnd.dece.mp4", "uvu"},
++    {"text/x-vcard", "vcf"},
++    {"audio/wav", "wav"},
++    {"audio/x-ms-wax", "wax"},
++    {"audio/webm", "weba"},
++    {"application/x-mswebsite", "website"},
++    {"video/x-ms-wm", "wm"},
++    {"audio/x-ms-wma", "wma"},
++    {"application/x-ms-wmd", "wmd"},
++    {"image/x-wmf", "wmf"},
++    {"video/x-ms-wmv", "wmv"},
++    {"video/x-ms-wmx", "wmx"},
++    {"application/x-ms-wmz", "wmz"},
++    {"application/vnd.ms-wpl", "wpl"},
++    {"video/x-ms-wvx", "wvx"},
++    {"image/X3F", "x3f"},
++    {"application/xaml+xml", "xaml"},
++    {"application/x-ms-xbap", "xbap"},
++    {"text/xml", "xrm-ms"},
++    {"application/x-compress", "z"},
++    {"application/x-zip-compressed", "zip"},
++};
++
++constexpr MimeInfo kClaimedMacMappings[] = {
++    {"video/3gpp2", "3g2,3gp2"},
++    {"video/3gpp", "3gp,3gpp"},
++    {"application/x-7z-compressed", "7z"},
++    {"audio/audible", "aa"},
++    {"audio/aac", "aac"},
++    {"audio/vnd.audible.aax", "aax"},
++    {"audio/ac3", "ac3"},
++    {"audio/aiff", "aif,aiff"},
++    {"audio/amr", "amr"},
++    {"video/x-ms-asf", "asf"},
++    {"video/x-ms-asx", "asx"},
++    {"audio/basic", "au,snd"},
++    {"video/avi", "avi"},
++    {"application/macbinary", "bin"},
++    {"application/x-bzip2", "bz,bz2"},
++    {"application/dicom", "dcm"},
++    {"application/x-x509-ca-cert", "der,pem"},
++    {"image/bmp", "dib"},
++    {"video/x-dv", "dif,dv"},
++    {"application/x-msdownload", "dll,exe"},
++    {"application/x-apple-diskimage", "dmg,img"},
++    {"image/x-adobe-dng", "dng"},
++    {"application/vnd.ms-word.document.macroenabled.12", "docm"},
++    {"application/vnd.ms-word.template.macroenabled.12", "dotm"},
++    {"application/vnd.openxmlformats-officedocument.wordprocessingml.template",
++     "dotx"},
++    {"video/x-flv", "f4a,f4b,f4v,flv"},
++    {"video/flc", "fli"},
++    {"application/x-gzip", "gz"},
++    {"image/heic", "heic"},
++    {"image/heic-sequence", "heics"},
++    {"image/heif", "heif"},
++    {"image/heif-sequence", "heifs"},
++    {"application/mac-binhex40", "hqx"},
++    {"image/vnd.microsoft.icon", "ico"},
++    {"image/jp2", "j2k,jp2,jpx"},
++    {"application/java-archive", "jar"},
++    {"application/x-java-jnlp-file", "jnlp"},
++    {"application/x-iwork-keynote-sffkey", "key"},
++    {"video/mpeg2", "m2v"},
++    {"audio/mpegurl", "m3u,m3u8"},
++    {"audio/x-m4r", "m4r"},
++    {"audio/midi", "mid,midi"},
++    {"video/quicktime", "mov,qt"},
++    {"audio/mpeg", "mpga"},
++    {"application/mxf", "mxf"},
++    {"model/obj", "obj"},
++    {"application/vnd.oasis.opendocument.database", "odb"},
++    {"application/vnd.oasis.opendocument.chart", "odc"},
++    {"application/vnd.oasis.opendocument.formula", "odf"},
++    {"application/vnd.oasis.opendocument.graphics", "odg"},
++    {"application/vnd.oasis.opendocument.image", "odi"},
++    {"application/vnd.oasis.opendocument.text-master", "odm"},
++    {"application/vnd.oasis.opendocument.presentation", "odp"},
++    {"application/vnd.oasis.opendocument.spreadsheet", "ods"},
++    {"application/vnd.oasis.opendocument.text", "odt"},
++    {"font/otf", "otf"},
++    {"application/vnd.oasis.opendocument.graphics-template", "otg"},
++    {"application/vnd.oasis.opendocument.text-web", "oth"},
++    {"application/vnd.oasis.opendocument.presentation-template", "otp"},
++    {"application/vnd.oasis.opendocument.spreadsheet-template", "ots"},
++    {"application/vnd.oasis.opendocument.text-template", "ott"},
++    {"application/x-pkcs12", "p12,pfx"},
++    {"application/x-iwork-pages-sffpages", "pages"},
++    {"image/pict", "pct,pic,pict"},
++    {"text/php", "php"},
++    {"text/x-perl-script", "pl,pm"},
++    {"audio/x-scpls", "pls"},
++    {"application/vnd.ms-powerpoint", "pot,pps"},
++    {"application/vnd.ms-powerpoint.template.macroenabled.12", "potm"},
++    {"application/vnd.openxmlformats-officedocument.presentationml.template",
++     "potx"},
++    {"application/vnd.ms-powerpoint.slideshow.macroenabled.12", "ppsm"},
++    {"application/vnd.openxmlformats-officedocument.presentationml.slideshow",
++     "ppsx"},
++    {"application/vnd.ms-powerpoint.presentation.macroenabled.12", "pptm"},
++    {"image/vnd.adobe.photoshop", "psd"},
++    {"text/x-python-script", "py"},
++    {"audio/vnd.rn-realaudio", "ra,ram"},
++    {"image/x-panasonic-raw", "raw"},
++    {"text/x-ruby-script", "rb"},
++    {"application/vnd.rn-realmedia", "rm"},
++    {"application/vnd.rn-realmedia-vbr", "rmvb"},
++    {"text/rtf", "rtf"},
++    {"application/x-stuffit", "sea,sit"},
++    {"application/x-stuffitx", "sitx"},
++    {"image/x-sony-sr2", "sr2"},
++    {"image/targa", "tga"},
++    {"text/tab-separated-values", "tsv"},
++    {"font/ttf", "ttf"},
++    {"model/vnd.usdz+zip", "usdz"},
++    {"text/x-uuencode", "uu"},
++    {"text/vcard", "vcard,vcf"},
++    {"text/x-vcalendar", "vcs"},
++    {"video/x-ms-wax", "wax"},
++    {"application/x-webarchive", "webarchive"},
++    {"video/x-ms-wm", "wm"},
++    {"video/x-ms-wma", "wma"},
++    {"video/x-ms-wmv", "wmv"},
++    {"video/x-ms-wmx", "wmx"},
++    {"video/x-ms-wvx", "wvx"},
++    {"application/vnd.ms-excel.sheet.binary.macroenabled.12", "xlsb"},
++    {"application/vnd.ms-excel.sheet.macroenabled.12", "xlsm"},
++    {"application/vnd.ms-excel", "xlt,xlw"},
++    {"application/vnd.ms-excel.template.macroenabled.12", "xltm"},
++    {"application/vnd.openxmlformats-officedocument.spreadsheetml.template",
++     "xltx"},
++    {"application/x-xz", "xz"},
++    {"application/x-yaml", "yaml,yml"},
++    {"application/x-compress", "z"},
++};
++
++constexpr MimeInfo kClaimedLinuxMappings[] = {
++    {"video/3gpp2", "3g2,3gp2"},
++    {"video/3gpp", "3gp,3gpp"},
++    {"application/x-7z-compressed", "7z"},
++    {"audio/aac", "aac"},
++    {"application/illustrator", "ai"},
++    {"audio/x-aiff", "aif,aiff"},
++    {"audio/AMR", "amr"},
++    {"application/x-arj", "arj"},
++    {"text/plain", "asc"},
++    {"text/x-ssa", "ass"},
++    {"video/vnd.avi", "avi"},
++    {"application/vnd.amazon.mobi8-ebook", "azw3"},
++    {"application/x-trash", "bak"},
++    {"text/x-basic", "bas"},
++    {"application/x-bat", "bat"},
++    {"application/x-bzip2", "bz2"},
++    {"text/x-csrc", "c"},
++    {"application/vnd.ms-cab-compressed", "cab"},
++    {"application/vnd.comicbook-rar", "cbr"},
++    {"application/vnd.comicbook+zip", "cbz"},
++    {"text/x-c++src", "cc,cpp,cxx"},
++    {"application/pkix-cert", "cer"},
++    {"application/vnd.ms-htmlhelp", "chm"},
++    {"application/x-java", "class"},
++    {"text/x-csharp", "cs"},
++    {"application/x-csh", "csh"},
++    {"image/x-win-bitmap", "cur"},
++    {"application/vnd.dart", "dart"},
++    {"application/dicom", "dcm"},
++    {"application/vnd.debian.binary-package", "deb"},
++    {"application/x-x509-ca-cert", "der,pem"},
++    {"text/x-patch", "diff"},
++    {"application/x-msdownload", "dll,exe"},
++    {"application/x-apple-diskimage", "dmg"},
++    {"application/vnd.ms-word.document.macroEnabled.12", "docm"},
++    {"application/msword-template", "dot"},
++    {"application/vnd.openxmlformats-officedocument.wordprocessingml.template",
++     "dotx"},
++    {"application/xml-dtd", "dtd"},
++    {"video/dv", "dv"},
++    {"image/vnd.dwg", "dwg"},
++    {"image/vnd.dxf", "dxf"},
++    {"image/x-eps", "eps"},
++    {"video/mp4", "f4v"},
++    {"application/x-fictionbook+xml", "fb2"},
++    {"application/x-fishscript", "fish"},
++    {"video/x-flv", "flv"},
++    {"model/gltf-binary", "glb"},
++    {"model/gltf+json", "gltf"},
++    {"text/x-go", "go"},
++    {"application/gpx+xml", "gpx"},
++    {"text/x-gradle", "gradle"},
++    {"text/x-chdr", "h"},
++    {"image/heif", "heic,heif"},
++    {"text/x-c++hdr", "hh,hpp,hxx"},
++    {"application/mac-binhex40", "hqx"},
++    {"text/x-component", "htc"},
++    {"image/x-icns", "icns"},
++    {"image/vnd.microsoft.icon", "ico"},
++    {"application/vnd.efi.img", "img"},
++    {"application/vnd.efi.iso", "iso"},
++    {"image/x-jp2-codestream", "j2k"},
++    {"application/java-archive", "jar"},
++    {"text/x-java", "java"},
++    {"application/x-java-jnlp-file", "jnlp"},
++    {"image/jp2", "jp2"},
++    {"application/x-jbuilder-project", "jpx"},
++    {"application/ld+json", "jsonld"},
++    {"application/vnd.apple.keynote", "key"},
++    {"application/vnd.google-earth.kml+xml", "kml"},
++    {"application/vnd.google-earth.kmz", "kmz"},
++    {"text/x-kotlin", "kt"},
++    {"text/x-tex", "latex,tex"},
++    {"application/x-lha", "lha,lzh"},
++    {"text/x-log", "log"},
++    {"text/x-lua", "lua"},
++    {"application/x-lzip", "lz"},
++    {"application/x-lz4", "lz4"},
++    {"application/x-lzma", "lzma"},
++    {"text/x-objcsrc", "m"},
++    {"video/mp2t", "m2ts,mts"},
++    {"audio/x-mpegurl", "m3u,m3u8"},
++    {"application/x-m4", "m4"},
++    {"audio/x-m4b", "m4b"},
++    {"audio/x-m4r", "m4r"},
++    {"application/x-troff-man", "man"},
++    {"text/cache-manifest", "manifest"},
++    {"text/markdown", "markdown,mkd"},
++    {"application/vnd.ms-access", "mdb"},
++    {"audio/midi", "mid,midi"},
++    {"application/x-mobipocket-ebook", "mobi"},
++    {"audio/x-mod", "mod"},
++    {"video/quicktime", "mov,qt"},
++    {"video/x-sgi-movie", "movie"},
++    {"audio/mp2", "mp2"},
++    {"audio/mpeg", "mpga"},
++    {"application/x-msi", "msi"},
++    {"application/mxf", "mxf"},
++    {"text/x-nfo", "nfo"},
++    {"application/x-object", "o"},
++    {"application/x-tgif", "obj"},
++    {"application/vnd.oasis.opendocument.database", "odb"},
++    {"application/vnd.oasis.opendocument.chart", "odc"},
++    {"application/vnd.oasis.opendocument.formula", "odf"},
++    {"application/vnd.oasis.opendocument.graphics", "odg"},
++    {"application/vnd.oasis.opendocument.image", "odi"},
++    {"application/vnd.oasis.opendocument.text-master", "odm"},
++    {"application/vnd.oasis.opendocument.presentation", "odp"},
++    {"application/vnd.oasis.opendocument.spreadsheet", "ods"},
++    {"application/vnd.oasis.opendocument.text", "odt"},
++    {"application/vnd.oasis.opendocument.formula-template", "otf"},
++    {"application/vnd.oasis.opendocument.graphics-template", "otg"},
++    {"application/vnd.oasis.opendocument.text-web", "oth"},
++    {"application/vnd.oasis.opendocument.presentation-template", "otp"},
++    {"application/vnd.oasis.opendocument.spreadsheet-template", "ots"},
++    {"application/vnd.oasis.opendocument.text-template", "ott"},
++    {"application/pkcs12", "p12,pfx"},
++    {"application/x-pkcs7-certificates", "p7b,spc"},
++    {"application/vnd.apple.pages", "pages"},
++    {"image/x-portable-bitmap", "pbm"},
++    {"application/vnd.tcpdump.pcap", "pcap"},
++    {"image/vnd.zbrush.pcx", "pcx"},
++    {"chemical/x-pdb", "pdb"},
++    {"image/x-portable-graymap", "pgm"},
++    {"application/pgp-encrypted", "pgp"},
++    {"application/x-php", "php"},
++    {"image/x-pict", "pict"},
++    {"application/x-xar", "pkg"},
++    {"application/x-perl", "pl,pm,t"},
++    {"audio/x-scpls", "pls"},
++    {"image/x-portable-anymap", "pnm"},
++    {"application/vnd.ms-powerpoint", "pot,pps"},
++    {"application/vnd.ms-powerpoint.template.macroEnabled.12", "potm"},
++    {"application/vnd.openxmlformats-officedocument.presentationml.template",
++     "potx"},
++    {"image/x-portable-pixmap", "ppm"},
++    {"application/vnd.ms-powerpoint.slideshow.macroEnabled.12", "ppsm"},
++    {"application/vnd.openxmlformats-officedocument.presentationml.slideshow",
++     "ppsx"},
++    {"application/vnd.ms-powerpoint.presentation.macroEnabled.12", "pptm"},
++    {"application/x-powershell", "ps1"},
++    {"image/vnd.adobe.photoshop", "psd"},
++    {"application/vnd.ms-publisher", "pub"},
++    {"text/x-python", "py"},
++    {"application/x-python-bytecode", "pyc"},
++    {"audio/vnd.rn-realaudio", "ra"},
++    {"application/ram", "ram"},
++    {"application/vnd.rar", "rar"},
++    {"image/x-cmu-raster", "ras"},
++    {"image/x-panasonic-rw", "raw"},
++    {"application/x-ruby", "rb"},
++    {"text/x-ms-regedit", "reg"},
++    {"application/vnd.rn-realmedia", "rm,rmvb"},
++    {"text/troff", "roff,tr"},
++    {"application/x-rpm", "rpm"},
++    {"text/rust", "rs"},
++    {"text/x-rst", "rst"},
++    {"text/x-sass", "sass"},
++    {"text/x-scala", "scala"},
++    {"text/x-scss", "scss"},
++    {"text/sgml", "sgm,sgml"},
++    {"application/x-shellscript", "sh"},
++    {"application/x-shar", "shar"},
++    {"application/x-stuffit", "sit"},
++    {"application/vnd.openxmlformats-officedocument.presentationml.slide",
++     "sldx"},
++    {"application/x-sharedlib", "so"},
++    {"audio/x-speex+ogg", "spx"},
++    {"application/sql", "sql"},
++    {"application/x-subrip", "srt"},
++    {"model/stl", "stl"},
++    {"text/x-microdvd", "sub"},
++    {"text/x-svsrc", "sv"},
++    {"application/vnd.adobe.flash.movie", "swf"},
++    {"application/x-bzip1-compressed-tar", "tbz"},
++    {"application/x-bzip2-compressed-tar", "tbz2"},
++    {"text/tcl", "tcl"},
++    {"text/x-texinfo", "texi"},
++    {"image/x-tga", "tga"},
++    {"application/x-compressed-tar", "tgz"},
++    {"application/toml", "toml"},
++    {"application/x-bittorrent", "torrent"},
++    {"text/vnd.trolltech.linguist", "ts"},
++    {"text/tab-separated-values", "tsv"},
++    {"application/x-tiled-tsx", "tsx"},
++    {"font/collection", "ttc"},
++    {"font/ttf", "ttf"},
++    {"application/x-xz-compressed-tar", "txz"},
++    {"application/x-mswinurl", "url"},
++    {"application/x-virtual-boy-rom", "vb"},
++    {"text/vbscript", "vbs"},
++    {"text/vcard", "vcard,vcf"},
++    {"text/calendar", "vcs"},
++    {"text/x-vhdl", "vhd"},
++    {"video/mpeg", "vob"},
++    {"application/vnd.visio", "vsd"},
++    {"application/vnd.ms-visio.drawing.main+xml", "vsdx"},
++    {"application/x-ms-wim", "wim"},
++    {"audio/x-ms-wma", "wma"},
++    {"image/wmf", "wmf"},
++    {"text/vnd.wap.wml", "wml"},
++    {"video/x-ms-wmv", "wmv"},
++    {"font/woff", "woff"},
++    {"font/woff2", "woff2"},
++    {"application/vnd.ms-wpl", "wpl"},
++    {"application/x-mswrite", "wri"},
++    {"model/vrml", "wrl"},
++    {"application/xml", "xbl,xsd"},
++    {"application/vnd.ms-excel", "xla,xlc,xlt"},
++    {"application/vnd.ms-excel.addin.macroEnabled.12", "xlam"},
++    {"application/vnd.ms-excel.sheet.binary.macroEnabled.12", "xlsb"},
++    {"application/vnd.ms-excel.sheet.macroEnabled.12", "xlsm"},
++    {"application/vnd.openxmlformats-officedocument.spreadsheetml.template",
++     "xltx"},
++    {"application/x-xpinstall", "xpi"},
++    {"image/x-xpixmap", "xpm"},
++    {"application/vnd.ms-xpsdocument", "xps"},
++    {"application/xslt+xml", "xsl,xslt"},
++    {"image/x-xwindowdump", "xwd"},
++    {"application/x-xz", "xz"},
++    {"application/yaml", "yaml,yml"},
++    {"application/x-compress", "z"},
++    {"application/zip", "zipx"},
++    {"application/zstd", "zst"},
++};

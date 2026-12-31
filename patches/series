@@ -285,3 +285,4 @@
 0299-devtools-a-page-does-not-notice-a-client-that-takes-a-picture.patch
 0300-media-a-windows-or-macos-profile-on-linux-encodes-aac.patch
 0301-pdf-a-document-has-the-zone-of-the-profile.patch
+0302-profile-files-and-the-clipboard-are-those-of-the-claimed-system.patch
