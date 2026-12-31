@@ -1,0 +1,28 @@
+<!doctype html><title>picture of the whole page</title>
+<style>
+body { margin: 0; }
+#page { width: 1600px; height: 3000px; background: linear-gradient(#f00, #00f); }
+#busy { display: block; visibility: hidden; }
+</style>
+<div id="page"><i id="busy"></i></div>
+<script>
+// Writes down every event and every other number that a page can notice while a client takes a picture of it.
+const seen = [];
+let last = "";
+const numbers = () => {
+  const html = document.documentElement;
+  return [innerWidth, innerHeight, outerWidth, outerHeight, html.clientWidth, html.clientHeight, visualViewport.width, visualViewport.height,
+          screen.width, screen.height, screen.availWidth, screen.availHeight, screen.availLeft, screen.availTop, scrollX, scrollY].join(" ");
+};
+const look = () => { const now = numbers(); if (now !== last) { seen.push(last = now); } };
+const watch = (target, type, name) => target.addEventListener(type, () => seen.push(name));
+watch(window, "resize", "resize");
+watch(visualViewport, "resize", "resize of the visual viewport");
+watch(screen, "change", "change of the screen");
+watch(matchMedia("(max-width: 300px)"), "change", "a narrow page");
+new ResizeObserver(() => seen.push(`html is ${document.documentElement.clientWidth} wide`)).observe(document.documentElement);
+// The layout is never at rest, as on a page with an animation: a scroll bar that a picture removes is then gone at once.
+const frame = (time) => { busy.style.height = `${1 + Math.round(time) % 2}px`; look(); requestAnimationFrame(frame); };
+setInterval(look, 1);
+frame(0);
+</script>
