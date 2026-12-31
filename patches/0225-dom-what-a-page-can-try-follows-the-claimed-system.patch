@@ -24,6 +24,8 @@ on. They now follow the platform the profile claims, on every host:
   Windows the one of WebCodecs takes four bitrates only.
 - Windows sends contextmenu when the right button goes up, the others when
   it goes down. A click with Control still opens the menu on a Mac.
+- A click with the middle button starts to scroll on Windows, without an
+  auxclick. On the others the page gets the auxclick.
 
 Nothing changes when the profile claims no platform.
 
@@ -92,7 +94,7 @@ index 09ab92f..8bbfb1f 100644
        return base::FeatureList::IsEnabled(media::kPlatformAudioEncoder);
  #elif BUILDFLAG(IS_WIN)
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index b197d6d..3a82d6b 100644
+index b197d6d..2e73ec0 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
 @@ -34,6 +34,7 @@
@@ -126,6 +128,20 @@ index b197d6d..3a82d6b 100644
    settings->SetAlwaysShowContextMenuOnTouch(
        prefs.always_show_context_menu_on_touch);
    settings->SetSmoothScrollForFindEnabled(prefs.smooth_scroll_for_find_enabled);
+@@ -2007,6 +2024,13 @@ void WebView::ApplyWebPreferences(const web_pref::WebPreferences& prefs,
+     RuntimeEnabledFeatures::SetMiddleClickAutoscrollEnabled(true);
+   }
+ #endif
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform()) {
++    RuntimeEnabledFeatures::SetMiddleClickAutoscrollEnabled(
++        *profile->ua_platform() == "Windows" ||
++        (*profile->ua_platform() == "Linux" &&
++         base::FeatureList::IsEnabled(features::kMiddleClickAutoscroll)));
++  }
+ 
+   RuntimeEnabledFeatures::SetTranslateServiceEnabled(
+       prefs.translate_service_available);
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 index c2567e3..16436fe 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc

@@ -418,6 +418,18 @@ def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record
     assert record["log"].index("contextmenu") == (2 if system == "windows" else 1)
 
 
+def test_the_middle_button_scrolls_on_windows_only(opened, record):
+    system, page = opened
+    page.set_content("""<div style="height:9000px">x</div><script>window.log = [];
+        for (const type of ["mousedown", "mouseup", "auxclick"]) addEventListener(type, (event) => log.push(type));</script>""")
+    page.mouse.click(200, 200, button="middle")
+    page.mouse.move(200, 350)
+    page.wait_for_function("scrollY > 0 || log.length > 2")
+    record.update(page.evaluate("({log, scrolled: scrollY > 0})"))
+    scrolls = system == "windows"
+    assert record["scrolled"] == scrolls and record["log"] == ["mousedown", "mouseup", *([] if scrolls else ["auxclick"])]
+
+
 def test_a_double_click_takes_the_space_on_windows_only(opened, record):
     system, page = opened
     box = page.locator("#text").bounding_box()
