@@ -1,0 +1,163 @@
+Subject: [PATCH] window: a window of Windows or macOS has a place under Wayland
+
+No Wayland compositor tells a program where its windows are. Chrome on Linux
+says 0,0, counts the shadow that it draws as a part of the window, and forgets
+a place that a page asked for as soon as the compositor names a size. A Linux
+profile stays so.
+
+On Windows and macOS a window always has a place, and a page reads no shadow.
+Under Wayland a page of a Windows profile read a frame of 121 px above and
+below it instead of 95, and a popup was at -8,-31 whatever place the page had
+asked for (160.0.8195.83, sway 1.9).
+
+For such a profile the shadow is taken off as under X11 (0230), and a window
+keeps the place that it was last given by the command line, window.open() or
+moveTo(), moved only as far as it takes to lie on the screen that its pages
+read. The pointer, when it is over no window, is told to be outside of all of
+them, not only outside of a window at 0,0.
+
+---
+diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
+index 90152b0..2b9c64c 100644
+--- a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
++++ b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
+@@ -7,6 +7,7 @@
+ #include <optional>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/no_destructor.h"
+ #include "build/build_config.h"
+ #include "chrome/browser/themes/theme_service_aura_linux.h"
+@@ -319,7 +320,13 @@ BrowserDesktopWindowTreeHostLinux::GetNormalStateInvisibleFrameInsets() const {
+   // managers that support it position and size the window by the area inside
+   // them. Wayland compositors cannot be asked for a toplevel position, so
+   // nothing is translated there.
+-  if (!GetX11Extension() || !platform_window()->CanSetDecorationInsets()) {
++  // AliasMode (0297): a window of a Windows or macOS profile has a place there
++  // too, and its pages read no shadow.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const bool has_place =
++      GetX11Extension() ||
++      (profile && profile->ua_platform().value_or("Linux") != "Linux");
++  if (!has_place || !platform_window()->CanSetDecorationInsets()) {
+     return gfx::Insets();
+   }
+   return CalculateInsetsInDIP(ui::PlatformWindowState::kNormal);
+diff --git a/ui/ozone/platform/wayland/host/wayland_screen.cc b/ui/ozone/platform/wayland/host/wayland_screen.cc
+index b4dbb38..b8935a9 100644
+--- a/ui/ozone/platform/wayland/host/wayland_screen.cc
++++ b/ui/ozone/platform/wayland/host/wayland_screen.cc
+@@ -394,10 +394,13 @@ gfx::Point WaylandScreen::GetCursorScreenPoint() const {
+   }
+ 
+   // Otherwise, make sure the returned point does not overlap any known window.
+-  auto* window = connection_->window_manager()->GetWindowWithLargestBounds();
+-  CHECK(window, base::NotFatalUntil::M163);
+-  const gfx::Rect bounds = window->GetBoundsInDIP();
+-  return gfx::Point(bounds.width() + 10, bounds.height() + 10);
++  // AliasMode (0297): they need not all be at 0,0.
++  gfx::Rect bounds;
++  for (const WaylandWindow* window :
++       connection_->window_manager()->GetAllWindows()) {
++    bounds.Union(window->GetBoundsInDIP());
++  }
++  return gfx::Point(bounds.right() + 10, bounds.bottom() + 10);
+ }
+ 
+ gfx::AcceleratedWidget WaylandScreen::GetAcceleratedWidgetAtScreenPoint(
+diff --git a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
+index 95d4f52..bda52c4 100644
+--- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
++++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
+@@ -9,6 +9,7 @@
+ #include <string>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/nix/xdg_util.h"
+@@ -21,6 +22,7 @@
+ #include "third_party/skia/include/core/SkPath.h"
+ #include "ui/base/hit_test.h"
+ #include "ui/base/ui_base_features.h"
++#include "ui/display/display_util.h"
+ #include "ui/display/types/display_constants.h"
+ #include "ui/events/base_event_utils.h"
+ #include "ui/gfx/geometry/insets.h"
+@@ -37,6 +39,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_output.h"
+ #include "ui/ozone/platform/wayland/host/wayland_output_manager.h"
+ #include "ui/ozone/platform/wayland/host/wayland_popup.h"
++#include "ui/ozone/platform/wayland/host/wayland_screen.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
+ #include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
+@@ -928,6 +931,9 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
+                       : gfx::ScaleToEnclosingRectIgnoringError(
+                             gfx::Rect(geometry_size_dip), 1.f / ui_scale)
+                             .size());
++    if (window_state != PlatformWindowState::kFullScreen) {
++      KeepClaimedPlace(window_state, bounds_dip);
++    }
+   } else if (ShouldSetBounds(window_state)) {
+     if (!restored_bounds_dip().IsEmpty()) {
+       bounds_dip = restored_bounds_dip();
+@@ -988,6 +994,39 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
+   }
+ }
+ 
++void WaylandToplevelWindow::KeepClaimedPlace(PlatformWindowState window_state,
++                                             gfx::Rect& bounds_dip) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  const WaylandScreen* screen =
++      connection()->wayland_output_manager()->wayland_screen();
++  if (!profile || profile->ua_platform().value_or("Linux") == "Linux" ||
++      !screen) {
++    return;
++  }
++
++  const gfx::Rect asked = restored_bounds_dip().IsEmpty()
++                              ? GetLatestRequestedState().bounds_dip
++                              : restored_bounds_dip();
++  // A new window has not entered its display yet.
++  const gfx::Rect area = display::DisplayUtil::GetPageWorkArea(
++      GetPreferredEnteredOutputId()
++          ? screen->GetDisplayForAcceleratedWidget(GetWidget())
++          : screen->GetDisplayMatching(asked));
++  if (window_state == PlatformWindowState::kMaximized) {
++    bounds_dip.set_origin(area.origin());
++    return;
++  }
++  bounds_dip.set_origin(asked.origin());
++  // The shadow may lie outside of the screen.
++  const gfx::Insets shadow = delegate()->CalculateInsetsInDIP(window_state);
++  bounds_dip.Inset(shadow);
++  bounds_dip.set_x(std::max(
++      std::min(bounds_dip.x(), area.right() - bounds_dip.width()), area.x()));
++  bounds_dip.set_y(std::max(
++      std::min(bounds_dip.y(), area.bottom() - bounds_dip.height()), area.y()));
++  bounds_dip.Inset(-shadow);
++}
++
+ void WaylandToplevelWindow::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
+   auto state = GetLatestRequestedState();
+   const bool compositor_sized =
+diff --git a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
+index e581d9c..853ed8c 100644
+--- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
++++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
+@@ -168,6 +168,12 @@ class WaylandToplevelWindow : public WaylandWindow,
+  private:
+   enum class FullscreenState { kNone, kCompositor, kClient };
+ 
++  // AliasMode (0297): moves `bounds_dip`, which the compositor gave a size but
++  // no place, to the place that this window was last asked to have, if the
++  // profile is one of Windows or macOS.
++  void KeepClaimedPlace(PlatformWindowState window_state,
++                        gfx::Rect& bounds_dip);
++
+   // XdgToplevelSession instances are owned by toplevel windows, given their
+   // close lifecycle, though ownership might be transferred to the associated
+   // XdgSession, during removals, for example. To make this relationship more

@@ -13,6 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -509,6 +510,16 @@ def new_title_bar(page) -> int:
     return 4 if int(version.split(".")[0]) >= 26 else 0
 
 
+def reads(record, view, *expected):
+    name = f"{len(record)}"
+    for _ in range(50):
+        record[name] = view.evaluate("[screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight]")
+        if record[name] == [*expected]:
+            break
+        view.wait_for_timeout(100)
+    assert record[name] == [*expected]
+
+
 def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     system, page = opened
     if harness.NO_DESKTOP:
@@ -529,21 +540,12 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
         page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=120,top=60')")
     popup = opening.value
 
-    def read(view, *expected):
-        name = f"{len(record)}"
-        for _ in range(50):
-            record[name] = view.evaluate("[screenX, screenY, outerWidth, outerHeight, innerWidth, innerHeight]")
-            if record[name] == [*expected]:
-                break
-            view.wait_for_timeout(100)
-        assert record[name] == [*expected]
-
-    read(page, 60, 40, 700, 500, 700 - width, 500 - height)
-    read(popup, 120, 60, 500 + width, page_height + popup_height, 500, page_height)
+    reads(record, page, 60, 40, 700, 500, 700 - width, 500 - height)
+    reads(record, popup, 120, 60, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("moveTo(150, 80)")
-    read(popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
+    reads(record, popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
     popup.evaluate("resizeTo(600, 480)")
-    read(popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
+    reads(record, popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
     popup.evaluate("moveTo(0, 0); resizeTo(9999, 9999)")  # it fills the display, but is not maximized
     for _ in range(50):
         popup.wait_for_timeout(100)
@@ -636,6 +638,60 @@ def test_the_size_switches_hold_for_the_first_window(binary, server, tmp_path, r
     assert record["first"][:4] == [60, 60, 800, 500]
     assert record["popup"][4:] == [420, 319]  # Chrome makes the page one pixel lower than asked.
     assert record["second"][:4] == [60 + step, 60 + step, 800, 500]
+
+
+@pytest.fixture
+def wayland():
+    """A Wayland desktop without a screen, as the environment in which a browser finds it."""
+    runtime = tempfile.mkdtemp(prefix="wayland-")
+    config = Path(runtime) / "config"
+    config.write_text('output HEADLESS-1 resolution 1920x1080 position 0 0\nfor_window [app_id=".*"] floating enable\nxwayland disable\n')
+    env = {name: value for name, value in os.environ.items() if name not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK")}
+    env.update(XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER="pixman")
+    desktop = subprocess.Popen(["sway", "-c", str(config)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        deadline = time.monotonic() + 15
+        while not (names := [path.name for path in Path(runtime).glob("wayland-*") if path.suffix != ".lock"]):
+            assert desktop.poll() is None and time.monotonic() < deadline, "sway did not start"
+            time.sleep(0.1)
+        yield {**env, "WAYLAND_DISPLAY": names[0]}
+    finally:
+        desktop.terminate()
+        desktop.wait(10)
+        shutil.rmtree(runtime, ignore_errors=True)
+
+
+@pytest.mark.skipif(not shutil.which("sway"), reason="starts a Wayland desktop (sway)")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_window_has_a_place_under_wayland(binary, server, tmp_path, record, system, wayland):
+    """No Wayland desktop tells a program where its windows are, and Chrome on Linux says 0,0 (0297)."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=False, no_viewport=True, env=wayland,
+            args=[*harness.switches(harness.Launch(system, "42")), "--ozone-platform=wayland", "--test-type",
+                  "--window-size=900,600", "--window-position=120,60", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        with page.expect_popup() as opening:
+            page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=300,top=200')")
+        popup = opening.value
+        (width, height), popup_height = FRAMES[system]
+        if system == "macos":
+            popup_height += new_title_bar(page)
+        if system == "linux":  # A window with the shadow that Chrome draws, as stock.
+            popup.evaluate("moveTo(500, 260); resizeTo(600, 480)")
+            reads(record, page, 0, 0, 900, 600, 868, 471)
+            reads(record, popup, 0, 0, 600, 480, 600, 445)
+        else:
+            reads(record, page, 120, 60, 900, 600, 900 - width, 600 - height)
+            reads(record, popup, 300, 200, 500 + width, 349 + popup_height, 500, 349)
+            popup.evaluate("moveTo(500, 260)")
+            reads(record, popup, 500, 260, 500 + width, 349 + popup_height, 500, 349)
+            popup.evaluate("resizeTo(600, 480)")
+            reads(record, popup, 500, 260, 600, 480, 600 - width, 480 - popup_height)
+        context.close()
 
 
 @pytest.mark.parametrize("system", SYSTEMS)
