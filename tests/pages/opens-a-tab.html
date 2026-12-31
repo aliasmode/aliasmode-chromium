@@ -1,0 +1,16 @@
+<!doctype html><title>opens a tab</title>
+<script>
+// Opens a tab when a client calls openTab(), and posts what the page read right after the call and at each event.
+const token = new URLSearchParams(location.search).get("token");
+const steps = [];
+const read = (step) => steps.push([step, document.visibilityState, document.hasFocus()]);
+addEventListener("blur", () => read("blur"));
+document.addEventListener("visibilitychange", () => read("visibilitychange"));
+function openTab() {
+  read("before");
+  open("about:blank", "_blank");
+  read("opened");
+  setTimeout(() => fetch(`/result?token=${token}`, {method: "POST", body: JSON.stringify(steps)}), 1500);
+}
+addEventListener("load", () => fetch(`/result?token=${token}-ready`, {method: "POST", body: "1"}));
+</script>
