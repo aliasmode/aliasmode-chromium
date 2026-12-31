@@ -40,6 +40,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--aliasmode-closed-loopback-ports`](#aliasmode-closed-loopback-ports) | ports and port ranges | none |
 | [`--aliasmode-windows-fonts`](#aliasmode-windows-fonts) | folder | none |
 | [`--aliasmode-mac-fonts`](#aliasmode-mac-fonts) | folder | none |
+| [`--aliasmode-shader-cache`](#aliasmode-shader-cache) | name of a folder | none |
 
 The Python and Node packages refuse a switch that starts with `--fingerprint` and is not in this table, and a switch within two edits of one in it, such as `--fingeprint-platform`. The browser itself ignores an unknown switch, as Chromium does.
 
@@ -403,6 +404,17 @@ Gives a macOS persona on Linux or Windows the fonts of macOS from a folder, and 
 - **Default.** None. Without the switch the persona gets its fonts from the computer.
 - The persona's list still decides which families a page sees.
 - A Mac and the other personas ignore the switch.
+
+## Compiled shaders on a Mac
+
+### `--aliasmode-shader-cache`
+
+Keeps the shaders that Metal compiled for this profile in a folder of the profile. macOS keeps them in one folder for all profiles of the browser, and a page can time whether a shader is ready there, so a page in one profile can leave a mark that a page in another profile reads.
+
+- **Value.** The name of a folder, without a slash, such as `--aliasmode-shader-cache=profile-7`. The browser makes a folder of this name in each of the folders that `getconf DARWIN_USER_CACHE_DIR`, `getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_DIR` print. Give a profile the same name at every start, and delete the three folders with the profile.
+- **Default.** None. Without the switch the profiles share the folder, as in stock Chrome.
+- Only the first start of a profile compiles the shaders of the browser again.
+- On Linux the drivers take a folder from the environment: `MESA_SHADER_CACHE_DIR` for Mesa and `__GL_SHADER_DISK_CACHE_PATH` for NVIDIA. Windows and Linux ignore the switch.
 
 ## Precedence
 

@@ -1,0 +1,114 @@
+Subject: [PATCH] gpu: the compiled Metal shaders of a profile have a folder of
+ their own
+
+macOS keeps the shaders that Metal compiled in one folder for each program. A
+page can time whether a shader is ready: a page in one profile left a mark by
+compiling a shader of its own, and a page in another profile read it, 3 ms
+against 27 ms.
+
+--aliasmode-shader-cache=<name> gives the GPU process a folder of that name in
+each of the system's folders for this user. The browser process makes them,
+since the sandbox of the GPU process allows no other folder, and the function
+that WebKit uses for its processes points the system at them. Without the
+switch nothing changes. --disable-metal-shader-cache also hides the mark, but
+then every start compiles all shaders of the browser again.
+
+diff --git a/content/browser/gpu/gpu_process_host.cc b/content/browser/gpu/gpu_process_host.cc
+index 7084bff..57e2aa4 100644
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -311,6 +311,7 @@ static const char* const kSwitchNames[] = {
+     sandbox::policy::switches::kEnableSandboxLogging,
+     sandbox::policy::switches::kDisableMetalShaderCache,
+     switches::kShowMacOverlayBorders,
++    "aliasmode-shader-cache",
+ #endif
+ #if BUILDFLAG(IS_OZONE)
+     switches::kOzonePlatform,
+diff --git a/content/browser/sandbox_parameters_mac.mm b/content/browser/sandbox_parameters_mac.mm
+index 5a857d0..cf5905d 100644
+--- a/content/browser/sandbox_parameters_mac.mm
++++ b/content/browser/sandbox_parameters_mac.mm
+@@ -70,23 +70,36 @@ std::string GetOSVersion() {
+   return base::NumberToString(final_os_version);
+ }
+ 
+-// Retrieves the users shared darwin dirs and adds it to the profile.
+-void AddDarwinDirs(sandbox::SandboxSerializer* serializer) {
++// AliasMode: the folder `name` in `dir`, or `dir` without a name. Made here,
++// because a sandboxed process may not make it.
++base::FilePath FolderIn(const base::FilePath& dir, const std::string& name) {
++  if (name.empty()) {
++    return dir;
++  }
++  const base::FilePath own = dir.AppendASCII(name);
++  base::CreateDirectory(own);
++  return own;
++}
++
++// Retrieves the users shared darwin dirs and adds it to the profile. With
++// `folder`, the folders of that name in them.
++void AddDarwinDirs(sandbox::SandboxSerializer* serializer,
++                   const std::string& folder = std::string()) {
+   base::FilePath user_dir =
+       base::GetDarwinUserDirectory(base::DarwinUserDirectory::kUser);
+   CHECK(!user_dir.empty());
+   CHECK(serializer->SetParameter(sandbox::policy::kParamDarwinUserDir,
+-                                 user_dir.value()));
++                                 FolderIn(user_dir, folder).value()));
+   base::FilePath user_cache_dir =
+       base::GetDarwinUserDirectory(base::DarwinUserDirectory::kUserCache);
+   CHECK(!user_cache_dir.empty());
+   CHECK(serializer->SetParameter(sandbox::policy::kParamDarwinUserCacheDir,
+-                                 user_cache_dir.value()));
++                                 FolderIn(user_cache_dir, folder).value()));
+   base::FilePath user_temp_dir =
+       base::GetDarwinUserDirectory(base::DarwinUserDirectory::kUserTemp);
+   CHECK(!user_temp_dir.empty());
+   CHECK(serializer->SetParameter(sandbox::policy::kParamDarwinUserTempDir,
+-                                 user_temp_dir.value()));
++                                 FolderIn(user_temp_dir, folder).value()));
+ }
+ 
+ // All of the below functions populate the `serializer` with the parameters that
+@@ -210,7 +223,8 @@ void SetupNetworkSandboxParameters(sandbox::SandboxSerializer* serializer,
+ 
+ bool SetupGpuSandboxParameters(sandbox::SandboxSerializer* serializer,
+                                const base::CommandLine& command_line) {
+-  AddDarwinDirs(serializer);
++  AddDarwinDirs(serializer,
++                command_line.GetSwitchValueASCII("aliasmode-shader-cache"));
+   CHECK(serializer->SetBooleanParameter(
+       sandbox::policy::kParamDisableMetalShaderCache,
+       command_line.HasSwitch(
+diff --git a/content/gpu/gpu_main.cc b/content/gpu/gpu_main.cc
+index 7abbad0..76b5686 100644
+--- a/content/gpu/gpu_main.cc
++++ b/content/gpu/gpu_main.cc
+@@ -136,6 +136,9 @@
+ #include "base/message_loop/message_pump_apple.h"
+ #include "components/metal_util/device_removal.h"
+ #include "sandbox/mac/seatbelt.h"
++
++// In no public header. WebKit calls it in its processes too.
++extern "C" bool _set_user_dir_suffix(const char* user_dir_suffix);
+ #endif
+ 
+ #if BUILDFLAG(USE_VAAPI)
+@@ -292,6 +295,16 @@ int GpuMain(MainFunctionParams parameters) {
+ 
+   base::TimeTicks start_time = base::TimeTicks::Now();
+ 
++#if BUILDFLAG(IS_MAC)
++  // AliasMode: Metal keeps the shaders that it compiled in the folder of the
++  // profile (made in sandbox_parameters_mac.mm), not in one for all profiles.
++  const std::string shader_folder =
++      command_line.GetSwitchValueASCII("aliasmode-shader-cache");
++  if (!shader_folder.empty()) {
++    _set_user_dir_suffix(shader_folder.c_str());
++  }
++#endif
++
+ #if BUILDFLAG(IS_WIN)
+   base::win::EnableHighDPISupport();
+ 
