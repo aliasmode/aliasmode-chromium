@@ -336,6 +336,36 @@ TRANSLATED = {
     "windows-d3d11-qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "macos-metal-apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"],
     "linux-opengl-intel": ["cbf06214fcc9017d", "e79f79794515840b"], "linux-opengl-amd": ["cbf06214fcc9017d", "e79f79794515840b"],
 }
+# A box of 90 x 80 with both scroll bars in an SVG image: the grey (or red.blue) of the pixels across the upright bar at half
+# its height, and down the bar. For a picture of the window, the pixels across its bar at this height.
+BARS = """async ([shot, height]) => {
+  const pixels = async (url) => {
+    const image = new Image(); image.src = url; await image.decode();
+    const canvas = document.createElement("canvas"), paint = canvas.getContext("2d");
+    canvas.width = 90; canvas.height = 80; paint.drawImage(image, 0, 0);
+    const {data} = paint.getImageData(0, 0, 90, 80);
+    return (x, y) => { const [red, , blue] = data.subarray((y * 90 + x) * 4); return red === blue ? red : `${red}.${blue}`; };
+  };
+  const run = (values) => values.reduce((runs, value) => {
+    if (runs.at(-1)?.[0] === value) runs.at(-1)[1]++; else runs.push([value, 1]); return runs; }, []).map(([value, times]) => `${value}x${times}`).join(" ");
+  const row = (at, y, from = 75) => run(Array.from({length: 90 - from}, (_, i) => at(from + i, y)));
+  if (shot) return row(await pixels(shot), height);
+  const r = {};
+  for (const style of ["scrollbar-width:auto", "scrollbar-width:thin", "scrollbar-color:red blue", "color-scheme:dark"]) {
+    const box = `<div xmlns="http://www.w3.org/1999/xhtml" style="width:90px;height:80px;overflow:scroll;${style}"><div style="width:200px;height:300px"></div></div>`;
+    const at = await pixels("data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="80"><foreignObject width="100%" height="100%">${box}</foreignObject></svg>`));
+    r[style.split(":")[1]] = {across: row(at, 30, style.endsWith("thin") ? 80 : 75), down: run(Array.from({length: 80}, (_, y) => at(82, y)))};
+  }
+  return r;
+}"""
+MAC_BARS = {
+    "auto": {"across": "232x1 250x13 237x1", "down": "250x1 197x1 193x16 197x1 250x60 237x1"},
+    "thin": {"across": "250x9 237x1", "down": "245x1 212x1 197x1 193x10 197x1 212x1 245x1 250x63 237x1"},
+    "red blue": {"across": "0.255x15", "down": "0.255x1 239.16x1 255.0x16 239.16x1 0.255x61"},
+    "dark": {"across": "61x1 44x13 81x1", "down": "45x1 102x1 107x16 102x1 44x31 43x15 44x14 81x1"},
+}
+FLUENT_ACROSS = {"auto": "252x3 139x9 252x3", "thin": "252x10", "red blue": "0.255x3 255.0x9 0.255x3", "dark": "44x3 159x9 44x3"}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -363,6 +393,22 @@ def test_a_page_reads_the_claimed_system(opened, record):
     system, page = opened
     record.update(page.evaluate(READ))
     assert record["light"] and {k: record[k] for k in SYSTEMS[system]} == SYSTEMS[system]
+
+
+def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
+    system, page = opened
+    if HOST == "macos" and system != "macos":
+        pytest.skip("a Mac has only the picture of its own bars")
+    record["bars"] = bars = page.evaluate(BARS, [None, 0])
+    page.set_content('<body style="margin:0;background:white"><div style="width:90px;height:80px;overflow:scroll"><p style="width:200px;height:300px;margin:0"></p></div>')
+    shot = page.screenshot(clip={"x": 0, "y": 0, "width": 90, "height": 80})
+    record["screen"] = page.evaluate(BARS, ["data:image/png;base64," + base64.b64encode(shot).decode(), 10 if system == "macos" else 24])  # in the thumb
+    if system == "macos":
+        assert bars == MAC_BARS
+        assert record["screen"] == "232x1 250x3 193x8 250x2 237x1"
+    else:
+        assert {style: bar["across"] for style, bar in bars.items()} == FLUENT_ACROSS
+        assert record["screen"] == "252x3 139x9 252x3"
 
 
 def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
