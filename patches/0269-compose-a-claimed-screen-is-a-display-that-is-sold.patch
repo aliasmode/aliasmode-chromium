@@ -10,7 +10,7 @@ of that many pixels is sold. Otherwise the profile gets the most usual ratio
 with which one is. A profile without the switch keeps its ratio.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 546c979705..89f8a0e851 100644
+index 5fcfd683ea..a7653b37ab 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -7,6 +7,7 @@

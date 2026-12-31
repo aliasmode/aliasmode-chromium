@@ -54,7 +54,7 @@ Profiles whose anchor claims more than the host backend reports read
 the lower value from the next launch.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 3c09a77e64..4e8f63fe16 100644
+index 8f7745c539..a633bd1b3f 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -1227,10 +1227,12 @@ std::optional<Composition> Compose(const ComposeRequest& request,

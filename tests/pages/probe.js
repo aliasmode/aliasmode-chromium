@@ -791,6 +791,7 @@ async function collectWindow(fonts) {
       pointerFine: media("(pointer: fine)").matches,
       hover: media("(hover: hover)").matches,
       gamutP3: media("(color-gamut: p3)").matches,
+      hdr: media("(dynamic-range: high)").matches,
     },
     audio: { sampleRate: audio.sampleRate, baseLatency: audio.baseLatency, maxChannelCount: audio.destination.maxChannelCount },
     devices,

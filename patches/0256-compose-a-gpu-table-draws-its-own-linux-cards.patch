@@ -13,7 +13,7 @@ Linux gives only to newer Intel graphics and to NVIDIA. A seed without the
 switch keeps its card. A pinned anchor is served with both tables.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index b37cf31e51..bb573ca1e5 100644
+index c2772882fc..d9e0face91 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -1094,10 +1094,10 @@ std::optional<Composition> Compose(const ComposeRequest& request,

@@ -53,7 +53,7 @@ index 64b9cd1593..0e486c4aa6 100644
    if (work_area.IsEmpty()) {
      return std::nullopt;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index cee1ff9c80..06f7146012 100644
+index a3fa8f842c..2e0cc526f7 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,9 +4,11 @@

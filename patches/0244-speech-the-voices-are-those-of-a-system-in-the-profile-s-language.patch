@@ -13,7 +13,7 @@ as "name|language|network". The first voice of a list is the default one, as it
 is in every Chrome.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index e89a8accd1..f1ecf10bff 100644
+index 48c236838f..cb95326a70 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -4,6 +4,7 @@

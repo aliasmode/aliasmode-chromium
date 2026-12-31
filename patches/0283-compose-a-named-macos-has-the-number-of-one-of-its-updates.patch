@@ -13,7 +13,7 @@ is taken for 27. Without the switch nothing changes.
 
 ---
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index c00274250f..b96f245bc4 100644
+index 6b0049b663..b74241e218 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -373,6 +373,61 @@ std::vector<const DispersionOption*> RowsOfRelease(

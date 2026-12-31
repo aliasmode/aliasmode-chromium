@@ -202,7 +202,7 @@ index d74fa29bc6..65dd27aa8b 100644
    bool detected_ = true;
    float display_frequency_ = 0;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 88aa25d555..0459e08a1c 100644
+index 0bdff238be..d26acd5b2a 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -66,33 +66,35 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,

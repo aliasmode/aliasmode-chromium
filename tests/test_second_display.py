@@ -31,3 +31,13 @@ def test_an_upright_monitor_does_not_show(monitor, server, binary, record):
         "--fingerprint=42", "--fingerprint-platform=windows", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
         f"--screen-info={{0,0 {monitor}}}"]))
     assert record["turned"] == ["landscape-primary", 0, True]
+
+
+@pytest.mark.parametrize("width, height", [(1470, 956), (1710, 1107), (1728, 1117)])
+@pytest.mark.parametrize("seed", ["1", "10", "16"])  # MacBook Pro 16, Air 15 and Air 13
+def test_the_screen_of_a_macbook_shows_hdr(seed, width, height, server, binary, record):
+    """Chrome has it on the screen of every MacBook with an Apple chip, an Air too."""
+    record.update(harness.read_page(server, binary, "window-size.html", [
+        f"--fingerprint={seed}", "--fingerprint-platform=macos",
+        f"--fingerprint-screen-width={width}", f"--fingerprint-screen-height={height}", "--window-size=1000,700"]))
+    assert record["colours"] == [30, True, True]

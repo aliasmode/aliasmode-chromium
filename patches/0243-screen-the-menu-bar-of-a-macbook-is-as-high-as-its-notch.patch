@@ -1,4 +1,4 @@
-Subject: [PATCH] screen: the menu bar of a MacBook is as high as its notch
+Subject: [PATCH] screen: the menu bar and the HDR of a MacBook
 
 screen.availTop of a macOS profile was the 33 px of a MacBook Pro on every
 screen. Only the panels with a notch have that: the menu bar there is as high as
@@ -7,8 +7,12 @@ less at another one. On every other display it is 30 px since macOS 26 and was
 25 px before. The panels, with their size in points, are those of the MacBooks
 with Apple's chips.
 
+The screen of such a MacBook also has HDR in Chrome: screen.colorDepth is 30,
+and dynamic-range is high. A profile with the screen of a MacBook Air read 24
+and standard, which only an Intel Mac does.
+
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index a8a9e10fc8..e89a8accd1 100644
+index 1b32957725..48c236838f 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -6,6 +6,7 @@
@@ -19,22 +23,24 @@ index a8a9e10fc8..e89a8accd1 100644
  #include <limits>
  #include <map>
  #include <memory>
-@@ -1873,6 +1874,26 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1879,6 +1880,28 @@ std::optional<Composition> Compose(const ComposeRequest& request,
    return composition;
  }
  
 +namespace {
 +
-+// AliasMode (0243): the panels of the MacBooks with a notch, at the sizes of
-+// text that the user can pick, and how high the menu bar is there: since macOS
-+// 26, and before. scripts/profile_resolver.py has the same table.
-+struct NotchPanel {
++// AliasMode (0243): the screens of the MacBooks with an Apple chip, at the
++// sizes of text that the user can pick, and how high the menu bar is beside a
++// notch: since macOS 26, and before. The first three have none.
++// scripts/profile_resolver.py has the same table.
++struct MacBookScreen {
 +  int width;
 +  int height;
 +  int menu_bar;
 +  int menu_bar_before_26;
 +};
-+constexpr NotchPanel kNotchPanels[] = {
++constexpr MacBookScreen kMacBookScreens[] = {
++    {1280, 800, 0, 0},    {1440, 900, 0, 0},    {1680, 1050, 0, 0},
 +    {1280, 832, 29, 33},  {1352, 878, 30, 34},  {1440, 932, 29, 34},
 +    {1470, 956, 33, 38},  {1496, 967, 29, 34},  {1512, 982, 33, 38},
 +    {1710, 1107, 34, 39}, {1710, 1112, 38, 44}, {1728, 1117, 33, 38},
@@ -46,7 +52,7 @@ index a8a9e10fc8..e89a8accd1 100644
  void DeriveWorkArea(DictValue& profile,
                      bool panel_resolved,
                      std::vector<std::string>* limitations) {
-@@ -1882,7 +1903,7 @@ void DeriveWorkArea(DictValue& profile,
+@@ -1888,7 +1911,7 @@ void DeriveWorkArea(DictValue& profile,
    }
  
    const std::optional<int> inset_left = screen->FindInt("avail_inset_left");
@@ -55,7 +61,7 @@ index a8a9e10fc8..e89a8accd1 100644
    const std::optional<int> inset_right = screen->FindInt("avail_inset_right");
    const std::optional<int> inset_bottom = screen->FindInt("avail_inset_bottom");
  
-@@ -1912,6 +1933,20 @@ void DeriveWorkArea(DictValue& profile,
+@@ -1918,6 +1941,29 @@ void DeriveWorkArea(DictValue& profile,
      return;
    }
  
@@ -63,11 +69,20 @@ index a8a9e10fc8..e89a8accd1 100644
 +    const std::string* name = platform->FindString("name");
 +    const std::string* version = platform->FindString("version");
 +    if (name && *name == "macOS" && version) {
-+      for (const NotchPanel& panel : kNotchPanels) {
-+        if (panel.width == *width && panel.height == *height) {
++      for (const MacBookScreen& macbook : kMacBookScreens) {
++        if (macbook.width != *width || macbook.height != *height) {
++          continue;
++        }
++        if (macbook.menu_bar) {
 +          inset_top = std::atoi(version->c_str()) < 26
-+                          ? panel.menu_bar_before_26
-+                          : panel.menu_bar;
++                          ? macbook.menu_bar_before_26
++                          : macbook.menu_bar;
++        }
++        // Chrome has HDR on for this screen, on a MacBook Air too.
++        if (screen->FindDouble("device_pixel_ratio") == 2) {
++          screen->Set("color_depth", 30);
++          screen->Set("color_gamut", "p3");
++          screen->Set("hdr", true);
 +        }
 +      }
 +    }

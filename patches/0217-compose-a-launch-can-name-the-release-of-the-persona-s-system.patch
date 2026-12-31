@@ -14,7 +14,7 @@ nothing changes.
 
 ---
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 5affd22fc9..a8a9e10fc8 100644
+index a11ab78868..1b32957725 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -306,6 +306,22 @@ bool IsGpuIdentityAxis(std::string_view axis) {
@@ -82,7 +82,7 @@ index 5affd22fc9..a8a9e10fc8 100644
  
        resolved[std::string(axis.axis)] = std::string(chosen->id);
        MergeFragment(composition.profile,
-@@ -2026,6 +2057,8 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2032,6 +2063,8 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.state_directory = state_directory;
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);

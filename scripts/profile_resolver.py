@@ -1535,10 +1535,11 @@ def _member_webgpu(record: Mapping[str, Any], cluster: Mapping[str, Any],
     return section or None
 
 
-# The panels of the MacBooks with a notch, at the sizes of text that the user can
-# pick, and how high the menu bar is there: since macOS 26, and before.
-# base/apostate/compose.cc has the same table.
-NOTCH_PANELS = {
+# The screens of the MacBooks with an Apple chip, at the sizes of text that the user
+# can pick, and how high the menu bar is beside a notch: since macOS 26, and before.
+# The first three have none. base/apostate/compose.cc has the same table.
+MACBOOK_SCREENS = {
+    (1280, 800): None, (1440, 900): None, (1680, 1050): None,
     (1280, 832): (29, 33), (1352, 878): (30, 34), (1440, 932): (29, 34),
     (1470, 956): (33, 38), (1496, 967): (29, 34), (1512, 982): (33, 38),
     (1710, 1107): (34, 39), (1710, 1112): (38, 44), (1728, 1117): (33, 38),
@@ -1584,8 +1585,12 @@ def _derive_work_area(profile: dict[str, Any]) -> None:
             profile.pop("screen")
         return
     platform = profile.get("platform") or {}
-    if platform.get("name") == "macOS" and platform.get("version") and (width, height) in NOTCH_PANELS:
-        top = NOTCH_PANELS[width, height][int(platform["version"].split(".")[0]) < 26]
+    if platform.get("name") == "macOS" and platform.get("version") and (width, height) in MACBOOK_SCREENS:
+        if notch := MACBOOK_SCREENS[width, height]:
+            top = notch[int(platform["version"].split(".")[0]) < 26]
+        # Chrome has HDR on for this screen, on a MacBook Air too.
+        if screen.get("device_pixel_ratio") == 2:
+            screen.update(color_depth=30, color_gamut="p3", hdr=True)
     # coh: coh.screen-avail-inset - a work area no display could have is rejected
     # here. Only the geometric half: nothing checks the insets against the OS the
     # profile claims, which is the half the edge still carries.
@@ -2074,6 +2079,9 @@ def _resolve_internal(config: Mapping[str, Any] | None = None, **overrides: Any)
         composed_platform["architecture"] = host["architecture"]
     if intel_mac and isinstance(composed_platform, dict):
         composed_platform["architecture"] = "x86"
+        # Chrome leaves HDR off for the screen of an Intel MacBook.
+        if (profile.get("screen") or {}).get("hdr"):
+            profile["screen"].update(color_depth=24, hdr=False)
     # Last, so that nothing merged after the locale surface was settled can
     # leave a value in it whose source nobody can name. That is the state the
     # seeded draw produced, and it is the one this precedence exists to make

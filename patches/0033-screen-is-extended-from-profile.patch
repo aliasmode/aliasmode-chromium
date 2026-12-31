@@ -52,7 +52,7 @@ index 7760755352..4d594d54f4 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 7afaf10aad..88aa25d555 100644
+index ec25772e4a..0bdff238be 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,6 +4,8 @@

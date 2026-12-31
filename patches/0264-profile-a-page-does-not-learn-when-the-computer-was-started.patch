@@ -14,7 +14,7 @@ that was not written stays 0. Some cards count the time of day instead; those
 stay within a second of it. Without a profile nothing changes.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index bb573ca1e5..546c979705 100644
+index d9e0face91..5fcfd683ea 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -34,9 +34,11 @@
@@ -29,7 +29,7 @@ index bb573ca1e5..546c979705 100644
  #include "base/values.h"
  #include "build/build_config.h"
  #include "third_party/boringssl/src/include/openssl/sha.h"
-@@ -2332,6 +2334,22 @@ std::string ComposedApplicationLocale() {
+@@ -2349,6 +2351,22 @@ std::string ComposedApplicationLocale() {
    return ComposedLocaleTag(named);
  }
  
@@ -52,7 +52,7 @@ index bb573ca1e5..546c979705 100644
  void InstallComposedProfile(const FilePath& user_data_dir) {
    if (!CommandLine::InitializedForCurrentProcess()) {
      return;
-@@ -2351,6 +2369,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
+@@ -2368,6 +2386,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
    // persona, so its locale is pinned exactly as a composed one is.
    if (carried && Profile::PayloadDescribesDevice(supplied)) {
      InstallComposedLocaleEnvironment(ComposedApplicationLocale());
@@ -60,7 +60,7 @@ index bb573ca1e5..546c979705 100644
      return;
    }
  
-@@ -2393,6 +2412,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
+@@ -2410,6 +2429,7 @@ void InstallComposedProfile(const FilePath& user_data_dir) {
    // cores, and navigator.hardwareConcurrency would contradict the Device-Memory
    // header from the same session.
    command_line->AppendSwitchASCII(::switches::kApostateProfile, payload);

@@ -12,7 +12,7 @@ and everything keyed on it. The drawn id also resolves the gpu_identity
 parent, because machine_class, cpu and memory are keyed on it.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 4e8f63fe16..5affd22fc9 100644
+index a633bd1b3f..a11ab78868 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -298,6 +298,14 @@ FilterOutcome FilterServable(const DispersionAxis& axis,
@@ -71,7 +71,7 @@ index 4e8f63fe16..5affd22fc9 100644
          // WebGPU belongs to the resolved member, not to the anchor: it is the
          // one part of a capability cluster that is not anchor-wide. Some
          // members measured no adapter at all (two of the Linux/Vulkan anchor's
-@@ -2010,6 +2027,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2016,6 +2033,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
    request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);

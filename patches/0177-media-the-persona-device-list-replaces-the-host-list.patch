@@ -41,7 +41,7 @@ media_topology_v2. Without it the compositor skips that table, and
 every seed draws the same devices as before.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index cbee2f0765..3c09a77e64 100644
+index 0d00386eeb..8f7745c539 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -649,6 +649,7 @@ constexpr std::string_view kShapingSwitches[] = {
@@ -68,7 +68,7 @@ index cbee2f0765..3c09a77e64 100644
      // The voices table is keyed on the application locale the launch named, so
      // the locale surface has to be settled before it. It is settled as late as
      // possible otherwise, because the §5 order puts locale last.
-@@ -1998,6 +2008,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -2004,6 +2014,10 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
    request.gpu_host = command_line.HasSwitch(switches::kFingerprintGpuHost);
