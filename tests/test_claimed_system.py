@@ -578,12 +578,13 @@ def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
             return [pip.outerWidth, pip.outerHeight, pip.innerWidth, pip.innerHeight];
         }""".replace("STEP", step))
     width, height, ratio = record["screen"]
-    frame = [16, 42] if system == "windows" else [0, 34]
-    if system == HOST == "linux" and record["asked"][0] == 328:
-        frame = [8, 38]  # Without a compositor Chrome draws a border of 4 pixels here.
+    frame, inside = [16, 42] if system == "windows" else [0, 34], [320, 240]
+    if system == HOST == "linux":
+        # Chrome's own window: a border of 4 pixels without a compositor, and a shadow that it counts into the size with one.
+        frame, inside = {328: ([8, 38], inside), 352: (frame, [352, 282])}.get(record["asked"][0], (frame, inside))
     off = 0 if ratio == 1 else 3  # the pixels of this computer
     for size in (record["asked"], record["next"]):
-        assert all(abs(seen - expected) <= off for seen, expected in zip(size, [320 + frame[0], 240 + frame[1], 320, 240])), size
+        assert all(abs(seen - expected) <= off for seen, expected in zip(size, [inside[0] + frame[0], inside[1] + frame[1], *inside])), size
     assert record["largest"][0] * record["largest"][1] <= width * height / 4 * 1.01
 
 

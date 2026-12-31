@@ -6,6 +6,9 @@ Linux profile on Windows. The bounds of the window go through the frame of the
 claimed system (0230), and here they were computed without it. The size that the
 window keeps for the next request lost the frame each time too.
 
+On X11 Chrome draws a shadow around its windows and counts it into these sizes:
+the same request gives a page of 352x282 there. So a Linux profile does too.
+
 Its size without a wish, its largest size and its place came from the display of
 this computer: the same numbers in every profile on it, and not those of the
 claimed screen. The same holds for the size of a video in a window. The window of
@@ -36,10 +39,18 @@ index d96d3a7..7c6ad7b 100644
  #if !BUILDFLAG(IS_ANDROID)
    RecordDocumentPictureInPictureRequestedSizeMetrics(pip_options,
 diff --git a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
-index aae263c..855a22c 100644
+index aae263c..e87b88f 100644
 --- a/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
 +++ b/chrome/browser/ui/views/frame/picture_in_picture_browser_frame_view.cc
-@@ -43,6 +43,7 @@
+@@ -6,6 +6,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/containers/to_vector.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -43,6 +44,7 @@
  #include "ui/base/models/image_model.h"
  #include "ui/base/ui_base_features.h"
  #include "ui/compositor/layer.h"
@@ -47,14 +58,34 @@ index aae263c..855a22c 100644
  #include "ui/display/screen.h"
  #include "ui/events/event_observer.h"
  #include "ui/gfx/animation/animation.h"
-@@ -423,14 +424,21 @@ void PictureInPictureBrowserFrameView::OnBrowserViewInitViewsComplete() {
+@@ -88,6 +90,19 @@ constexpr int KIconViewVerticalMargin = 5;
+ constexpr int kResizeBorder = 10;
+ constexpr int kResizeAreaCornerSize = 16;
+ 
++// AliasMode (0253): the frame that is not a part of the window that a page
++// reads. On X11 Chrome counts the shadow into the sizes of this window: a Linux
++// profile there does the same.
++gfx::Insets GetHiddenFrame(const BrowserWidget* widget, bool restored) {
++#if BUILDFLAG(IS_LINUX)
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (profile && profile->ua_platform() == "Linux") {
++    return gfx::Insets();
++  }
++#endif
++  return widget->GetInvisibleFrameInsets(restored);
++}
++
+ class BackToTabButton : public OverlayWindowImageButton {
+   METADATA_HEADER(BackToTabButton, OverlayWindowImageButton)
+ 
+@@ -423,14 +438,21 @@ void PictureInPictureBrowserFrameView::OnBrowserViewInitViewsComplete() {
        GetTopAreaHeight() + FrameBorderInsets().bottom() +
            platform_border.height());
  
 +  // AliasMode (0253): these are the bounds that the page reads, with the frame
 +  // of the claimed system. GetSavedWindowPlacement() takes it off again (0230).
 +  const gfx::Insets page_insets =
-+      browser_widget()->GetInvisibleFrameInsets(/*restored=*/true);
++      GetHiddenFrame(browser_widget(), /*restored=*/true);
 +  gfx::Size minimum_size =
 +      GetMinimumSize() + gfx::Size(insets.width(), insets.height());
 +  minimum_size.Enlarge(-page_insets.width(), -page_insets.height());
@@ -72,7 +103,7 @@ index aae263c..855a22c 100644
  
    BrowserInitState::From(GetBrowserView()->browser())
        ->set_override_bounds(window_bounds);
-@@ -519,7 +527,8 @@ gfx::Size PictureInPictureBrowserFrameView::GetMaximumSize() const {
+@@ -519,7 +541,8 @@ gfx::Size PictureInPictureBrowserFrameView::GetMaximumSize() const {
  
    auto display = display::Screen::Get()->GetDisplayNearestWindow(
        GetWidget()->GetNativeWindow());
@@ -82,14 +113,14 @@ index aae263c..855a22c 100644
  }
  
  void PictureInPictureBrowserFrameView::OnThemeChanged() {
-@@ -625,25 +634,33 @@ void PictureInPictureBrowserFrameView::RemovedFromWidget() {
+@@ -625,25 +648,33 @@ void PictureInPictureBrowserFrameView::RemovedFromWidget() {
  }
  
  void PictureInPictureBrowserFrameView::SetFrameBounds(const gfx::Rect& bounds) {
 +  // AliasMode (0253): the limits hold for the window that the page reads, on
 +  // the claimed screen.
 +  const gfx::Insets page_insets =
-+      browser_widget()->GetInvisibleFrameInsets(/*restored=*/false);
++      GetHiddenFrame(browser_widget(), /*restored=*/false);
    gfx::Rect adjusted_bounds(bounds);
 +  adjusted_bounds.Inset(page_insets);
 +  const gfx::Size requested_size = adjusted_bounds.size();
@@ -122,7 +153,7 @@ index aae263c..855a22c 100644
        adjusted_bounds = current_bounds;
        adjusted_bounds.ToCenteredSize(adjusted_new_size);
  
-@@ -653,6 +670,7 @@ void PictureInPictureBrowserFrameView::SetFrameBounds(const gfx::Rect& bounds) {
+@@ -653,6 +684,7 @@ void PictureInPictureBrowserFrameView::SetFrameBounds(const gfx::Rect& bounds) {
        did_adjust_size = true;
      }
    }
@@ -130,15 +161,14 @@ index aae263c..855a22c 100644
  
    if (GetBrowserView()->GetIsPictureInPictureType()) {
      base::UmaHistogramBoolean(
-@@ -914,7 +932,11 @@ void PictureInPictureBrowserFrameView::OnUserDesiredBoundsChanged(
+@@ -914,7 +946,10 @@ void PictureInPictureBrowserFrameView::OnUserDesiredBoundsChanged(
    // want to split the PiP window bounds tracking into a separate component to
    // decouple it from child dialog observation (or generalize the child dialog
    // observation).
 -  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(bounds,
 +  // AliasMode (0253): the cache keeps what the page reads.
 +  gfx::Rect page_bounds = bounds;
-+  page_bounds.Inset(
-+      browser_widget()->GetInvisibleFrameInsets(/*restored=*/false));
++  page_bounds.Inset(GetHiddenFrame(browser_widget(), /*restored=*/false));
 +  PictureInPictureWindowManager::GetInstance()->UpdateCachedBounds(page_bounds,
                                                                     pip_display);
  }
