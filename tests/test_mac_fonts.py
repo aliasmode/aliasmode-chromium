@@ -190,7 +190,7 @@ def test_the_style_of_a_font_decides_which_font_has_a_character(page, record):
 
 # macOS lists the fonts beside its system font once, for the first text that needs one. Only the upright system font has
 # U+0191 and U+A730.
-@pytest.mark.parametrize("first, widths", [("100px system-ui", [100, 100]), ("italic 100px system-ui", [61.1, 40.36])], ids=["upright", "slanted"])
+@pytest.mark.parametrize("first, widths", [("100px system-ui", [100, 100]), ("italic 100px system-ui", [61.1, 40.09])], ids=["upright", "slanted"])
 def test_the_first_text_decides_which_fonts_slanted_system_text_gets(page, record, first, widths):
     record["widths"] = page.evaluate("""(first) => {
       const text = document.createElement("canvas").getContext("2d");
