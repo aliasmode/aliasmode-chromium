@@ -62,6 +62,8 @@ STYLES = {
     "italic 100px system-ui": {"\u0191": 100}, "bold 100px Page": {"\u254c": 60.2}, "italic 100px Page": {"\u2680": 60.2},
     # Chinese letters beside the system font are smaller, and those of small text less so.
     "16px system-ui": {"\u4e2d": 15.88}, "bold 100px system-ui": {"\u4e2d": 94.36},
+    # The face of a hidden font for each weight.
+    "100px system-ui": {"\u21d2": 85.97, "\u3297": 92.34}, "500 100px system-ui": {"\u21d2": 87.73}, "800 100px system-ui": {"\u01a7": 66.7},
 }
 # The width of a text in the system font, which has its own shapes for small text, and the height of a line.
 SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
@@ -125,14 +127,14 @@ READ_STYLES = """async (styles) => {
   }));
 }"""
 # One em of each size: an ideograph that Hiragino has, one that PingFang has as well, and the second one again after 600
-# other characters. PingFang is a little wider.
+# other characters. PingFang is a little wider. Beside the system font a Mac remembers no font.
 REMEMBER = """() => {
   const text = document.createElement("canvas").getContext("2d");
-  const wide = (size, letter) => { text.font = `${size}px Helvetica`; return text.measureText(letter).width / size; };
+  const wide = (size, letter, font = "Helvetica") => { text.font = `${size}px ${font}`; return text.measureText(letter).width / size; };
   const alone = wide(61, "\\u4e00"), after = [wide(63, "\\u3006"), wide(63, "\\u4e00")];
   wide(65, "\\u3006");
   for (let i = 0; i < 600; i++) wide(65, String.fromCharCode(0xa000 + i));
-  return { alone, after, later: wide(65, "\\u4e00") };
+  return { alone, after, later: wide(65, "\\u4e00"), system: ["\\u3038", "\\u59c9"].map((letter) => wide(67, letter, "system-ui")) };
 }"""
 LOCAL = """async (names) => {
   const found = [];
@@ -188,7 +190,20 @@ def test_the_style_of_a_font_decides_which_font_has_a_character(page, record):
 
 def test_a_mac_remembers_one_font_for_all_ideographs(page, record):
     record.update(page.evaluate(REMEMBER))
-    assert record == {"alone": pytest.approx(1.004, abs=1e-4), "after": pytest.approx([1, 1], abs=1e-4), "later": pytest.approx(1.004, abs=1e-4)}
+    assert record == {"alone": pytest.approx(1.004, abs=1e-4), "after": pytest.approx([1, 1], abs=1e-4), "later": pytest.approx(1.004, abs=1e-4),
+                      "system": pytest.approx([0.9234, 0.9436], abs=1e-4)}
+
+
+def test_chinese_beside_the_system_font_is_as_small_in_vertical_text(page, record):
+    record["heights"] = page.evaluate("""() => ["14px", "100px"].map((size) => {
+      const text = document.body.appendChild(document.createElement("span"));
+      text.style.cssText = `font: ${size} system-ui; writing-mode: vertical-rl; display: inline-block`;
+      text.textContent = "\u4e2d";
+      const { height } = text.getBoundingClientRect();
+      text.remove();
+      return height;
+    })""")
+    assert record["heights"] == pytest.approx([13.63, 94], abs=0.01)
 
 
 def test_a_font_is_local_under_its_full_names(page, record):

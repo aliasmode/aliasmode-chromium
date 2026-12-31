@@ -49,6 +49,8 @@ LETTERS = {
     "13px 'MS Gothic'": {"0": 7, "水": 14}, "15px 'MS PGothic'": {" ": 5, "0": 8, "H": 10},
     "100px Helvetica": {"\U00013000": 75},  # a box: with this name, Chrome finds no more fonts than it knows itself
     "13px 'MS PGothic'": {"ｱ": 7, "Ａ": 9}, "13px 'Cambria Math'": {"Q": 9}, "bold 17.5px SimSun": {" ": 10, "水": 18},
+    # Segoe UI Black lacks a Georgian capital, and all italics lack a tone sign: from the bold Segoe UI, and a box.
+    **({} if WINDOWS else {"800 2048px Arial": {"\u1c90": 1364}, "italic 2048px Arial": {"\ua708": 1536}}),
 }
 READ = """([same, characters, units, letters]) => {
   const text = document.createElement("canvas").getContext("2d");
@@ -75,7 +77,7 @@ READ = """([same, characters, units, letters]) => {
     field.remove();
     return width;
   });
-  r.number = ["zh-TW", "ja"].map((lang) => {
+  r.number = ["zh-TW", "en"].map((lang) => {
     const span = document.body.appendChild(document.createElement("span"));
     Object.assign(span, { lang, textContent: "\u3248" }).style.font = "100px 'Times New Roman'";
     const { width } = span.getBoundingClientRect();
@@ -116,7 +118,7 @@ def test_a_font_answers_as_on_windows(page, record):
         assert width == pytest.approx(other, abs=0.01), f"U+{ord(letter):04X} is not from {CHARACTERS[letter]}"
     assert record["bold"] == pytest.approx([500, 519.53], abs=0.01)
     assert record["fields"] == [101, 135, 624]
-    if not WINDOWS:  # a circled number: in Chinese from Yu Gothic UI, which a Windows Server lacks, else from Segoe UI Symbol
+    if not WINDOWS:  # a circled number: in Chinese and Japanese from Yu Gothic UI, which a Windows Server lacks, else from Segoe UI Symbol
         assert record["number"] == pytest.approx([100, 86.14], abs=0.01)
     assert record["letters"] == LETTERS
     for font, widths in UNITS.items():

@@ -7,14 +7,109 @@ letters of PingFang, which are 1000 units wide, but its em has 1028 units below
 
 The folder with the fonts of macOS (0242) has these faces with an em of 1000 units,
 and a page measured 16.32 px and 100.4 px. The scaler now knows the em that they
-have there, so it also draws the letters as much smaller as a Mac does.
+have there, so it also draws the letters as much smaller as a Mac does. HarfBuzz
+takes the width of a font with a `trak` table and all heights of vertical text from
+the tables of the font, so it gets the size at which the letters are as large.
 
 ---
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
+index d77b907a26..6c7cbce177 100644
+--- a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
++++ b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.cc
+@@ -67,15 +67,30 @@
+ #include "third_party/skia/include/core/SkPoint.h"
+ #include "third_party/skia/include/core/SkRect.h"
+ #include "third_party/skia/include/core/SkTypeface.h"
++#include "third_party/skia/include/ports/SkTypeface_fontations.h"
+ 
+ namespace blink {
+ 
++namespace {
++
++float LetterSizeOfClaimedSystem(const FontPlatformData& data) {
++#if !BUILDFLAG(IS_APPLE)
++  if (FontMetrics::ClaimedSystem() == FontMetrics::System::kMac) {
++    return SkTypeface_Fontations_CoreTextSize(*data.Typeface(), data.size());
++  }
++#endif
++  return data.size();
++}
++
++}  // namespace
++
+ HarfBuzzFace::HarfBuzzFace(const FontPlatformData* platform_data,
+                            uint64_t unique_id)
+     : platform_data_(platform_data),
+       harfbuzz_font_data_(FontGlobalContext::GetHarfBuzzFontCache().GetOrCreate(
+           unique_id,
+-          platform_data)) {}
++          platform_data)),
++      letter_size_(LetterSizeOfClaimedSystem(*platform_data)) {}
+ 
+ void HarfBuzzFace::Trace(Visitor* visitor) const {
+   visitor->Trace(platform_data_);
+@@ -1006,7 +1021,7 @@ hb_shim::Font* HarfBuzzFace::GetScaledFont(
+   harfbuzz_font_data_->UpdateFallbackMetricsAndScale(*platform_data_,
+                                                      vertical_layout);
+ 
+-  int scale = SkiaScalarToHarfBuzzPosition(platform_data_->size());
++  int scale = SkiaScalarToHarfBuzzPosition(letter_size_);
+   hb_shim::Font* unscaled_font = harfbuzz_font_data_->unscaled_font_.get();
+   hb_shim::font_set_scale(unscaled_font, scale, scale);
+   // See contended discussion in https://github.com/harfbuzz/harfbuzz/pull/1484
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.h b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.h
+index ea76f3f1db..57d3ac0182 100644
+--- a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.h
++++ b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.h
+@@ -101,9 +101,14 @@ class PLATFORM_EXPORT HarfBuzzFace final
+ 
+   void SetVariationSelectorMode(VariationSelectorMode value);
+ 
++  // The size of the text, or the one at which the letters of the font are as
++  // large as the claimed macOS makes them in this text.
++  float LetterSize() const { return letter_size_; }
++
+  private:
+   Member<const FontPlatformData> platform_data_;
+   Member<HarfBuzzFontData> harfbuzz_font_data_;
++  const float letter_size_;
+ };
+ 
+ inline constexpr hb_codepoint_t kUnmatchedVsGlyphId =
+diff --git a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_font_data.h b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_font_data.h
+index 62dd367dc9..bb80d14167 100644
+--- a/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_font_data.h
++++ b/third_party/blink/renderer/platform/fonts/shaping/harfbuzz_font_data.h
+@@ -72,7 +72,8 @@ struct HarfBuzzFontData final : public GarbageCollected<HarfBuzzFontData> {
+         DLOG(ERROR)
+             << "Units per EM is 0 for font used in vertical writing mode.";
+       }
+-      size_per_unit_ = platform_data.size() / (units_per_em ? units_per_em : 1);
++      size_per_unit_ = platform_data.GetHarfBuzzFace()->LetterSize() /
++                       (units_per_em ? units_per_em : 1);
+     } else {
+       ascent_fallback_ = kInvalidFallbackMetricsValue;
+       height_fallback_ = kInvalidFallbackMetricsValue;
+diff --git a/third_party/skia/include/ports/SkTypeface_fontations.h b/third_party/skia/include/ports/SkTypeface_fontations.h
+index 10c2841509..da6b683e9e 100644
+--- a/third_party/skia/include/ports/SkTypeface_fontations.h
++++ b/third_party/skia/include/ports/SkTypeface_fontations.h
+@@ -55,6 +55,10 @@ SK_API void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library);
+ SK_API SkScalar SkTypeface_Fontations_DirectWriteSize(const SkTypeface&, SkScalar size,
+                                                       bool embeddedBitmaps, bool* bitmaps);
+ 
++// The size at which the letters of a font are as large as Core Text makes them in text of this
++// size: it has the Chinese letters beside the system font in a larger em.
++SK_API SkScalar SkTypeface_Fontations_CoreTextSize(const SkTypeface&, SkScalar size);
++
+ /** AliasMode: the contrast and gamma for the anti-aliased glyph masks of every Fontations
+  *  typeface of this process, in place of those of the surface. A surface that asks for no
+  *  contrast and no gamma keeps none. Call it before the first text is drawn.
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 4978bea6dc..1f0a8b9634 100644
+index 4978bea6dc..011ab561bd 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -1808,6 +1808,15 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+@@ -1808,8 +1808,23 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
      return from + (s16(values + 2 * next) - from) * (size - below) / (above - below);
  }
  
@@ -24,13 +119,21 @@ index 4978bea6dc..1f0a8b9634 100644
 +float core_text_units_per_em(const SkTypeface& typeface, float textSize, float unitsPerEm) {
 +    SkString family;
 +    typeface.getFamilyName(&family);
-+    return family.startsWith(".PingFang") ? (textSize < 20 ? 1028 : 1064) : unitsPerEm;
++    // The size of a text of 20 px may be a little less: a profile can have its own size of a font.
++    return family.startsWith(".PingFang") ? (textSize < 19.9f ? 1028 : 1064) : unitsPerEm;
 +}
 +
  }  // namespace
  
++SkScalar SkTypeface_Fontations_CoreTextSize(const SkTypeface& face, SkScalar size) {
++    const float unitsPerEm = core_text_units_per_em(face, size, 0);
++    return unitsPerEm > 0 ? size * face.getUnitsPerEm() / unitsPerEm : size;
++}
++
  class SkFontationsScalerContext : public SkScalerContext {
-@@ -1859,6 +1868,7 @@ public:
+ public:
+     SkFontationsScalerContext(const SkTypeface_Fontations& realTypeface,
+@@ -1859,6 +1874,7 @@ public:
                          *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
              }
              if (fLibrary == SkFontationsLibrary::kCoreText) {
@@ -38,7 +141,7 @@ index 4978bea6dc..1f0a8b9634 100644
                  if (this->isLinearMetrics()) {
                      fTracking = core_text_tracking(realTypeface, fScale.y());
                  }
-@@ -2032,8 +2042,9 @@ public:
+@@ -2032,8 +2048,9 @@ public:
          const bool wholeUnits = fLibrary == SkFontationsLibrary::kCoreText &&
                                  fontations_ffi::is_varied_composite_glyph(
                                          *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
@@ -50,7 +153,7 @@ index 4978bea6dc..1f0a8b9634 100644
          return path && fLibrary == SkFontationsLibrary::kCoreText
                         ? std::optional(core_graphics_outline(*path, fTurnsContours))
                         : path;
-@@ -3008,7 +3019,7 @@ private:
+@@ -3008,7 +3025,7 @@ private:
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
      std::optional<rust::Box<fontations_ffi::BridgeHintingInstance>> fDesignInstance;
      const SkFontationsLibrary fLibrary;
