@@ -1,0 +1,81 @@
+Subject: [PATCH] pdf: a document has the zone and the clock of the profile
+
+JavaScript in a PDF formats a date with the local time of the C library, which
+is the zone of the computer. A page has the zone of the profile. A document in a
+page could wait for as long as the hour is, and the page measured another hour
+than its own.
+
+PDFium now asks ICU, as the Date object does, and has the clock of the browser.
+Nothing changes when the profile claims no zone.
+
+diff --git a/pdf/pdfium/pdfium_engine.cc b/pdf/pdfium/pdfium_engine.cc
+index 4ead2c5..d973086 100644
+--- a/pdf/pdfium/pdfium_engine.cc
++++ b/pdf/pdfium/pdfium_engine.cc
+@@ -7,6 +7,7 @@
+ #include <math.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include <time.h>
+ 
+ #include <algorithm>
+ #include <functional>
+@@ -18,6 +19,7 @@
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/auto_reset.h"
+ #include "base/check_op.h"
+ #include "base/compiler_specific.h"
+@@ -80,6 +82,7 @@
+ #include "third_party/blink/public/common/input/web_touch_event.h"
+ #include "third_party/blink/public/common/input/web_touch_point.h"
+ #include "third_party/blink/public/web/web_print_params.h"
++#include "third_party/icu/source/i18n/unicode/timezone.h"
+ #include "third_party/pdfium/public/cpp/fpdf_scopers.h"
+ #include "third_party/pdfium/public/fpdf_annot.h"
+ #include "third_party/pdfium/public/fpdf_attachment.h"
+@@ -1033,6 +1036,29 @@ void InitLibraryWithConfig(bool use_skia,
+   FPDF_InitLibraryWithConfig(&config);
+ }
+ 
++// Apostate: localtime() for the zone of the profile, which is ICU's default.
++// The C library knows only the zone of the computer.
++tm* LocaltimeInProfileZone(const time_t* time) {
++  std::unique_ptr<icu::TimeZone> zone(icu::TimeZone::createDefault());
++  int32_t offset_ms = 0;
++  int32_t saving_ms = 0;
++  UErrorCode status = U_ZERO_ERROR;
++  zone->getOffset(*time * 1000.0, /*local=*/false, offset_ms, saving_ms,
++                  status);
++  // PDFium reads this variable after each call, as localtime() sets it.
++#if BUILDFLAG(IS_WIN)
++  _timezone = -offset_ms / 1000;
++#else
++  timezone = -offset_ms / 1000;
++#endif
++  const time_t local = *time + (offset_ms + saving_ms) / 1000;
++  tm* const result = gmtime(&local);
++  if (result) {
++    result->tm_isdst = saving_ms != 0;
++  }
++  return result;
++}
++
+ }  // namespace
+ 
+ void InitializeSDK(bool enable_v8,
+@@ -1057,6 +1083,12 @@ void InitializeSDK(bool enable_v8,
+   InitLibraryWithConfig(use_skia, /*user_font_paths=*/nullptr, isolate,
+                         gin::kEmbedderPDFium, platform);
+ 
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->timezone()) {
++    FSDK_SetTimeFunction([] { return base::Time::Now().ToTimeT(); });
++    FSDK_SetLocaltimeFunction(&LocaltimeInProfileZone);
++  }
++
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+   g_font_mapping_mode = font_mapping_mode;
+   InitializeLinuxFontMapper();

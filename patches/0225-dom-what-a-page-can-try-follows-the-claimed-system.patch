@@ -13,7 +13,10 @@ on. They now follow the platform the profile claims, on every host:
   user chose for the computer, and on Linux not the one of its theme.
 - A drop-down list is grey on Linux and white elsewhere, and a slider has
   another text colour there.
-- A thin scroll bar is 11 px wide on macOS and 10 px elsewhere.
+- A thin scroll bar is 11 px wide on macOS and 10 px elsewhere. On macOS a
+  bar has no buttons, a line at each side and a lighter, round thumb. A page
+  sees it in an SVG image on a canvas. On a Mac, a profile of another system
+  still has the picture of the Mac.
 - Text editing: moving by a word stops behind the space on Windows, a
   double click there also takes the space, and macOS has its own rules for
   growing a selection, for bold text and for deleting a word.
@@ -22,9 +25,62 @@ on. They now follow the platform the profile claims, on every host:
   Windows takes the others too, and gets the next one that Windows has.
 - Windows sends contextmenu when the right button goes up, the others when
   it goes down. A click with Control still opens the menu on a Mac.
+- A click with the middle button starts to scroll on Windows, without an
+  auxclick. On the others the page gets the auxclick.
+- A link of a type that no program has opens a dialog on Linux, and the page
+  loses the focus. On Windows and macOS nothing happens. On those two a Linux
+  profile still has no dialog.
 
 Nothing changes when the profile claims no platform.
 
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chrome/browser/external_protocol/external_protocol_handler.cc
+index d3e6ffd..13f4d5b 100644
+--- a/chrome/browser/external_protocol/external_protocol_handler.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler.cc
+@@ -9,6 +9,7 @@
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/containers/fixed_flat_map.h"
+@@ -58,6 +59,10 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/external_protocol/xdg_scheme_handler_cache_linux.h"
++#endif
++
+ namespace {
+ 
+ // Anti-flood protection controls whether we accept requests for launching
+@@ -157,10 +162,22 @@ void RunExternalProtocolDialogWithDelegate(
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+   // If the Shell does not have a registered name for the protocol,
+   // attempting to invoke the protocol will fail.
+-  if (program_name.empty()) {
++#if BUILDFLAG(IS_LINUX)
++  // Apostate: a page sees the dialog as a loss of focus. A scheme without a
++  // program has this name (shell_integration_linux.cc), but so has every scheme
++  // on a desktop that xdg-settings does not know, so the desktop files decide.
++  const base::apostate::Profile* claimed = base::apostate::Profile::Get();
++  const bool no_program =
++      claimed && claimed->ua_platform().value_or("Linux") != "Linux" &&
++      program_name == u"xdg-open" &&
++      !XdgSchemeHandlerCache::GetOrCreate()->HasHandler(url.GetScheme());
++#else
++  const bool no_program = program_name.empty();
++#endif
++  if (no_program) {
+     AddMessageToConsole(
+         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
+         "Failed to launch '" + ElideUrlForConsole(url) +
 diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
 index 4361aa8..8e93496 100644
 --- a/chrome/renderer/chrome_content_renderer_client.cc
@@ -107,7 +163,7 @@ index 09ab92f..8bbfb1f 100644
        return base::FeatureList::IsEnabled(media::kPlatformAudioEncoder);
  #elif BUILDFLAG(IS_WIN)
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index b197d6d..3a82d6b 100644
+index b197d6d..2e73ec0 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
 @@ -34,6 +34,7 @@
@@ -141,6 +197,20 @@ index b197d6d..3a82d6b 100644
    settings->SetAlwaysShowContextMenuOnTouch(
        prefs.always_show_context_menu_on_touch);
    settings->SetSmoothScrollForFindEnabled(prefs.smooth_scroll_for_find_enabled);
+@@ -2007,6 +2024,13 @@ void WebView::ApplyWebPreferences(const web_pref::WebPreferences& prefs,
+     RuntimeEnabledFeatures::SetMiddleClickAutoscrollEnabled(true);
+   }
+ #endif
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform()) {
++    RuntimeEnabledFeatures::SetMiddleClickAutoscrollEnabled(
++        *profile->ua_platform() == "Windows" ||
++        (*profile->ua_platform() == "Linux" &&
++         base::FeatureList::IsEnabled(features::kMiddleClickAutoscroll)));
++  }
+ 
+   RuntimeEnabledFeatures::SetTranslateServiceEnabled(
+       prefs.translate_service_available);
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 index c2567e3..16436fe 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
@@ -324,10 +394,10 @@ index dec4eec..26b84a9 100644
      return color_scheme == mojom::blink::ColorScheme::kDark
                 ? Color::FromRGB(0x99, 0xC8, 0xFF)
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
-index 068db6f..fbf7cce 100644
+index 068db6f..24accef 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
-@@ -30,6 +30,7 @@
+@@ -30,12 +30,17 @@
  
  #include "third_party/blink/renderer/core/scroll/scrollbar_theme_aura.h"
  
@@ -335,30 +405,247 @@ index 068db6f..fbf7cce 100644
  #include "base/no_destructor.h"
  #include "base/numerics/safe_conversions.h"
  #include "build/build_config.h"
-@@ -62,6 +63,14 @@ constexpr int kScrollbarThicknessForWebTests = 15;
- constexpr float kAutoProportion = 1.f;
- constexpr float kThinProportion = 2.f / 3.f;
+ #include "cc/input/scrollbar.h"
++#include "cc/paint/paint_canvas.h"
++#include "cc/paint/paint_flags.h"
++#include "cc/paint/paint_shader.h"
+ #include "third_party/blink/public/common/input/web_mouse_event.h"
+ #include "third_party/blink/renderer/core/paint/paint_info.h"
++#include "third_party/blink/renderer/core/scroll/scrollable_area.h"
+ #include "third_party/blink/renderer/core/scroll/scrollbar.h"
+ #include "third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.h"
+ #include "third_party/blink/renderer/core/scroll/scrollbar_theme_overlay.h"
+@@ -45,6 +50,8 @@
+ #include "third_party/blink/renderer/platform/theme/web_theme_engine_helper.h"
+ #include "third_party/blink/renderer/platform/web_test_support.h"
+ #include "ui/gfx/geometry/point_conversions.h"
++#include "ui/gfx/geometry/size_conversions.h"
++#include "ui/gfx/geometry/skia_conversions.h"
  
-+// Apostate: a thin scrollbar is 11 px wide on macOS, where the default is 15 px
-+// as here (scrollbar_theme_mac.cc).
-+float ThinProportion() {
-+  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  return profile && profile->ua_platform() == "macOS" ? 11.f / 15.f
-+                                                      : kThinProportion;
-+}
-+
- // Contains a flag indicating whether WebThemeEngine should paint a UI widget
- // for a scrollbar part, and if so, what part and state apply.
- //
-@@ -433,7 +442,7 @@ float ScrollbarThemeAura::Proportion(EScrollbarWidth scrollbar_width) const {
-   if (scrollbar_width == EScrollbarWidth::kNone) {
-     return 0.f;
-   }
--  return scrollbar_width == EScrollbarWidth::kThin ? kThinProportion
-+  return scrollbar_width == EScrollbarWidth::kThin ? ThinProportion()
-                                                    : kAutoProportion;
+ namespace blink {
+ 
+@@ -105,9 +112,221 @@ PartPaintingParams ButtonPartPaintingParams(const Scrollbar& scrollbar,
+                                 : state);
  }
  
++// Apostate: the scrollbars of a Mac with a mouse, for a profile that claims
++// macOS. A page sees them in an SVG image that it draws on a canvas. The code
++// of a Mac is not in this build: the sizes are those of scrollbar_theme_mac.cc,
++// the shapes and colours those of native_theme_mac.mm.
++class ScrollbarThemeClaimedMac final : public ScrollbarTheme {
++ public:
++  int ScrollbarThickness(float scale, EScrollbarWidth width) const override {
++    if (width == EScrollbarWidth::kNone) {
++      return 0;
++    }
++    return base::ClampRound((width == EScrollbarWidth::kThin ? 11 : 15) *
++                            scale);
++  }
++
++  bool ShouldRepaintAllPartsOnInvalidation() const override { return false; }
++
++  int PartsToInvalidateOnThumbPositionChange(const Scrollbar&,
++                                             float,
++                                             float) const override {
++    return kNoPart;
++  }
++
++  void PaintScrollCorner(const PaintInfo& paint_info,
++                         const ScrollableArea& scrollable_area,
++                         const DisplayItemClient& client,
++                         const gfx::Rect& rect) override {
++    GraphicsContext& context = paint_info.context;
++    if (rect.IsEmpty() || DrawingRecorder::UseCachedDrawingIfPossible(
++                              context, client, DisplayItem::kScrollCorner)) {
++      return;
++    }
++    DrawingRecorder recorder(context, client, DisplayItem::kScrollCorner, rect);
++    if (const Scrollbar* scrollbar = scrollable_area.VerticalScrollbar()) {
++      PaintTrack(context, *scrollbar, rect, /*is_corner=*/true);
++    } else {
++      context.FillRect(rect, Color::kWhite, AutoDarkMode::Disabled());
++    }
++  }
++
++  void PaintThumb(const PaintInfo& paint_info,
++                  const Scrollbar& scrollbar,
++                  const gfx::Rect& rect) override {
++    GraphicsContext& context = paint_info.context;
++    if (DrawingRecorder::UseCachedDrawingIfPossible(
++            context, scrollbar, DisplayItem::kScrollbarThumb)) {
++      return;
++    }
++    DrawingRecorder recorder(context, scrollbar, DisplayItem::kScrollbarThumb,
++                             rect);
++
++    const float scale = scrollbar.ScaleFromDIP();
++    const bool horizontal = scrollbar.Orientation() == kHorizontalScrollbar;
++    const int inset = base::ClampRound(3 * scale);
++    gfx::Insets insets(inset);
++    gfx::Size min_size = gfx::ScaleToRoundedSize({6, 18}, scale);
++    if (horizontal) {
++      insets.set_top(inset + LineWidth(scale));
++      min_size.Transpose();
++    } else {
++      insets.set_left(inset + LineWidth(scale));
++    }
++    const auto [left, right] = ConstrainInsets(rect.width() - min_size.width(),
++                                               insets.left(), insets.right());
++    const auto [top, bottom] = ConstrainInsets(
++        rect.height() - min_size.height(), insets.top(), insets.bottom());
++    gfx::Rect thumb = rect;
++    thumb.Inset(gfx::Insets::TLBR(top, left, bottom, right));
++
++    const mojom::blink::ColorScheme color_scheme = scrollbar.UsedColorScheme();
++    const WebThemeEngine::State state = scrollbar.GetStateForPart(kThumbPart);
++    const bool active = state != WebThemeEngine::kStateNormal;
++    SkColor4f color;
++    if (scrollbar.ScrollbarThumbColor()) {
++      WebThemeEngine::ExtraParams params(
++          BuildScrollbarThumbExtraParams(scrollbar));
++      color =
++          WebThemeEngineHelper::GetNativeThemeEngine()->GetScrollbarThumbColor(
++              state, &params, scrollbar.GetColorProvider(color_scheme));
++    } else if (color_scheme == mojom::blink::ColorScheme::kDark) {
++      color = SkColor4f::FromColor(active ? 0xFF939393 : 0xFF6B6B6B);
++    } else {
++      color = SkColor4f::FromColor(active ? 0x80000000 : 0x3A000000);
++    }
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(color);
++    const float radius = std::min(thumb.width(), thumb.height());
++    context.Canvas()->drawRoundRect(gfx::RectToSkRect(thumb), radius, radius,
++                                    flags);
++  }
++
++ private:
++  bool NativeThemeHasButtons() const override { return false; }
++  gfx::Rect BackButtonRect(const Scrollbar&) const override { return {}; }
++  gfx::Rect ForwardButtonRect(const Scrollbar&) const override { return {}; }
++  gfx::Rect TrackRect(const Scrollbar& scrollbar) const override {
++    return scrollbar.FrameRect();
++  }
++
++  bool HasThumb(const Scrollbar& scrollbar) const override {
++    return scrollbar.Enabled() &&
++           (scrollbar.Orientation() == kHorizontalScrollbar
++                ? scrollbar.Width()
++                : scrollbar.Height()) >= MinimumThumbLengthInDip(scrollbar) + 4;
++  }
++
++  int MinimumThumbLength(const Scrollbar& scrollbar) const override {
++    return MinimumThumbLengthInDip(scrollbar) * scrollbar.ScaleFromDIP();
++  }
++
++  void PaintTrackBackground(const PaintInfo& paint_info,
++                            const Scrollbar& scrollbar,
++                            const gfx::Rect& rect) override {
++    PaintTrack(paint_info.context, scrollbar, rect, /*is_corner=*/false);
++  }
++
++  static int MinimumThumbLengthInDip(const Scrollbar& scrollbar) {
++    return scrollbar.CSSScrollbarWidth() == EScrollbarWidth::kThin ? 16 : 20;
++  }
++
++  static int LineWidth(float scale) { return base::ClampFloor(scale); }
++
++  // The insets of both ends, made smaller in a rect that is only `max_total`
++  // larger than the smallest thumb.
++  static std::pair<int, int> ConstrainInsets(int max_total,
++                                             int start,
++                                             int end) {
++    if (start + end <= max_total) {
++      return {start, end};
++    }
++    if (max_total < 0) {
++      return {0, 0};
++    }
++    end *= max_total * 1.0f / (start + end);
++    return {max_total - end, end};
++  }
++
++  static void PaintTrack(GraphicsContext& context,
++                         const Scrollbar& scrollbar,
++                         const gfx::Rect& rect,
++                         bool is_corner) {
++    const bool dark =
++        scrollbar.UsedColorScheme() == mojom::blink::ColorScheme::kDark;
++    const bool on_left = scrollbar.IsLeftSideVerticalScrollbar();
++    const bool along_x =
++        is_corner || scrollbar.Orientation() == kHorizontalScrollbar;
++    const bool along_y =
++        is_corner || scrollbar.Orientation() == kVerticalScrollbar;
++    const int line = LineWidth(scrollbar.ScaleFromDIP());
++    const std::optional<Color> track_color = scrollbar.ScrollbarTrackColor();
++    cc::PaintCanvas* const canvas = context.Canvas();
++
++    const auto fill = [&](const gfx::Rect& area, SkColor color) {
++      cc::PaintFlags flags;
++      flags.setColor(track_color ? track_color->toSkColor4f()
++                                 : SkColor4f::FromColor(color));
++      canvas->drawIRect(gfx::RectToSkIRect(area), flags);
++    };
++
++    if (dark && !track_color) {
++      const bool from_right = is_corner && on_left;
++      const std::array<SkPoint, 2> ends = {
++          gfx::PointToSkPoint(from_right ? rect.top_right() : rect.origin()),
++          gfx::PointToSkPoint(!along_y     ? rect.top_right()
++                              : from_right ? rect.bottom_left()
++                              : is_corner  ? rect.bottom_right()
++                                           : rect.bottom_left())};
++      const std::array<SkColor4f, 2> colors = {
++          SkColor4f{0.176f, 0.176f, 0.176f, 1.0f},
++          SkColor4f{0.169f, 0.169f, 0.169f, 1.0f}};
++      cc::PaintFlags flags;
++      flags.setShader(cc::PaintShader::MakeLinearGradient(
++          ends.data(), colors.data(), nullptr, colors.size(),
++          SkTileMode::kClamp));
++      canvas->drawIRect(gfx::RectToSkIRect(rect), flags);
++    } else {
++      fill(rect, 0xFFFAFAFA);
++    }
++
++    // The line beside the content, one pixel in a corner.
++    gfx::Rect inner = rect;
++    if (on_left) {
++      inner.set_x(rect.right() - line);
++    }
++    if (along_x) {
++      inner.set_height(line);
++    }
++    if (along_y) {
++      inner.set_width(line);
++    }
++    fill(inner, dark ? 0xFF3D3D3D : 0xFFE8E8E8);
++
++    // The lines at the edge of the box.
++    const SkColor edge = dark ? 0xFF515151 : 0xFFEDEDED;
++    if (along_x) {
++      fill({rect.x(), rect.bottom() - line, rect.width(), line}, edge);
++    }
++    if (along_y) {
++      fill({on_left ? rect.x() : rect.right() - line, rect.y(), line,
++            rect.height()},
++           edge);
++    }
++  }
++};
++
+ }  // namespace
+ 
+ ScrollbarTheme& ScrollbarTheme::NativeTheme() {
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "macOS" &&
++      !OverlayScrollbarsEnabled()) {
++    static base::NoDestructor<ScrollbarThemeClaimedMac> claimed_mac_theme;
++    return *claimed_mac_theme;
++  }
++
+   if (FluentScrollbarsEnabled()) {
+     return ScrollbarThemeFluent::GetInstance();
+   }
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
 index 54d5a1d..9e301ca 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
@@ -460,3 +747,29 @@ index 595428c..befcd11 100644
          if (!VerifyParameterValues(config->options.sample_rate,
                                     "Unsupported sample rate.", {44100, 48000},
                                     js_error_message)) {
+diff --git a/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc b/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
+index fe87094..ab2987a 100644
+--- a/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
++++ b/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
+@@ -7,6 +7,7 @@
+ #include <algorithm>
+ #include <tuple>
+ 
++#include "base/apostate/profile.h"
+ #include "base/base_switches.h"
+ #include "base/byte_size.h"
+ #include "base/command_line.h"
+@@ -448,7 +449,12 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
+   const bool using_low_memory_policy = base::SysInfo::IsLowEndDevice();
+ #endif  // BUILDFLAG(IS_ANDROID)
+ 
+-  settings.enable_fluent_scrollbar = ui::IsFluentScrollbarEnabled();
++  // Apostate: a profile that claims macOS paints the thumb of a Mac
++  // (scrollbar_theme_aura.cc). The compositor draws none of it for fluent bars.
++  const base::apostate::Profile* const profile = base::apostate::Profile::Get();
++  settings.enable_fluent_scrollbar =
++      ui::IsFluentScrollbarEnabled() &&
++      !(profile && profile->ua_platform() == "macOS");
+   settings.enable_fluent_overlay_scrollbar =
+       ui::IsFluentOverlayScrollbarEnabled();
+ 
