@@ -144,10 +144,10 @@ index bfbd024629..721c373583 100644
  
  blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index f4e7b4d232..ca5cc15984 100644
+index 83c14a3387..9205a32987 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
-@@ -186,6 +186,27 @@ gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
+@@ -208,6 +208,27 @@ gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
    return frame - gfx::Insets::TLBR(0, border, border, border);
  }
  
@@ -176,10 +176,10 @@ index f4e7b4d232..ca5cc15984 100644
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index 48b62195d5..22a6f7e2f3 100644
+index b3a262f809..bbe784e03d 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
-@@ -50,6 +50,13 @@ class DISPLAY_EXPORT DisplayUtil {
+@@ -55,6 +55,13 @@ class DISPLAY_EXPORT DisplayUtil {
                                       std::optional<int> title_bar,
                                       int border = 0);
  

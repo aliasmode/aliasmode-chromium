@@ -49,6 +49,7 @@ LETTERS = {
     "13px 'MS Gothic'": {"0": 7, "水": 14}, "15px 'MS PGothic'": {" ": 5, "0": 8, "H": 10},
     "100px Helvetica": {"\U00013000": 75},  # a box: with this name, Chrome finds no more fonts than it knows itself
     "13px 'MS PGothic'": {"ｱ": 7, "Ａ": 9}, "13px 'Cambria Math'": {"Q": 9}, "bold 17.5px SimSun": {" ": 10, "水": 18},
+    "300 100px 'Times New Roman'": {"\u115a": 100},  # not in the light Malgun Gothic: from the regular one
     # Segoe UI Black lacks a Georgian capital, and all italics lack a tone sign: from the bold Segoe UI, and a box.
     **({} if WINDOWS else {"800 2048px Arial": {"\u1c90": 1364}, "italic 2048px Arial": {"\ua708": 1536}}),
 }

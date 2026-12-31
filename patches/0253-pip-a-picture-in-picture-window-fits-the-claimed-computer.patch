@@ -222,10 +222,10 @@ index 568e10bd4b..61a4aacf23 100644
    // Ensure |new_max_size| is not smaller than |min_size_|, or else we will
    // crash.
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index e7f19f2ab3..f4e7b4d232 100644
+index 3edba87463..83c14a3387 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
-@@ -103,6 +103,21 @@ gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {
+@@ -127,6 +127,21 @@ gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {
    return display.work_area();
  }
  
@@ -248,10 +248,10 @@ index e7f19f2ab3..f4e7b4d232 100644
  gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,
                                           const gfx::Rect& window,
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index f4b9b47fe5..48b62195d5 100644
+index f7c91e4785..b3a262f809 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
-@@ -35,6 +35,10 @@ class DISPLAY_EXPORT DisplayUtil {
+@@ -40,6 +40,10 @@ class DISPLAY_EXPORT DisplayUtil {
    // its work area that the profile claims.
    static gfx::Rect GetPageWorkArea(const display::Display& display);
  
