@@ -61,7 +61,7 @@ STYLES = {
     "bold 100px 'Snell Roundhand'": {"\u2604": 65.86}, "900 100px system-ui": {"\u0180": 61.1},
     "bold 100px Page": {"\u254c": 60.2}, "italic 100px Page": {"\u2680": 60.2},
     # Chinese letters beside the system font are smaller, and those of small text less so.
-    "16px system-ui": {"\u4e2d": 15.88}, "bold 100px system-ui": {"\u4e2d": 94.36},
+    "16px system-ui": {"\u4e2d": 15.88}, "bold 100px system-ui": {"\u4e2d": 94.36}, "100px 'Times New Roman'": {"\u4db6": 100.4},
     # The face of a hidden font for each weight.
     "100px system-ui": {"\u21d2": 85.97, "\u3297": 92.34}, "500 100px system-ui": {"\u21d2": 87.73}, "800 100px system-ui": {"\u01a7": 66.7},
 }
@@ -217,6 +217,15 @@ def test_chinese_beside_the_system_font_is_as_small_in_vertical_text(page, recor
       return height;
     })""")
     assert record["heights"] == pytest.approx([13.63, 94], abs=0.01)
+
+
+def test_chinese_beside_the_system_font_has_the_width_of_a_mac_to_its_last_digit(page, record):
+    record["width"] = page.evaluate("""() => {
+      const text = document.createElement("canvas").getContext("2d");
+      text.font = "9.75px system-ui";
+      return text.measureText("\u4e2d\u6587\u5b57").width;
+    }""")
+    assert record["width"] == 29.079254150390625
 
 
 def test_a_font_is_local_under_its_full_names(page, record):
