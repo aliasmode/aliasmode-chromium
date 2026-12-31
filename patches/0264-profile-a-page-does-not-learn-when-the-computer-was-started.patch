@@ -157,7 +157,7 @@ index 23d04b1..406e90a 100644
        // Read in the network service, where it decides whether WebRTC's UDP
        // sockets are relayed through the configured proxy, sent directly, or
 diff --git a/components/viz/common/frame_sinks/delay_based_time_source.cc b/components/viz/common/frame_sinks/delay_based_time_source.cc
-index 19b7132..3ce244e 100644
+index 19b7132..b8e6c3b 100644
 --- a/components/viz/common/frame_sinks/delay_based_time_source.cc
 +++ b/components/viz/common/frame_sinks/delay_based_time_source.cc
 @@ -9,6 +9,7 @@
@@ -168,19 +168,43 @@ index 19b7132..3ce244e 100644
  #include "base/check_op.h"
  #include "base/functional/bind.h"
  #include "base/location.h"
-@@ -27,7 +28,11 @@ DelayBasedTimeSource::DelayBasedTimeSource(
+@@ -21,13 +22,25 @@
+ 
+ namespace viz {
+ 
++namespace {
++
++// AliasMode (0264): a computer without a monitor draws on a grid that starts
++// here. From TimeTicks() on it told a page the start of this computer, modulo
++// one picture.
++base::TimeTicks StartOfGrid() {
++  return base::TimeTicks() -
++         base::apostate::TimeSinceComputerStart(base::TimeTicks());
++}
++
++}  // namespace
++
+ // The following methods correspond to the DelayBasedTimeSource that uses
+ // the base::TimeTicks::Now as the timebase.
+ DelayBasedTimeSource::DelayBasedTimeSource(
      base::SingleThreadTaskRunner* task_runner)
      : client_(nullptr),
        active_(false),
 -      timebase_(base::TimeTicks()),
-+      // AliasMode (0264): a computer without a monitor draws on a grid that
-+      // starts here. From TimeTicks() on it told a page the start of this
-+      // computer, modulo one picture.
-+      timebase_(base::TimeTicks() -
-+                base::apostate::TimeSinceComputerStart(base::TimeTicks())),
++      timebase_(StartOfGrid()),
        interval_(BeginFrameArgs::DefaultInterval()),
        last_tick_time_(base::TimeTicks() - interval_),
        task_runner_(task_runner),
+@@ -89,7 +102,8 @@ void DelayBasedTimeSource::SetClient(DelayBasedTimeSourceClient* client) {
+ void DelayBasedTimeSource::SetTimebaseAndInterval(base::TimeTicks timebase,
+                                                   base::TimeDelta interval) {
+   interval_ = interval;
+-  timebase_ = timebase;
++  // A new interval, as for two playing videos, comes without a monitor's time.
++  timebase_ = timebase.is_null() ? StartOfGrid() : timebase;
+ }
+ 
+ base::TimeTicks DelayBasedTimeSource::Now() const {
 diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
 index 13a7107..ac918f9 100644
 --- a/gpu/command_buffer/service/dawn_instance.cc

@@ -188,6 +188,20 @@ PICTURES = """() => new Promise((done) => {
     requestAnimationFrame(next);
 })"""
 
+# Two playing videos, as in a call: the browser then sets the time between two pictures again.
+TWO_VIDEOS = """async () => {
+    for (let count = 0; count < 2; count++) {
+        const canvas = document.createElement("canvas"), video = document.createElement("video");
+        const context = canvas.getContext("2d");
+        setInterval(() => { context.fillStyle = `hsl(${Date.now() / 10 % 360} 90% 50%)`; context.fillRect(0, 0, 300, 150); }, 30);
+        video.muted = true;
+        video.srcObject = canvas.captureStream(30);
+        document.body.append(video);
+        await video.play();
+        for (let shown = 0; shown < 20; shown++) await new Promise((done) => video.requestVideoFrameCallback(done));
+    }
+}"""
+
 
 def test_the_pictures_of_a_computer_without_a_monitor_do_not_tell_it(server, binary, record, tmp_path):
     """Chrome draws them on a grid of 16.666 ms, and without a monitor nothing but the browser says where it starts."""
@@ -199,7 +213,11 @@ def test_the_pictures_of_a_computer_without_a_monitor_do_not_tell_it(server, bin
             context = playwright.chromium.launch_persistent_context(str(tmp_path / seed), executable_path=binary, headless=True, args=harness.switches(harness.Launch("windows", seed)))
             page = context.pages[0]
             page.goto(f"{server.origin}/frame.html")
-            pictures = page.evaluate(PICTURES)
+            for kind in ("still", "videos"):
+                if kind == "videos":
+                    page.evaluate(TWO_VIDEOS)
+                pictures = page.evaluate(PICTURES)
+                record[f"{kind} {seed}"] = pictures[0] + statistics.median((picture - pictures[0] + grid / 2) % grid - grid / 2 for picture in pictures)
             context.close()
-            record[seed] = pictures[0] + statistics.median((picture - pictures[0] + grid / 2) % grid - grid / 2 for picture in pictures)
-    assert max(_apart(record["42"], record[seed], grid) for seed in ("43", "44", "45")) > 0.5, "the starts share one part of a picture's time"
+    for kind in ("still", "videos"):
+        assert max(_apart(record[f"{kind} 42"], record[f"{kind} {seed}"], grid) for seed in ("43", "44", "45")) > 0.5, f"the starts share one part of a picture's time ({kind})"
