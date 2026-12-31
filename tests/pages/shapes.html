@@ -29,6 +29,24 @@
     const digest = await crypto.subtle.digest("SHA-256", c.getImageData(0, 0, 128, 128).data);
     value[name] = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
+  // Shapes of a few pixels: an arc on 2x2 pixels, a circle, a round corner and a curve.
+  value.tiny = [
+    [2, (c) => c.arc(0, 0, 2, 0, 1, true)],
+    [8, (c) => c.arc(4, 4, 3, 0, 7)],
+    [8, (c) => c.roundRect(1, 1, 6, 6, 2)],
+    [8, (c) => c.bezierCurveTo(1, 7, 7, 7, 7, 1)],
+  ].map(([size, draw]) => {
+    const canvas = document.createElement("canvas"), c = canvas.getContext("2d");
+    canvas.width = canvas.height = size;
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, size, size);
+    c.fillStyle = "#fff";
+    c.beginPath();
+    draw(c);
+    c.closePath();
+    c.fill();
+    return c.getImageData(0, 0, size, size).data.filter((_, index) => index % 4 === 0).join();
+  });
   fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(value) });
 })();
 </script>

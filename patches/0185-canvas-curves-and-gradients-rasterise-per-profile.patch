@@ -58,8 +58,10 @@ come out one level apart (alpha 179 and 178 for an opacity of 0.7 on
 Ganesh), and a page can compare the inside of a circle with the inside of
 a rectangle. So a shape that went over as a path would show.
 
-A matrix with perspective is drawn as it is. isPointInPath keeps the
-page's own path, at most 1/32 of a pixel away.
+A matrix with perspective is drawn as it is, and so is a shape of less than
+8 device pixels: it touches so few samples that cards give only a few
+results, and a page can know them all, as for an arc on 2x2 pixels.
+isPointInPath keeps the page's own path, at most 1/32 of a pixel away.
 
 diff --git a/cc/paint/BUILD.gn b/cc/paint/BUILD.gn
 index 36d859f..ab4451f 100644
@@ -76,10 +78,10 @@ index 36d859f..ab4451f 100644
      "color_filter.cc",
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
 new file mode 100644
-index 0000000..57194e7
+index 0000000..cdf7144
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.cc
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,498 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -324,6 +326,13 @@ index 0000000..57194e7
 +
 +namespace {
 +
++// Whether a shape is so small on the device that it touches only a few
++// samples. Then cards give only a few results, and a page can know them all.
++bool IsTiny(const SkRect& bounds, const SkMatrix& ctm) {
++  const SkRect on_device = ctm.mapRect(bounds);
++  return on_device.width() < 8.0f && on_device.height() < 8.0f;
++}
++
 +bool HasCurves(const SkPath& path) {
 +  constexpr uint32_t kCurves = SkPath::kQuad_SegmentMask |
 +                               SkPath::kConic_SegmentMask |
@@ -333,7 +342,7 @@ index 0000000..57194e7
 +
 +bool CanVary(const SkPath& path, const SkMatrix& ctm) {
 +  return CurvesVary() && HasCurves(path) && path.isFinite() && ctm.isFinite() &&
-+         !ctm.hasPerspective();
++         !ctm.hasPerspective() && !IsTiny(path.getBounds(), ctm);
 +}
 +
 +// `path` bent on the device and brought back through `ctm`, or nothing when it
@@ -399,7 +408,8 @@ index 0000000..57194e7
 +
 +std::optional<SkRect> VariedOval(const SkRect& oval, const SkMatrix& ctm) {
 +  const std::optional<SkVector> steps = StepsUnder(ctm);
-+  if (!steps || !oval.isFinite() || !oval.isSorted() || oval.isEmpty()) {
++  if (!steps || !oval.isFinite() || !oval.isSorted() || oval.isEmpty() ||
++      IsTiny(oval, ctm)) {
 +    return std::nullopt;
 +  }
 +  const SkRect varied = oval.makeOutset(steps->x(), steps->y());
@@ -411,7 +421,8 @@ index 0000000..57194e7
 +
 +std::optional<SkRRect> VariedRRect(const SkRRect& rrect, const SkMatrix& ctm) {
 +  const std::optional<SkVector> steps = StepsUnder(ctm);
-+  if (!steps || !rrect.isValid() || rrect.isEmpty() || rrect.isRect()) {
++  if (!steps || !rrect.isValid() || rrect.isEmpty() || rrect.isRect() ||
++      IsTiny(rrect.rect(), ctm)) {
 +    return std::nullopt;
 +  }
 +  if (rrect.isOval()) {

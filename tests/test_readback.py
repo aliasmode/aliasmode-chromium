@@ -3,7 +3,7 @@
 Readback round trips are exact with --fingerprint-noise (0184), a draw reaches every pixel and a
 shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), native
 line endings are the persona's platform's (0188), and a shape is the same by every route a page has
-to it, and the same in every profile where the processor draws it (0185).
+to it, and the same in every profile where the processor draws it or where it is very small (0185).
 """
 
 from __future__ import annotations
@@ -120,6 +120,14 @@ def test_the_processor_draws_a_shape_as_in_every_chrome(server, binary):
     assert len({shape["processor"] for shape in shapes}) == 1
     if gpu:
         assert len({shape["ordinary"] for shape in shapes}) == 3
+
+
+def test_a_very_small_shape_is_the_same_in_every_profile(server, binary):
+    """It touches so few samples that cards give only a few results, and a page can know them all (0185)."""
+    gpu = GPU_CANVAS if sys.platform.startswith("linux") else ()
+    launches = [["--fingerprint=42"], *(["--fingerprint=" + seed, "--fingerprint-noise=2"] for seed in ("42", "43", "44", "45", "46"))]
+    exact, *varied = [harness.read_page(server, binary, "shapes.html", [*switches, *gpu])["tiny"] for switches in launches]
+    assert varied == [exact] * len(varied)
 
 
 @pytest.mark.parametrize("seed", ["1", "2", "3"])
