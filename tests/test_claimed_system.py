@@ -430,6 +430,16 @@ def test_the_middle_button_scrolls_on_windows_only(opened, record):
     assert record["scrolled"] == scrolls and record["log"] == ["mousedown", "mouseup", *([] if scrolls else ["auxclick"])]
 
 
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_link_that_no_program_opens_takes_the_focus_on_linux_only(binary, server, record, system):
+    # Without a debugger, which would hold the focus.
+    if system == "linux" != HOST:
+        pytest.skip("a Linux profile has no such dialog on Windows and macOS")
+    record.update(harness.read_page(server, binary, "link-type.html", harness.switches(harness.Launch(system, "42"))))
+    dialog = system == "linux"
+    assert record == {"before": True, "after": not dialog, "log": ["blur"] if dialog else []}
+
+
 def test_a_double_click_takes_the_space_on_windows_only(opened, record):
     system, page = opened
     box = page.locator("#text").bounding_box()

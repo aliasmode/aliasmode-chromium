@@ -26,9 +26,60 @@ on. They now follow the platform the profile claims, on every host:
   it goes down. A click with Control still opens the menu on a Mac.
 - A click with the middle button starts to scroll on Windows, without an
   auxclick. On the others the page gets the auxclick.
+- A link of a type that no program has opens a dialog on Linux, and the page
+  loses the focus. On Windows and macOS nothing happens. On those two a Linux
+  profile still has no dialog.
 
 Nothing changes when the profile claims no platform.
 
+diff --git a/chrome/browser/external_protocol/external_protocol_handler.cc b/chrome/browser/external_protocol/external_protocol_handler.cc
+index d3e6ffd..13f4d5b 100644
+--- a/chrome/browser/external_protocol/external_protocol_handler.cc
++++ b/chrome/browser/external_protocol/external_protocol_handler.cc
+@@ -9,6 +9,7 @@
+ #include <string_view>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/containers/fixed_flat_map.h"
+@@ -58,6 +59,10 @@
+ #include "components/web_modal/web_contents_modal_dialog_manager.h"
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX)
++#include "chrome/browser/external_protocol/xdg_scheme_handler_cache_linux.h"
++#endif
++
+ namespace {
+ 
+ // Anti-flood protection controls whether we accept requests for launching
+@@ -157,10 +162,22 @@ void RunExternalProtocolDialogWithDelegate(
+     return;
+   }
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+   // If the Shell does not have a registered name for the protocol,
+   // attempting to invoke the protocol will fail.
+-  if (program_name.empty()) {
++#if BUILDFLAG(IS_LINUX)
++  // Apostate: a page sees the dialog as a loss of focus. A scheme without a
++  // program has this name (shell_integration_linux.cc), but so has every scheme
++  // on a desktop that xdg-settings does not know, so the desktop files decide.
++  const base::apostate::Profile* claimed = base::apostate::Profile::Get();
++  const bool no_program =
++      claimed && claimed->ua_platform().value_or("Linux") != "Linux" &&
++      program_name == u"xdg-open" &&
++      !XdgSchemeHandlerCache::GetOrCreate()->HasHandler(url.GetScheme());
++#else
++  const bool no_program = program_name.empty();
++#endif
++  if (no_program) {
+     AddMessageToConsole(
+         initiator_document, blink::mojom::ConsoleMessageLevel::kError,
+         "Failed to launch '" + ElideUrlForConsole(url) +
 diff --git a/chrome/renderer/chrome_content_renderer_client.cc b/chrome/renderer/chrome_content_renderer_client.cc
 index 4361aa8..8e93496 100644
 --- a/chrome/renderer/chrome_content_renderer_client.cc
