@@ -295,10 +295,9 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                     assert (row["plain"], row["decoded"]) == (picture, picture if in_hardware else "OperationError"), codec
             assert (row["encoded"] == "a picture") == row["encodes"], codec
         assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
-        # The encoder of a Mac makes two time layers at most. A Mac's own one also answers for a Windows profile there.
-        if platform != "windows" or sys.platform != "darwin":
-            most = {"windows": 3, "macos": 2, "linux": 0}[platform]
-            assert list(seen["hardware"]["avc1.42001f"]["layers"].values()) == [[layer < most] * 2 for layer in range(3)]
+        # The encoder of a Mac makes two time layers at most.
+        most = {"windows": 3, "macos": 2, "linux": 0}[platform]
+        assert list(seen["hardware"]["avc1.42001f"]["layers"].values()) == [[layer < most] * 2 for layer in range(3)]
 
 
 def test_the_line_is_a_first_estimate_of_chrome(answers, record):

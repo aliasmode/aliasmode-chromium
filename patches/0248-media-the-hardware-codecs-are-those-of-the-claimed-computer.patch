@@ -17,8 +17,9 @@ Chrome's decoders: H.264 up to 4096 x 4096, VP9 up to the same on a Mac.
   own card decodes nothing that the claimed one does not.
 - VideoEncoder has the H.264 encoder that every card of a Windows or macOS
   profile has, with two time layers at most on a Mac. Chrome on Linux
-  encodes in software. The software encoder stands in for the card's only
-  where the host has none: a Mac's own one says no to three time layers.
+  encodes in software. The software encoder stands in for the card's, but
+  not where a profile of the host's own system has the host's: a Mac's own
+  one says no to three time layers.
 - A Qualcomm card decodes AV1, as the three captures in resources/ do.
 - With the host's own card (--fingerprint-gpu-host) every answer is the
   host's. powerEfficient was still that of a Windows computer with a card.
@@ -587,10 +588,28 @@ index 60654e4..4a54885 100644
  #if BUILDFLAG(IS_FUCHSIA)
    mojo::PendingRemote<media::mojom::FuchsiaMediaCodecProvider>
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
-index 296ecba..0e14b98 100644
+index 296ecba..59450e4 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
-@@ -184,11 +184,45 @@ media::VideoEncodeAccelerator::SupportedRateControlMode BitrateToSupportedMode(
+@@ -7,7 +7,9 @@
+ #include <algorithm>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ 
++#include "base/apostate/profile.h"
+ #include "base/format_macros.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -21,6 +23,7 @@
+ #include "base/time/time.h"
+ #include "base/trace_event/common/trace_event_common.h"
+ #include "base/trace_event/trace_event.h"
++#include "build/build_config.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
+ #include "gpu/GLES2/gl2extchromium.h"
+ #include "gpu/command_buffer/client/raster_interface.h"
+@@ -184,11 +187,55 @@ media::VideoEncodeAccelerator::SupportedRateControlMode BitrateToSupportedMode(
    }
  }
  
@@ -603,14 +622,24 @@ index 296ecba..0e14b98 100644
 +}
 +
 +// AliasMode (0248): whether the software encoder stands in for one that the
-+// claimed card has and the host's does not. Where the host has one, a setting
-+// that it refuses is refused.
++// claimed card has. In a profile of the host's own system the host's encoder
++// answers when there is one: a setting that it refuses is refused.
 +bool StandsInForClaimedEncoder(
 +    media::VideoCodecProfile profile,
 +    const media::VideoEncoder::Options& options,
 +    media::GpuVideoAcceleratorFactories* gpu_factories) {
 +  if (!IsClaimedHardwareEncode(profile, options).value_or(false)) {
 +    return false;
++  }
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kHostPlatform = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kHostPlatform = "macOS";
++#else
++  constexpr std::string_view kHostPlatform = "Linux";
++#endif
++  if (base::apostate::Profile::Get()->ua_platform() != kHostPlatform) {
++    return true;
 +  }
 +  if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
 +    return true;
@@ -636,7 +665,7 @@ index 296ecba..0e14b98 100644
    if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
      return media::EncoderStatus::Codes::kEncoderAccelerationSupportMissing;
    }
-@@ -850,7 +884,10 @@ VideoEncoder::CreateMediaVideoEncoder(
+@@ -850,7 +897,10 @@ VideoEncoder::CreateMediaVideoEncoder(
        media::MayHaveAndAllowSelectOSSoftwareEncoder(config.codec)) {
      auto result = CreateAcceleratedVideoEncoder(config.profile, config.options,
                                                  gpu_factories, config.hw_pref);
@@ -648,7 +677,7 @@ index 296ecba..0e14b98 100644
        return result;
      } else if (result.has_value()) {
        // 'no-preference' or 'prefer-software' and we have OS software encoders.
-@@ -1887,6 +1924,14 @@ static void isConfigSupportedWithHardwareOnly(
+@@ -1887,6 +1937,14 @@ static void isConfigSupportedWithHardwareOnly(
        IsAcceleratedConfigurationSupported(config->profile, config->options,
                                            gpu_factories, required_encoder_type)
            .is_ok();
