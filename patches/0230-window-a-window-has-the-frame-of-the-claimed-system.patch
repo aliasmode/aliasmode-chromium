@@ -20,6 +20,11 @@ scale on a display with another one (--force-device-scale-factor); there a
 maximized window was some pixels larger than its page, now it is as on a
 display of that scale.
 
+On Windows, Chrome makes the page of a popup larger than asked above 100%: by
+4 x 10 at 125%, 8 x 19 at 150%. It went by the scale of this computer, for
+every profile. Now it goes by that of the profile, and a Windows profile has it
+on macOS and Linux too.
+
 A page may place a window only on the claimed part of the work area. At the
 edge of the real one the numbers of a popup told the size of this
 computer's screen, the same for every profile on it.
@@ -71,8 +76,46 @@ index 2f5e7d4..62ceabd 100644
    bool GetClientAreaInsets(gfx::Insets* insets,
                             int frame_thickness) const override;
    bool GetDwmFrameInsetsInPixels(gfx::Insets* insets) const override;
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+index 8bcc77c..13a78ac 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -10,6 +10,7 @@
+ #include <memory>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/memory/raw_ref.h"
+ #include "base/scoped_observation.h"
+ #include "base/trace_event/common/trace_event_common.h"
+@@ -265,9 +266,22 @@ gfx::Rect BrowserFrameViewWin::GetWindowBoundsForClientBounds(
+     // AdjustWindowRectEx to obtain it. We check for a non-null window handle in
+     // case this gets called before the window is actually created.
+     RECT rect = client_bounds.ToRECT();
+-    AdjustWindowRectEx(&rect, GetWindowLong(hwnd, GWL_STYLE), FALSE,
+-                       GetWindowLong(hwnd, GWL_EXSTYLE));
+-    return gfx::Rect(rect);
++    // AliasMode (0230): the frame at the scale that a launcher names for the
++    // profile, not at that of the computer. Chrome takes its pixels for DIP, by
++    // which the page of a popup is larger than asked above 100%, but on Windows
++    // only.
++    const float scale = display::win::GetDPIScale();
++    AdjustWindowRectExForDpi(&rect, GetWindowLong(hwnd, GWL_STYLE), FALSE,
++                             GetWindowLong(hwnd, GWL_EXSTYLE),
++                             display::win::GetDPIFromScalingFactor(scale));
++    gfx::Rect window(rect);
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    if (profile && profile->ua_platform().value_or("Windows") != "Windows") {
++      window.set_size(client_bounds.size() +
++                      gfx::ScaleToFlooredSize(
++                          window.size() - client_bounds.size(), 1 / scale));
++    }
++    return window;
+   }
+ 
+   const int top_inset = GetTopInset(false);
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 27d2638..31d26ff 100644
+index 27d2638..ddaad97 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -331,6 +331,7 @@
@@ -83,7 +126,20 @@ index 27d2638..31d26ff 100644
  #include "ui/display/screen.h"
  #include "ui/display/types/display_constants.h"
  #include "ui/events/event_utils.h"
-@@ -4002,8 +4003,9 @@ bool BrowserView::GetSavedWindowPlacement(
+@@ -3988,6 +3989,12 @@ bool BrowserView::GetSavedWindowPlacement(
+     // this block work with window bounds.
+     rect.Inset(invisible_frame_insets);
+     rect.set_origin(bounds->origin());
++#if !BUILDFLAG(IS_WIN)
++    // AliasMode (0230): on Windows the bounds above have this in them.
++    rect.set_size(rect.size() +
++                  display::DisplayUtil::GetClaimedPopupExcess(
++                      display::Screen::Get()->GetDisplayMatching(rect)));
++#endif
+ 
+     // Set a default popup origin if the x/y coordinates are 0 and the original
+     // values were not known to be explicitly specified via window.open() in JS.
+@@ -4002,8 +4009,9 @@ bool BrowserView::GetSavedWindowPlacement(
      // Constrain the final bounds to the target screen's available area. Bounds
      // enforcement applied earlier does not know the specific frame dimensions,
      // but generally yields bounds on the appropriate screen.
@@ -276,7 +332,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index ba9beb3..ca3a281 100644
+index 2e0cc52..3edba87 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,11 @@
@@ -291,7 +347,7 @@ index ba9beb3..ca3a281 100644
  
  #include "base/apostate/profile.h"
  
-@@ -19,6 +23,19 @@
+@@ -19,6 +23,28 @@
  
  namespace display {
  
@@ -306,15 +362,39 @@ index ba9beb3..ca3a281 100644
 +constexpr std::string_view kThisSystem = "Linux";
 +#endif
 +
++// Windows, in pixels at a scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER, and
++// SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%.
++float WindowsEdge(float scale) {
++  return 3 + std::round(scale) + std::round(4 * scale);
++}
++float WindowsCaption(float scale) {
++  return 1 + std::round(22 * scale);
++}
++
 +}  // namespace
 +
  // static
  std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
      const Display& display,
-@@ -60,6 +77,90 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -70,6 +96,103 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
++// static
++gfx::Size DisplayUtil::GetClaimedPopupExcess(const Display& display) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || profile->ua_platform() != "Windows") {
++    return gfx::Size();
++  }
++  ScreenInfo screen_info;
++  DisplayToScreenInfo(&screen_info, display);
++  const float scale = screen_info.device_scale_factor;
++  const float edges = 2 * WindowsEdge(scale);
++  // Chrome counts the pixels of the frame there as DIP.
++  return gfx::ScaleToCeiledSize(gfx::Size(edges, edges + WindowsCaption(scale)),
++                                1 - 1 / scale);
++}
++
 +// static
 +gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
@@ -372,14 +452,12 @@ index ba9beb3..ca3a281 100644
 +    return -gfx::Insets::TLBR(0, left, higher, wider - left);
 +  }
 +
-+  // Windows, in pixels at this scale: SM_CXSIZEFRAME + SM_CXPADDEDBORDER and
-+  // SM_CYCAPTION. 8 and 23 at 100%, 9 and 29 at 125%, 11 and 34 at 150%. On
-+  // Windows the window is there, at the scale of its display.
++  // On Windows the window is there, at the scale of its display.
 +  const float scale = kOnWindows ? display.device_scale_factor()
 +                                 : screen_info.device_scale_factor;
-+  const float edge = 3 + std::round(scale) + std::round(4 * scale);
++  const float edge = WindowsEdge(scale);
 +  const int windows_title_bar =
-+      std::lround((edge + 1 + std::round(22 * scale)) / scale);
++      std::lround((edge + WindowsCaption(scale)) / scale);
 +  gfx::Insets frame;
 +  if (to_windows || kOnWindows) {
 +    const int sides = std::lround(2 * edge / scale);
@@ -403,21 +481,27 @@ index ba9beb3..ca3a281 100644
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
 diff --git a/ui/display/display_util.h b/ui/display/display_util.h
-index af1f984..f4b9b47 100644
+index af1f984..f7c91e4 100644
 --- a/ui/display/display_util.h
 +++ b/ui/display/display_util.h
-@@ -10,6 +10,7 @@
+@@ -10,7 +10,9 @@
  #include "ui/display/display.h"
  #include "ui/display/display_export.h"
  #include "ui/display/screen_info.h"
 +#include "ui/gfx/geometry/insets.h"
  #include "ui/gfx/geometry/rect.h"
++#include "ui/gfx/geometry/size.h"
  #include "ui/gfx/native_ui_types.h"
  
-@@ -30,6 +31,21 @@ class DISPLAY_EXPORT DisplayUtil {
+ namespace base::apostate {
+@@ -30,6 +32,25 @@ class DISPLAY_EXPORT DisplayUtil {
        const display::Display& display,
        const base::apostate::Profile& profile);
  
++  // AliasMode (0230): how much larger than asked, in DIP, Chrome makes the page
++  // of a popup on the claimed system.
++  static gfx::Size GetClaimedPopupExcess(const display::Display& display);
++
 +  // AliasMode (0230): where a page may place a window on `display`: the part of
 +  // its work area that the profile claims.
 +  static gfx::Rect GetPageWorkArea(const display::Display& display);

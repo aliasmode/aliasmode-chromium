@@ -525,14 +525,14 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     if harness.NO_DESKTOP:
         pytest.skip("the windows of this session do not have the frame of real ones")
     (width, height), popup_height = FRAMES[system]
-    page_height = 349  # Chrome makes the page of a popup one pixel lower than asked
+    page_width, page_height = 500, 349  # Chrome makes the page of a popup one pixel lower than asked
     if system == "macos":
         popup_height += new_title_bar(page)
     resized_height = popup_height
     if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
         # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
-        # a new popup has 71 and not the 72 of Windows at this scale.
-        (width, height), popup_height, page_height, resized_height = [14, 94], 71, 350, 72
+        # a new popup has 71 and not the 72 of Windows at this scale. Its page is larger than asked there.
+        (width, height), popup_height, (page_width, page_height), resized_height = [14, 94], 71, (504, 360), 72
     cdp = page.context.new_cdp_session(page)
     window = cdp.send("Browser.getWindowForTarget")["windowId"]
     cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
@@ -541,9 +541,9 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     popup = opening.value
 
     reads(record, page, 60, 40, 700, 500, 700 - width, 500 - height)
-    reads(record, popup, 120, 60, 500 + width, page_height + popup_height, 500, page_height)
+    reads(record, popup, 120, 60, page_width + width, page_height + popup_height, page_width, page_height)
     popup.evaluate("moveTo(150, 80)")
-    reads(record, popup, 150, 80, 500 + width, page_height + popup_height, 500, page_height)
+    reads(record, popup, 150, 80, page_width + width, page_height + popup_height, page_width, page_height)
     popup.evaluate("resizeTo(600, 480)")
     reads(record, popup, 150, 80, 600, 480, 600 - width, 480 - resized_height)
     popup.evaluate("moveTo(0, 0); resizeTo(9999, 9999)")  # it fills the display, but is not maximized
@@ -611,6 +611,28 @@ def test_the_frame_at_200_percent(binary, server, tmp_path, record, system):
         context.close()
     assert (record["window"], record["popup"]) == {
         "windows": ([13, 93], [13, 70]), "macos": ([0, 87], [0, 63 + title_bar]), "linux": ([0, 87], [0, 35])}[system]
+
+
+@pytest.mark.skipif(harness.NO_DESKTOP, reason="the windows of this session do not have the frame of real ones")
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_the_page_of_a_popup_at_150_percent(binary, server, tmp_path, record, system):
+    """It is larger than asked on Windows, where Chrome counts the pixels of the frame as DIP (0230)."""
+    from playwright.sync_api import sync_playwright
+
+    scale = "--force-device-scale-factor=1.5" if HOST == "windows" else "--fingerprint-pixel-ratio=1.5"
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=True, no_viewport=True,
+            args=[*harness.switches(harness.Launch(system, "42")), scale, "--screen-info={1920x1200}"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        with page.expect_popup() as opening:
+            page.evaluate("() => void open('frame.html', '', 'popup,width=420,height=310')")
+        opening.value.wait_for_function("outerWidth > 0 && innerWidth > 0")
+        opening.value.wait_for_timeout(500)
+        record["page"] = opening.value.evaluate("[innerWidth, innerHeight]")
+        context.close()
+    assert record["page"] == ([428, 328] if system == "windows" else [420, 309])
 
 
 @pytest.mark.parametrize("system", SYSTEMS)
