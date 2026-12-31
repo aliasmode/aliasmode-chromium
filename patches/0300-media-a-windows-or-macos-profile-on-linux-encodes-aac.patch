@@ -1,0 +1,687 @@
+Subject: [PATCH] media: a Windows or macOS profile on Linux encodes AAC
+
+Chrome on Windows and macOS encodes AAC with the system. Chrome on Linux has no
+encoder for it, so in a Windows or macOS profile on Linux
+MediaRecorder.isTypeSupported('audio/mp4;codecs=mp4a.40.2') was false and
+AudioEncoder.isConfigSupported() with mp4a.40.2 as well.
+
+FFmpeg has an AAC encoder, which is now a part of the Linux build. It runs where
+the encoders of Windows and macOS do, in the GPU process, and a page reads from
+AudioEncoder what those give, as measured on Windows 11 and macOS 15 and 26: the
+number of chunks, their times and durations, when they come, the two bytes of the
+description, and the silence before the sound, 2112 frames on macOS and none on
+Windows. The bytes of the sound are FFmpeg's.
+
+A Linux profile, and a browser without one, has no AAC encoder, as before.
+
+diff --git a/media/base/media_switches.cc b/media/base/media_switches.cc
+index e6128e4..9869020 100644
+--- a/media/base/media_switches.cc
++++ b/media/base/media_switches.cc
+@@ -901,7 +901,8 @@ BASE_FEATURE(kPictureInPictureMuteControl, base::FEATURE_ENABLED_BY_DEFAULT);
+ 
+ // Allows usage of OS-level (platform) audio encoders.
+ BASE_FEATURE(kPlatformAudioEncoder,
+-#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_ANDROID) || \
++    BUILDFLAG(IS_LINUX)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT
+diff --git a/media/ffmpeg/scripts/build_ffmpeg.py b/media/ffmpeg/scripts/build_ffmpeg.py
+index 92eca0c..00c2e36 100644
+--- a/media/ffmpeg/scripts/build_ffmpeg.py
++++ b/media/ffmpeg/scripts/build_ffmpeg.py
+@@ -1210,6 +1210,10 @@ def ConfigureAndBuild(
+             ]
+         )
+ 
++    # The AAC encoder of a profile that claims Windows or macOS.
++    if (target_os, target_arch) in (('linux', 'x64'), ('linux', 'arm64')):
++        configure_flags['Chrome'].append('--enable-encoder=aac')
++
+     configure_flags['ChromeAndroid'].extend(
+         [
+             '--enable-demuxer=aac',
+diff --git a/media/filters/BUILD.gn b/media/filters/BUILD.gn
+index 21042a4..74b44cb 100644
+--- a/media/filters/BUILD.gn
++++ b/media/filters/BUILD.gn
+@@ -242,6 +242,13 @@ source_set("filters") {
+         "ffmpeg_h264_to_annex_b_bitstream_converter.h",
+       ]
+ 
++      if (is_linux) {
++        sources += [
++          "ffmpeg_aac_encoder.cc",
++          "ffmpeg_aac_encoder.h",
++        ]
++      }
++
+       if (enable_platform_hevc) {
+         sources += [
+           "ffmpeg_h265_to_annex_b_bitstream_converter.cc",
+diff --git a/media/filters/ffmpeg_aac_encoder.cc b/media/filters/ffmpeg_aac_encoder.cc
+new file mode 100644
+index 0000000..4370b59
+--- /dev/null
++++ b/media/filters/ffmpeg_aac_encoder.cc
+@@ -0,0 +1,264 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "media/filters/ffmpeg_aac_encoder.h"
++
++#include <algorithm>
++#include <utility>
++
++#include "base/apostate/profile.h"
++#include "base/compiler_specific.h"
++#include "base/containers/heap_array.h"
++#include "base/containers/span.h"
++#include "base/time/time.h"
++#include "media/base/audio_bus.h"
++#include "media/base/audio_parameters.h"
++#include "media/base/channel_layout.h"
++#include "media/base/encoder_status.h"
++#include "media/base/media_util.h"
++#include "media/ffmpeg/ffmpeg_common.h"
++#include "media/ffmpeg/scoped_av_packet.h"
++
++namespace media {
++
++namespace {
++
++constexpr int kFramesPerBuffer = 1024;
++
++// The encoder of macOS puts 2112 frames before the sound. FFmpeg's puts one
++// buffer there, so this many are missing.
++constexpr int kMacSilence = 2112 - kFramesPerBuffer;
++
++std::unique_ptr<AudioBus> CreateSilence(int channels, int frames) {
++  auto silence = AudioBus::Create(channels, frames);
++  silence->Zero();
++  return silence;
++}
++
++}  // namespace
++
++FFmpegAacEncoder::FFmpegAacEncoder()
++    : claims_windows_(base::apostate::Profile::Get() &&
++                      base::apostate::Profile::Get()->ua_platform() ==
++                          "Windows") {}
++
++FFmpegAacEncoder::~FFmpegAacEncoder() = default;
++
++void FFmpegAacEncoder::Initialize(const Options& options,
++                                  OutputCB output_cb,
++                                  EncoderStatusCB done_cb) {
++  if (output_cb_) {
++    std::move(done_cb).Run(EncoderStatus::Codes::kEncoderInitializeTwice);
++    return;
++  }
++
++  if (options.codec != AudioCodec::kAAC) {
++    std::move(done_cb).Run(EncoderStatus::Codes::kEncoderUnsupportedCodec);
++    return;
++  }
++
++  // As in MFAudioEncoder. A recording comes here with any rate and channels.
++  if (claims_windows_ &&
++      ((options.sample_rate != 44100 && options.sample_rate != 48000) ||
++       (options.channels != 1 && options.channels != 2 &&
++        options.channels != 6))) {
++    std::move(done_cb).Run(EncoderStatus::Codes::kEncoderUnsupportedConfig);
++    return;
++  }
++
++  options_ = options;
++  if (!OpenEncoder()) {
++    std::move(done_cb).Run(EncoderStatus::Codes::kEncoderInitializationError);
++    return;
++  }
++
++  const AudioParameters params(AudioParameters::AUDIO_PCM_LINEAR,
++                               ChannelLayoutConfig::Guess(options_.channels),
++                               options_.sample_rate, kFramesPerBuffer);
++  fifo_ = std::make_unique<ConvertingAudioFifo>(params, params);
++  output_time_.emplace(options_.sample_rate);
++  output_cb_ = std::move(output_cb);
++  std::move(done_cb).Run(EncoderStatus::Codes::kOk);
++}
++
++void FFmpegAacEncoder::Encode(std::unique_ptr<AudioBus> audio_bus,
++                              base::TimeTicks capture_time,
++                              EncoderStatusCB done_cb) {
++  if (!output_cb_) {
++    std::move(done_cb).Run(
++        EncoderStatus::Codes::kEncoderInitializeNeverCompleted);
++    return;
++  }
++
++  if (!output_time_->base_timestamp()) {
++    output_time_->SetBaseTimestamp(capture_time - base::TimeTicks());
++    if (!claims_windows_) {
++      fifo_->Push(CreateSilence(options_.channels, kMacSilence));
++    }
++  }
++
++  input_frames_ += audio_bus->frames();
++  fifo_->Push(std::move(audio_bus));
++  std::move(done_cb).Run(EncodeFifo()
++                             ? EncoderStatus::Codes::kOk
++                             : EncoderStatus::Codes::kEncoderFailedEncode);
++}
++
++void FFmpegAacEncoder::Flush(EncoderStatusCB flush_cb) {
++  if (!output_cb_) {
++    std::move(flush_cb).Run(
++        EncoderStatus::Codes::kEncoderInitializeNeverCompleted);
++    return;
++  }
++
++  if (!output_time_->base_timestamp()) {
++    std::move(flush_cb).Run(EncoderStatus::Codes::kOk);
++    return;
++  }
++
++  // Windows encodes two buffers at least. macOS sends three after the last
++  // one of the page: one is the end that FFmpeg's encoder has too.
++  const int64_t buffers =
++      (input_frames_ + kFramesPerBuffer - 1) / kFramesPerBuffer;
++  const int64_t frames = claims_windows_
++                             ? std::max<int64_t>(buffers, 2) * kFramesPerBuffer
++                             : (buffers + 2) * kFramesPerBuffer - kMacSilence;
++  if (frames > input_frames_) {
++    fifo_->Push(CreateSilence(options_.channels,
++                              static_cast<int>(frames - input_frames_)));
++  }
++
++  // An encoder that has reached the end of a stream takes no other one.
++  const bool encoded = EncodeFifo() && EncodeBuffer(nullptr) && OpenEncoder();
++  output_time_->Reset();
++  input_frames_ = 0;
++  std::move(flush_cb).Run(encoded ? EncoderStatus::Codes::kOk
++                                  : EncoderStatus::Codes::kEncoderFailedFlush);
++}
++
++bool FFmpegAacEncoder::OpenEncoder() {
++  const AVCodec* codec = avcodec_find_encoder(AV_CODEC_ID_AAC);
++  context_.reset(avcodec_alloc_context3(codec));
++  if (!context_) {
++    return false;
++  }
++
++  context_->sample_fmt = AV_SAMPLE_FMT_FLTP;
++  context_->sample_rate = options_.sample_rate;
++  // Otherwise the first packet holds the name and version of the encoder.
++  context_->flags |= AV_CODEC_FLAG_BITEXACT;
++  if (options_.channels == 6) {
++    av_channel_layout_from_mask(&context_->ch_layout,
++                                AV_CH_LAYOUT_5POINT1_BACK);
++  } else {
++    av_channel_layout_default(&context_->ch_layout, options_.channels);
++  }
++  // As in MFAudioEncoder: 96000 is the default, and with more than two
++  // channels the bitrate is that of one channel.
++  context_->bit_rate = claims_windows_
++                           ? options_.bitrate.value_or(96000) *
++                                 (options_.channels > 2 ? options_.channels : 1)
++                           : options_.bitrate.value_or(0);
++  if (avcodec_open2(context_.get(), codec, nullptr) < 0 ||
++      context_->extradata_size < 2) {
++    return false;
++  }
++
++  skip_next_packet_ = claims_windows_;
++  return true;
++}
++
++bool FFmpegAacEncoder::EncodeFifo() {
++  while (fifo_->HasOutput()) {
++    const bool encoded = EncodeBuffer(fifo_->PeekOutput());
++    fifo_->PopOutput();
++    if (!encoded) {
++      return false;
++    }
++  }
++  return true;
++}
++
++bool FFmpegAacEncoder::EncodeBuffer(const AudioBus* audio_bus) {
++  std::unique_ptr<AVFrame, ScopedPtrAVFreeFrame> frame;
++  if (audio_bus) {
++    frame.reset(av_frame_alloc());
++    frame->format = context_->sample_fmt;
++    frame->sample_rate = context_->sample_rate;
++    frame->nb_samples = audio_bus->frames();
++    if (av_channel_layout_copy(&frame->ch_layout, &context_->ch_layout) < 0 ||
++        av_frame_get_buffer(frame.get(), /*align=*/0) < 0) {
++      return false;
++    }
++    for (int i = 0; i < audio_bus->channels(); ++i) {
++      // SAFETY: av_frame_get_buffer() made room for `nb_samples` floats in
++      // each channel of `ch_layout`.
++      UNSAFE_BUFFERS(
++          base::span(reinterpret_cast<float*>(frame->extended_data[i]),
++                     static_cast<size_t>(frame->nb_samples)))
++          .copy_from(audio_bus->channel(i));
++    }
++  }
++
++  if (avcodec_send_frame(context_.get(), frame.get()) < 0) {
++    return false;
++  }
++
++  // The rest of `extradata` says that there is no spectral band replication.
++  // The encoders of Windows and macOS leave that out.
++  // SAFETY: OpenEncoder() checked the size.
++  const auto description = UNSAFE_BUFFERS(base::span(context_->extradata, 2u));
++  const bool adts =
++      options_.aac.value_or(AacOptions()).format == AacOutputFormat::ADTS;
++  auto packet = ScopedAVPacket::Allocate();
++  while (true) {
++    const int result = avcodec_receive_packet(context_.get(), packet.get());
++    if (result < 0) {
++      return result == AVERROR(EAGAIN) || result == AVERROR_EOF;
++    }
++    if (std::exchange(skip_next_packet_, false)) {
++      continue;
++    }
++
++    // SAFETY: FFmpeg gives the size of the packet with it.
++    const auto data = UNSAFE_BUFFERS(
++        base::span(packet->data, static_cast<size_t>(packet->size)));
++    base::HeapArray<uint8_t> encoded_data;
++    std::optional<CodecDescription> sent_description;
++    if (adts) {
++      NullMediaLog log;
++      size_t header_size = 0;
++      if (!aac_config_parser_.Parse(description, &log)) {
++        return false;
++      }
++      encoded_data = aac_config_parser_.CreateAdtsFromEsds(data, &header_size);
++    } else {
++      encoded_data = base::HeapArray<uint8_t>::CopiedFrom(data);
++      // macOS sends it again after a flush.
++      if (output_time_->frame_count() == 0 &&
++          !(claims_windows_ && has_sent_description_)) {
++        sent_description.emplace(description.begin(), description.end());
++        has_sent_description_ = true;
++      }
++    }
++
++    // Windows rounds the duration down.
++    const base::TimeDelta duration =
++        claims_windows_
++            ? base::Microseconds(kFramesPerBuffer *
++                                 base::Time::kMicrosecondsPerSecond /
++                                 options_.sample_rate)
++            : output_time_->GetFrameDuration(kFramesPerBuffer);
++    EncodedAudioBuffer encoded_buffer(
++        AudioParameters(AudioParameters::AUDIO_PCM_LINEAR,
++                        ChannelLayoutConfig::Guess(options_.channels),
++                        options_.sample_rate, kFramesPerBuffer),
++        std::move(encoded_data),
++        base::TimeTicks() + output_time_->GetTimestamp(), duration);
++    output_time_->AddFrames(kFramesPerBuffer);
++    output_cb_.Run(std::move(encoded_buffer), std::move(sent_description));
++  }
++}
++
++}  // namespace media
+diff --git a/media/filters/ffmpeg_aac_encoder.h b/media/filters/ffmpeg_aac_encoder.h
+new file mode 100644
+index 0000000..c7a903c
+--- /dev/null
++++ b/media/filters/ffmpeg_aac_encoder.h
+@@ -0,0 +1,70 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef MEDIA_FILTERS_FFMPEG_AAC_ENCODER_H_
++#define MEDIA_FILTERS_FFMPEG_AAC_ENCODER_H_
++
++#include <stdint.h>
++
++#include <memory>
++#include <optional>
++
++#include "media/base/audio_encoder.h"
++#include "media/base/audio_timestamp_helper.h"
++#include "media/base/converting_audio_fifo.h"
++#include "media/base/media_export.h"
++#include "media/ffmpeg/ffmpeg_deleters.h"
++#include "media/formats/mp4/aac.h"
++
++struct AVCodecContext;
++
++namespace media {
++
++// AliasMode (0300): stands in for the AAC encoder of Windows or macOS, which
++// Linux does not have. It gives the sound as many buffers, at the same times
++// and with the same silence before it, as the encoder of the claimed system
++// does (MFAudioEncoder, AudioToolboxAudioEncoder).
++class MEDIA_EXPORT FFmpegAacEncoder : public AudioEncoder {
++ public:
++  FFmpegAacEncoder();
++
++  FFmpegAacEncoder(const FFmpegAacEncoder&) = delete;
++  FFmpegAacEncoder& operator=(const FFmpegAacEncoder&) = delete;
++
++  ~FFmpegAacEncoder() override;
++
++  // AudioEncoder implementation.
++  void Initialize(const Options& options,
++                  OutputCB output_cb,
++                  EncoderStatusCB done_cb) override;
++  void Encode(std::unique_ptr<AudioBus> audio_bus,
++              base::TimeTicks capture_time,
++              EncoderStatusCB done_cb) override;
++  void Flush(EncoderStatusCB flush_cb) override;
++
++ private:
++  bool OpenEncoder();
++
++  // Encodes the full buffers in `fifo_`.
++  bool EncodeFifo();
++
++  // Null ends the stream.
++  bool EncodeBuffer(const AudioBus* audio_bus);
++
++  const bool claims_windows_;
++
++  std::unique_ptr<AVCodecContext, ScopedPtrAVFreeContext> context_;
++  std::unique_ptr<ConvertingAudioFifo> fifo_;
++  std::optional<AudioTimestampHelper> output_time_;
++  mp4::AAC aac_config_parser_;
++
++  // Frames of the page since the start or the last flush.
++  int64_t input_frames_ = 0;
++  bool skip_next_packet_ = false;
++  bool has_sent_description_ = false;
++};
++
++}  // namespace media
++
++#endif  // MEDIA_FILTERS_FFMPEG_AAC_ENCODER_H_
+diff --git a/media/media_options.gni b/media/media_options.gni
+index 48367c2..bc33f17 100644
+--- a/media/media_options.gni
++++ b/media/media_options.gni
+@@ -335,6 +335,9 @@ if (is_cast_media_device) {
+   _default_mojo_media_host = "gpu"
+ } else if (use_linux_video_acceleration) {
+   _default_mojo_media_services = [ "video_decoder" ]
++  if (is_linux) {
++    _default_mojo_media_services += [ "audio_encoder" ]
++  }
+   _default_mojo_media_host = "gpu"
+ }
+ 
+diff --git a/media/mojo/clients/mojo_audio_encoder.cc b/media/mojo/clients/mojo_audio_encoder.cc
+index 8bbfb1f..fe4a18f 100644
+--- a/media/mojo/clients/mojo_audio_encoder.cc
++++ b/media/mojo/clients/mojo_audio_encoder.cc
+@@ -26,10 +26,12 @@ namespace media {
+ bool MojoAudioEncoder::IsSupported(AudioCodec codec) {
+   switch (codec) {
+     case AudioCodec::kAAC:
+-      // Apostate: Chrome on Linux has no AAC encoder.
++      // Apostate: Chrome on Linux has no AAC encoder. The one in a Linux build
++      // (0300) is for a profile that claims another system.
+       if (const base::apostate::Profile* profile =
+               base::apostate::Profile::Get();
+-          profile && profile->ua_platform() == "Linux") {
++          profile && profile->ua_platform() ? *profile->ua_platform() == "Linux"
++                                            : BUILDFLAG(IS_LINUX)) {
+         return false;
+       }
+ #if BUILDFLAG(IS_ANDROID)
+diff --git a/media/mojo/services/gpu_mojo_media_client_linux.cc b/media/mojo/services/gpu_mojo_media_client_linux.cc
+index 1694ea2..06a00c1 100644
+--- a/media/mojo/services/gpu_mojo_media_client_linux.cc
++++ b/media/mojo/services/gpu_mojo_media_client_linux.cc
+@@ -8,6 +8,7 @@
+ 
+ #include "base/metrics/histogram_functions.h"
+ #include "base/task/sequenced_task_runner.h"
++#include "base/task/thread_pool.h"
+ #include "components/viz/common/resources/shared_image_format.h"
+ #include "gpu/config/gpu_feature_info.h"
+ #include "media/base/audio_decoder.h"
+@@ -15,10 +16,16 @@
+ #include "media/base/decoder.h"
+ #include "media/base/media_log.h"
+ #include "media/base/media_switches.h"
++#include "media/base/offloading_audio_encoder.h"
+ #include "media/gpu/chromeos/mailbox_video_frame_converter.h"
+ #include "media/gpu/chromeos/platform_video_frame_pool.h"
+ #include "media/gpu/chromeos/simple_video_frame_converter.h"
+ #include "media/gpu/chromeos/video_decoder_pipeline.h"
++#include "media/media_buildflags.h"
++
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++#include "media/filters/ffmpeg_aac_encoder.h"
++#endif
+ 
+ namespace media {
+ 
+@@ -233,6 +240,18 @@ class GpuMojoMediaClientLinux final : public GpuMojoMediaClient {
+     }
+   }
+ 
++#if BUILDFLAG(USE_PROPRIETARY_CODECS)
++  // AliasMode (0300): only a profile that claims Windows or macOS asks for it
++  // (MojoAudioEncoder::IsSupported).
++  std::unique_ptr<AudioEncoder> CreatePlatformAudioEncoder(
++      scoped_refptr<base::SequencedTaskRunner> task_runner) final {
++    return std::make_unique<OffloadingAudioEncoder>(
++        std::make_unique<FFmpegAacEncoder>(),
++        base::ThreadPool::CreateSequencedTaskRunner({}),
++        std::move(task_runner));
++  }
++#endif  // BUILDFLAG(USE_PROPRIETARY_CODECS)
++
+   VideoDecoderType GetPlatformDecoderImplementationType() final {
+     // Determine the preferred decoder based purely on compile-time and run-time
+     // flags. This is not intended to determine whether the selected decoder can
+diff --git a/third_party/blink/renderer/modules/mediarecorder/audio_track_recorder.cc b/third_party/blink/renderer/modules/mediarecorder/audio_track_recorder.cc
+index 1f20e04..841a8d9 100644
+--- a/third_party/blink/renderer/modules/mediarecorder/audio_track_recorder.cc
++++ b/third_party/blink/renderer/modules/mediarecorder/audio_track_recorder.cc
+@@ -27,8 +27,9 @@
+ #include "third_party/blink/renderer/platform/wtf/text/string_view.h"
+ #include "third_party/blink/renderer/platform/wtf/wtf.h"
+ 
+-#if BUILDFLAG(IS_WIN) || ((BUILDFLAG(IS_MAC) || BUILDFLAG(IS_ANDROID)) && \
+-                          BUILDFLAG(USE_PROPRIETARY_CODECS))
++#if BUILDFLAG(IS_WIN) ||                                                    \
++    ((BUILDFLAG(IS_MAC) || BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_LINUX)) && \
++     BUILDFLAG(USE_PROPRIETARY_CODECS))
+ #define HAS_AAC_ENCODER 1
+ #endif
+ 
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
+index e091c24..8a4f074 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config.h
+@@ -1,7 +1,7 @@
+ /* Automatically generated by configure - do not modify! */
+ #ifndef FFMPEG_CONFIG_H
+ #define FFMPEG_CONFIG_H
+-/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-cross-compile --cross-prefix=/usr/bin/aarch64-linux-gnu- --extra-cflags='--target=aarch64-linux-gnu' --extra-ldflags='--target=aarch64-linux-gnu' --target-os=linux --sysroot=/usr/local/google/home/liberato/src/release_chrome/src/build/linux/debian_bullseye_arm64-sysroot --arch=aarch64 --enable-armv8 --extra-cflags='-march=armv8-a' --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc" -- elide long configuration string from binary */
++/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-cross-compile --cross-prefix=/usr/bin/aarch64-linux-gnu- --extra-cflags='--target=aarch64-linux-gnu' --extra-ldflags='--target=aarch64-linux-gnu' --target-os=linux --sysroot=/usr/local/google/home/liberato/src/release_chrome/src/build/linux/debian_bullseye_arm64-sysroot --arch=aarch64 --enable-armv8 --extra-cflags='-march=armv8-a' --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc --enable-encoder=aac" -- elide long configuration string from binary */
+ #define FFMPEG_LICENSE "LGPL version 2.1 or later"
+ #define CONFIG_THIS_YEAR 2026
+ #define FFMPEG_DATADIR "/usr/local/share/ffmpeg"
+@@ -707,7 +707,7 @@
+ #define CONFIG_AC3DSP 0
+ #define CONFIG_ADTS_HEADER 1
+ #define CONFIG_ATSC_A53 1
+-#define CONFIG_AUDIO_FRAME_QUEUE 0
++#define CONFIG_AUDIO_FRAME_QUEUE 1
+ #define CONFIG_AUDIODSP 0
+ #define CONFIG_BLOCKDSP 0
+ #define CONFIG_BSWAPDSP 1
+@@ -774,7 +774,7 @@
+ #define CONFIG_LLAUDDSP 0
+ #define CONFIG_LLVIDDSP 0
+ #define CONFIG_LLVIDENCDSP 0
+-#define CONFIG_LPC 0
++#define CONFIG_LPC 1
+ #define CONFIG_LZF 0
+ #define CONFIG_ME_CMP 0
+ #define CONFIG_MPEG_ER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
+index 071d490..158c1fa 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/config_components.h
+@@ -756,7 +756,7 @@
+ #define CONFIG_YUV4_ENCODER 0
+ #define CONFIG_ZLIB_ENCODER 0
+ #define CONFIG_ZMBV_ENCODER 0
+-#define CONFIG_AAC_ENCODER 0
++#define CONFIG_AAC_ENCODER 1
+ #define CONFIG_AC3_ENCODER 0
+ #define CONFIG_AC3_FIXED_ENCODER 0
+ #define CONFIG_ALAC_ENCODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
+index 8e616c6..4d0a815 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/arm64/libavcodec/codec_list.c
+@@ -1,4 +1,5 @@
+ static const FFCodec * const codec_list[] = {
++    &ff_aac_encoder,
+     &ff_h264_decoder,
+     &ff_hevc_decoder,
+     &ff_aac_decoder,
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
+index 17e1d32..f419a86 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.asm
+@@ -692,7 +692,7 @@
+ %define CONFIG_AC3DSP 0
+ %define CONFIG_ADTS_HEADER 1
+ %define CONFIG_ATSC_A53 1
+-%define CONFIG_AUDIO_FRAME_QUEUE 0
++%define CONFIG_AUDIO_FRAME_QUEUE 1
+ %define CONFIG_AUDIODSP 0
+ %define CONFIG_BLOCKDSP 0
+ %define CONFIG_BSWAPDSP 1
+@@ -759,7 +759,7 @@
+ %define CONFIG_LLAUDDSP 0
+ %define CONFIG_LLVIDDSP 0
+ %define CONFIG_LLVIDENCDSP 0
+-%define CONFIG_LPC 0
++%define CONFIG_LPC 1
+ %define CONFIG_LZF 0
+ %define CONFIG_ME_CMP 0
+ %define CONFIG_MPEG_ER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
+index 6716487..6bc925c 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config.h
+@@ -1,7 +1,7 @@
+ /* Automatically generated by configure - do not modify! */
+ #ifndef FFMPEG_CONFIG_H
+ #define FFMPEG_CONFIG_H
+-/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc" -- elide long configuration string from binary */
++/* #define FFMPEG_CONFIGURATION "--disable-everything --disable-all --disable-doc --disable-htmlpages --disable-manpages --disable-podpages --disable-txtpages --disable-static --enable-avcodec --enable-avformat --enable-avutil --enable-static --enable-libopus --disable-debug --disable-bzlib --disable-error-resilience --disable-iconv --disable-network --disable-schannel --disable-sdl2 --disable-symver --disable-xlib --disable-zlib --disable-securetransport --disable-faan --disable-alsa --disable-iamf --disable-checkasm --disable-autodetect --enable-decoder='vorbis,libopus,flac' --enable-decoder='pcm_u8,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,mp3' --enable-decoder='pcm_s16be,pcm_s24be,pcm_mulaw,pcm_alaw' --enable-demuxer='ogg,matroska,wav,flac,mp3,mov' --enable-parser='opus,vorbis,flac,mpegaudio,vp9' --extra-cflags=-I/usr/local/google/home/liberato/src/release_chrome/src/third_party/opus/src/include --disable-linux-perf --x86asmexe=nasm --optflags='\"-O2\"' --enable-lto --arch=x86_64 --target-os=linux --enable-pic --cc=clang --cxx=clang++ --ld=clang --extra-ldflags='-fuse-ld=lld' --enable-decoder='aac,h264' --enable-demuxer=aac --enable-parser='aac,h264' --enable-decoder=hevc --enable-parser=hevc --enable-encoder=aac" -- elide long configuration string from binary */
+ #define FFMPEG_LICENSE "LGPL version 2.1 or later"
+ #define CONFIG_THIS_YEAR 2026
+ #define FFMPEG_DATADIR "/usr/local/share/ffmpeg"
+@@ -706,7 +706,7 @@
+ #define CONFIG_AC3DSP 0
+ #define CONFIG_ADTS_HEADER 1
+ #define CONFIG_ATSC_A53 1
+-#define CONFIG_AUDIO_FRAME_QUEUE 0
++#define CONFIG_AUDIO_FRAME_QUEUE 1
+ #define CONFIG_AUDIODSP 0
+ #define CONFIG_BLOCKDSP 0
+ #define CONFIG_BSWAPDSP 1
+@@ -773,7 +773,7 @@
+ #define CONFIG_LLAUDDSP 0
+ #define CONFIG_LLVIDDSP 0
+ #define CONFIG_LLVIDENCDSP 0
+-#define CONFIG_LPC 0
++#define CONFIG_LPC 1
+ #define CONFIG_LZF 0
+ #define CONFIG_ME_CMP 0
+ #define CONFIG_MPEG_ER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
+index 1ec524f..4e89864 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.asm
+@@ -754,7 +754,7 @@
+ %define CONFIG_YUV4_ENCODER 0
+ %define CONFIG_ZLIB_ENCODER 0
+ %define CONFIG_ZMBV_ENCODER 0
+-%define CONFIG_AAC_ENCODER 0
++%define CONFIG_AAC_ENCODER 1
+ %define CONFIG_AC3_ENCODER 0
+ %define CONFIG_AC3_FIXED_ENCODER 0
+ %define CONFIG_ALAC_ENCODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
+index 071d490..158c1fa 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/config_components.h
+@@ -756,7 +756,7 @@
+ #define CONFIG_YUV4_ENCODER 0
+ #define CONFIG_ZLIB_ENCODER 0
+ #define CONFIG_ZMBV_ENCODER 0
+-#define CONFIG_AAC_ENCODER 0
++#define CONFIG_AAC_ENCODER 1
+ #define CONFIG_AC3_ENCODER 0
+ #define CONFIG_AC3_FIXED_ENCODER 0
+ #define CONFIG_ALAC_ENCODER 0
+diff --git a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
+index 8e616c6..4d0a815 100644
+--- a/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
++++ b/third_party/ffmpeg/chromium/config/Chrome/linux/x64/libavcodec/codec_list.c
+@@ -1,4 +1,5 @@
+ static const FFCodec * const codec_list[] = {
++    &ff_aac_encoder,
+     &ff_h264_decoder,
+     &ff_hevc_decoder,
+     &ff_aac_decoder,
+diff --git a/third_party/ffmpeg/ffmpeg_generated.gni b/third_party/ffmpeg/ffmpeg_generated.gni
+index d148161..ee3131d 100644
+--- a/third_party/ffmpeg/ffmpeg_generated.gni
++++ b/third_party/ffmpeg/ffmpeg_generated.gni
+@@ -745,3 +745,33 @@ if ((current_cpu == "arm64" || current_cpu == "arm64e") &&
+     "libavcodec/aarch64/hevcpred_neon.S",
+   ]
+ }
++
++# The AAC encoder, for a profile of a system that has one.
++if (ffmpeg_branding == "Chrome" && os_config == "linux" &&
++    (current_cpu == "x64" || current_cpu == "arm64")) {
++  ffmpeg_c_sources += [
++    "libavcodec/aaccoder.c",
++    "libavcodec/aacenc.c",
++    "libavcodec/aacenc_is.c",
++    "libavcodec/aacenc_tns.c",
++    "libavcodec/aacencdsp.c",
++    "libavcodec/aacenctab.c",
++    "libavcodec/aacpsy.c",
++    "libavcodec/audio_frame_queue.c",
++    "libavcodec/lpc.c",
++    "libavcodec/psymodel.c",
++  ]
++  if (current_cpu == "x64") {
++    ffmpeg_c_sources += [
++      "libavcodec/x86/aacencdsp_init.c",
++      "libavcodec/x86/lpc_init.c",
++    ]
++    ffmpeg_asm_sources += [
++      "libavcodec/x86/aacencdsp.asm",
++      "libavcodec/x86/lpc.asm",
++    ]
++  } else {
++    ffmpeg_c_sources += [ "libavcodec/aarch64/aacencdsp_init.c" ]
++    ffmpeg_gas_sources += [ "libavcodec/aarch64/aacencdsp_neon.S" ]
++  }
++}

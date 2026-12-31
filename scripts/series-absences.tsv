@@ -58,6 +58,11 @@ third_party/angle/src/tests/apostate_large_index_tests_main.cpp	windows-*,macos-
 third_party/angle/src/tests/apostate_parallel_shader_tests_main.cpp	windows-*,macos-*	platform	patches/0057-angle-static-parallel-shader-tests.patch declares the angle_test under `if (is_linux && angle_enable_vulkan && angle_has_rapidjson)`
 third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*,macos-*	platform	patches/0063-validated-software-element-indices.patch declares the angle_test under `if (is_linux && angle_enable_vulkan && angle_has_rapidjson)`
 
+# ----------------------------------------------------------------------- media
+media/filters/ffmpeg_aac_encoder.cc	windows-*,macos-*	platform	patches/0300-media-a-windows-or-macos-profile-on-linux-encodes-aac.patch adds it to media/filters/BUILD.gn under `if (is_linux)`
+media/gpu/windows/mf_audio_encoder.cc	linux-*,macos-*	platform	media/gpu/BUILD.gn lists it under `if (is_win)`
+media/mojo/services/gpu_mojo_media_client_linux.cc	windows-*,macos-*	platform	media/mojo/services/BUILD.gn:119 adds it under `if (use_linux_video_acceleration)` (line 117) and `if (is_linux)`
+
 # ------------------------------------------------------------- chrome, device
 services/device/public/cpp/geolocation/location_manager_delegate.mm	windows-*,linux-*	platform	services/device/public/cpp/geolocation/BUILD.gn:33 adds it under `if (is_apple)` (line 30)
 chrome/common/channel_info_posix.cc	windows-*,macos-*	platform	chrome/common/BUILD.gn:106 adds it in the last branch, `else if (is_posix)`, after `is_win` (line 94) and `is_mac` (line 97)

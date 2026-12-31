@@ -18,7 +18,8 @@ on. They now follow the platform the profile claims, on every host:
   double click there also takes the space, and macOS has its own rules for
   growing a selection, for bold text and for deleting a word.
 - Chrome on Linux has no AAC encoder for WebCodecs and MediaRecorder, and on
-  Windows the one of WebCodecs takes four bitrates only.
+  Windows the one of WebCodecs takes four bitrates only. A macOS profile on
+  Windows takes the others too, and gets the next one that Windows has.
 - Windows sends contextmenu when the right button goes up, the others when
   it goes down. A click with Control still opens the menu on a Mac.
 
@@ -63,6 +64,23 @@ index 97c3ec2..178aa47 100644
      }
    }
  
+diff --git a/media/gpu/windows/mf_audio_encoder.cc b/media/gpu/windows/mf_audio_encoder.cc
+index ea50dcb..6c4ce86 100644
+--- a/media/gpu/windows/mf_audio_encoder.cc
++++ b/media/gpu/windows/mf_audio_encoder.cc
+@@ -96,9 +96,11 @@ EncoderStatus::Codes ValidateInputOptions(const AudioEncoder::Options& options,
+   }
+ 
+   *bitrate = options.bitrate.value_or(kDefaultBitrate);
+-  if (!std::ranges::contains(kSupportedBitrates, *bitrate)) {
++  if (*bitrate <= 0) {
+     return EncoderStatus::Codes::kEncoderUnsupportedConfig;
+   }
++  // Apostate: a page with a profile that claims macOS may ask for any bitrate.
++  *bitrate = MFAudioEncoder::ClampAccCodecBitrate(*bitrate);
+ 
+   return EncoderStatus::Codes::kOk;
+ }
 diff --git a/media/mojo/clients/mojo_audio_encoder.cc b/media/mojo/clients/mojo_audio_encoder.cc
 index 09ab92f..8bbfb1f 100644
 --- a/media/mojo/clients/mojo_audio_encoder.cc
@@ -391,7 +409,7 @@ index 54d5a1d..9e301ca 100644
  
  bool ScrollbarThemeMac::UsesOverlayScrollbars() const {
 diff --git a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc b/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
-index 595428c..a50494f 100644
+index 595428c..befcd11 100644
 --- a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
 @@ -8,6 +8,7 @@
@@ -407,14 +425,14 @@ index 595428c..a50494f 100644
  #endif
  
 +// Apostate: Chrome on Windows encodes AAC with Media Foundation, which takes
-+// four bitrates. A profile that claims Windows on a Mac answers the same.
++// four bitrates. A profile that claims Windows elsewhere answers the same, and
++// one that claims macOS on Windows takes every bitrate: MFAudioEncoder uses the
++// next of its own.
 +bool HasWindowsAacEncoder() {
-+#if BUILDFLAG(IS_WIN)
-+  return true;
-+#else
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  return profile && profile->ua_platform() == "Windows";
-+#endif
++  return profile && profile->ua_platform()
++             ? *profile->ua_platform() == "Windows"
++             : BUILDFLAG(IS_WIN);
 +}
 +
  template <typename T>

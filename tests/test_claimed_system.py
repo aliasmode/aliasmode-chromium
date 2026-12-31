@@ -48,6 +48,35 @@ AAC = """async () => {
   const ok = async (bitrate) => (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate })).supported;
   return [await ok(128000), await ok(100000), MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2")];
 }"""
+# A tone that starts at frame 9600 of 30000. Where a decoder gives it is the silence that the encoder puts before the sound.
+AAC_SOUND = """async () => {
+  const sound = (from, frames) => new AudioData({ format: "f32", sampleRate: 48000, numberOfChannels: 1, numberOfFrames: frames, timestamp: from / 0.048,
+    data: Float32Array.from({ length: frames }, (_, i) => from + i < 9600 ? 0 : Math.sin((from + i - 9600) / 8) / 2) });
+  const chunks = [], heard = [];
+  let config;
+  const encoder = new AudioEncoder({ output: (chunk, { decoderConfig }) => { chunks.push(chunk); config ??= decoderConfig; }, error: () => {} });
+  encoder.configure({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 });
+  for (let from = 0; from < 30000; from += 1000) encoder.encode(sound(from, 1000));
+  await encoder.flush();
+  const decoder = new AudioDecoder({ output: (data) => {
+    const frames = new Float32Array(data.numberOfFrames);
+    data.copyTo(frames, { planeIndex: 0, format: "f32-planar" }); heard.push(...frames); data.close();
+  }, error: () => {} });
+  decoder.configure(config);
+  for (const chunk of chunks) decoder.decode(chunk);
+  await decoder.flush();
+  const track = new MediaStreamTrackGenerator({ kind: "audio" }), writer = track.writable.getWriter();
+  const recorder = new MediaRecorder(new MediaStream([track]), { mimeType: "audio/mp4;codecs=mp4a.40.2" });
+  const parts = [], stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+  recorder.ondataavailable = ({ data }) => { if (data.size) parts.push(data); };
+  recorder.start(100);
+  for (let from = 0; parts.length < 3; from += 480) { await writer.write(sound(from, 480)); await new Promise((resolve) => setTimeout(resolve)); }
+  recorder.stop(); await stopped;
+  const file = await new Blob(parts).arrayBuffer();
+  const played = (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(file)).duration;
+  return { chunks: chunks.length, times: chunks.slice(0, 3).map((chunk) => chunk.timestamp), description: [...new Uint8Array(config.description)],
+    silence: heard.findIndex((value) => Math.abs(value) > 0.2) - 9600, played };
+}"""
 # Every number of metrics.ttf is another one: hhea 812 -213 37, typo 727 -287 101, win 953 359, x 520 wide and 473 high.
 FONT = (Path(__file__).parent / "pages" / "metrics.ttf").read_bytes()
 OS2 = {"fsSelection": 62, "usWinAscent": 74, "usWinDescent": 76, "sxHeight": 86}
@@ -385,8 +414,14 @@ def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
     record["aac"] = page.evaluate(AAC)
     if system == "linux":
         assert record["aac"] == [False, False, False]
-    elif HOST != "linux":  # a Linux host has no AAC encoder for any profile
-        assert record["aac"] == [True, system == "macos" and HOST == "macos", True]
+        return
+    assert record["aac"] == [True, system == "macos", True]
+    record["sound"] = sound = page.evaluate(AAC_SOUND)
+    assert sound["played"] > 0.1
+    if HOST in ("linux", system):  # elsewhere the encoder of the host has its own silence
+        assert sound["chunks"] == (33 if system == "macos" else 30)
+        assert sound["times"] == [0, 21333, 42666] and sound["description"] == [0x11, 0x88]
+        assert 0 <= sound["silence"] - (2112 if system == "macos" else 0) < 10
 
 
 def test_the_hardware_is_what_every_computer_of_the_claimed_system_has(opened, record, request):
