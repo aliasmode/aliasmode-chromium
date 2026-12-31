@@ -13,7 +13,7 @@ is taken for 27. Without the switch nothing changes.
 
 ---
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 6b0049b663..b74241e218 100644
+index c7f6e2144f..2024bee1a4 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -373,6 +373,61 @@ std::vector<const DispersionOption*> RowsOfRelease(
@@ -78,7 +78,7 @@ index 6b0049b663..b74241e218 100644
  // The identity one gpu_identity option carries, read back out of its
  // fragment. The fragment is the only place the pair lives as a unit; the
  // anchor's member list is what it must agree with, and that agreement is
-@@ -1736,12 +1791,15 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1773,12 +1828,15 @@ std::optional<Composition> Compose(const ComposeRequest& request,
              High64(Draw(composition.root, axis.label, round)), weights)];
        };
        const DispersionOption* chosen = pick(0);
@@ -95,7 +95,7 @@ index 6b0049b663..b74241e218 100644
          if (!rows.empty() && std::ranges::find(rows, chosen) == rows.end()) {
            outcome.options = std::move(rows);
            chosen = pick(1);
-@@ -1752,9 +1810,21 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1789,9 +1847,21 @@ std::optional<Composition> Compose(const ComposeRequest& request,
        MergeFragment(composition.profile,
                      ParseFragment(axis.axis, chosen->value_json),
                      request.union_array_paths);
@@ -119,7 +119,7 @@ index 6b0049b663..b74241e218 100644
            .evidence = std::string(chosen->evidence),
            .limitation = std::string(),
 diff --git a/base/apostate/compose.h b/base/apostate/compose.h
-index 3e2ed2ad53..441a27a5ba 100644
+index 3a25973b35..0afb5583ea 100644
 --- a/base/apostate/compose.h
 +++ b/base/apostate/compose.h
 @@ -85,7 +85,7 @@ inline constexpr char kFingerprintPlatform[] = "fingerprint-platform";
@@ -132,7 +132,7 @@ index 3e2ed2ad53..441a27a5ba 100644
  // release. A seed that draws that release anyway keeps its row, and a release
  // that the catalogue does not have changes nothing.
 diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
-index 73ebd5a1c6..9756781b64 100644
+index 1bd570de45..32e863a66c 100644
 --- a/base/apostate/compose_unittest.cc
 +++ b/base/apostate/compose_unittest.cc
 @@ -590,6 +590,43 @@ TEST(ApostateComposeTest, ANamedReleaseIsTheOnlyOneDrawn) {

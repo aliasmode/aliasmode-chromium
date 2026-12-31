@@ -11,7 +11,7 @@ Under --fingerprint-gpu-catalogue=2 a profile has the pack of the language that
 page still sees only fonts that the computer has.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index a7653b37ab..6b0049b663 100644
+index 3c09fb692a..c7f6e2144f 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -36,6 +36,7 @@
@@ -22,7 +22,7 @@ index a7653b37ab..6b0049b663 100644
  #include "base/strings/string_number_conversions.h"
  #include "base/strings/string_split.h"
  #include "base/strings/string_util.h"
-@@ -1066,6 +1067,38 @@ bool SubsetIncluded(uint64_t value, uint32_t percent) {
+@@ -1103,6 +1104,38 @@ bool SubsetIncluded(uint64_t value, uint32_t percent) {
    return ScaleToRange(value, 100) < percent;
  }
  
@@ -61,7 +61,7 @@ index a7653b37ab..6b0049b663 100644
  // ---------------------------------------------------------------------------
  // Composition
  // ---------------------------------------------------------------------------
-@@ -1792,9 +1825,13 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1829,9 +1862,13 @@ std::optional<Composition> Compose(const ComposeRequest& request,
      for (const DispersionOption* option : outcome.options) {
        bool take = true;
        if (option->pack_kind != PackKind::kCore) {
@@ -79,7 +79,7 @@ index a7653b37ab..6b0049b663 100644
        }
        if (!take) {
 diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
-index 9f58e057a2..73ebd5a1c6 100644
+index 5bb4f13637..1bd570de45 100644
 --- a/base/apostate/compose_unittest.cc
 +++ b/base/apostate/compose_unittest.cc
 @@ -1156,6 +1156,50 @@ TEST(ApostateComposeTest, CorePacksAlwaysLandAndOptionalPacksUnionIntoThem) {

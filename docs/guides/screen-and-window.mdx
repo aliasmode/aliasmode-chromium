@@ -171,7 +171,7 @@ That output is from an Apple silicon Mac. In a `linux/amd64` container the same 
 
 ## Set the screen size
 
-`--fingerprint-screen-width` and `--fingerprint-screen-height` set the screen in CSS pixels, from 1 to 65535. The seed still picks everything else, and the browser works out the available area from the size you set. With [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue), `devicePixelRatio` is one with which a display of that size is sold: 1920x1080 is not shown at 1.25, which would be a display of 2400x1350 pixels.
+`--fingerprint-screen-width` and `--fingerprint-screen-height` set the screen in CSS pixels, from 1 to 65535. The seed still picks everything else, and the browser works out the available area from the size you set. With [`--fingerprint-gpu-catalogue=2`](/reference/switches#fingerprint-gpu-catalogue), `devicePixelRatio` is one with which a display of that size is sold: 1920x1080 is not shown at 1.25, which would be a display of 2400x1350 pixels. `--fingerprint-pixel-ratio` names the ratio: 1280x720 is a display of 1600x900 pixels at 1.25 and one of 1920x1080 at 1.5.
 
 <CodeGroup>
 ```python Python
@@ -221,7 +221,7 @@ Prefer a size from the tables above. `--fingerprint-explain` notes that a size y
   apostate: --fingerprint-screen-width='0' is not a whole number between 1 and 65535.
   ```
 
-Through the packages these raise `LaunchError` in Python and `BrowserLaunchError` in Node. The pixel ratio has no switch. It comes from the seed's screen, or from a [profile you write](/guides/custom-profiles).
+Through the packages these raise `LaunchError` in Python and `BrowserLaunchError` in Node.
 
 ## Virtual displays
 
