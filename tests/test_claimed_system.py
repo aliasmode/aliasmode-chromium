@@ -919,16 +919,19 @@ def test_the_pointer_stands_where_it_can_on_the_claimed_system(binary, server, t
         assert [places for kind, *places in events if kind == "mouse"] == [[int(place) for place in places] for places in pointer]
 
 
-@pytest.mark.parametrize("system", SYSTEMS)
-def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server, tmp_path, record, system):
-    """Linux counts whole milliseconds: all events of a page have the same part of a millisecond."""
+@pytest.mark.parametrize("system", [*SYSTEMS, pytest.param(
+    "linux on wayland", marks=pytest.mark.skipif(not shutil.which("sway"), reason="starts a Wayland desktop (sway)"))])
+def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server, tmp_path, record, system, request):
+    """X11 counts whole milliseconds: all events of a page have the same part of a millisecond. On Wayland Chrome reads its own clock."""
     from playwright.sync_api import sync_playwright
 
-    hand = HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")
+    system, _, desktop = system.partition(" on ")
+    env = request.getfixturevalue(desktop) if desktop else None
+    hand = not desktop and HOST == "linux" and os.environ.get("DISPLAY") and shutil.which("xdotool")
     places = range(300, 500, 10)
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            str(tmp_path), executable_path=binary, headless=not hand, no_viewport=True,
+            str(tmp_path), executable_path=binary, headless=not (hand or desktop), no_viewport=True, env=env,
             args=[*harness.switches(harness.Launch(system, "42")), "--window-size=900,700", "--window-position=20,20", "--force-device-scale-factor=1"])
         page = context.pages[0]
         page.goto(f"{server.origin}/frame.html")
@@ -956,4 +959,4 @@ def test_the_time_of_an_event_is_counted_as_on_the_claimed_system(binary, server
     for events in record.values():
         for times in ([own for own, *_ in events], [copy for _, *copies in events for copy in copies]):
             parts = {round(time * 10) % 10 for time in times}
-            assert times and (len(parts) < 3) == (system == "linux"), times
+            assert times and (len(parts) < 3) == (system == "linux" and not desktop), times
