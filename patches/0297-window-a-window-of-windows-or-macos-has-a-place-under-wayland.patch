@@ -16,6 +16,11 @@ moveTo(), moved only as far as it takes to lie on the screen that its pages
 read. The pointer, when it is over no window, is told to be outside of all of
 them, not only outside of a window at 0,0.
 
+The compositor does tell on which monitor a window is. The place goes there with
+the window, and full screen has that monitor's corner. It was 0,0 on every one:
+Chrome drew its notice about full screen outside of the window, missed it and
+left full screen after 1.5 seconds.
+
 ---
 diff --git a/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc b/chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc
 index 0ac0d7bd91..2e57e25a0f 100644
@@ -45,10 +50,34 @@ index 0ac0d7bd91..2e57e25a0f 100644
    }
    return CalculateInsetsInDIP(ui::PlatformWindowState::kNormal);
 diff --git a/ui/ozone/platform/wayland/host/wayland_screen.cc b/ui/ozone/platform/wayland/host/wayland_screen.cc
-index b4dbb3865e..b8935a9942 100644
+index b4dbb3865e..ab81fb8958 100644
 --- a/ui/ozone/platform/wayland/host/wayland_screen.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_screen.cc
-@@ -394,10 +394,13 @@ gfx::Point WaylandScreen::GetCursorScreenPoint() const {
+@@ -7,6 +7,7 @@
+ #include <set>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/notimplemented.h"
+ #include "base/observer_list.h"
+@@ -357,8 +358,13 @@ display::Display WaylandScreen::GetDisplayForAcceleratedWidget(
+   // enter events immediately, which can result in empty container of entered
+   // ids (check comments in WaylandWindow::OnEnteredOutputIdRemoved). In this
+   // case, it's also safe to return the primary display.
+-  if (!entered_output_id.has_value())
+-    return GetPrimaryDisplay();
++  // AliasMode (0297): a window that has a place is on the display around it.
++  if (!entered_output_id.has_value()) {
++    const base::apostate::Profile* profile = base::apostate::Profile::Get();
++    return profile && profile->ua_platform().value_or("Linux") != "Linux"
++               ? GetDisplayMatching(window->GetBoundsInDIP())
++               : GetPrimaryDisplay();
++  }
+ 
+   if (display_id_map_.find(entered_output_id.value()) ==
+       display_id_map_.end()) {
+@@ -394,10 +400,13 @@ gfx::Point WaylandScreen::GetCursorScreenPoint() const {
    }
  
    // Otherwise, make sure the returned point does not overlap any known window.
@@ -67,7 +96,7 @@ index b4dbb3865e..b8935a9942 100644
  
  gfx::AcceleratedWidget WaylandScreen::GetAcceleratedWidgetAtScreenPoint(
 diff --git a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
-index 608a148515..2174c15fb1 100644
+index 608a148515..c6fdca02a4 100644
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 @@ -9,6 +9,7 @@
@@ -94,17 +123,15 @@ index 608a148515..2174c15fb1 100644
  #include "ui/ozone/platform/wayland/host/wayland_seat.h"
  #include "ui/ozone/platform/wayland/host/wayland_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
-@@ -1019,6 +1022,9 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
-                       : gfx::ScaleToEnclosingRectIgnoringError(
-                             gfx::Rect(geometry_size_dip), 1.f / ui_scale)
-                             .size());
-+    if (window_state != PlatformWindowState::kFullScreen) {
-+      KeepClaimedPlace(window_state, bounds_dip);
-+    }
-   } else if (ShouldSetBounds(window_state)) {
-     if (!restored_bounds_dip().IsEmpty()) {
-       bounds_dip = restored_bounds_dip();
-@@ -1079,6 +1085,39 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
+@@ -1043,6 +1046,7 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
+     pending_configure_state_.geometry_size_dip =
+         applied_state().geometry_size_dip;
+   }
++  KeepClaimedPlace(window_state, bounds_dip);
+ 
+   if (ShouldSetBounds(window_state)) {
+     const gfx::Rect adjusted_bounds_dip =
+@@ -1079,6 +1083,56 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
    }
  }
  
@@ -118,19 +145,27 @@ index 608a148515..2174c15fb1 100644
 +    return;
 +  }
 +
-+  const gfx::Rect asked = restored_bounds_dip().IsEmpty()
-+                              ? GetLatestRequestedState().bounds_dip
-+                              : restored_bounds_dip();
-+  // A new window has not entered its display yet.
-+  const gfx::Rect area = display::DisplayUtil::GetPageWorkArea(
-+      GetPreferredEnteredOutputId()
-+          ? screen->GetDisplayForAcceleratedWidget(GetWidget())
-+          : screen->GetDisplayMatching(asked));
-+  if (window_state == PlatformWindowState::kMaximized) {
-+    bounds_dip.set_origin(area.origin());
++  const display::Display display =
++      screen->GetDisplayForAcceleratedWidget(GetWidget());
++  if (window_state == PlatformWindowState::kFullScreen) {
++    bounds_dip.set_origin(display.bounds().origin());
 +    return;
 +  }
-+  bounds_dip.set_origin(asked.origin());
++  gfx::Rect area = display::DisplayUtil::GetPageWorkArea(display);
++  if (window_state == PlatformWindowState::kMaximized) {
++    bounds_dip.set_origin(area.origin());
++    // The desktop may give it more room: its own full screen comes as maximized.
++    area = display.bounds();
++  } else {
++    const gfx::Rect asked = restored_bounds_dip().IsEmpty()
++                                ? GetLatestRequestedState().bounds_dip
++                                : restored_bounds_dip();
++    // On another display it stands where it stood on the one before.
++    bounds_dip.set_origin(
++        asked.origin() +
++        (display.bounds().origin() -
++         screen->GetDisplayMatching(asked).bounds().origin()));
++  }
 +  // The shadow may lie outside of the screen.
 +  const gfx::Insets shadow = delegate()->CalculateInsetsInDIP(window_state);
 +  bounds_dip.Inset(shadow);
@@ -141,14 +176,30 @@ index 608a148515..2174c15fb1 100644
 +  bounds_dip.Inset(-shadow);
 +}
 +
++void WaylandToplevelWindow::OnDisplayMayHaveChanged() {
++  PlatformWindowDelegate::State state = GetLatestRequestedState();
++  const gfx::Point place = state.bounds_dip.origin();
++  KeepClaimedPlace(state.window_state, state.bounds_dip);
++  if (state.bounds_dip.origin() != place) {
++    RequestStateFromClient(state);
++  }
++}
++
  void WaylandToplevelWindow::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
    const auto state = GetLatestRequestedState();
    const bool compositor_sized =
 diff --git a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
-index 54cf331297..1283d83ec4 100644
+index 54cf331297..6f87933fc2 100644
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.h
-@@ -185,6 +185,12 @@ class WaylandToplevelWindow : public WaylandWindow,
+@@ -182,9 +182,19 @@ class WaylandToplevelWindow : public WaylandWindow,
+   // XdgSession::Observer:
+   void OnSessionDestroying() override;
+ 
++  // AliasMode (0297): moves the claimed place to the display that the window is
++  // on now. The compositor tells that apart from the size and the state.
++  void OnDisplayMayHaveChanged();
++
   private:
    enum class FullscreenState { kNone, kCompositor, kClient };
  
@@ -161,3 +212,23 @@ index 54cf331297..1283d83ec4 100644
    // XdgToplevelSession instances are owned by toplevel windows, given their
    // close lifecycle, though ownership might be transferred to the associated
    // XdgSession, during removals, for example. To make this relationship more
+diff --git a/ui/ozone/platform/wayland/host/wayland_window.cc b/ui/ozone/platform/wayland/host/wayland_window.cc
+index 141bc582fe..2269266de9 100644
+--- a/ui/ozone/platform/wayland/host/wayland_window.cc
++++ b/ui/ozone/platform/wayland/host/wayland_window.cc
+@@ -240,6 +240,15 @@ void WaylandWindow::UpdateWindowScale(bool update_bounds) {
+ }
+ 
+ void WaylandWindow::OnEnteredOutputScaleChanged() {
++  // AliasMode (0297).
++  if (auto* toplevel_window = AsWaylandToplevelWindow()) {
++    auto weak_this = AsWeakPtr();
++    toplevel_window->OnDisplayMayHaveChanged();
++    if (!weak_this) {
++      return;
++    }
++  }
++
+   // Display scale changes should not lead to surface scale updates unless
+   // either per-surface scaling is disabled or wp-fractional-scale-v1 protocol
+   // is unavailable.
