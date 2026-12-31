@@ -105,7 +105,7 @@ On an ARM host, seed 42 as Windows is a laptop at 125% scaling, so its row diffe
 
 A Windows persona opens maximized, filling the work area above the taskbar, as Windows Chrome does. macOS and Linux personas get their platform's default placement inside the work area. The browser places the window from the persona, not from the host's display. On a headed launch the host display has to be at least as large, or the window manager may shrink the window.
 
-The browser's own frame, `outerHeight` minus `innerHeight`, comes from the host's browser layout. For a Windows persona it is 87 at 100% scaling, headless and headed, as in the x86-64 output above. The Mac's headless launch at 125% reads 86. [Browser chrome height](/known-gaps#browser-chrome-height) compares it with real Windows.
+The browser's own frame, `outerHeight` minus `innerHeight`, is the one of Chrome on the persona's system. For a Windows persona that fills its work area it is 87 at 100% scaling, headless and headed, as in the x86-64 output above. The Mac's headless launch at 125% reads 86. [Browser chrome height](/known-gaps#browser-chrome-height) has the other cases.
 
 On the first tab of a launch without a driver, or of any launch with `--no-sandbox` except a headless package launch, Chromium shows a bar that takes another 56 pixels from `innerHeight`. Google Chrome never shows it. The 0.4.3 packages pass `--no-sandbox` on every host. [A bar on the first tab](/known-gaps#a-bar-on-the-first-tab) has the details and the workaround.
 

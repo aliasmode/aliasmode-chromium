@@ -10,8 +10,8 @@ The host is the computer the browser runs on. A [persona](/concepts/personas) ch
 | Host | Persona | Recommendation |
 | --- | --- | --- |
 | Windows x64 | Windows | The closest pair for a Windows persona. Fonts, text drawing, file path parsing and the Widevine module are Windows's own. The package install and Widevine are not yet verified on Windows hosts. |
-| Windows x64 | macOS | Avoid. The persona claims Apple silicon on an x86 CPU, `apostate fonts` cannot install macOS fonts on Windows, and Windows file path parsing stays on. |
-| Windows x64 | Linux | Avoid. Windows file path parsing stays on under any persona, and a page can read it with one call. |
+| Windows x64 | macOS | Avoid. The persona claims Apple silicon on an x86 CPU, and `apostate fonts` cannot install macOS fonts on Windows. |
+| Windows x64 | Linux | Avoid. The letters are drawn by Windows. |
 | Linux x64 | Windows | The usual server pair and the default on Linux. Install the Windows fonts. Text is drawn by FreeType and the Widevine module is the Linux one; [Known gaps](/known-gaps#the-linux-widevine-module-under-a-windows-persona) has what that costs. |
 | Linux x64 | Linux | Needs nothing installed. The persona names an NVIDIA RTX GPU. FingerprintJS Pro scored Linux personas `anomaly_score` 1 on a bare-metal x86 Linux server, as it scored stock Chrome there (4 of 4 runs, 2026-09-26, the build released as 0.4.3). |
 | Linux x64 | macOS | The least real Linux pair. The persona claims Apple silicon on an x86 CPU, needs 184 font families copied from a Mac, and its `serif`, `sans-serif` and `system-ui` fonts are the host's. |
@@ -88,10 +88,7 @@ These come from the host whatever the persona. [Known gaps](/known-gaps) has eac
 - Canvas, WebGL and WebGPU pixels, and how fast they are drawn.
 - The letters of a Linux persona on Windows and macOS. Those of a Windows persona follow DirectWrite and those of a macOS persona Core Graphics on every host, with [few exceptions](/known-gaps#text-is-drawn-by-the-hosts-font-engine).
 - Which fonts exist. A persona hides fonts; it cannot add one the host lacks.
-- CPU arithmetic and Web Audio output, which reveal the CPU family.
-- The hardware video encoders WebRTC offers.
-- Passkey capabilities from `PublicKeyCredential.getClientCapabilities()`.
+- The CPU family of Windows and Linux personas ([ARM hosts](#arm-hosts)).
 - The Widevine module and the first message it sends.
 - Cameras, microphones and speakers the host has.
-- File path parsing on a Windows host.
-- The height of the tab strip and toolbar, `outerHeight - innerHeight`. A Windows persona reads 87 at 100% scaling ([Known gaps](/known-gaps#browser-chrome-height)).
+- The window frame of a Linux persona on Linux ([Known gaps](/known-gaps#browser-chrome-height)).

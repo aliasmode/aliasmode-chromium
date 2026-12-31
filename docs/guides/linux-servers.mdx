@@ -139,7 +139,7 @@ Two values a page can read differ between the modes. Measured on 2026-09-28 with
 
 With 0.4.3, the same launches in a `linux/arm64` container gave the same WebGPU result. [Known gaps](/known-gaps#webgpu-in-headless-mode-on-linux) tracks it. On a Mac, a headless launch served the adapter (`qualcomm`, `adreno-7xx`) and read 86 for `outerHeight - innerHeight`, because seed 42 there is a Windows laptop at 125% scaling.
 
-The headed 143 is the same 87 plus Chromium's bar for `--no-sandbox`, 56 pixels high, which the headed launch showed on its first tab. The packages pass that flag as root and in a container, where the sandbox cannot start. Google Chrome never shows the bar. [A bar on the first tab](/known-gaps#a-bar-on-the-first-tab) has the workaround, and [Browser chrome height](/known-gaps#browser-chrome-height) compares 87 with real Windows.
+The headed 143 is the same 87 plus Chromium's bar for `--no-sandbox`, 56 pixels high, which the headed launch showed on its first tab. The packages pass that flag as root and in a container, where the sandbox cannot start. Google Chrome never shows the bar. [A bar on the first tab](/known-gaps#a-bar-on-the-first-tab) has the workaround, and [Browser chrome height](/known-gaps#browser-chrome-height) has the numbers of smaller windows.
 
 Run headed on a server when the pages you visit use WebGPU.
 
