@@ -282,3 +282,4 @@
 0296-fonts-chinese-letters-beside-the-system-font-of-macos-are-smaller.patch
 0297-window-a-window-of-windows-or-macos-has-a-place-under-wayland.patch
 0298-profile-the-browser-has-a-clock-of-its-own.patch
+0300-media-a-windows-or-macos-profile-on-linux-encodes-aac.patch
