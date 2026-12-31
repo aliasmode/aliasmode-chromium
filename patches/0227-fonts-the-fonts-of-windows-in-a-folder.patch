@@ -1057,10 +1057,10 @@ index 13710b2..41771a1 100644
  const char* FirstAvailableFont(
 diff --git a/third_party/blink/renderer/platform/fonts/windows_fonts.cc b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
 new file mode 100644
-index 0000000..01edb39
+index 0000000..d058d4f
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,322 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1330,10 +1330,14 @@ index 0000000..01edb39
 +
 +  // What DirectWrite finds. It has nothing for a character that is not to be
 +  // seen, but for those of shorthand, for four Tibetan signs although Nirmala
-+  // UI has them, and for a page whose first font is Helvetica.
++  // UI has them, for tone signs that Segoe UI does not have in italics, and for
++  // a page whose first font is Helvetica.
++  const SkFontStyle style = font_description.SkiaFontStyle();
 +  if ((u_hasBinaryProperty(character, UCHAR_DEFAULT_IGNORABLE_CODE_POINT) &&
 +       ublock_getCode(character) != UBLOCK_SHORTHAND_FORMAT_CONTROLS) ||
 +      (character >= 0x0FD5 && character <= 0x0FD8) ||
++      (character >= 0xA708 && character <= 0xA716 &&
++       style.slant() == SkFontStyle::kItalic_Slant) ||
 +      EqualIgnoringAsciiCase(font_description.Family().FamilyName(),
 +                             "helvetica")) {
 +    return nullptr;
@@ -1341,11 +1345,19 @@ index 0000000..01edb39
 +  const auto system_font =
 +      [&](const char* name) -> const SimpleFontData* {
 +    const AtomicString family(name);
-+    const sk_sp<SkTypeface> typeface =
-+        ProfileHidesFamily(family)
-+            ? nullptr
-+            : skia::WindowsFontCollection::Get()->MatchFamily(
-+                  name, font_description.SkiaFontStyle());
++    if (ProfileHidesFamily(family)) {
++      return nullptr;
++    }
++    const auto match = [&](int weight) {
++      return skia::WindowsFontCollection::Get()->MatchFamily(
++          name, SkFontStyle(weight, style.width(), style.slant()));
++    };
++    sk_sp<SkTypeface> typeface = match(style.weight());
++    // Segoe UI Black has few letters. DirectWrite goes on with the bold font.
++    if (typeface && !typeface->unicharToGlyph(character) &&
++        style.weight() > SkFontStyle::kBold_Weight) {
++      typeface = match(SkFontStyle::kBold_Weight);
++    }
 +    if (!typeface || !typeface->unicharToGlyph(character)) {
 +      return nullptr;
 +    }

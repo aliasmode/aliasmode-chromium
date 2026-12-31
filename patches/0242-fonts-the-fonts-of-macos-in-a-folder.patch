@@ -1151,10 +1151,10 @@ index 75f30c2..5f80215 100644
                                             fallback_priority);
 diff --git a/third_party/blink/renderer/platform/fonts/mac_fonts.cc b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
 new file mode 100644
-index 0000000..03e9641
+index 0000000..a174f99
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/mac_fonts.cc
-@@ -0,0 +1,433 @@
+@@ -0,0 +1,434 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1539,18 +1539,19 @@ index 0000000..03e9641
 +  }
 +
 +  // A Mac remembers which font a style got for a character, and one font for
-+  // all ideographs, until it knows 512 (CharacterFallbackCache). So an answer
-+  // depends on what the page asked before.
++  // all ideographs, until it knows 512 (CharacterFallbackCache), but not beside
++  // its system font. So an answer depends on what the page asked before.
 +  const FontPlatformData& data = font_data_to_substitute->PlatformData();
 +  const bool is_ideographic =
 +      character >= 0x3006 && unicode::IsIdeographic(character);
++  // Two fonts of one name are one to it.
++  SkString name;
++  if (HasCoreTextFont(*data.Typeface()) &&
++      !data.Typeface()->getPostScriptName(&name)) {
++    name.printf("%u", data.Typeface()->uniqueID());
++  }
 +  String key;
-+  if (HasCoreTextFont(*data.Typeface())) {
-+    // Two fonts of one name are one to it.
-+    SkString name;
-+    if (!data.Typeface()->getPostScriptName(&name)) {
-+      name.printf("%u", data.Typeface()->uniqueID());
-+    }
++  if (!name.isEmpty() && !name.startsWith('.')) {
 +    key = String::FromUtf8(base::StrCat(
 +        {std::string_view(name.c_str(), name.size()),
 +         base::StringPrintf(
