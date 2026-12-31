@@ -96,6 +96,7 @@ const FINGERPRINT_SWITCHES = {
   "--apostate-profile": true,
   "--fingerprint": true,
   "--fingerprint-anchor": true,
+  "--fingerprint-clock-offset": true,
   "--fingerprint-device-memory": true,
   "--fingerprint-explain": true,
   "--fingerprint-geolocation": true,

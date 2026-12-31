@@ -39,6 +39,12 @@ base/system/sys_info_linux.cc	windows-*,macos-*	platform	base/BUILD.gn:2479 adds
 base/system/sys_info_mac.mm	windows-*,linux-*	platform	base/BUILD.gn:2322 adds it under `if (is_mac)`
 base/system/sys_info_posix.cc	windows-*	platform	base/BUILD.gn:1710 adds it under `if (is_posix)`
 base/system/sys_info_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1834 adds it under `if (is_win)`
+base/files/file_posix.cc	windows-*	platform	base/BUILD.gn:1088 adds it under `if (is_posix)` (line 1082)
+base/files/file_util_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1896 adds it under `if (is_win)` (line 1878)
+base/files/file_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1897 adds it under `if (is_win)` (line 1878)
+base/time/time_apple.mm	windows-*,linux-*	platform	base/BUILD.gn:2186 adds it under `if (is_apple)` (line 2136)
+base/time/time_now_posix.cc	windows-*,macos-*	platform	base/BUILD.gn:2499 adds it under `if (is_posix && !is_apple)` (line 2492)
+base/time/time_win.cc	linux-*,macos-*	platform	base/BUILD.gn:1953 adds it under `if (is_win)` (line 1878)
 content/browser/speech/tts_linux.cc	windows-*,macos-*	platform	content/browser/BUILD.gn:2563 adds it under `if (is_linux)`
 content/browser/sandbox_parameters_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2775 adds it under `if (is_mac)` (line 2711)
 content/browser/sandbox_support_win_impl.cc	linux-*,macos-*	platform	content/browser/BUILD.gn:3044 adds it under `if (is_win)` (line 2994)
@@ -53,6 +59,7 @@ third_party/angle/src/tests/apostate_parallel_shader_tests_main.cpp	windows-*,ma
 third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*,macos-*	platform	patches/0063-validated-software-element-indices.patch declares the angle_test under `if (is_linux && angle_enable_vulkan && angle_has_rapidjson)`
 
 # ------------------------------------------------------------- chrome, device
+services/device/public/cpp/geolocation/location_manager_delegate.mm	windows-*,linux-*	platform	services/device/public/cpp/geolocation/BUILD.gn:33 adds it under `if (is_apple)` (line 30)
 chrome/common/channel_info_posix.cc	windows-*,macos-*	platform	chrome/common/BUILD.gn:106 adds it in the last branch, `else if (is_posix)`, after `is_win` (line 94) and `is_mac` (line 97)
 chrome/common/channel_info_mac.mm	windows-*,linux-*	platform	chrome/common/BUILD.gn:98 adds it under `else if (is_mac)` (line 97)
 chrome/install_static/install_util.cc	linux-*,macos-*	platform	chrome/install_static/BUILD.gn:43 lists it in a target declared under `if (is_win)` (line 18)

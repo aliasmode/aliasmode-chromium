@@ -1,0 +1,491 @@
+Subject: [PATCH] profile: the browser has a clock of its own
+
+A site compares its own time with Date.now() of a page and knows by how much the
+clock of the computer is wrong, such as 1,340 ms. All profiles of a computer had
+the same error, and an error of 90 seconds is rare.
+
+--fingerprint-clock-offset=<milliseconds, may be negative> sets the clock of a
+browser that much ahead of the computer's. It is added where the system tells
+the time, so every process and everything that is made from the time of day
+agrees, as on a computer whose clock is set so. Time zones and the clocks that
+only measure how long something takes stay.
+
+Three things have a clock of their own and get the same:
+- Calls: the times that a call server gets, and the dates of the certificate
+  (RTCCertificate.expires).
+- TLS: BoringSSL writes down when a session was made, and the browser compares
+  that with its own time. With a clock that is late, it would have thrown each
+  new session away and never resumed one.
+- The position that macOS gives.
+
+A file has its time from the computer's clock. File.lastModified of a file that
+a page has just written must agree with Date.now(), so the time is moved where
+the browser reads it from the disk, and back where it writes one. The checks
+whether a file has changed compare two such times. A time without a part of a
+second comes from an archive or a server, not from the clock, and stays: else
+all unpacked files would end in the same milliseconds.
+
+Without the switch nothing changes.
+
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index ac732b8..68c5a41 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -1599,4 +1599,24 @@ TimeDelta TimeSinceComputerStart(TimeTicks time) {
+   return time - TimeTicks() + longer;
+ }
+ 
++TimeDelta ClockOffset() {
++  if (!CommandLine::InitializedForCurrentProcess()) {
++    return TimeDelta();
++  }
++  static const TimeDelta offset = [] {
++    int64_t milliseconds = 0;
++    StringToInt64(CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                      ::switches::kFingerprintClockOffset),
++                  &milliseconds);
++    return Milliseconds(milliseconds);
++  }();
++  return offset;
++}
++
++TimeDelta ClockOffsetOfFile(Time time) {
++  return (time.ToDeltaSinceWindowsEpoch() % Seconds(1)).is_zero()
++             ? TimeDelta()
++             : ClockOffset();
++}
++
+ }  // namespace base::apostate
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index ec37ff0..77f2420 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -898,6 +898,14 @@ class BASE_EXPORT Profile {
+ // the real one.
+ BASE_EXPORT TimeDelta TimeSinceComputerStart(TimeTicks time);
+ 
++// By how much the clock of this browser is ahead of the computer's. Time::Now()
++// contains it. Only a time of day that comes from elsewhere needs it.
++BASE_EXPORT TimeDelta ClockOffset();
++
++// The same for the time of a file. A time without a part of a second comes from
++// an archive or a server, not from the clock, and does not move.
++BASE_EXPORT TimeDelta ClockOffsetOfFile(Time time);
++
+ }  // namespace base::apostate
+ 
+ #endif  // BASE_APOSTATE_PROFILE_H_
+diff --git a/base/base_switches.h b/base/base_switches.h
+index 1051319..4aca1a0 100644
+--- a/base/base_switches.h
++++ b/base/base_switches.h
+@@ -23,6 +23,10 @@ inline constexpr char kApostateProfile[] = "apostate-profile";
+ // longer than this one. The browser draws it for its child processes.
+ inline constexpr char kApostateComputerStart[] = "apostate-computer-start";
+ 
++// AliasMode: by how many milliseconds the clock of the browser is ahead of the
++// computer's. May be negative.
++inline constexpr char kFingerprintClockOffset[] = "fingerprint-clock-offset";
++
+ // Apostate: opt in to profile-seeded variation, so profiles on one machine do
+ // not share their font metrics, canvas, WebGL and audio values. Since 0184
+ // nothing a page reads back is perturbed; the variation is applied where a
+diff --git a/base/files/file_posix.cc b/base/files/file_posix.cc
+index c7cd86f..1a4fff9 100644
+--- a/base/files/file_posix.cc
++++ b/base/files/file_posix.cc
+@@ -21,6 +21,7 @@ static_assert(sizeof(base::stat_wrapper_t::st_size) >= 8);
+ #include <atomic>
+ #include <optional>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/compiler_specific.h"
+@@ -77,8 +78,10 @@ static_assert(sizeof(int64_t) == sizeof(OffsetType));
+ Time TimeFromStatTimestamp(time_t seconds, int64_t nanoseconds) {
+   // Unlike Time::FromTimeT(), preserve zero seconds as the Unix epoch rather
+   // than treating it as a null time.
+-  return Time::UnixEpoch() + Seconds(seconds) +
+-         Microseconds(nanoseconds / Time::kNanosecondsPerMicrosecond);
++  const Time time =
++      Time::UnixEpoch() + Seconds(seconds) +
++      Microseconds(nanoseconds / Time::kNanosecondsPerMicrosecond);
++  return time + apostate::ClockOffsetOfFile(time);
+ }
+ 
+ bool IsReadWriteRangeValid(int64_t offset, size_t size) {
+@@ -478,6 +481,8 @@ bool File::SetTimes(Time last_access_time, Time last_modified_time) {
+ 
+   SCOPED_FILE_TRACE("SetTimes");
+ 
++  last_access_time -= apostate::ClockOffsetOfFile(last_access_time);
++  last_modified_time -= apostate::ClockOffsetOfFile(last_modified_time);
+   std::array<timeval, 2> times;
+   times[0] = last_access_time.ToTimeVal();
+   times[1] = last_modified_time.ToTimeVal();
+diff --git a/base/files/file_util_win.cc b/base/files/file_util_win.cc
+index 4b3b7ee..7cba040 100644
+--- a/base/files/file_util_win.cc
++++ b/base/files/file_util_win.cc
+@@ -23,6 +23,7 @@
+ #include <utility>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/clang_profiling_buildflags.h"
+ #include "base/containers/span.h"
+@@ -1192,6 +1193,10 @@ bool GetFileInfo(const FilePath& file_path, File::Info* results) {
+   results->last_modified = Time::FromFileTime(attr.ftLastWriteTime);
+   results->last_accessed = Time::FromFileTime(attr.ftLastAccessTime);
+   results->creation_time = Time::FromFileTime(attr.ftCreationTime);
++  for (Time* time : {&results->last_modified, &results->last_accessed,
++                     &results->creation_time}) {
++    *time += apostate::ClockOffsetOfFile(*time);
++  }
+ 
+   return true;
+ }
+diff --git a/base/files/file_win.cc b/base/files/file_win.cc
+index 8dc1c9a..c2ea833 100644
+--- a/base/files/file_win.cc
++++ b/base/files/file_win.cc
+@@ -11,6 +11,7 @@
+ 
+ #include <tuple>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/containers/span.h"
+@@ -233,6 +234,8 @@ bool File::SetTimes(Time last_access_time, Time last_modified_time) {
+ 
+   SCOPED_FILE_TRACE("SetTimes");
+ 
++  last_access_time -= apostate::ClockOffsetOfFile(last_access_time);
++  last_modified_time -= apostate::ClockOffsetOfFile(last_modified_time);
+   FILETIME last_access_filetime = last_access_time.ToFileTime();
+   FILETIME last_modified_filetime = last_modified_time.ToFileTime();
+   return (::SetFileTime(file_.get(), NULL, &last_access_filetime,
+@@ -262,6 +265,10 @@ bool File::GetInfo(Info* info) const {
+   info->last_modified = Time::FromFileTime(file_info.ftLastWriteTime);
+   info->last_accessed = Time::FromFileTime(file_info.ftLastAccessTime);
+   info->creation_time = Time::FromFileTime(file_info.ftCreationTime);
++  for (Time* time :
++       {&info->last_modified, &info->last_accessed, &info->creation_time}) {
++    *time += apostate::ClockOffsetOfFile(*time);
++  }
+   return true;
+ }
+ 
+diff --git a/base/time/time_apple.mm b/base/time/time_apple.mm
+index 1f83d70..bd14bf0 100644
+--- a/base/time/time_apple.mm
++++ b/base/time/time_apple.mm
+@@ -14,6 +14,7 @@
+ #include <sys/types.h>
+ #include <time.h>
+ 
++#include "base/apostate/profile.h"
+ #include "base/apple/mach_logging.h"
+ #include "base/apple/scoped_cftyperef.h"
+ #include "base/apple/scoped_mach_port.h"
+@@ -147,7 +148,8 @@ namespace base {
+ 
+ namespace subtle {
+ Time TimeNowIgnoringOverride() {
+-  return Time::FromCFAbsoluteTime(CFAbsoluteTimeGetCurrent());
++  return Time::FromCFAbsoluteTime(CFAbsoluteTimeGetCurrent()) +
++         apostate::ClockOffset();
+ }
+ 
+ Time TimeNowFromSystemTimeIgnoringOverride() {
+diff --git a/base/time/time_now_posix.cc b/base/time/time_now_posix.cc
+index 70252d7..53a911e 100644
+--- a/base/time/time_now_posix.cc
++++ b/base/time/time_now_posix.cc
+@@ -9,6 +9,7 @@
+ 
+ #include <optional>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/notreached.h"
+ #include "base/numerics/safe_math.h"
+@@ -85,7 +86,8 @@ Time TimeNowIgnoringOverride() {
+   // Unix (1970) to Windows (1601) epoch.
+   return Time() +
+          Microseconds((tv.tv_sec * Time::kMicrosecondsPerSecond + tv.tv_usec) +
+-                      Time::kMicrosecondsFromWindowsToUnixEpoch);
++                      Time::kMicrosecondsFromWindowsToUnixEpoch) +
++         apostate::ClockOffset();
+ }
+ 
+ Time TimeNowFromSystemTimeIgnoringOverride() {
+diff --git a/base/time/time_win.cc b/base/time/time_win.cc
+index a5bb1ac..810ce8b 100644
+--- a/base/time/time_win.cc
++++ b/base/time/time_win.cc
+@@ -42,6 +42,7 @@
+ #include <atomic>
+ #include <ostream>
+ 
++#include "base/apostate/profile.h"
+ #include "base/bit_cast.h"
+ #include "base/check_op.h"
+ #include "base/cpu.h"
+@@ -213,14 +214,15 @@ Time TimeNowIgnoringOverride() {
+       continue;
+     }
+ 
+-    return Time() + elapsed + Microseconds(g_initial_time);
++    return Time() + elapsed + Microseconds(g_initial_time) +
++           apostate::ClockOffset();
+   }
+ }
+ 
+ Time TimeNowFromSystemTimeIgnoringOverride() {
+   // Force resync.
+   InitializeClock();
+-  return Time() + Microseconds(g_initial_time);
++  return Time() + Microseconds(g_initial_time) + apostate::ClockOffset();
+ }
+ }  // namespace subtle
+ 
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index 406e90a..883ffd3 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -3250,6 +3250,7 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+       // per-process-type list.
+       ::switches::kApostateProfile,
+       ::switches::kApostateComputerStart,
++      ::switches::kFingerprintClockOffset,
+       "fingerprint-webrtc-ip",
+       // Read in the network service, where it decides whether WebRTC's UDP
+       // sockets are relayed through the configured proxy, sent directly, or
+diff --git a/net/quic/quic_context.cc b/net/quic/quic_context.cc
+index 69f2699..4ce04cf 100644
+--- a/net/quic/quic_context.cc
++++ b/net/quic/quic_context.cc
+@@ -8,6 +8,7 @@
+ #include "net/quic/platform/impl/quic_chromium_clock.h"
+ #include "net/quic/quic_chromium_connection_helper.h"
+ #include "net/ssl/cert_compression.h"
++#include "net/ssl/openssl_ssl_util.h"
+ #include "net/ssl/ssl_key_logger.h"
+ #include "net/third_party/quiche/src/quiche/quic/core/crypto/crypto_protocol.h"
+ #include "net/third_party/quiche/src/quiche/quic/core/crypto/quic_random.h"
+@@ -106,6 +107,7 @@ void ConfigureQuicCryptoClientConfig(
+                                 SSLKeyLoggerManager::KeyLogCallback);
+   }
+   ConfigureCertificateCompression(crypto_config.ssl_ctx());
++  UseClockOfBrowser(crypto_config.ssl_ctx());
+ }
+ 
+ }  // namespace net
+diff --git a/net/socket/ssl_client_socket_impl.cc b/net/socket/ssl_client_socket_impl.cc
+index fec0577..18e2cf0 100644
+--- a/net/socket/ssl_client_socket_impl.cc
++++ b/net/socket/ssl_client_socket_impl.cc
+@@ -206,6 +206,7 @@ class SSLClientSocketImpl::SSLContext {
+         ssl_ctx_.get(), SSL_SESS_CACHE_CLIENT | SSL_SESS_CACHE_NO_INTERNAL);
+     SSL_CTX_sess_set_new_cb(ssl_ctx_.get(), NewSessionCallback);
+     SSL_CTX_set_timeout(ssl_ctx_.get(), 1 * 60 * 60 /* one hour */);
++    UseClockOfBrowser(ssl_ctx_.get());
+ 
+     SSL_CTX_set_grease_enabled(ssl_ctx_.get(), 1);
+ 
+diff --git a/net/ssl/openssl_ssl_util.cc b/net/ssl/openssl_ssl_util.cc
+index 09b38dd..9ab8995 100644
+--- a/net/ssl/openssl_ssl_util.cc
++++ b/net/ssl/openssl_ssl_util.cc
+@@ -12,6 +12,7 @@
+ #include "base/location.h"
+ #include "base/logging.h"
+ #include "base/notreached.h"
++#include "base/time/time.h"
+ #include "base/values.h"
+ #include "build/build_config.h"
+ #include "crypto/openssl_util.h"
+@@ -22,6 +23,12 @@
+ #include "third_party/boringssl/src/include/openssl/err.h"
+ #include "third_party/boringssl/src/include/openssl/ssl.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include <winsock2.h>
++#else
++#include <sys/time.h>
++#endif
++
+ namespace net {
+ 
+ namespace {
+@@ -206,6 +213,15 @@ void NetLogOpenSSLError(const NetLogWithSource& net_log,
+   });
+ }
+ 
++void UseClockOfBrowser(SSL_CTX* ctx) {
++  SSL_CTX_set_current_time_cb(ctx, [](const SSL*, struct timeval* now) {
++    const base::TimeDelta time = base::Time::Now() - base::Time::UnixEpoch();
++    now->tv_sec = static_cast<decltype(now->tv_sec)>(time.InSeconds());
++    now->tv_usec = static_cast<decltype(now->tv_usec)>(
++        (time % base::Seconds(1)).InMicroseconds());
++  });
++}
++
+ int GetNetSSLVersion(SSL* ssl) {
+   switch (SSL_version(ssl)) {
+     case TLS1_VERSION:
+diff --git a/net/ssl/openssl_ssl_util.h b/net/ssl/openssl_ssl_util.h
+index fe02f6c..1e4e3ee 100644
+--- a/net/ssl/openssl_ssl_util.h
++++ b/net/ssl/openssl_ssl_util.h
+@@ -72,6 +72,9 @@ void NetLogOpenSSLError(const NetLogWithSource& net_log,
+                         int ssl_error,
+                         const OpenSSLErrorInfo& error_info);
+ 
++// AliasMode: `ctx` tells the time by base::Time, as its users do.
++void UseClockOfBrowser(SSL_CTX* ctx);
++
+ // Returns the net SSL version number (see ssl_connection_status_flags.h) for
+ // this SSL connection.
+ int GetNetSSLVersion(SSL* ssl);
+diff --git a/services/device/public/cpp/geolocation/location_manager_delegate.mm b/services/device/public/cpp/geolocation/location_manager_delegate.mm
+index 17982a2..8c7b9ba 100644
+--- a/services/device/public/cpp/geolocation/location_manager_delegate.mm
++++ b/services/device/public/cpp/geolocation/location_manager_delegate.mm
+@@ -4,6 +4,7 @@
+ 
+ #include "services/device/public/cpp/geolocation/location_manager_delegate.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "components/device_event_log/device_event_log.h"
+@@ -59,7 +60,8 @@
+   position.latitude = location.coordinate.latitude;
+   position.longitude = location.coordinate.longitude;
+   position.timestamp = base::Time::FromSecondsSinceUnixEpoch(
+-      location.timestamp.timeIntervalSince1970);
++                           location.timestamp.timeIntervalSince1970) +
++                       base::apostate::ClockOffset();
+   if (base::FeatureList::IsEnabled(features::kEllipsoidalAltitude)) {
+     position.altitude = location.ellipsoidalAltitude;
+   } else {
+diff --git a/third_party/webrtc/rtc_base/boringssl_identity.cc b/third_party/webrtc/rtc_base/boringssl_identity.cc
+index 5cab4d2..418dbdf 100644
+--- a/third_party/webrtc/rtc_base/boringssl_identity.cc
++++ b/third_party/webrtc/rtc_base/boringssl_identity.cc
+@@ -33,6 +33,7 @@
+ #include "rtc_base/openssl_utility.h"
+ #include "rtc_base/ssl_certificate.h"
+ #include "rtc_base/ssl_identity.h"
++#include "rtc_base/time_utils.h"
+ 
+ namespace webrtc {
+ 
+@@ -79,7 +80,7 @@ std::unique_ptr<BoringSSLIdentity> BoringSSLIdentity::CreateWithExpiration(
+   SSLIdentityParams params;
+   params.key_params = key_params;
+   params.common_name = std::string(common_name);
+-  time_t now = time(nullptr);
++  time_t now = TimeUTCMillis() / 1000;
+   params.not_before = now + kCertificateWindowInSeconds;
+   params.not_after = now + certificate_lifetime;
+   if (params.not_before > params.not_after)
+diff --git a/third_party/webrtc/rtc_base/time_utils.cc b/third_party/webrtc/rtc_base/time_utils.cc
+index 6d8153f..14b526d 100644
+--- a/third_party/webrtc/rtc_base/time_utils.cc
++++ b/third_party/webrtc/rtc_base/time_utils.cc
+@@ -8,6 +8,7 @@
+  *  be found in the AUTHORS file in the root of the source tree.
+  */
+ 
++#include <atomic>
+ #include <cstdint>
+ #include <ctime>
+ 
+@@ -228,6 +229,12 @@ int64_t TmToSeconds(const tm& tm) {
+          sec;
+ }
+ 
++static std::atomic<int64_t> g_utc_offset_micros = 0;
++
++void SetUTCOffsetMicros(int64_t offset) {
++  g_utc_offset_micros = offset;
++}
++
+ int64_t TimeUTCMicros() {
+   if (g_clock) {
+     return g_clock->TimeNanos() / kNumNanosecsPerMicrosec;
+@@ -237,7 +244,8 @@ int64_t TimeUTCMicros() {
+   gettimeofday(&time, nullptr);
+   // Convert from second (1.0) and microsecond (1e-6).
+   return (static_cast<int64_t>(time.tv_sec) * kNumMicrosecsPerSec +
+-          time.tv_usec);
++          time.tv_usec) +
++         g_utc_offset_micros;
+ #elif defined(WEBRTC_WIN)
+   FILETIME ft;
+   // This will give us system file in UTC format in multiples of 100ns.
+@@ -246,7 +254,8 @@ int64_t TimeUTCMicros() {
+   li.HighPart = ft.dwHighDateTime;
+   li.LowPart = ft.dwLowDateTime;
+   return (li.QuadPart - kFileTimeToUnixTimeEpochOffset) /
+-         kFileTimeToMicroSeconds;
++             kFileTimeToMicroSeconds +
++         g_utc_offset_micros;
+ #endif
+ }
+ 
+diff --git a/third_party/webrtc/rtc_base/time_utils.h b/third_party/webrtc/rtc_base/time_utils.h
+index 4ad7651..1f4225c 100644
+--- a/third_party/webrtc/rtc_base/time_utils.h
++++ b/third_party/webrtc/rtc_base/time_utils.h
+@@ -114,6 +114,9 @@ inline int64_t TimeUntil(int64_t later) {
+ // is still 32 bits on many systems.
+ int64_t TmToSeconds(const tm& tm);
+ 
++// AliasMode: by how much TimeUTCMicros() is ahead of the computer's clock.
++RTC_EXPORT void SetUTCOffsetMicros(int64_t offset);
++
+ // Return the number of microseconds since January 1, 1970, UTC.
+ // Useful mainly when producing logs to be correlated with other
+ // devices, and when the devices in question all have properly
+diff --git a/third_party/webrtc_overrides/BUILD.gn b/third_party/webrtc_overrides/BUILD.gn
+index 368b54c..ba914a4 100644
+--- a/third_party/webrtc_overrides/BUILD.gn
++++ b/third_party/webrtc_overrides/BUILD.gn
+@@ -252,6 +252,7 @@ source_set("init_webrtc") {
+     "//third_party/webrtc/rtc_base:cpu_info",
+     "//third_party/webrtc/rtc_base:event_tracer",
+     "//third_party/webrtc/rtc_base:logging",
++    "//third_party/webrtc/rtc_base:timeutils",
+     "//third_party/webrtc/rtc_base/system:rtc_export",
+   ]
+ }
+diff --git a/third_party/webrtc_overrides/init_webrtc.cc b/third_party/webrtc_overrides/init_webrtc.cc
+index 91a17c2..fe00ff4 100644
+--- a/third_party/webrtc_overrides/init_webrtc.cc
++++ b/third_party/webrtc_overrides/init_webrtc.cc
+@@ -4,8 +4,10 @@
+ 
+ #include "init_webrtc.h"
+ 
++#include "base/apostate/profile.h"
+ #include "third_party/webrtc/rtc_base/cpu_info.h"
+ #include "third_party/webrtc/rtc_base/event_tracer.h"
++#include "third_party/webrtc/rtc_base/time_utils.h"
+ #include "third_party/webrtc/rtc_base/trace_event.h"
+ 
+ bool InitializeWebRtcModuleBeforeSandbox() {
+@@ -17,6 +19,7 @@ bool InitializeWebRtcModuleBeforeSandbox() {
+ }
+ 
+ void InitializeWebRtcModule() {
++  webrtc::SetUTCOffsetMicros(base::apostate::ClockOffset().InMicroseconds());
+   webrtc::RegisterPerfettoTrackEvents();
+ }
+ 

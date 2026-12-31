@@ -28,6 +28,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--fingerprint-pixel-ratio`](#per-field-switches) | 1 to 5, such as `1.25` | drawn by the seed |
 | [`--fingerprint-locale`](#fingerprint-locale) | locale tag or Accept-Language list | `en-US` |
 | [`--fingerprint-timezone`](#fingerprint-timezone) | IANA timezone name | the host's timezone |
+| [`--fingerprint-clock-offset`](#fingerprint-clock-offset) | milliseconds, may be negative | the host's clock |
 | [`--fingerprint-webrtc-ip`](#fingerprint-webrtc-ip) | IP address | the real candidate address |
 | [`--fingerprint-webrtc-udp`](#fingerprint-webrtc-udp) | `direct`, `block` | follows the proxy |
 | [`--fingerprint-noise`](#fingerprint-noise) | none, or `2`, then optional amounts | off |
@@ -250,6 +251,16 @@ An IANA timezone name, such as `Europe/Berlin`. `Intl`, `Date` and the timezone 
 - **Default.** The host's timezone. Behind a proxy that is the host's timezone and not the exit's.
 - An unknown name is logged as `apostate: unknown timezone 'Mars/Olympus'; keeping the host zone`, and the host's timezone stays.
 - The Python and Node packages also write the value into `TZ`. From 0.4.4 they refuse a name that is not an IANA zone before launch, with the message in [Errors](/reference/errors#a-timezone-that-is-not-an-iana-zone). In 0.4.3 an unknown name went into `TZ`, and a page's `Intl` timezone read `undefined`.
+
+### `--fingerprint-clock-offset`
+
+Sets the clock of the browser ahead of the host's, or behind it. A site can compare its own time with `Date.now()`, so profiles that share a host's clock error can be recognised as one computer.
+
+- **Value.** Whole milliseconds, such as `--fingerprint-clock-offset=1340` or `--fingerprint-clock-offset=-800`.
+- **Default.** 0, the clock of the host.
+- Everything that is made from the time of day agrees: pages, workers and frames, the time of a file, cookies, calls and TLS sessions. The timezone does not change.
+- A file whose time has no part of a second keeps it, because such a time comes from an archive or a server.
+- It also works in host mode.
 
 ## WebRTC
 

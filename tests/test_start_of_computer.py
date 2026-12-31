@@ -1,5 +1,7 @@
 """A page does not learn when the computer was started (0264, 0266).
 
+The timers of a hidden frame wake on whole seconds of the same clock, so the time of day at which they wake tells it too.
+
 Three clocks of a page count from that moment: the time of a picture that arrives over a call, the timestamps of WebGPU
 and, on Linux, the timestamp query of WebGL. The time of day minus such a clock is one exact moment for all profiles of
 the computer. Without a profile the browser shows the real one, as stock Chrome does.
@@ -7,6 +9,7 @@ the computer. Without a profile the browser shows the real one, as stock Chrome 
 
 from __future__ import annotations
 
+import statistics
 import sys
 
 import pytest
@@ -138,3 +141,38 @@ def test_a_webgl_timestamp_answers_as_in_the_claimed_system(timers, record):
         for start in (linux, again):
             assert 3 * 60 < start["time"] / 1000 < 3 * 86400 + 600, "a claimed computer runs for 3 minutes to 3 days"
         assert abs((linux["sent"] - linux["time"]) - (again["sent"] - again["time"])) > 1000, "two starts name one moment"
+
+
+# A hidden frame of another site: the part of the second at which its timers wake.
+WAKES = r"""() => new Promise((done) => {
+    const frame = document.createElement("iframe");
+    frame.sandbox = "allow-scripts"; frame.style.display = "none";
+    frame.srcdoc = `<script>const wakes = [], wake = () => {
+        wakes.push(performance.timeOrigin + performance.now());
+        if (wakes.length < 9) setTimeout(wake, 300); else parent.postMessage(wakes, "*");
+    }; setTimeout(wake, 300)<\/script>`;
+    addEventListener("message", (event) => done(event.data.slice(4)));
+    document.body.append(frame);
+})"""
+
+
+def _apart(one, other):
+    """How far two moments are from each other within a second, in milliseconds."""
+    return abs((one - other + 500) % 1000 - 500)
+
+
+def test_the_timers_of_a_hidden_frame_do_not_tell_it(server, binary, record, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        for name, persona, seed in (("real", None, "host"), ("first", "windows", "42"), ("again", "windows", "42"), ("other", "macos", "7")):
+            context = playwright.chromium.launch_persistent_context(str(tmp_path / name), executable_path=binary, headless=True, args=harness.switches(harness.Launch(persona, seed)),
+                                                                      ignore_default_args=["--disable-background-timer-throttling"])
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            record[name] = page.evaluate(WAKES)
+            context.close()
+    for name, wakes in record.items():
+        assert statistics.median(_apart(wake, wakes[0]) for wake in wakes) < 20, f"{name}: the timers still wake on a grid of whole seconds"
+    middle = {name: sorted(wakes, key=lambda wake: wake % 1000)[len(wakes) // 2] for name, wakes in record.items()}
+    assert max(_apart(middle["first"], middle[name]) for name in ("again", "other")) > 5, "the starts share one part of the second"
