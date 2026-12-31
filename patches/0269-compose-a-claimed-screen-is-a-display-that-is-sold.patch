@@ -9,8 +9,12 @@ Under --fingerprint-gpu-catalogue=2 the drawn ratio stays only where a display
 of that many pixels is sold. Otherwise the profile gets the most usual ratio
 with which one is. A profile without the switch keeps its ratio.
 
+One size can be a display at more than one ratio: 1280x720 is 1600x900 at 125%
+and 1920x1080 at 150%. --fingerprint-pixel-ratio names the ratio, so that a
+profile keeps it on every computer.
+
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 546c979..89f8a0e 100644
+index 5fcfd68..3c09fb6 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -7,6 +7,7 @@
@@ -60,13 +64,32 @@ index 546c979..89f8a0e 100644
  // Applies the scalar overrides onto the composed profile.
  //
  // Called after the axis loop and before DeriveWorkArea, so that a screen
-@@ -700,6 +733,18 @@ bool ApplyScalarOverrides(Composition& composition,
+@@ -641,6 +674,18 @@ bool ApplyScalarOverrides(Composition& composition,
+                                : std::string()));
+   }
+ 
++  if (overrides.pixel_ratio) {
++    DictValue* screen = composition.profile.EnsureDict("screen");
++    const std::optional<double> displaced =
++        screen->FindDouble("device_pixel_ratio");
++    screen->Set("device_pixel_ratio", *overrides.pixel_ratio);
++    RecordOverride(composition, "screen.device_pixel_ratio",
++                   NumberToString(*overrides.pixel_ratio),
++                   OverrideNote("screen.device_pixel_ratio",
++                                displaced ? NumberToString(*displaced)
++                                          : std::string()));
++  }
++
+   if (!overrides.screen_width && !overrides.screen_height) {
+     return true;
+   }
+@@ -700,6 +745,18 @@ bool ApplyScalarOverrides(Composition& composition,
                                  displaced ? NumberToString(*displaced)
                                            : std::string()));
    }
 +  if (const std::optional<double> drawn =
 +          screen->FindDouble("device_pixel_ratio");
-+      drawn && request.gpu_catalogue == 2) {
++      drawn && request.gpu_catalogue == 2 && !overrides.pixel_ratio) {
 +    const double ratio =
 +        RatioOfClaimedScreen(composition.platform, width, height, *drawn);
 +    if (ratio != *drawn) {
@@ -79,11 +102,84 @@ index 546c979..89f8a0e 100644
  
    if (!panel_resolved) {
      composition.limitations.push_back(
+@@ -715,6 +772,7 @@ bool ApplyScalarOverrides(Composition& composition,
+ // operator who knows their target.
+ constexpr int kMaxOverrideCores = 4096;
+ constexpr int kMaxOverridePixels = 65535;
++constexpr double kMaxOverrideRatio = 5;
+ constexpr int kMaxOverrideMemoryGib = 4096;
+ 
+ // The switches that only mean something when a profile is composed at all.
+@@ -731,6 +789,7 @@ constexpr std::string_view kShapingSwitches[] = {
+     switches::kFingerprintDeviceMemory,
+     switches::kFingerprintScreenWidth,
+     switches::kFingerprintScreenHeight,
++    switches::kFingerprintPixelRatio,
+     switches::kFingerprintTimezone,
+     switches::kFingerprintLocale,
+ };
+@@ -755,6 +814,26 @@ bool ParseIntOverride(const CommandLine& command_line,
+   return true;
+ }
+ 
++bool ParseRatioOverride(const CommandLine& command_line,
++                        std::string_view name,
++                        double maximum,
++                        std::optional<double>* out,
++                        std::string* rejection) {
++  if (!command_line.HasSwitch(name)) {
++    return true;
++  }
++  const std::string raw = command_line.GetSwitchValueASCII(name);
++  double value = 0;
++  if (!StringToDouble(raw, &value) || value < 1 || value > maximum) {
++    *rejection = "--" + std::string(name) + "='" + raw +
++                 "' is not a number between 1 and " + NumberToString(maximum) +
++                 ".";
++    return false;
++  }
++  *out = value;
++  return true;
++}
++
+ bool ParseTextOverride(const CommandLine& command_line,
+                        std::string_view name,
+                        std::string* out,
+@@ -799,6 +878,9 @@ bool CollectOverrides(const CommandLine& command_line,
+          ParseIntOverride(command_line, switches::kFingerprintScreenHeight,
+                           kMaxOverridePixels, &overrides->screen_height,
+                           rejection) &&
++         ParseRatioOverride(command_line, switches::kFingerprintPixelRatio,
++                            kMaxOverrideRatio, &overrides->pixel_ratio,
++                            rejection) &&
+          [&] {
+            std::optional<int> gib;
+            if (!ParseIntOverride(command_line,
+diff --git a/base/apostate/compose.h b/base/apostate/compose.h
+index 3e2ed2a..3a25973 100644
+--- a/base/apostate/compose.h
++++ b/base/apostate/compose.h
+@@ -142,6 +142,7 @@ inline constexpr char kFingerprintHardwareConcurrency[] =
+ inline constexpr char kFingerprintDeviceMemory[] = "fingerprint-device-memory";
+ inline constexpr char kFingerprintScreenWidth[] = "fingerprint-screen-width";
+ inline constexpr char kFingerprintScreenHeight[] = "fingerprint-screen-height";
++inline constexpr char kFingerprintPixelRatio[] = "fingerprint-pixel-ratio";
+ inline constexpr char kFingerprintTimezone[] = "fingerprint-timezone";
+ inline constexpr char kFingerprintLocale[] = "fingerprint-locale";
+ 
+@@ -282,6 +283,7 @@ struct BASE_EXPORT FieldOverrides {
+   std::optional<uint64_t> memory_bytes;
+   std::optional<int> screen_width;
+   std::optional<int> screen_height;
++  std::optional<double> pixel_ratio;
+ 
+   std::string timezone;
+   // --fingerprint-locale as given. A single tag, e.g. "de-DE", names only the
 diff --git a/base/apostate/compose_unittest.cc b/base/apostate/compose_unittest.cc
-index 5901b5d..9f58e05 100644
+index 5901b5d..5bb4f13 100644
 --- a/base/apostate/compose_unittest.cc
 +++ b/base/apostate/compose_unittest.cc
-@@ -1156,6 +1156,36 @@ TEST(ApostateComposeTest, CorePacksAlwaysLandAndOptionalPacksUnionIntoThem) {
+@@ -1156,6 +1156,42 @@ TEST(ApostateComposeTest, CorePacksAlwaysLandAndOptionalPacksUnionIntoThem) {
    EXPECT_NE("(absent)", ChosenId(*composition, "font_packs/core"));
  }
  
@@ -92,12 +188,14 @@ index 5901b5d..9f58e05 100644
 +TEST(ApostateComposeTest, AClaimedScreenIsADisplayThatIsSold) {
 +  constexpr DispersionAxis kAxes[] = {kNumberAxis};
 +  const auto ratio = [&](int width, int height, int table,
-+                         const std::string& platform = "windows") {
++                         const std::string& platform = "windows",
++                         std::optional<double> named = std::nullopt) {
 +    ComposeRequest request = RequestFor("display-seed", kAxes, CapableHost());
 +    request.platform = platform;
 +    request.gpu_catalogue = table;
 +    request.overrides.screen_width = width;
 +    request.overrides.screen_height = height;
++    request.overrides.pixel_ratio = named;
 +    const std::optional<Composition> composition = Compose(request);
 +    return composition ? composition->profile.FindDict("screen")->FindDouble(
 +                             "device_pixel_ratio")
@@ -115,6 +213,10 @@ index 5901b5d..9f58e05 100644
 +  EXPECT_EQ(2, ratio(1470, 956, 2, "macos"));
 +  // The first GPU table keeps what it had.
 +  EXPECT_EQ(1.25, ratio(1920, 1080, 1));
++  // A launch that names the ratio gets it.
++  EXPECT_EQ(1.5, ratio(1536, 864, 2, "windows", 1.5));
++  EXPECT_EQ(1, ratio(1470, 956, 2, "macos", 1));
++  EXPECT_EQ(2, ratio(1920, 1080, 1, "windows", 2));
 +}
 +
  // base::Value has no 64-bit integer type, so every profile field above

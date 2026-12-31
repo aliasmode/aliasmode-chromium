@@ -81,3 +81,16 @@ def test_a_claimed_screen_is_a_display_that_is_sold(binary, record, platform, wi
     with ThreadPoolExecutor(4) as pool:
         record["ratios"] = dict(zip(SEEDS, pool.map(ratio, SEEDS)))
     assert set(record["ratios"].values()) == wanted
+
+
+# 1280x720 is 1600x900 pixels at 125% and 1920x1080 at 150%: the seed takes one of them.
+@pytest.mark.parametrize("platform, size, ratio", [
+    ("windows", [1280, 720], 1.25), ("windows", [1280, 720], 1.5), ("windows", [1920, 1080], 1.25),
+    ("macos", [1920, 1080], 1), ("macos", [1920, 1080], 2), ("linux", [], 1.75),
+])
+def test_a_launch_names_the_pixel_ratio(server, binary, record, platform, size, ratio):
+    args = [f"--fingerprint-platform={platform}", "--fingerprint-gpu-catalogue=2", f"--fingerprint-pixel-ratio={ratio}",
+            *(f"--fingerprint-screen-{side}={pixels}" for side, pixels in zip(("width", "height"), size))]
+    pages = [harness.read_page(server, binary, "window-size.html", [f"--fingerprint={seed}", *args]) for seed in SEEDS[:2]]
+    record["screens"] = screens = [[page["screen"], page["ratio"]] for page in pages]
+    assert screens == [[size or page["screen"], ratio] for page in pages]

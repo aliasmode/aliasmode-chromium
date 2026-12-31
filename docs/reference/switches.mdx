@@ -25,6 +25,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--fingerprint-device-memory`](#per-field-switches) | 1 to 4096, in GiB | drawn by the seed |
 | [`--fingerprint-screen-width`](#per-field-switches) | 1 to 65535, CSS pixels | drawn by the seed |
 | [`--fingerprint-screen-height`](#per-field-switches) | 1 to 65535, CSS pixels | drawn by the seed |
+| [`--fingerprint-pixel-ratio`](#per-field-switches) | 1 to 5, such as `1.25` | drawn by the seed |
 | [`--fingerprint-locale`](#fingerprint-locale) | locale tag or Accept-Language list | `en-US` |
 | [`--fingerprint-timezone`](#fingerprint-timezone) | IANA timezone name | the host's timezone |
 | [`--fingerprint-webrtc-ip`](#fingerprint-webrtc-ip) | IP address | the real candidate address |
@@ -117,7 +118,7 @@ Presents the host's own GPU. A page reads the host's WebGL vendor and renderer s
 
 ### `--fingerprint-gpu-catalogue`
 
-With `2`, the seed draws the GPU model from the second GPU table. It has more models in the Windows Intel family, with the CPU thread counts, memory sizes and machine classes of the processors those parts shipped in, and an Intel or AMD card with an OpenGL name for a Linux persona, where the first table has an NVIDIA card with a Vulkan name. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. On Windows and macOS the family itself does not change. The host's memory counts as `navigator.deviceMemory` counts it, to the nearest power of two: a PC with 16 GB reports a little less, and its profiles can still have 16 GB. A screen size that you set gets a pixel ratio with which such a display is sold, and a Windows persona has the fonts that Windows installs with the language of `--fingerprint-locale`.
+With `2`, the seed draws the GPU model from the second GPU table. It has more models in the Windows Intel family, with the CPU thread counts, memory sizes and machine classes of the processors those parts shipped in, and an Intel or AMD card with an OpenGL name for a Linux persona, where the first table has an NVIDIA card with a Vulkan name. [GPU models](/reference/gpu-models#second-gpu-table) lists both tables. Any other value, or no switch, draws from the first table, so a seed keeps the GPU it was composed with. Pass it for profiles created with it and at every later launch of them: the GPU, and the CPU, memory, screen, battery and media devices that follow it, are drawn again when it changes. On Windows and macOS the family itself does not change. The host's memory counts as `navigator.deviceMemory` counts it, to the nearest power of two: a PC with 16 GB reports a little less, and its profiles can still have 16 GB. A screen size that you set gets a pixel ratio with which such a display is sold, unless `--fingerprint-pixel-ratio` names one, and a Windows persona has the fonts that Windows installs with the language of `--fingerprint-locale`.
 
 ### `--fingerprint-media-catalogue`
 
@@ -198,6 +199,7 @@ Each switch sets one value. The seed still draws everything else, so the machine
 | `--fingerprint-device-memory` | installed memory, in GiB | not a whole number from 1 to 4096, or more than the host's installed memory |
 | `--fingerprint-screen-width` | `screen.width` | not a whole number from 1 to 65535, or the screen cannot hold the window or the taskbar |
 | `--fingerprint-screen-height` | `screen.height` | same as the width |
+| `--fingerprint-pixel-ratio` | `window.devicePixelRatio` | not a number from 1 to 5 |
 
 **GPU strings.** Either switch narrows the seed's choice to the matching models of the family the launch uses, so the WebGL and WebGPU values still belong to that GPU. A string from another family is refused, and the error lists the models the family has:
 

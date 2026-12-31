@@ -108,6 +108,7 @@ const FINGERPRINT_SWITCHES = {
   "--fingerprint-media-catalogue": true,
   "--fingerprint-noise": true,
   "--fingerprint-os-release": true,
+  "--fingerprint-pixel-ratio": true,
   "--fingerprint-platform": true,
   "--fingerprint-screen-height": true,
   "--fingerprint-screen-width": true,

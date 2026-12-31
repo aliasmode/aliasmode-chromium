@@ -129,6 +129,7 @@ FINGERPRINT_SWITCHES = frozenset({
     "--fingerprint-media-catalogue",
     "--fingerprint-noise",
     "--fingerprint-os-release",
+    "--fingerprint-pixel-ratio",
     "--fingerprint-platform",
     "--fingerprint-screen-height",
     "--fingerprint-screen-width",
