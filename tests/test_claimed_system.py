@@ -665,19 +665,21 @@ def test_the_size_switches_hold_for_the_first_window(binary, server, tmp_path, r
 
 @pytest.fixture
 def wayland():
-    """A Wayland desktop without a screen, as the environment in which a browser finds it."""
+    """A Wayland desktop with two monitors side by side, as the environment in which a browser finds it."""
     runtime = tempfile.mkdtemp(prefix="wayland-")
     config = Path(runtime) / "config"
-    config.write_text('output HEADLESS-1 resolution 1920x1080 position 0 0\nfor_window [app_id=".*"] floating enable\nxwayland disable\n')
+    config.write_text('output HEADLESS-1 resolution 1920x1080 position 0 0\noutput HEADLESS-2 resolution 1920x1080 position 1920 0\n'
+                      'for_window [app_id=".*"] floating enable\nxwayland disable\n')
     env = {name: value for name, value in os.environ.items() if name not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK")}
-    env.update(XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER="pixman")
+    env.update(XDG_RUNTIME_DIR=runtime, WLR_BACKENDS="headless", WLR_HEADLESS_OUTPUTS="2", WLR_LIBINPUT_NO_DEVICES="1", WLR_RENDERER="pixman")
     desktop = subprocess.Popen(["sway", "-c", str(config)], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 15
-        while not (names := [path.name for path in Path(runtime).glob("wayland-*") if path.suffix != ".lock"]):
+        while not ((names := [path.name for path in Path(runtime).glob("wayland-*") if path.suffix != ".lock"])
+                   and (sockets := list(Path(runtime).glob("sway-ipc.*.sock")))):
             assert desktop.poll() is None and time.monotonic() < deadline, "sway did not start"
             time.sleep(0.1)
-        yield {**env, "WAYLAND_DISPLAY": names[0]}
+        yield {**env, "WAYLAND_DISPLAY": names[0], "SWAYSOCK": str(sockets[0])}
     finally:
         desktop.terminate()
         desktop.wait(10)
@@ -719,6 +721,50 @@ def test_a_window_has_a_place_under_wayland(binary, server, tmp_path, record, sy
             popup.evaluate("resizeTo(600, 480)")
             reads(record, popup, 500, 260, 600, 480, 600 - width, 480 - popup_height)
         context.close()
+
+
+@pytest.mark.skipif(not shutil.which("swaymsg"), reason="starts a Wayland desktop (sway)")
+@pytest.mark.parametrize("system", ["macos", "windows"])
+def test_a_window_is_on_the_monitor_its_page_reads_under_wayland(binary, server, tmp_path, record, system, wayland):
+    """A desktop moves a window to another monitor and tells its program only which one that is. Full screen was at 0,0
+    on every monitor: Chrome drew its notice outside of the second one, missed it and left full screen after 1.5 seconds."""
+    from playwright.sync_api import sync_playwright
+
+    read = "[[screenX, screenY, outerWidth, outerHeight], [screen.availLeft, screen.availTop, screen.availWidth, screen.availHeight]]"
+    with sync_playwright() as playwright:
+        context = playwright.chromium.launch_persistent_context(
+            str(tmp_path), executable_path=binary, headless=False, no_viewport=True, env=wayland,
+            args=[*harness.switches(harness.Launch(system, "42")), "--ozone-platform=wayland", "--test-type",
+                  "--window-size=900,600", "--window-position=120,60", "--force-device-scale-factor=1"])
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        page.wait_for_function("screenX == 120")
+        (x, y, *size), (left, top, *area) = record["first"] = page.evaluate(read)
+        subprocess.run(["swaymsg", '[app_id=".*"] move container to output HEADLESS-2'], env=wayland, check=True, stdout=subprocess.DEVNULL)
+        page.wait_for_function("screen.availLeft >= 1920")
+        record["second"] = page.evaluate(read)
+        with page.expect_popup() as opening:  # The desktop puts it on the first monitor.
+            page.evaluate("() => void open('frame.html', '', `popup,width=500,height=350,left=${screenX + 200},top=200`)")
+        opening.value.wait_for_timeout(1000)
+        record["popup"] = opening.value.evaluate(read)
+        opening.value.close()
+        cdp = context.new_cdp_session(page)
+        window = cdp.send("Browser.getWindowForTarget")["windowId"]
+        cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "fullscreen"}})
+        page.wait_for_function("innerHeight > 900")
+        page.wait_for_timeout(2500)
+        record["full"] = page.evaluate(read)
+        cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
+        page.wait_for_function("innerHeight < 900")
+        subprocess.run(["swaymsg", '[app_id=".*"] fullscreen enable'], env=wayland, check=True, stdout=subprocess.DEVNULL)
+        page.wait_for_function("innerHeight > 900")
+        record["by the desktop"] = page.evaluate(read)
+        context.close()
+    assert record["second"] == [[x + 1920, y, *size], [left + 1920, top, *area]]
+    (x, _, width, _), (left, _, free, _) = record["popup"]
+    assert left <= x and x + width <= left + free
+    assert record["full"][0][:2] == [1920, 0] and record["full"][0][3] > 900
+    assert record["by the desktop"][0] == [1920, 0, 1920, 1080]
 
 
 @pytest.mark.parametrize("system", SYSTEMS)

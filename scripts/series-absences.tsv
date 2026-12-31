@@ -137,6 +137,7 @@ chrome/browser/ui/views/frame/browser_window_property_manager_win.cc	linux-*,mac
 chrome/browser/ui/views/frame/browser_desktop_window_tree_host_linux.cc	windows-*,macos-*	platform	chrome/browser/ui/views/frame/BUILD.gn:2708 builds it in a source_set defined under `if (is_linux)` (line 2598)
 ui/ozone/platform/wayland/host/wayland_screen.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:58 adds the Wayland platform under `if (ozone_platform_wayland)` (line 56), which build/config/ozone.gni:83 sets under `is_linux`
 ui/ozone/platform/wayland/host/wayland_toplevel_window.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:58 adds the Wayland platform under `if (ozone_platform_wayland)` (line 56), which build/config/ozone.gni:83 sets under `is_linux`
+ui/ozone/platform/wayland/host/wayland_window.cc	windows-*,macos-*	platform	ui/ozone/BUILD.gn:58 adds the Wayland platform under `if (ozone_platform_wayland)` (line 56), which build/config/ozone.gni:83 sets under `is_linux`
 content/browser/renderer_host/render_widget_host_view_aura.cc	macos-*	platform	content/browser/BUILD.gn:3548 takes it out of the sources in the `else` branch of `if (use_aura)` (line 3541)
 content/browser/renderer_host/render_widget_host_view_mac.mm	windows-*,linux-*	platform	content/browser/BUILD.gn:2765 adds it under `if (is_mac)` (line 2711)
 components/input/web_input_event_builders_mac.mm	windows-*,linux-*	platform	components/input/BUILD.gn:153 adds it under `if (is_mac)` (line 149)
