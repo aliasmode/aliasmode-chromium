@@ -40,6 +40,8 @@ The available area starts at the corner of the display the window is on. On a se
 
 On a headed Windows host, a Windows persona on a display of its own screen size reads that display's available area when no taskbar is at its bottom edge: the taskbar is hidden, or on another display. A maximized window covers the whole display there, and Chrome reads an `availHeight` equal to `height`.
 
+On a Wayland desktop the available area of a Linux persona is the whole screen, as in Chrome: no such desktop tells a program about its bars or where its windows are. `screenX` and `screenY` of a window are 0 there.
+
 ## Where the window opens
 
 <CodeGroup>
