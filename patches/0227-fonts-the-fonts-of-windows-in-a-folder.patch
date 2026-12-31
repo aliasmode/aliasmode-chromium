@@ -1057,10 +1057,10 @@ index 13710b2..41771a1 100644
  const char* FirstAvailableFont(
 diff --git a/third_party/blink/renderer/platform/fonts/windows_fonts.cc b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
 new file mode 100644
-index 0000000..d058d4f
+index 0000000..207da27
 --- /dev/null
 +++ b/third_party/blink/renderer/platform/fonts/windows_fonts.cc
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,327 @@
 +// Copyright 2026 The AliasMode Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1073,6 +1073,7 @@ index 0000000..d058d4f
 +
 +#include <unicode/uchar.h>
 +
++#include <algorithm>
 +#include <string>
 +#include <string_view>
 +#include <utility>
@@ -1353,10 +1354,14 @@ index 0000000..d058d4f
 +          name, SkFontStyle(weight, style.width(), style.slant()));
 +    };
 +    sk_sp<SkTypeface> typeface = match(style.weight());
-+    // Segoe UI Black has few letters. DirectWrite goes on with the bold font.
-+    if (typeface && !typeface->unicharToGlyph(character) &&
-+        style.weight() > SkFontStyle::kBold_Weight) {
-+      typeface = match(SkFontStyle::kBold_Weight);
++    // Segoe UI Black has few letters, and the light Malgun Gothic has no old
++    // Korean ones. DirectWrite goes on with the bold and with the regular font.
++    const int usual = std::clamp<int>(style.weight(),
++                                      SkFontStyle::kNormal_Weight,
++                                      SkFontStyle::kBold_Weight);
++    if (typeface && style.weight() != usual &&
++        !typeface->unicharToGlyph(character)) {
++      typeface = match(usual);
 +    }
 +    if (!typeface || !typeface->unicharToGlyph(character)) {
 +      return nullptr;
