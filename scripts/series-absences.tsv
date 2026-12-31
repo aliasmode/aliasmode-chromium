@@ -60,6 +60,7 @@ third_party/angle/src/tests/gl_tests/ApostateLargeElementIndexTest.cpp	windows-*
 
 # ----------------------------------------------------------------------- media
 media/filters/ffmpeg_aac_encoder.cc	windows-*,macos-*	platform	patches/0300-media-a-windows-or-macos-profile-on-linux-encodes-aac.patch adds it to media/filters/BUILD.gn under `if (is_linux)`
+media/gpu/windows/mf_audio_encoder.cc	linux-*,macos-*	platform	media/gpu/BUILD.gn lists it under `if (is_win)`
 media/mojo/services/gpu_mojo_media_client_linux.cc	windows-*,macos-*	platform	media/mojo/services/BUILD.gn:119 adds it under `if (use_linux_video_acceleration)` (line 117) and `if (is_linux)`
 
 # ------------------------------------------------------------- chrome, device

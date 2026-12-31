@@ -415,7 +415,7 @@ def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
     if system == "linux":
         assert record["aac"] == [False, False, False]
         return
-    assert record["aac"] == [True, system == "macos" and HOST != "windows", True]
+    assert record["aac"] == [True, system == "macos", True]
     record["sound"] = sound = page.evaluate(AAC_SOUND)
     assert sound["played"] > 0.1
     if HOST in ("linux", system):  # elsewhere the encoder of the host has its own silence
