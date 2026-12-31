@@ -185,7 +185,7 @@
 0197-extensions-a-load-extension-restart-gets-runtime-onstartup.patch
 0198-extensions-the-launcher-can-turn-developer-mode-on.patch
 0199-compose-a-second-gpu-table-with-more-models.patch
-0200-fonts-on-linux-text-has-a-contrast-and-gamma-per-profile.patch
+0200-fonts-the-edges-of-text-round-per-profile.patch
 0201-gl-skia-reads-the-names-of-the-driver-it-draws-with.patch
 0202-display-the-available-area-of-the-display-the-window-is-on.patch
 0203-display-win-a-forced-scale-divides-the-display-bounds-once.patch
@@ -197,7 +197,6 @@
 0209-extensions-every-profile-has-the-two-that-google-chrome-installs.patch
 0210-net-the-variations-seed-and-x-client-data-as-in-google-chrome.patch
 0211-devtools-describing-a-value-runs-no-code-of-the-page.patch
-0212-fonts-on-macos-text-has-a-contrast-and-gamma-per-profile.patch
 0214-webrtc-without-udp-a-page-sees-the-candidates-of-a-computer-behind-a-router.patch
 0215-net-certificates-are-checked-against-the-public-logs-as-in-google-chrome.patch
 0216-media-win-playready-as-in-google-chrome.patch

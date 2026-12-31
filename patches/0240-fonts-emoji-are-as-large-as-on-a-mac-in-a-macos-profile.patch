@@ -28,10 +28,10 @@ index 0b855cb..854999e 100644
      metrics.fDescent = scaled(descent);
      metrics.fLeading =
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 0054351..b7289a1 100644
+index a71b8b8..f8eb9e0 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -288,6 +288,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
+@@ -310,6 +310,23 @@ DirectWriteMode direct_write_mode(const SkTypeface& face, const SkScalerContextR
      return mode;
  }
  
@@ -55,7 +55,7 @@ index 0054351..b7289a1 100644
  }  // namespace
  
  void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library) {
-@@ -624,6 +641,10 @@ public:
+@@ -653,6 +670,10 @@ public:
                  SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
  
          fDoLinearMetrics = this->isLinearMetrics();
@@ -66,7 +66,7 @@ index 0054351..b7289a1 100644
  
          if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
              SkMask::kBW_Format != fRec.fMaskFormat) {
-@@ -816,6 +837,9 @@ public:
+@@ -845,6 +866,9 @@ public:
      float exactAdvance(SkGlyphID glyphId) {
          float units = fontations_ffi::unhinted_advance_width_or_zero(
                  *fBridgeFontRef, fUnitsPerEm, *fBridgeNormalizedCoords, glyphId);
@@ -76,7 +76,7 @@ index 0054351..b7289a1 100644
          if (fLibrary == SkFontationsLibrary::kCoreText) {
              return static_cast<float>(static_cast<double>(units) * fScale.y() / fUnitsPerEm);
          }
-@@ -999,6 +1023,17 @@ protected:
+@@ -1047,6 +1071,17 @@ protected:
                      return mx;
                  }
                  bounds = SkRect::Make(img->imageInfo().bounds());
@@ -94,7 +94,7 @@ index 0054351..b7289a1 100644
              } else if (fontations_ffi::has_alpha_mask(*bitmap_glyph)) {
                  mx.maskFormat = SkMask::kA8_Format;
  
-@@ -1264,6 +1299,16 @@ protected:
+@@ -1312,6 +1347,16 @@ protected:
          canvas.translate(-glyph.left(), -glyph.top());
  
          canvas.clear(SK_ColorTRANSPARENT);
@@ -111,7 +111,7 @@ index 0054351..b7289a1 100644
          canvas.concat(fRemainingMatrix);
  
          if (this->isSubpixel()) {
-@@ -1289,7 +1334,6 @@ protected:
+@@ -1337,7 +1382,6 @@ protected:
  
          canvas.translate(0, -heightAdjustment);
  
@@ -119,7 +119,7 @@ index 0054351..b7289a1 100644
          canvas.drawImage(srcImage, 0, 0, sampling);
      }
  
-@@ -1481,6 +1525,15 @@ protected:
+@@ -1529,6 +1573,15 @@ protected:
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutPositionIsValid_Flag);
          setMetric(out_metrics->fStrikeoutThickness, metrics.strikeout_thickness,
                    out_metrics->fFlags, SkFontMetrics::kStrikeoutThicknessIsValid_Flag);
@@ -135,7 +135,7 @@ index 0054351..b7289a1 100644
      }
  
  private:
-@@ -1502,6 +1555,8 @@ private:
+@@ -1550,6 +1603,8 @@ private:
      // Paths and widths come from the design units, as those of DirectWrite and CoreText.
      bool fExactOutlines = false;
      DirectWriteMode fDirectWrite;

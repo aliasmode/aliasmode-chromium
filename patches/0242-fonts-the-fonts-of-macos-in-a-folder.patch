@@ -896,7 +896,7 @@ index 3b77755..ba5e1dd 100644
    // On Windows, 'Courier New' (truetype font) is always present and
    // 'Courier' is a bitmap font. On Mac on the other hand 'Courier' is
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 1a68b42..1c2cdd0 100644
+index dac714c..a75d5ed 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -93,7 +93,7 @@
@@ -905,10 +905,10 @@ index 1a68b42..1c2cdd0 100644
  
 -#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+ #include "third_party/skia/include/core/SkGraphics.h"
  #include "third_party/skia/include/ports/SkTypeface_fontations.h"
  #endif
- 
-@@ -151,7 +151,7 @@ bool AnswersFontNames(const base::apostate::Profile& profile) {
+@@ -148,7 +148,7 @@ bool AnswersFontNames(const base::apostate::Profile& profile) {
  #if BUILDFLAG(IS_MAC)
    return profile.ua_platform() && *profile.ua_platform() == "macOS";
  #else
@@ -917,7 +917,7 @@ index 1a68b42..1c2cdd0 100644
  #endif
  }
  
-@@ -293,8 +293,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -290,8 +290,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
    // Weight is tried first and precludes stretch, one level only, because that
    // is the order and the depth of the else-if chain being mirrored.
  #if BUILDFLAG(IS_WIN)
@@ -929,7 +929,7 @@ index 1a68b42..1c2cdd0 100644
  #elif BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
    // The Linux path emulates only the stretch table, and only for a Windows
    // persona. There is no weight emulation to mirror, unless the fonts of
-@@ -344,6 +345,12 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
+@@ -341,6 +342,12 @@ bool FontCache::ReachesListedFamily(const AtomicString& family) {
      const AtomicString english = WindowsFamilyName(family);
      return !english.IsNull() && ProfileListsFamily(english);
    }
@@ -942,38 +942,36 @@ index 1a68b42..1c2cdd0 100644
  #endif
    // Half of a surrogate pair has no UTF-8 form: such a name is null here.
    if (family.IsNull()) {
-@@ -465,7 +472,7 @@ FontCache& FontCache::Get() {
+@@ -462,16 +469,18 @@ FontCache& FontCache::Get() {
  }
  
  FontCache::FontCache() {
 -#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-   // AliasMode: text is as wide in every profile, and hinted text on Linux
-   // comes in steps of 1/64 px, so profiles would share their drawings of it.
-   // The curve sets them apart. Every thread that draws text makes its
-@@ -475,6 +482,12 @@ FontCache::FontCache() {
-   // letters as its font library does.
-   static const bool curve_set = [] {
+   // AliasMode: every thread that draws text makes its FontCache first.
+   static const bool text_set = [] {
      const FontMetrics::System system = FontMetrics::ClaimedSystem();
-+#if BUILDFLAG(IS_WIN)
-+    // Only the letters of a macOS profile are not those of DirectWrite.
-+    if (system != FontMetrics::System::kMac) {
-+      return true;
-+    }
-+#endif
-     if (const auto curve = base::apostate::ProfileTextCurve()) {
-       SkTypeface_Fontations_SetTextCurve(curve->contrast, curve->gamma);
- #if BUILDFLAG(IS_MAC)
-@@ -486,7 +499,7 @@ FontCache::FontCache() {
+     if (system == FontMetrics::System::kWindows) {
++#if !BUILDFLAG(IS_WIN)
+       // The Fontations typefaces measure and draw letters as DirectWrite does,
+       // with a contrast and gamma that a computer could be set to.
+       const auto curve = base::apostate::ProfileDirectWriteCurve();
        SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kDirectWrite);
++#endif
+       return true;
+     }
+     // Other systems have no such setting. Text is as wide in every profile as
+@@ -484,7 +493,7 @@ FontCache::FontCache() {
+           base::apostate::ProfileNoiseScale(
+               base::apostate::NoiseSurface::kText));
      }
 -#if BUILDFLAG(IS_LINUX)
 +#if !BUILDFLAG(IS_MAC)
      if (system == FontMetrics::System::kMac) {
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
      }
-@@ -504,6 +517,9 @@ void FontCache::Trace(Visitor* visitor) const {
+@@ -507,6 +516,9 @@ void FontCache::Trace(Visitor* visitor) const {
    visitor->Trace(font_platform_data_cache_);
    visitor->Trace(font_data_cache_);
    visitor->Trace(font_fallback_map_);
@@ -983,7 +981,7 @@ index 1a68b42..1c2cdd0 100644
  #if BUILDFLAG(IS_MAC)
    visitor->Trace(character_fallback_cache_);
  #endif
-@@ -551,7 +567,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -554,7 +566,9 @@ const FontPlatformData* FontCache::GetFontPlatformData(
                                   AlternateFontName::kNoAlternate);
      }
  #if !BUILDFLAG(IS_MAC)
@@ -994,7 +992,7 @@ index 1a68b42..1c2cdd0 100644
  #endif
    }
  
-@@ -628,6 +646,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
+@@ -631,6 +645,14 @@ String FontCache::FirstAvailableOrFirst(const String& families) {
        }
        return family.GetString();
      }
@@ -1009,7 +1007,7 @@ index 1a68b42..1c2cdd0 100644
  #endif
      shown.emplace_back(name);
    }
-@@ -678,6 +704,9 @@ void FontCache::Invalidate() {
+@@ -681,6 +703,9 @@ void FontCache::Invalidate() {
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
    reaches_listed_family_.clear();

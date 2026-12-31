@@ -184,10 +184,10 @@ index 775607f..8418f18 100644
  
  // Mixes `value` into `bits`. Deterministic and cheap, for per-item draws from
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
-index 57194e7..3d2f7b4 100644
+index f12c6ef..fa81fe5 100644
 --- a/cc/paint/apostate_raster_variation.cc
 +++ b/cc/paint/apostate_raster_variation.cc
-@@ -39,12 +39,26 @@ uint64_t ProfileBits() {
+@@ -40,12 +40,26 @@ uint64_t ProfileBits() {
    return bits;
  }
  
@@ -216,39 +216,45 @@ index 57194e7..3d2f7b4 100644
  }
  
  // The profile's one draw for a kind of drawing. Nothing about the geometry
-@@ -61,17 +75,20 @@ float Unit(uint64_t draw) {
+@@ -62,21 +76,22 @@ float Unit(uint64_t draw) {
    return static_cast<float>((draw >> 8) & 0xFFFFFFu) / 16777216.0f;
  }
  
--// A signed distance between 1/256 and 1/32 of a device pixel. Below 1/256
--// most rasterisers round the change away; at 1/32 it is still far from the
--// pixel centres and the MSAA samples beside a pixel-aligned edge.
-+// A signed distance between 1/256 and 1/32 of a device pixel at the full
-+// amount. Below 1/256 most rasterisers round the change away; at 1/32 it is
-+// still far from the pixel centres and the MSAA samples beside a
-+// pixel-aligned edge.
+-// A signed distance between 1/2048 and 1/256 of a device pixel. So the pixels
+-// at an edge change by one of 255 levels at most, which is as far as the
+-// rasterisers of real cards are apart. A page that knows the exact area of a
+-// pixel under a circle finds more than that.
++// A signed distance between 1/2048 and 1/256 of a device pixel at the full
++// amount. So the pixels at an edge change by one of 255 levels at most, which
++// is as far as the rasterisers of real cards are apart. A page that knows the
++// exact area of a pixel under a circle finds more than that.
  float SubpixelDistance(uint64_t draw) {
--  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 256.0f;
-+  const float magnitude = CurveScale() * (1.0f + 7.0f * Unit(draw)) / 256.0f;
+-  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 2048.0f;
++  const float magnitude = CurveScale() * (1.0f + 7.0f * Unit(draw)) / 2048.0f;
    return (draw >> 63) ? magnitude : -magnitude;
  }
  
--// A factor between 1 and 8 parts in 10,000 above or below 1.
+-// A factor between 1 and 8 parts in 10,000 above or below 1, for a gradient
+-// that ends `reach` device pixels from the point that stays in place. Its end
+-// moves by 1/16 of a pixel at most: a page can make a gradient of 100,000
+-// pixels with a hard edge in it, and see on which pixel the edge lies.
 +// A factor between 1 and 8 parts in 10,000 above or below 1 at the full
-+// amount.
- float Stretch(uint64_t draw) {
--  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 10000.0f;
-+  const float magnitude =
-+      GradientScale() * (1.0f + 7.0f * Unit(draw)) / 10000.0f;
++// amount, for a gradient that ends `reach` device pixels from the point that
++// stays in place. Its end moves by 1/16 of a pixel at most: a page can make a
++// gradient of 100,000 pixels with a hard edge in it, and see on which pixel
++// the edge lies.
+ float Stretch(uint64_t draw, float reach) {
+-  const float magnitude = (1.0f + 7.0f * Unit(draw)) *
++  const float magnitude = GradientScale() * (1.0f + 7.0f * Unit(draw)) *
+                           std::min(1.0f / 10000.0f, 1.0f / (128.0f * reach));
    return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
- 
-@@ -447,7 +464,7 @@ void VaryTwoPointConicalGradient(SkPoint& start,
+@@ -479,7 +494,7 @@ void VaryTwoPointConicalGradient(const SkMatrix& to_device,
  
  float SweepGradientTurnDegrees() {
    const uint64_t draw = DrawFor(ProfileBits(), Kind::kConicGradient);
--  const float turn = (5.0f + 35.0f * Unit(draw)) / 1000.0f;
-+  const float turn = GradientScale() * (5.0f + 35.0f * Unit(draw)) / 1000.0f;
+-  const float turn = (1.0f + 3.0f * Unit(draw)) / 1000.0f;
++  const float turn = GradientScale() * (1.0f + 3.0f * Unit(draw)) / 1000.0f;
    return (draw >> 63) ? turn : -turn;
  }
  

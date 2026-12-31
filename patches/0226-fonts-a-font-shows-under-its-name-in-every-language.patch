@@ -11,7 +11,7 @@ installed font whose family the list has, alone or before a weight or
 stretch word that the platform strips.
 
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 4e994e5..02bd6cf 100644
+index cfc4c84..894e127 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -83,6 +83,9 @@
@@ -24,7 +24,7 @@ index 4e994e5..02bd6cf 100644
  #if BUILDFLAG(IS_WIN)
  #include "third_party/skia/include/ports/SkTypeface_win.h"
  #endif
-@@ -227,9 +230,18 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -223,9 +226,18 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
      }
    }
  
@@ -44,7 +44,7 @@ index 4e994e5..02bd6cf 100644
      return false;
    }
  
-@@ -286,10 +298,10 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -282,10 +294,10 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
  #endif
  
    if (strip_weight && StripOneSuffix(name, kWeightSuffixes)) {
@@ -57,7 +57,7 @@ index 4e994e5..02bd6cf 100644
    }
  
    // A few names reach no installed family of that name, so no list names
-@@ -312,6 +324,35 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -308,6 +320,35 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
    return true;
  }
  
@@ -93,7 +93,7 @@ index 4e994e5..02bd6cf 100644
  // static
  bool FontCache::ProfileListsFamily(const AtomicString& family) {
    const base::apostate::Profile* profile = base::apostate::Profile::Get();
-@@ -577,6 +618,7 @@ void FontCache::Invalidate() {
+@@ -573,6 +614,7 @@ void FontCache::Invalidate() {
    font_platform_data_cache_.Clear();
    font_data_cache_.Clear();
    unique_name_typeface_cache_.clear();
@@ -101,7 +101,7 @@ index 4e994e5..02bd6cf 100644
  #if BUILDFLAG(IS_MAC)
    character_fallback_cache_.clear();
    unavailable_font_families_.clear();
-@@ -591,6 +633,7 @@ void FontCache::ReleaseMemory() {
+@@ -587,6 +629,7 @@ void FontCache::ReleaseMemory() {
    TRACE_EVENT0("fonts,ui", "FontCache::ReleaseMemory");
    font_data_cache_.ClearStrongReferences();
    unique_name_typeface_cache_.clear();

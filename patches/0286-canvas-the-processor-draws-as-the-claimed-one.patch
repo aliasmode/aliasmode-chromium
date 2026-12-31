@@ -50,12 +50,12 @@ index 117fea5..738d827 100644
  #endif
    }
 diff --git a/third_party/skia/include/core/SkGraphics.h b/third_party/skia/include/core/SkGraphics.h
-index d09d750..7d7c763 100644
+index 11cbccd..6fcca63 100644
 --- a/third_party/skia/include/core/SkGraphics.h
 +++ b/third_party/skia/include/core/SkGraphics.h
-@@ -29,6 +29,12 @@ public:
+@@ -37,6 +37,12 @@ public:
       */
-     static void Init();
+     static void SetTextRounding(uint32_t seed, float amount);
  
 +    /**
 +     *  On x86, blended colors are rounded as on ARM, where Skia has other code. For a profile of

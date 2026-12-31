@@ -31,7 +31,7 @@ index 5bfd3f7..b1fe719 100644
      metrics.fAscent = -scaled(ascent);
      metrics.fDescent = scaled(descent);
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index fe479be..2085b38 100644
+index fca5587..0609b47 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -36,6 +36,8 @@
@@ -130,7 +130,7 @@ index fe479be..2085b38 100644
  }  // namespace
  
  void SkTypeface_Fontations_SetLibrary(SkFontationsLibrary library) {
-@@ -1606,10 +1679,11 @@ public:
+@@ -1601,10 +1674,11 @@ public:
                  SkScalerContextRec::PreMatrixScale::kVertical, &fScale, &fRemainingMatrix);
  
          fDoLinearMetrics = this->isLinearMetrics();
@@ -146,7 +146,7 @@ index fe479be..2085b38 100644
  
          if (fLibrary != SkFontationsLibrary::kFontations && fUnitsPerEm > 0 &&
              SkMask::kBW_Format != fRec.fMaskFormat) {
-@@ -1895,8 +1969,8 @@ protected:
+@@ -1890,8 +1964,8 @@ protected:
          if (has_bitmap_glyph) {
              const bool hasOutlineGlyph = fontations_ffi::outline_format(*fOutlines) !=
                                           fontations_ffi::OutlineFormat::NoOutlines;
@@ -157,7 +157,7 @@ index fe479be..2085b38 100644
              const bool hasAlphaMask = fontations_ffi::has_alpha_mask(**bitmapGlyph);
              const bool hasPng = !fontations_ffi::png_data(**bitmapGlyph).empty();
              // Embedded bitmaps disabled by the client (FreeType's FT_LOAD_NO_BITMAP).
-@@ -2029,14 +2103,8 @@ protected:
+@@ -2024,14 +2098,8 @@ protected:
                  }
                  bounds = SkRect::Make(img->imageInfo().bounds());
                  if (fCoreTextEmoji) {
@@ -174,7 +174,7 @@ index fe479be..2085b38 100644
                      return mx;
                  }
              } else if (fontations_ffi::has_alpha_mask(*bitmap_glyph)) {
-@@ -2081,6 +2149,9 @@ protected:
+@@ -2076,6 +2144,9 @@ protected:
              }
              matrix.mapRect(&bounds);
              mx.bounds = SkRect::Make(bounds.roundOut());
@@ -184,7 +184,7 @@ index fe479be..2085b38 100644
  
              if (SkIsFinite(bitmapMetrics.advance)) {
                  mx.advance = matrix.mapVector(bitmapMetrics.advance, 0);
-@@ -2091,20 +2162,47 @@ protected:
+@@ -2086,20 +2157,47 @@ protected:
              if (fLibrary == SkFontationsLibrary::kCoreText && mx.maskFormat == SkMask::kA8_Format) {
                  // A pixel more on each side, as in SkScalerContext_Mac.
                  const SkPath path = this->placedPath(glyph);
@@ -234,7 +234,7 @@ index fe479be..2085b38 100644
      }
  
      // Core Graphics moves the heights of upright text of 7 to 18 whole pixels. Apple's fonts give
-@@ -2169,13 +2267,13 @@ protected:
+@@ -2164,13 +2262,13 @@ protected:
                          .coverage();
          for (int i = 0; i < SkToInt(coverage.size()); ++i) {
              int alpha = coverage[i];
@@ -250,7 +250,7 @@ index fe479be..2085b38 100644
          }
      }
  
-@@ -2402,7 +2500,8 @@ protected:
+@@ -2397,7 +2495,8 @@ protected:
  
      void generateBitmapImage(const SkGlyph& glyph, void* imageBuffer) {
          rust::cxxbridge1::Box<fontations_ffi::BridgeBitmapGlyph> bitmap_glyph =
@@ -260,7 +260,7 @@ index fe479be..2085b38 100644
  
          // Build source image: either from decoded alpha or PNG data.
          sk_sp<SkImage> srcImage;
-@@ -2458,7 +2557,11 @@ protected:
+@@ -2453,7 +2552,11 @@ protected:
              canvas.translate(upright ? std::floor(at.fX + 0.5f) : at.fX,
                               upright ? std::floor(at.fY + 0.5f) : at.fY);
              canvas.concat(fRemainingMatrix);
@@ -273,7 +273,7 @@ index fe479be..2085b38 100644
              return;
          }
          canvas.concat(fRemainingMatrix);
-@@ -2562,7 +2665,11 @@ protected:
+@@ -2557,7 +2660,11 @@ protected:
                          : fExactOutlines                              ? exactPath(glyphId, size)
                                           : generatePathForGlyphId(glyphId, size, *fHintingInstance,
                                                                    scalerMetrics)) {
@@ -286,7 +286,7 @@ index fe479be..2085b38 100644
              if (auto newpath = path->tryMakeTransform(matrix)) {
                  return {{
                      *newpath,
-@@ -2726,7 +2833,8 @@ private:
+@@ -2721,7 +2828,8 @@ private:
      // Paths and widths come from the design units, as those of DirectWrite and CoreText.
      bool fExactOutlines = false;
      DirectWriteMode fDirectWrite;
