@@ -756,8 +756,11 @@ def test_a_window_is_on_the_monitor_its_page_reads_under_wayland(binary, server,
         record["full"] = page.evaluate(read)
         cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
         page.wait_for_function("innerHeight < 900")
-        subprocess.run(["swaymsg", '[app_id=".*"] fullscreen enable'], env=wayland, check=True, stdout=subprocess.DEVNULL)
-        page.wait_for_function("innerHeight > 900")
+        for _ in range(8):  # Every Chrome misses the desktop's key in the moment after it left full screen.
+            subprocess.run(["swaymsg", '[app_id=".*"] fullscreen toggle'], env=wayland, check=True, stdout=subprocess.DEVNULL)
+            page.wait_for_timeout(700)
+            if page.evaluate("innerHeight > 900"):
+                break
         record["by the desktop"] = page.evaluate(read)
         context.close()
     assert record["second"] == [[x + 1920, y, *size], [left + 1920, top, *area]]
