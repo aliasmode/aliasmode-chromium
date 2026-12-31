@@ -121,7 +121,7 @@ def test_cpu_and_memory(case, record):
 
 def test_screen(case, record):
     profile = profile_of(case)
-    screen = case.values["page"]["screen"]
+    screen, media = case.values["page"]["screen"], case.values["page"]["media"]
     want = profile["screen"]
     compare(record, {
         "width": (screen["width"], want["width"]),
@@ -132,6 +132,8 @@ def test_screen(case, record):
         "availTop": (screen["availTop"], want["avail_top"]),
         "devicePixelRatio": (screen["devicePixelRatio"], want["device_pixel_ratio"]),
         "colorDepth": (screen["colorDepth"], want["color_depth"]),
+        "color-gamut: p3": (media["gamutP3"], want["color_gamut"] != "srgb"),
+        "dynamic-range: high": (media["hdr"], want["hdr"]),
     })
 
 

@@ -6,6 +6,8 @@ the color-gamut and dynamic-range media features sees the claimed
 display, for example p3 and high on a recent Mac. An HDR claim uses the
 extended sRGB space macOS reports for HDR displays, and an SDR claim
 pins the HDR headroom to 1.0 so the host monitor never shows through.
+Chrome takes HDR and the depth of 30 away where the computer draws
+without a graphics card; the claimed display keeps them.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
 index dc3aaa086d..7dc9803d94 100644
@@ -69,7 +71,7 @@ index 2141d8ce60..38a189d1bd 100644
    std::optional<bool> prefers_dark_;
    std::optional<std::string> accept_languages_;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 2e2d9c48dd..7afaf10aad 100644
+index 2e2d9c4..ec25772 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -5,6 +5,8 @@
@@ -144,3 +146,16 @@ index 2e2d9c48dd..7afaf10aad 100644
    }
  
    // TODO(crbug.com/1194700 and crbug.com/1182855): Use cross-process screen
+@@ -112,6 +170,12 @@ void DisplayUtil::GetDefaultScreenInfo(ScreenInfo* screen_info) {
+ 
+ // static
+ void DisplayUtil::DisableHdrAndHighBitDepth(ScreenInfo* screen_info) {
++  // The display of a profile is the same on a computer without a graphics card.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->screen_hdr().has_value()) {
++    return;
++  }
++
+   gfx::DisplayColorSpaces& color_spaces = screen_info->display_color_spaces;
+ 
+   for (bool needs_alpha : {false, true}) {

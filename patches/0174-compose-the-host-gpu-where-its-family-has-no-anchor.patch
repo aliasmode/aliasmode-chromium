@@ -21,13 +21,15 @@ composes as without it.
 With the switch, a macOS persona on an Intel Mac is an Intel Mac: it
 claims x86, as stock Chrome there does. Claiming x86 also turns off the
 Apple silicon Web Audio math (patches 0042, 0055, 0059, 0060), which
-keys on a claimed arm architecture, so audio is the host's own x86
-math. Without the switch a macOS persona on an Intel Mac keeps its
-stored identity, as before. HostCapability gains the CPU family stock
-Chrome reports for UA-CH, including arm for an x86 build under Rosetta.
+keys on a claimed arm architecture, so audio is the host's own x86 math.
+Its screen has no HDR, which Chrome leaves off for the screen of an
+Intel MacBook. Without the switch a macOS persona on an Intel Mac keeps
+its stored identity, as before. HostCapability gains the CPU family
+stock Chrome reports for UA-CH, including arm for an x86 build under
+Rosetta.
 
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
-index 86b66b3..cbee2f0 100644
+index 86b66b3..0d00386 100644
 --- a/base/apostate/compose.cc
 +++ b/base/apostate/compose.cc
 @@ -648,6 +648,7 @@ constexpr int kMaxOverrideMemoryGib = 4096;
@@ -94,17 +96,23 @@ index 86b66b3..cbee2f0 100644
    // The CPU shows through arithmetic a page can run (the sign of a computed
    // NaN, audio rendering), so a Windows or Linux persona claims the
    // architecture the browser actually runs on. Claiming x86 on an ARM machine
-@@ -1684,6 +1734,9 @@ std::optional<Composition> Compose(const ComposeRequest& request,
+@@ -1684,6 +1734,15 @@ std::optional<Composition> Compose(const ComposeRequest& request,
        platform->Set("architecture", "x86");
  #endif
      }
 +    if (intel_mac_persona) {
 +      platform->Set("architecture", "x86");
++      // Chrome leaves HDR off for the screen of an Intel MacBook.
++      if (DictValue* screen = composition.profile.FindDict("screen");
++          screen && screen->FindBool("hdr") == true) {
++        screen->Set("color_depth", 24);
++        screen->Set("hdr", false);
++      }
 +    }
    }
  
    // A diagnostic handle, not a claim: patch 0004 reads `id` into source_id_
-@@ -1944,6 +1997,7 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
+@@ -1944,6 +2003,7 @@ std::optional<std::string> ComposeProfileForCurrentProcess(
    request.state_directory = state_directory;
    request.pinned_anchor =
        command_line.GetSwitchValueASCII(switches::kFingerprintAnchor);
