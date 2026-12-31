@@ -1,4 +1,5 @@
 Subject: [PATCH] devtools: a page does not notice a client that takes a picture
+ or waits for a new tab
 
 Page.captureScreenshot with captureBeyondViewport, which every client sends for a
 picture of the whole page, changed the page. It lost the scroll bar until it was
@@ -11,6 +12,12 @@ picture, so the 1x1 step, which was there to remove them, is not needed. An
 emulation that does not name a screen keeps the free area. The page keeps its exact
 size while a picture is made: at a scale of 125% its size in DIPs, rounded, was one
 pixel larger.
+
+With Target.setAutoAttach, which a client needs to follow new tabs, a new window
+waits for the client, and all pages of the process are paused. The page that opened
+it lost blur and visibilitychange, and right after window.open() it already read
+"hidden". These changes now wait until the pages go on, as they do when the script
+of a page is still running.
 
 diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
 index 3a6b092..e78b888 100644
@@ -40,6 +47,126 @@ index 3a6b092..e78b888 100644
    }
  
    // We use DeviceEmulationParams to either emulate, set viewport or both.
+diff --git a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
+index 967cd30..70ed31f 100644
+--- a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
+@@ -36,6 +36,7 @@
+ #include <utility>
+ 
+ #include "base/auto_reset.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/unguessable_token.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -147,6 +148,16 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+       instance_->RunForPageWait(frame);
+   }
+ 
++  static bool HoldsPages() {
++    return instance_ && (instance_->running_for_page_wait_ ||
++                         !instance_->changes_after_page_wait_.empty());
++  }
++
++  static void RunWhenPagesGoOn(base::OnceClosure change) {
++    CHECK(HoldsPages());
++    instance_->changes_after_page_wait_.push_back(std::move(change));
++  }
++
+  private:
+   // A RAII class that disables input events for frames that belong to the
+   // same browsing context group. Note that this does not support nesting, as
+@@ -282,6 +293,18 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+       DoQuitNormalPause();
+     }
+     running_for_page_wait_ = false;
++    // A task of its own: the script that opened the window goes on first.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce([] {
++          if (!instance_ || instance_->running_for_page_wait_) {
++            return;
++          }
++          Vector<base::OnceClosure> changes;
++          changes.swap(instance_->changes_after_page_wait_);
++          for (auto& change : changes) {
++            std::move(change).Run();
++          }
++        }));
+   }
+ 
+   void DoQuitNormalPause() {
+@@ -304,6 +327,7 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+ 
+   std::optional<MessageLoopKind> running_for_debug_break_kind_;
+   bool running_for_page_wait_ = false;
++  Vector<base::OnceClosure> changes_after_page_wait_;
+   std::unique_ptr<Platform::NestedMessageLoopRunner> message_loop_;
+   std::unique_ptr<ScopedInputEventsDisabler> input_events_disabler_;
+   std::unique_ptr<WebScopedPagePauser> page_pauser_;
+@@ -568,6 +592,16 @@ void WebDevToolsAgentImpl::WaitForDebugger() {
+   ClientMessageLoopAdapter::PauseForPageWait(web_local_frame_impl_);
+ }
+ 
++// static
++bool WebDevToolsAgentImpl::HoldsPages() {
++  return ClientMessageLoopAdapter::HoldsPages();
++}
++
++// static
++void WebDevToolsAgentImpl::RunWhenPagesGoOn(base::OnceClosure change) {
++  ClientMessageLoopAdapter::RunWhenPagesGoOn(std::move(change));
++}
++
+ bool WebDevToolsAgentImpl::IsPausedForNewWindow() {
+   return is_paused_for_new_window_shown_;
+ }
+diff --git a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
+index 6ccdcec..cb1a8fe 100644
+--- a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
++++ b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
+@@ -99,6 +99,12 @@ class CORE_EXPORT WebDevToolsAgentImpl final
+   // Activate the paused debugger window if possible.
+   static void ActivatePausedDebuggerWindow(WebLocalFrameImpl* local_root);
+ 
++  // Apostate: true while a new window waits for a client. The pages of this
++  // process are paused then, and an event that is sent to them is lost.
++  static bool HoldsPages();
++  // Runs `change` when the pages go on, in the order of the calls.
++  static void RunWhenPagesGoOn(base::OnceClosure change);
++
+  private:
+   friend class ClientMessageLoopAdapter;
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index 7bef6d7..a675c91 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -2634,6 +2634,25 @@ void WebViewImpl::SetPageLifecycleState(
+     mojom::blink::PageRestoreParamsPtr page_restore_params,
+     SetPageLifecycleStateCallback callback) {
+   TRACE_EVENT0("navigation", "WebViewImpl::SetPageLifecycleState");
++  if (WebDevToolsAgentImpl::HoldsPages()) {
++    // Apostate: visibilitychange would be lost, and the script that opened the
++    // window would already read "hidden".
++    WebDevToolsAgentImpl::RunWhenPagesGoOn(blink::BindOnce(
++        [](Page* page, mojom::blink::PageLifecycleStatePtr state,
++           mojom::blink::PageRestoreParamsPtr page_restore_params,
++           SetPageLifecycleStateCallback callback) {
++          WebViewImpl* view =
++              page ? page->GetChromeClient().GetWebView() : nullptr;
++          if (view) {
++            view->SetPageLifecycleState(std::move(state),
++                                        std::move(page_restore_params),
++                                        std::move(callback));
++          }
++        },
++        WrapWeakPersistent(GetPage()), std::move(state),
++        std::move(page_restore_params), std::move(callback)));
++    return;
++  }
+   SetPageLifecycleStateInternal(std::move(state),
+                                 std::move(page_restore_params));
+   // Tell the browser that the lifecycle update was successful.
 diff --git a/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc b/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc
 index 9f0a1a8..33f39eb 100644
 --- a/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc
@@ -174,10 +301,28 @@ index 49f21ce..9a12220 100644
    gfx::Rect original_view_screen_rect_;
    gfx::Rect original_window_screen_rect_;
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-index 16436fe..4ba8f1c 100644
+index 16436fe..e061703 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-@@ -2695,10 +2695,8 @@ void WebFrameWidgetImpl::EnableDeviceEmulation(
+@@ -2110,6 +2110,17 @@ void WebFrameWidgetImpl::FocusChanged(mojom::blink::FocusState focus_state) {
+   // these maybe should goto the local root so that the rest of input messages
+   // sent to those are preserved in order.
+   DCHECK(ForMainFrame());
++  if (WebDevToolsAgentImpl::HoldsPages()) {
++    // Apostate: the page would lose its focus or blur event.
++    WebDevToolsAgentImpl::RunWhenPagesGoOn(BindOnce(
++        [](WebFrameWidgetImpl* widget, mojom::blink::FocusState focus_state) {
++          if (widget && widget->local_root_) {
++            widget->FocusChanged(focus_state);
++          }
++        },
++        WrapWeakPersistent(this), focus_state));
++    return;
++  }
+   View()->SetIsActive(focus_state == mojom::blink::FocusState::kFocused ||
+                       focus_state ==
+                           mojom::blink::FocusState::kNotFocusedAndActive);
+@@ -2695,10 +2706,8 @@ void WebFrameWidgetImpl::EnableDeviceEmulation(
      return;
    }
    if (!device_emulator_) {
@@ -189,7 +334,7 @@ index 16436fe..4ba8f1c 100644
          widget_base_->VisibleViewportSize(), widget_base_->WidgetScreenRect(),
          widget_base_->WindowScreenRect());
    }
-@@ -5765,14 +5763,14 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
+@@ -5765,14 +5774,14 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
  
  void WebFrameWidgetImpl::SetScreenInfoAndSize(
      const display::ScreenInfos& screen_infos,
