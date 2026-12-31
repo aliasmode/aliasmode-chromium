@@ -12,12 +12,14 @@ import shutil
 import socket
 import ssl
 import subprocess
+import sys
 import threading
 import time
 
 import pytest
 
 import harness
+from test_start_of_computer import CLOCKS, SOFTWARE, TIMER
 
 OFFSETS = (0, 5_000, -90_000)
 #: Two readings agree within this many milliseconds, a time that is told in whole seconds within one second more.
@@ -65,9 +67,9 @@ TIMES = """async () => {
 }"""
 
 
-def _open(playwright, binary, folder, offset, *more):
-    switches = harness.switches(harness.Launch("windows", "42", args=[f"--fingerprint-clock-offset={offset}"] if offset else []))
-    return playwright.chromium.launch_persistent_context(str(folder), executable_path=binary, headless=True, args=[*switches, *more])
+def _open(playwright, binary, folder, offset, *more, persona="windows", headless=True):
+    switches = harness.switches(harness.Launch(persona, "42", args=[f"--fingerprint-clock-offset={offset}"] if offset else []))
+    return playwright.chromium.launch_persistent_context(str(folder), executable_path=binary, headless=headless, args=[*switches, *more])
 
 
 def _ahead(page_or_frame):
@@ -112,6 +114,31 @@ def test_every_time_that_a_page_reads_is_ahead_by_the_offset(server, binary, rec
     assert (chosen_text, unpacked_text) == ("chosen", "unpacked")
     assert abs(chosen_time - chosen.stat().st_mtime * 1000 - offset) < 2
     assert unpacked_time == 1_700_000_000_000
+
+
+@pytest.mark.parametrize("offset", OFFSETS)
+def test_a_card_that_counts_the_time_of_day_agrees(server, binary, record, tmp_path, pytestconfig, offset):
+    """A card has its clock from the computer. 0264 moves it by up to 1,074 ms."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        # Only a Linux profile gets a time from WebGL, and on Linux only with --headed.
+        context = _open(playwright, binary, tmp_path / "profile", offset, "--ignore-gpu-blocklist", *SOFTWARE.get(sys.platform, ()),
+                        persona="linux", headless=not pytestconfig.getoption("--headed"))
+        page = context.pages[0]
+        page.goto(f"{server.origin}/frame.html")
+        webgpu = page.evaluate(CLOCKS)
+        # How late each time is, and by how much of that the page read Date.now() later.
+        late = {kind: (seen["sent"] - seen["time"], 0) for kind, seen in page.evaluate(TIMER).items()}
+        context.close()
+    if "card" in webgpu:
+        late["webgpu"] = webgpu["card"], webgpu["waited"]
+    record.update(late)
+    late = {name: seen for name, seen in late.items() if abs(seen[0]) < 86400e3}
+    if not late:
+        pytest.skip("no card here counts the time of day")
+    for name, (value, waited) in late.items():
+        assert -CLOSE - SECOND < value < CLOSE + waited, f"{name} does not agree with Date.now()"
 
 
 @pytest.mark.parametrize("offset", OFFSETS)

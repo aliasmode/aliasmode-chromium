@@ -10,13 +10,14 @@ the time, so every process and everything that is made from the time of day
 agrees, as on a computer whose clock is set so. Time zones and the clocks that
 only measure how long something takes stay.
 
-Three things have a clock of their own and get the same:
+Four things have a clock of their own and get the same:
 - Calls: the times that a call server gets, and the dates of the certificate
   (RTCCertificate.expires).
 - TLS: BoringSSL writes down when a session was made, and the browser compares
   that with its own time. With a clock that is late, it would have thrown each
   new session away and never resumed one.
 - The position that macOS gives.
+- A graphics card that counts the time of day, for WebGPU and WebGL.
 
 A file has its time from the computer's clock. File.lastModified of a file that
 a page has just written must agree with Date.now(), so the time is moved where
@@ -265,6 +266,41 @@ index 406e90a..883ffd3 100644
        "fingerprint-webrtc-ip",
        // Read in the network service, where it decides whether WebRTC's UDP
        // sockets are relayed through the configured proxy, sent directly, or
+diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
+index ac918f9..b757f3e 100644
+--- a/gpu/command_buffer/service/dawn_instance.cc
++++ b/gpu/command_buffer/service/dawn_instance.cc
+@@ -65,8 +65,8 @@ scoped_refptr<DawnInstance> DawnInstance::CreateForWebGPU(
+       /*record_cache_count_uma=*/false);
+   platform->PlaceVerticesOfProfile();
+   dawn::native::SetTimestampShift(
+-      base::apostate::TimeSinceComputerStart(base::TimeTicks())
+-          .InNanoseconds());
++      base::apostate::TimeSinceComputerStart(base::TimeTicks()).InNanoseconds(),
++      base::apostate::ClockOffset().InNanoseconds());
+   return Create(std::move(platform), gpu_preferences,
+                 GetWebGPUSafetyLevel(gpu_preferences),
+                 dawn_instance_descriptor);
+diff --git a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
+index 423093a..c3700b0 100644
+--- a/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
++++ b/gpu/command_buffer/service/gles2_cmd_decoder_passthrough.cc
+@@ -79,13 +79,13 @@ namespace {
+ GLuint64 ClaimedCardClock(GLuint64 nanoseconds) {
+   int64_t move =
+       base::apostate::TimeSinceComputerStart(base::TimeTicks()).InNanoseconds();
+-  if (nanoseconds == 0 || move == 0) {
++  if (nanoseconds == 0) {
+     return nanoseconds;
+   }
+   // The same amounts as in Dawn's QueryHelper.cpp (0264).
+   if (nanoseconds >> 60) {
+     // More than 36 years: this card counts the time of day.
+-    move &= 0x3FFFFFFF;
++    move = (move & 0x3FFFFFFF) + base::apostate::ClockOffset().InNanoseconds();
+   } else if (static_cast<int64_t>(nanoseconds) + move < 0) {
+     // The clock is younger than the computer. It moves forward.
+     move &= 0xFFFFFFFFFFFF;
 diff --git a/net/quic/quic_context.cc b/net/quic/quic_context.cc
 index 69f2699..4ce04cf 100644
 --- a/net/quic/quic_context.cc
@@ -374,6 +410,102 @@ index 17982a2..8c7b9ba 100644
    if (base::FeatureList::IsEnabled(features::kEllipsoidalAltitude)) {
      position.altitude = location.ellipsoidalAltitude;
    } else {
+diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
+index c5298d3..8ee5840 100644
+--- a/third_party/dawn/include/dawn/native/DawnNative.h
++++ b/third_party/dawn/include/dawn/native/DawnNative.h
+@@ -259,8 +259,9 @@ DAWN_NATIVE_EXPORT std::vector<const char*> GetDeviceTogglesUsed(
+ // Query the names of all the toggles that are enabled in device
+ DAWN_NATIVE_EXPORT std::vector<const char*> GetTogglesUsed(WGPUDevice device);
+ 
+-// AliasMode (0264): the nanoseconds to add to the timestamps that a page resolves.
+-DAWN_NATIVE_EXPORT void SetTimestampShift(int64_t nanoseconds);
++// AliasMode (0264): the nanoseconds to add to the timestamps that a page resolves. A card that
++// counts the time of day also gets the clock offset of the browser.
++DAWN_NATIVE_EXPORT void SetTimestampShift(int64_t nanoseconds, int64_t clockOffset);
+ 
+ // Backdoor to get the number of lazy clears for testing
+ DAWN_NATIVE_EXPORT size_t GetLazyClearCountForTesting(WGPUDevice device);
+diff --git a/third_party/dawn/src/dawn/native/QueryHelper.cpp b/third_party/dawn/src/dawn/native/QueryHelper.cpp
+index ca517c8..24b897c 100644
+--- a/third_party/dawn/src/dawn/native/QueryHelper.cpp
++++ b/third_party/dawn/src/dawn/native/QueryHelper.cpp
+@@ -48,6 +48,7 @@ namespace dawn::native {
+ namespace {
+ 
+ std::atomic<int64_t> gTimestampShift = 0;
++std::atomic<int64_t> gClockOffset = 0;
+ 
+ // Assert the offsets in dawn::native::TimestampParams are same with the ones in the shader
+ static_assert(offsetof(dawn::native::TimestampParams, count) == 0);
+@@ -57,6 +58,8 @@ static_assert(offsetof(dawn::native::TimestampParams, multiplier) == 12);
+ static_assert(offsetof(dawn::native::TimestampParams, rightShift) == 16);
+ static_assert(offsetof(dawn::native::TimestampParams, moveLow) == 20);
+ static_assert(offsetof(dawn::native::TimestampParams, moveHigh) == 24);
++static_assert(offsetof(dawn::native::TimestampParams, dayMoveLow) == 28);
++static_assert(offsetof(dawn::native::TimestampParams, dayMoveHigh) == 32);
+ 
+ // TODO(https://crbug.com/465714204): Use immediates instead of a params buffer, which will make
+ // EncodeConvertTimestampsToNanoseconds take a TimestampParams directly, and removes the need for
+@@ -79,6 +82,8 @@ static const char sConvertTimestampsToNanoseconds[] = DAWN_MULTILINE(
+         right_shift  : u32,
+         move_low : u32,
+         move_high : u32,
++        day_move_low : u32,
++        day_move_high : u32,
+     }
+ 
+     @group(0) @binding(0) var<storage, read_write> timestamps : TimestampArr;
+@@ -132,9 +137,9 @@ static const char sConvertTimestampsToNanoseconds[] = DAWN_MULTILINE(
+             var move_low = params.move_low;
+             var move_high = params.move_high;
+             if (high >= 0x10000000u) {
+-                // More than 36 years: this card counts the time of day. It moves by up to a second.
+-                move_low = move_low & 0x3FFFFFFFu;
+-                move_high = 0u;
++                // More than 36 years: this card counts the time of day.
++                move_low = params.day_move_low;
++                move_high = params.day_move_high;
+             } else if (((high + move_high + u32(low + move_low < low)) >> 31u) == 1u) {
+                 // The clock is younger than the computer and would become negative. It moves forward.
+                 move_high = move_high & 0xFFFFu;
+@@ -218,14 +223,20 @@ TimestampParams::TimestampParams(uint32_t count,
+     const uint64_t move = static_cast<uint64_t>(gTimestampShift.load()) & ~uint64_t{0xFFFF};
+     moveLow = static_cast<uint32_t>(move);
+     moveHigh = static_cast<uint32_t>(move >> 32);
++    // Up to a second, and what the clock of the browser is ahead.
++    const uint64_t dayMove =
++        ((move & 0x3FFFFFFF) + static_cast<uint64_t>(gClockOffset.load())) & ~uint64_t{0xFFFF};
++    dayMoveLow = static_cast<uint32_t>(dayMove);
++    dayMoveHigh = static_cast<uint32_t>(dayMove >> 32);
+ }
+ 
+-void SetTimestampShift(int64_t nanoseconds) {
++void SetTimestampShift(int64_t nanoseconds, int64_t clockOffset) {
+     gTimestampShift = nanoseconds;
++    gClockOffset = clockOffset;
+ }
+ 
+ bool HasTimestampShift() {
+-    return gTimestampShift != 0;
++    return gTimestampShift != 0 || gClockOffset != 0;
+ }
+ 
+ MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
+diff --git a/third_party/dawn/src/dawn/native/QueryHelper.h b/third_party/dawn/src/dawn/native/QueryHelper.h
+index e3ca05e..0f763b4 100644
+--- a/third_party/dawn/src/dawn/native/QueryHelper.h
++++ b/third_party/dawn/src/dawn/native/QueryHelper.h
+@@ -47,6 +47,9 @@ struct TimestampParams {
+     // AliasMode (0264): SetTimestampShift().
+     uint32_t moveLow = 0;
+     uint32_t moveHigh = 0;
++    // The same for a card that counts the time of day.
++    uint32_t dayMoveLow = 0;
++    uint32_t dayMoveHigh = 0;
+ };
+ 
+ // AliasMode (0264): with a shift every resolve needs the conversion, also of a card that counts
 diff --git a/third_party/webrtc/rtc_base/boringssl_identity.cc b/third_party/webrtc/rtc_base/boringssl_identity.cc
 index 5cab4d2..418dbdf 100644
 --- a/third_party/webrtc/rtc_base/boringssl_identity.cc

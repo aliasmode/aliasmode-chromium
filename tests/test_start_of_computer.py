@@ -40,12 +40,12 @@ CLOCKS = """async () => {
     const queries = device.createQuerySet({type: "timestamp", count: 3}), size = 24;  // the third one is not written
     const from = device.createBuffer({size, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
     const to = device.createBuffer({size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
-    const encoder = device.createCommandEncoder();
+    const encoder = device.createCommandEncoder(), asked = Date.now();
     encoder.beginComputePass({timestampWrites: {querySet: queries, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1}}).end();
     encoder.resolveQuerySet(queries, 0, 3, from, 0); encoder.copyBufferToBuffer(from, 0, to, 0, size);
     device.queue.submit([encoder.finish()]); await to.mapAsync(GPUMapMode.READ);
     const [begin, end, unwritten] = new BigUint64Array(to.getMappedRange());
-    return {...seen, card: Date.now() - Number(begin) / 1e6, pass: Number(end - begin) / 1e6, unwritten: Number(unwritten)};
+    return {...seen, card: Date.now() - Number(begin) / 1e6, waited: Date.now() - asked, pass: Number(end - begin) / 1e6, unwritten: Number(unwritten)};
 }"""
 
 
