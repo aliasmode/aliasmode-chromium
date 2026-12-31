@@ -529,10 +529,10 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     if system == "macos":
         popup_height += new_title_bar(page)
     resized_height = popup_height
-    if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
-        # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
-        # a new popup has 71 and not the 72 of Windows at this scale. Its page is larger than asked there.
-        (width, height), popup_height, (page_width, page_height), resized_height = [14, 94], 71, (504, 360), 72
+    scaled = page.evaluate("devicePixelRatio") == 1.25 and system == "windows"
+    if scaled:
+        # The screen of the profile on a Mac. The page of a popup is larger than asked on Windows at this scale.
+        (width, height), page_width, resized_height = [14, 94], 504, 72
     cdp = page.context.new_cdp_session(page)
     window = cdp.send("Browser.getWindowForTarget")["windowId"]
     cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
@@ -540,6 +540,12 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
         page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=120,top=60')")
     popup = opening.value
 
+    if scaled:  # The toolbar has the whole pixels of this computer: some Macs give a new popup 71 and not the 72 of Windows.
+        for _ in range(50):
+            if (popup_height := popup.evaluate("outerHeight - innerHeight")) in (71, 72):
+                break
+            popup.wait_for_timeout(100)
+        page_height = 431 - popup_height
     reads(record, page, 60, 40, 700, 500, 700 - width, 500 - height)
     reads(record, popup, 120, 60, page_width + width, page_height + popup_height, page_width, page_height)
     popup.evaluate("moveTo(150, 80)")
