@@ -126,17 +126,19 @@ With `--force-device-scale-factor=N`, `devicePixelRatio`, the scale the page is 
 
 **What to do.** On a scaled Windows display, pass the display's own scale, such as `--force-device-scale-factor=1.5` at 150%. The composed machine is the same with or without the switch: `--fingerprint-explain` prints the same `catalogue` line and the same values.
 
-### A Windows host parses file paths as Windows
+### File paths up to build 159 on a Windows host
 
-Chrome on Windows turns `c:\foo` and `\\server\share` into `file:` URLs, and a page can read that. A Windows persona on Linux or macOS does the same. A macOS or Linux persona on a Windows host does not undo it.
+Chrome on Windows turns `c:\foo` and `\\server\share` into `file:` URLs, and a page can read that. A Windows persona on Linux or macOS does the same. Up to build 159, a macOS or Linux persona on a Windows host did it too. From Chromium 160 every persona parses a path as its own system does.
 
-**What to do.** Run macOS and Linux personas on a macOS or Linux host.
+**What to do.** Use a build of Chromium 160 or later.
 
 ### Browser chrome height
 
-The height of the tab strip and toolbar, `outerHeight - innerHeight`, comes from the host's browser layout. Without the bar described [below](#a-bar-on-the-first-tab), a Windows persona reads 87 at 100% scaling, headless and headed, on Mac and Linux hosts. Real Windows machines read more: a maximized Windows 11 machine with an RTX 3070 Ti read 143 at 100% (Chrome 153, captured 2026-09-14), and another machine running Chrome 154, not exactly maximized, read 133 at 100% and 149 at 200% (2026-09-26). Whether the 143 includes a bar of that machine's own, such as the default-browser prompt, was not recorded.
+The height of the tab strip and toolbar, `outerHeight - innerHeight`, is the one of Chrome on the persona's system, headless and headed, on every host. At 100% scaling a window that fills the work area reads 87. A smaller window of a Windows persona reads 95, and its `outerWidth - innerWidth` is 16: the invisible borders of Windows count. A Linux persona on Linux keeps the frame that this desktop gives Chrome. The bar described [below](#a-bar-on-the-first-tab) adds 56. Measured on 2026-12-31 with Chromium 160.
 
-**What to do.** Not fixed. Seeds whose `panel` row in `--fingerprint-explain` ends in `-125` or `-150` claim scaling; choose another seed where this matters.
+One case is left. On a Linux display that is exactly as large as the persona's screen, a Windows persona that opens at its default size reads an `innerWidth` 8 pixels below `outerWidth`: the display has no room for the border of the real window.
+
+**What to do.** Give the display more pixels than the persona's screen, as the packages do with 3840x2160, or set `--window-size`.
 
 ### A bar on the first tab
 
@@ -147,7 +149,7 @@ Chromium can show a bar on the first tab that Google Chrome never shows. It take
 | "Google API keys are missing" | A launch without a driver: the binary run directly, `apostate run`, or a browser you attach to over CDP. Apostate is built without Google API keys | Setting `GOOGLE_API_KEY=no`, `GOOGLE_DEFAULT_CLIENT_ID=no` and `GOOGLE_DEFAULT_CLIENT_SECRET=no` in the environment the browser starts from |
 | "You are using an unsupported command-line flag: --no-sandbox" | Any launch with `--no-sandbox`, except a headless launch through the packages. The 0.4.3 packages always pass it, so every headed package launch shows this bar | Leaving out `--no-sandbox`. From 0.4.4 the packages keep the sandbox on where it runs: macOS, Windows, and Linux as a regular user outside a container |
 
-Measured on 2026-09-27: a headless package launch in a Linux container reads 945 on its first tab, with `--no-sandbox`. A headed one under Xvfb reads 889, with or without the three variables. A bare launch with the variables and `--no-sandbox` reads 889, headless and headed.
+Measured on 2026-09-27: a headless package launch in a Linux container reads 945 on its first tab, with `--no-sandbox`. A headed one under Xvfb reads 889, with or without the three variables. A bare launch with the variables and `--no-sandbox` reads 889, headless and headed. Chromium 160 reads the same on 2026-12-31.
 
 **What to do.** When you start the binary yourself, set the three variables and leave out `--no-sandbox` where the sandbox runs. In a container or as root the browser needs `--no-sandbox`: run headless through the packages there, or open a second tab and use that one, which shows no bar.
 
