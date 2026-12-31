@@ -276,7 +276,7 @@ index 16704c5554..c3880ba3e9 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 26da8715f9..5942143f02 100644
+index 06f7146012..57d9c019dd 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,11 @@

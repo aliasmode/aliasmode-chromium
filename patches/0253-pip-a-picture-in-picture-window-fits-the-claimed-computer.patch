@@ -222,7 +222,7 @@ index 568e10bd4b..61a4aacf23 100644
    // Ensure |new_max_size| is not smaller than |min_size_|, or else we will
    // crash.
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 5942143f02..a168a2b1b5 100644
+index 57d9c019dd..aa8c8c3a46 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -103,6 +103,21 @@ gfx::Rect DisplayUtil::GetPageWorkArea(const Display& display) {

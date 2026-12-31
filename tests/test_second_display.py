@@ -23,3 +23,11 @@ def test_available_area_is_on_the_windows_display(persona, left, server, binary,
     assert [screen["availLeft"], screen["availTop"], screen["availWidth"], screen["availHeight"]] == [
         left + want["avail_left"], want["avail_top"], want["avail_width"], want["avail_height"]]
     assert screen["availLeft"] <= screen["screenX"] < screen["availLeft"] + screen["availWidth"]
+
+
+@pytest.mark.parametrize("monitor", ["1080x1920", "1920x1080 rotation=90"])
+def test_an_upright_monitor_does_not_show(monitor, server, binary, record):
+    record.update(harness.read_page(server, binary, "window-size.html", [
+        "--fingerprint=42", "--fingerprint-platform=windows", "--fingerprint-screen-width=1920", "--fingerprint-screen-height=1080",
+        f"--screen-info={{0,0 {monitor}}}"]))
+    assert record["turned"] == ["landscape-primary", 0, True]

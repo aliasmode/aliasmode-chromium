@@ -7,6 +7,7 @@ check the browser itself. The numbers are those of Google Chrome on macOS 15.
 from __future__ import annotations
 
 import os
+import platform
 import sys
 
 import pytest
@@ -65,6 +66,8 @@ STYLES = {
     # The face of a hidden font for each weight.
     "100px system-ui": {"\u21d2": 85.97, "\u3297": 92.34}, "500 100px system-ui": {"\u21d2": 87.73}, "800 100px system-ui": {"\u01a7": 66.7},
 }
+if MAC and int(platform.mac_ver()[0].split(".")[0]) >= 26:  # It takes this letter from another font than macOS 15.
+    STYLES["100px 'Times New Roman'"] = {"\u4db6": 92.34}
 # The width of a text in the system font, which has its own shapes for small text, and the height of a line.
 SYSTEM = {"12px": 128.39, "20px": 199.754, "italic 20px": 200.684, "600 20px": 210.682, "bold 20px": 216.15, "100px": 958.594, "900 100px": 1104.777}
 LINES = {"100px Arial": 115, "100px Times": 115, "100px Helvetica": 115, "100px Courier": 115, "100px Menlo": 117,

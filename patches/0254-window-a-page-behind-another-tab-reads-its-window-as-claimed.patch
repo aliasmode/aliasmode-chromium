@@ -144,7 +144,7 @@ index bfbd024629..721c373583 100644
  
  blink::mojom::PointerLockResult RenderWidgetHostViewMac::LockPointer(
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index a168a2b1b5..5dd8bae668 100644
+index aa8c8c3a46..c563f1150b 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -186,6 +186,27 @@ gfx::Insets DisplayUtil::GetClaimedFrame(const Display& display,

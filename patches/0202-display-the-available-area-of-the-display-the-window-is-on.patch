@@ -18,6 +18,10 @@ Chrome does: no such desktop tells a program about its bars, and Chrome
 says that each window is at 0,0. The page read an availTop of 32 above
 that window. In every other case the size of the area stays the profile's.
 
+A monitor can stand upright. screen.orientation said portrait-primary then,
+beside a claimed screen of 1920x1080, in every profile of the computer. It
+goes by the claimed screen too.
+
 diff --git a/chrome/browser/ui/window_sizer/window_sizer.cc b/chrome/browser/ui/window_sizer/window_sizer.cc
 index 64b9cd1593..0e486c4aa6 100644
 --- a/chrome/browser/ui/window_sizer/window_sizer.cc
@@ -49,7 +53,7 @@ index 64b9cd1593..0e486c4aa6 100644
    if (work_area.IsEmpty()) {
      return std::nullopt;
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index cee1ff9c80..26da8715f9 100644
+index cee1ff9c80..06f7146012 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,9 +4,11 @@
@@ -123,7 +127,7 @@ index cee1ff9c80..26da8715f9 100644
  // static
  void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
                                        const Display& display) {
-@@ -68,7 +121,6 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+@@ -68,25 +121,22 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
    if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
      if (!display.has_profile_geometry()) {
        gfx::Rect rect = screen_info->rect;
@@ -131,9 +135,15 @@ index cee1ff9c80..26da8715f9 100644
  
        if (profile->screen_width().has_value() &&
            profile->screen_height().has_value()) {
-@@ -76,17 +128,9 @@ void DisplayUtil::DisplayToScreenInfo(ScreenInfo* screen_info,
+         rect = gfx::Rect(rect.x(), rect.y(), *profile->screen_width(),
                           *profile->screen_height());
          screen_info->rect = rect;
++        // The computer's own monitor can stand upright.
++        screen_info->orientation_angle = 0;
++        screen_info->orientation_type =
++            rect.height() > rect.width()
++                ? mojom::ScreenOrientation::kPortraitPrimary
++                : mojom::ScreenOrientation::kLandscapePrimary;
        }
 -      if (profile->screen_avail_width().has_value() &&
 -          profile->screen_avail_height().has_value()) {
