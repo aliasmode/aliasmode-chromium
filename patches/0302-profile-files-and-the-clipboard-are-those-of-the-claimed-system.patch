@@ -179,9 +179,10 @@ index ea16947..cb4438a 100644
    if (mime_type) {
 diff --git a/net/base/mime_util_claimed_types.inc b/net/base/mime_util_claimed_types.inc
 new file mode 100644
+index 0000000..cbae5b3
 --- /dev/null
 +++ b/net/base/mime_util_claimed_types.inc
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,468 @@
 +// The file types of a claimed system, by file name ending: only where the system
 +// says something else than the browser's own lists. Read from Windows 11, from
 +// macOS 15 and from a Linux computer with shared-mime-info.
@@ -374,6 +375,7 @@ new file mode 100644
 +    {"application/vnd.oasis.opendocument.presentation-template", "otp"},
 +    {"application/vnd.oasis.opendocument.spreadsheet-template", "ots"},
 +    {"application/vnd.oasis.opendocument.text-template", "ott"},
++    {"application/x-pkcs12", "p12,pfx"},
 +    {"application/x-iwork-pages-sffpages", "pages"},
 +    {"image/pict", "pct,pic,pict"},
 +    {"text/php", "php"},

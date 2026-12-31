@@ -10,14 +10,14 @@ import pytest
 
 import harness
 
-FILES = ["a.zip", "a.gz", "a.ts", "a.heic", "a.avi", "a.7z", "a.png"]
+FILES = ["a.zip", "a.gz", "a.m2ts", "a.heic", "a.avi", "a.7z", "a.p12", "a.png"]
 TYPES = {
     "windows": ["application/x-zip-compressed", "application/x-gzip", "video/vnd.dlna.mpeg-tts", "",
-                "video/avi", "application/x-compressed", "image/png"],
+                "video/avi", "application/x-compressed", "application/x-pkcs12", "image/png"],
     "macos": ["application/zip", "application/x-gzip", "", "image/heic",
-              "video/avi", "application/x-7z-compressed", "image/png"],
-    "linux": ["application/zip", "application/gzip", "text/vnd.trolltech.linguist", "image/heif",
-              "video/vnd.avi", "application/x-7z-compressed", "image/png"],
+              "video/avi", "application/x-7z-compressed", "application/x-pkcs12", "image/png"],
+    "linux": ["application/zip", "application/gzip", "video/mp2t", "image/heif",
+              "video/vnd.avi", "application/x-7z-compressed", "application/pkcs12", "image/png"],
 }
 # What stands before and after the copied HTML.
 FRAMES = {
