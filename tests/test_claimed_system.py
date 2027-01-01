@@ -371,7 +371,7 @@ BARS = """async ([shot, height]) => {
   const pixels = async (url) => {
     const image = new Image(); image.src = url; await image.decode();
     const canvas = document.createElement("canvas"), paint = canvas.getContext("2d");
-    canvas.width = 90; canvas.height = 80; paint.drawImage(image, 0, 0);
+    canvas.width = 90; canvas.height = 80; paint.imageSmoothingEnabled = false; paint.drawImage(image, 0, 0, 90, 80);
     const {data} = paint.getImageData(0, 0, 90, 80);
     return (x, y) => { const [red, , blue] = data.subarray((y * 90 + x) * 4); return red === blue ? red : `${red}.${blue}`; };
   };
