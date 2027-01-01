@@ -19,7 +19,7 @@ navigator.storage.estimate(). Google Docs Offline, which every profile has
 reads 10 GiB there, as before. Without a profile nothing changes.
 
 diff --git a/storage/browser/file_system/obfuscated_file_util.cc b/storage/browser/file_system/obfuscated_file_util.cc
-index 1bc9829..ea24bd9 100644
+index 1bc9829..f44510e 100644
 --- a/storage/browser/file_system/obfuscated_file_util.cc
 +++ b/storage/browser/file_system/obfuscated_file_util.cc
 @@ -26,6 +26,7 @@
@@ -47,7 +47,7 @@ index 1bc9829..ea24bd9 100644
 +#if BUILDFLAG(IS_WIN)
 +    // AliasMode: there the limit is also the free space of the profile's disk.
 +    // Where only that is too small, Windows refuses the file, not the quota.
-+    if (DiskOfProfileAllows(length)) {
++    if (!is_incognito() && DiskOfProfileAllows(length)) {
 +      return base::File::FILE_ERROR_FAILED;
 +    }
 +#endif
@@ -57,10 +57,10 @@ index 1bc9829..ea24bd9 100644
    if (error == base::File::FILE_OK) {
      UpdateUsage(context, url, growth);
 diff --git a/storage/browser/quota/quota_device_info_helper.cc b/storage/browser/quota/quota_device_info_helper.cc
-index 7ebf699..c71e89d 100644
+index 7ebf699..b00a5ea 100644
 --- a/storage/browser/quota/quota_device_info_helper.cc
 +++ b/storage/browser/quota/quota_device_info_helper.cc
-@@ -4,16 +4,83 @@
+@@ -4,16 +4,84 @@
  
  #include "storage/browser/quota/quota_device_info_helper.h"
  
@@ -131,7 +131,8 @@ index 7ebf699..c71e89d 100644
 +bool DiskOfProfileAllows(int64_t size) {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
 +  // A site may use 60% of the disk: see quota_settings.cc.
-+  return profile && size <= DiskOfProfile(*profile) / 5 * 3;
++  return profile && profile->ua_platform() == "Windows" &&
++         size <= DiskOfProfile(*profile) / 5 * 3;
 +}
 +
  QuotaDeviceInfoHelper::~QuotaDeviceInfoHelper() = default;
@@ -145,7 +146,7 @@ index 7ebf699..c71e89d 100644
  }
  
 diff --git a/storage/browser/quota/quota_device_info_helper.h b/storage/browser/quota/quota_device_info_helper.h
-index be56495..9079f4d 100644
+index be56495..d9fee9c 100644
 --- a/storage/browser/quota/quota_device_info_helper.h
 +++ b/storage/browser/quota/quota_device_info_helper.h
 @@ -10,6 +10,14 @@
@@ -156,8 +157,8 @@ index be56495..9079f4d 100644
 +// many free bytes of so many in all. Without a profile the real one.
 +int64_t FreeSpaceOfProfile(int64_t available_space, int64_t total_space);
 +
-+// AliasMode: whether the disk of this profile is large enough for a site to
-+// make a file of `size` bytes, if it is empty.
++// AliasMode: whether this is a profile of Windows with a disk that is large
++// enough for a site to make a file of `size` bytes, if it is empty.
 +bool DiskOfProfileAllows(int64_t size);
 +
  // Interface used by the quota system to gather disk space information.
