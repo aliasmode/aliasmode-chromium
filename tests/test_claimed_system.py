@@ -441,6 +441,30 @@ def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
         assert ARROW(bars) == 5 or system == "windows"
 
 
+def test_a_scroll_bar_moves_its_box_as_on_the_claimed_system(opened, record):
+    """A click on its last pixels, where only macOS has no arrow, and a drag of the thumb by 50 pixels."""
+    system, page = opened
+    page.set_content('<body style="margin:0"><div style="width:300px;height:300px;overflow:scroll"><p style="width:2000px;height:2000px;margin:0"></p></div>')
+
+    def moved(*steps):
+        for _ in range(20):  # the thread that scrolls knows a new box only after some frames
+            for act, *of in steps:
+                act(*of)
+            end = page.evaluate("""async () => {
+                const box = document.querySelector("div"), late = performance.now() + 400; let last, same = 0;
+                while (same < 8 || (!last && performance.now() < late)) { same = box.scrollTop === last ? same + 1 : 0; last = box.scrollTop; await new Promise((done) => setTimeout(done, 25)); }
+                box.scrollTop = 0; await new Promise((done) => requestAnimationFrame(() => setTimeout(done, 50)));
+                return Math.round(last); }""")
+            if end:
+                return end
+
+    mouse = page.mouse
+    record["moves"] = moves = (moved((mouse.click, 292, 279)),
+                               moved((mouse.move, 292, 27), (mouse.down,), *((mouse.move, 292, 27 + 10 * n) for n in range(1, 6)), (mouse.up,)))
+    click, drag = (265, 349) if system == "macos" else (40, 401)
+    assert moves[0] == click and abs(moves[1] - drag) < 5  # the thumb of macOS starts at a fraction of a pixel
+
+
 def test_a_spelling_error_has_the_line_of_the_claimed_system(opened, record):
     """Dots on macOS, a wave elsewhere: in the picture of an SVG the colours that touch the line, and its rows."""
     system, page = opened
