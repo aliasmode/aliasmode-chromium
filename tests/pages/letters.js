@@ -106,6 +106,30 @@ const read = async () => {
     c.font = `${size}px Pictures`;
     own[size] = [...["\u{1F600}", "0"].map((text) => boxOf(c.measureText(text))), trace(c.font, "0").at(-1)];
   }
-  return { boxes, words, ink, heights, varied, between, emoji, pictures, digits, turned, own, coloured: { opaque: coloured(false), clear: coloured(true) } };
+  // Sums of the pixels of two letters that are layers of flat colours, and of one whose curve points lie on its corners: small
+  // letters, and the same as paths.
+  document.fonts.add(await new FontFace("Layers", "url(layers.ttf)").load());
+  const layers = {};
+  for (const how of ["12px AB", "24px AB", "24px AB turned", "24px C", "33px C outlined", "300px BC"]) {
+    const [size, text, way] = how.split(" ");
+    const o = Object.assign(document.createElement("canvas"), { width: 600, height: 300 }).getContext("2d", { willReadFrequently: true });
+    o.font = `${size} Layers`;
+    o.rotate(way === "turned" ? 0.2 : 0);
+    way === "outlined" ? o.strokeText(text, 60.25, 250) : o.fillText(text, 60.25, 250);
+    layers[how] = sumOf(o.getImageData(0, 0, 600, 300).data);
+  }
+  // How high a line and its word are, and where the word is, when a font has a height that no system can round, and the same
+  // for its depth and its gap.
+  const huge = {};
+  for (const how of ["2147483648%", "1000000000000%", "30000000000000000000%", "30000000000000000000% all"]) {
+    const [size, all] = how.split(" ");
+    const other = all ? size : "50%";
+    const face = new FontFace(`Huge ${how}`, "url(layers.ttf)", { ascentOverride: size, descentOverride: other, lineGapOverride: other });
+    document.fonts.add(await face.load());
+    const line = document.body.appendChild(Object.assign(document.createElement("div"), { innerHTML: "<span>A</span>" }));
+    line.style = `position: absolute; top: 0; font: 100px "Huge ${how}"`;
+    huge[how] = [line.offsetHeight, line.firstChild.offsetHeight, line.firstChild.offsetTop];
+  }
+  return { boxes, words, ink, heights, varied, between, emoji, pictures, digits, turned, own, layers, huge, coloured: { opaque: coloured(false), clear: coloured(true) } };
 };
 addEventListener("load", async () => fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(await read()) }));

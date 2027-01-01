@@ -1,4 +1,4 @@
-"""Letters and emoji are those that the font library of the claimed system gives (0235, 0240, 0271 to 0274, 0284, 0285)."""
+"""Letters and emoji are those that the font library of the claimed system gives (0235, 0240, 0271 to 0274, 0284, 0285, 0308, 0309)."""
 from __future__ import annotations
 
 import sys
@@ -79,6 +79,23 @@ STOCK_WORDS = {
     "bold 16px": [89.688, 0, 91.742, 16, 4, "4087c6be"],
     "bold italic 11px": [61.66, 1, 63.135, 11, 3, "22a8b9"],
 }
+# The same Chrome: the sums of the pixels of letters that are layers of flat colours ("A" and "B"), and of a letter whose curve
+# points lie on its corners ("C"), by size.
+STOCK_LAYERS = {
+    "12px AB": "c7dfa9d8",
+    "24px AB": "fda4cc53",
+    "24px AB turned": "5116c5e4",
+    "24px C": "9558098",
+    "33px C outlined": "8b007175",
+    "300px BC": "6d668d15",
+}
+# Stock Chrome 160 on each system: the height of a line, the height and the place of its word, for a font of 100 px with a
+# height that no `long` of 32 bits, or of 64 bits, can hold.
+STOCK_HUGE = {
+    "windows": [[0, -33554382, 0], [100, 50, 25], [100, 50, 25], [0, 0, 0]],
+    "macos": [[51, -33554382, 16777216], [51, -33554382, 16777216], [0, 49, -16777215], [33554430, -2, 16777215]],
+    "linux": [[51, -33554382, 16777216], [51, -33554382, 16777216], [0, 50, -16777216], [0, 0, -16777216]],
+}
 # Stock Chrome 160 on macOS 15: how many pixels the ink of that word fills, by its font: filled, thin, thin on a canvas
 # that is not opaque, and outlined.
 STOCK_INK = {
@@ -114,8 +131,8 @@ STOCK_BETWEEN = 58.74021911621094
 STOCK_VARIED = [[26, 314.98], [24, 219.23]]
 
 
-def _read(server, binary: str, system: str, page: str = "letters.html"):
-    args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
+def _read(server, binary: str, system: str, page: str = "letters.html", more: tuple[str, ...] = ()):
+    args = [*harness.switches(harness.Launch(system, "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0", *more]
     if sys.platform == "win32":
         args += WINDOWS_CURVE
     return harness.read_page(server, binary, page, args)
@@ -150,6 +167,17 @@ def test_a_word_has_the_pixels_of_windows(server, binary, record, full_hinting):
     for font, (*box, pixels) in STOCK_WORDS.items():
         assert record["words"][font][:5] == pytest.approx(box, abs=0.002), font
         assert record["words"][font][5] == pixels, font
+
+
+def test_layers_and_paths_of_letters_have_the_pixels_of_windows(server, binary, record, full_hinting):
+    record.update(_read(server, binary, "windows"))
+    assert record["layers"] == STOCK_LAYERS
+
+
+@pytest.mark.parametrize("system", ["windows", "macos", "linux"])
+def test_a_huge_height_is_rounded_as_on_the_claimed_system(server, binary, record, system):
+    record.update(_read(server, binary, system, more=("--force-device-scale-factor=1", "--fingerprint-pixel-ratio=1")))
+    assert list(record["huge"].values()) == STOCK_HUGE[system]
 
 
 def test_a_weight_between_two_designs_has_the_whole_units_of_windows(server, binary, record, full_hinting):

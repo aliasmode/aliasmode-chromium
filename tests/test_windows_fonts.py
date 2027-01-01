@@ -5,6 +5,7 @@ Set ALIASMODE_WINDOWS_FONTS to a folder with the font files of Windows 11. On Wi
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 from pathlib import Path
@@ -95,6 +96,20 @@ LOCAL = """async (names) => {
   return found;
 }"""
 
+# The sums of the pixels of five emoji by their font, in stock Chrome 160 on Windows 11 with release 1.70 of its emoji font.
+EMOJI_FONT = "451df9bb5546055a"
+STOCK_EMOJI = {"12px": "99408e42", "17.5px": "b01ef7ac", "italic 30px": "db8030c7", "40px": "15932812"}
+EMOJI = """() => {
+  const o = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  return Object.fromEntries(["12px", "17.5px", "italic 30px", "40px"].map((font) => {
+    o.clearRect(0, 0, 300, 150);
+    o.font = `${font} 'Segoe UI Emoji'`;
+    o.fillText("\\u{1F600}\\u{1F970}\\u2764\\u231A\\u263A", 5.25, 100);
+    const pixels = o.getImageData(0, 0, 300, 150).data;
+    return [font, pixels.reduce((h, value) => Math.imul(h ^ value, 16777619) >>> 0, 2166136261).toString(16)];
+  }));
+}"""
+
 
 @pytest.fixture
 def page(binary, server, tmp_path):
@@ -102,7 +117,8 @@ def page(binary, server, tmp_path):
 
     if not (WINDOWS or FOLDER):
         pytest.skip("set ALIASMODE_WINDOWS_FONTS to a folder with the fonts of Windows 11")
-    args = [*harness.switches(harness.Launch("windows", "42")), "--force-device-scale-factor=1"]  # as measured, also on a small screen
+    args = [*harness.switches(harness.Launch("windows", "42")), "--fingerprint-noise=2,fonts=0,text=0,emoji=0"]
+    args.append("--force-device-scale-factor=1")  # as measured, also on a small screen
     if FOLDER and not WINDOWS:
         args.append(f"--aliasmode-windows-fonts={FOLDER}")
     with sync_playwright() as playwright:
@@ -133,6 +149,14 @@ def test_the_arrows_of_a_scroll_bar_are_letters_of_windows(page, record):
         pytest.skip("only Windows 11 has the font Segoe Fluent Icons")
     record["bars"] = page.evaluate(BARS, [None, 0])
     assert ARROW(record["bars"]) == 7
+
+
+def test_an_emoji_has_the_pixels_of_windows(page, record):
+    emoji = Path("C:/Windows/Fonts" if WINDOWS else FOLDER) / "seguiemj.ttf"
+    if not emoji.exists() or not hashlib.sha256(emoji.read_bytes()).hexdigest().startswith(EMOJI_FONT):
+        pytest.skip("another release of Segoe UI Emoji")
+    record["emoji"] = page.evaluate(EMOJI)
+    assert record["emoji"] == STOCK_EMOJI
 
 
 def test_a_font_is_local_under_its_full_names(page, record):

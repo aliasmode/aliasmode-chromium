@@ -1,0 +1,144 @@
+Subject: [PATCH] fonts: huge heights of a font are rounded as on the claimed
+ system
+
+A page may give a web font any height, depth and gap (`ascent-override` and the
+like). Chrome rounds them with `lroundf()`, whose answer for a number that does
+not fit depends on the C library:
+
+- a `long` of Windows has 32 bits, and every number beyond it becomes 0;
+- macOS gives the next number that fits in 64 bits;
+- Linux gives the smallest number of 64 bits.
+
+So the height of a line with such a font shows the system of the build. A
+profile now rounds and adds these numbers as its claimed system.
+
+diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+index 3814bd7661..d4d719e903 100644
+--- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
++++ b/third_party/blink/renderer/platform/fonts/font_metrics.cc
+@@ -32,12 +32,14 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <limits>
+ #include <optional>
+ #include <string>
+ 
+ #include "base/apostate/profile.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
++#include "base/numerics/safe_conversions.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/renderer/platform/fonts/font_platform_data.h"
+ #include "third_party/blink/renderer/platform/fonts/vdmx_parser.h"
+@@ -108,6 +110,31 @@ FontMetrics::System FontMetrics::ClaimedSystem() {
+   return system;
+ }
+ 
++// static
++int64_t FontMetrics::HugeToLong(float value) {
++  switch (ClaimedSystem()) {
++    case System::kWindows:
++      // 2^31 itself still runs over into the sign.
++      return std::abs(value) == 0x1p31f ? std::numeric_limits<int32_t>::min()
++                                        : 0;
++    case System::kMac:
++      return base::saturated_cast<int64_t>(value);
++    case System::kLinux:
++      return std::abs(value) < 0x1p63f ? static_cast<int64_t>(value)
++                                       : std::numeric_limits<int64_t>::min();
++  }
++}
++
++// static
++float FontMetrics::SumOfRounded(float ascent, float descent, float line_gap) {
++  const uint64_t sum = static_cast<uint64_t>(RoundToLong(ascent)) +
++                       static_cast<uint64_t>(RoundToLong(descent)) +
++                       static_cast<uint64_t>(RoundToLong(line_gap));
++  return ClaimedSystem() == System::kWindows
++             ? static_cast<float>(static_cast<int32_t>(sum))
++             : static_cast<float>(static_cast<int64_t>(sum));
++}
++
+ // static
+ SkFontMetrics FontMetrics::MetricsForClaimedSystem(const SkFont& font) {
+   SkFontMetrics metrics;
+diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.h b/third_party/blink/renderer/platform/fonts/font_metrics.h
+index 7c6cb237bb..b0182aee60 100644
+--- a/third_party/blink/renderer/platform/fonts/font_metrics.h
++++ b/third_party/blink/renderer/platform/fonts/font_metrics.h
+@@ -20,6 +20,8 @@
+ #ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_METRICS_H_
+ #define THIRD_PARTY_BLINK_RENDERER_PLATFORM_FONTS_FONT_METRICS_H_
+ 
++#include <cmath>
++#include <cstdint>
+ #include <optional>
+ 
+ #include "base/types/strong_alias.h"
+@@ -55,7 +57,7 @@ class PLATFORM_EXPORT FontMetrics {
+ 
+   void SetAscent(float ascent) {
+     float_ascent_ = ascent;
+-    int_ascent_ = static_cast<int>(lroundf(ascent));
++    int_ascent_ = static_cast<int>(RoundToLong(ascent));
+   }
+ 
+   float FloatDescent(FontBaseline baseline_type = FontBaseline::kAlphabetic,
+@@ -70,7 +72,7 @@ class PLATFORM_EXPORT FontMetrics {
+ 
+   void SetDescent(float descent) {
+     float_descent_ = descent;
+-    int_descent_ = static_cast<int>(lroundf(descent));
++    int_descent_ = static_cast<int>(RoundToLong(descent));
+   }
+ 
+   float FloatHeight() const { return float_ascent_ + float_descent_; }
+@@ -90,7 +92,9 @@ class PLATFORM_EXPORT FontMetrics {
+   }
+   void SetCapHeight(float cap_height) { cap_height_ = cap_height; }
+ 
+-  int LineSpacing() const { return static_cast<int>(lroundf(line_spacing_)); }
++  int LineSpacing() const {
++    return static_cast<int>(RoundToLong(line_spacing_));
++  }
+   void SetLineSpacing(float line_spacing) { line_spacing_ = line_spacing; }
+ 
+   float XHeight() const { return x_height_; }
+@@ -233,9 +237,21 @@ class PLATFORM_EXPORT FontMetrics {
+   // ClaimedSystem() reads from the font.
+   static SkFontMetrics MetricsForClaimedSystem(const SkFont&);
+ 
++  // Apostate: lroundf() of ClaimedSystem(). The systems disagree about numbers
++  // that do not fit in 32 bits, and a page can give them to a web font.
++  static int64_t RoundToLong(float value) {
++    return std::abs(value) < 0x1p31f ? lroundf(value) : HugeToLong(value);
++  }
++
++  // Apostate: the three numbers rounded and added in a `long` of
++  // ClaimedSystem().
++  static float SumOfRounded(float ascent, float descent, float line_gap);
++
+  private:
+   friend class SimpleFontData;
+ 
++  static int64_t HugeToLong(float value);
++
+   void Reset() {
+     cap_height_ = 0;
+     float_ascent_ = 0;
+diff --git a/third_party/blink/renderer/platform/fonts/simple_font_data.cc b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
+index ba068cfe44..480bbaab07 100644
+--- a/third_party/blink/renderer/platform/fonts/simple_font_data.cc
++++ b/third_party/blink/renderer/platform/fonts/simple_font_data.cc
+@@ -175,8 +175,8 @@ void SimpleFontData::PlatformInit(bool subpixel_ascent_descent,
+   } else {
+     line_gap = metrics.fLeading;
+   }
+-  font_metrics_.SetLineSpacing(lroundf(ascent) + lroundf(descent) +
+-                               lroundf(line_gap));
++  font_metrics_.SetLineSpacing(
++      FontMetrics::SumOfRounded(ascent, descent, line_gap));
+ 
+ // In WebKit/WebCore/platform/graphics/SimpleFontData.cpp, m_spaceWidth is
+ // calculated for us, but we need to calculate m_maxCharWidth and

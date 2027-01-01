@@ -1,0 +1,448 @@
+Subject: [PATCH] fonts: the emoji of a Windows profile have the pixels of DirectWrite
+
+Skia's code for DirectWrite draws the layers of a color glyph in another way
+than its code for Fontations:
+
+- it keeps the quarter of a pixel at which the glyph stands;
+- the outline of a layer is the one that DirectWrite hands out at the size of the
+  text, like the other paths of a Windows profile (0271);
+- a gradient is painted into a clip and is not a filled path;
+- the box of the whole glyph is cut at whole pixels;
+- its units are ems. Skia takes some shapes for convex or not by the last bit of a
+  point, so the flat layers of a web font need that unit too.
+
+DirectWrite also keeps the curve points that lie on a corner in the outlines that
+it hands out. It drops them only in the letters that it draws itself. 0271
+dropped them in both, so large and outlined letters have them now.
+
+Web fonts with gradients stay as they are: Chrome draws them with Fontations on
+every system.
+
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
+index fc2d4105d5..5317591404 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/hint/instance.rs
+@@ -249,6 +249,11 @@ impl HintInstance {
+         self.graphics.target.is_direct_write()
+     }
+ 
++    /// Returns true if DirectWrite draws the outline itself.
++    pub(crate) fn is_drawn_by_direct_write(&self) -> bool {
++        self.is_direct_write() && self.graphics.target != Target::DirectWriteOutline
++    }
++
+     /// Rounds the offset of a component as DirectWrite does it.
+     pub(crate) fn round_offset(&self, offset: Point<F26Dot6>) -> Point<F26Dot6> {
+         let target = self.graphics.target;
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+index 871a6d4354..7320fd03c2 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/mod.rs
+@@ -619,6 +619,9 @@ impl<'a> FreeTypeScaler<'a> {
+             self.dropout_control,
+         );
+         outline.keeps_halves = self.hinter.is_some_and(HintInstance::is_direct_write);
++        outline.drops_points_on_corners = self
++            .hinter
++            .is_some_and(HintInstance::is_drawn_by_direct_write);
+         Ok(outline)
+     }
+ }
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
+index bba7715f9e..d4c9f3ff5d 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/glyf/outline.rs
+@@ -115,9 +115,10 @@ where
+     pub hdmx_width: Option<u8>,
+     pub dropout_control: DropoutControl,
+     /// True for the path that DirectWrite makes: it keeps the halves of the
+-    /// points between two curve points, which FreeType rounds, and has no curve
+-    /// points that lie on the corner beside them.
++    /// points between two curve points, which FreeType rounds.
+     pub keeps_halves: bool,
++    /// True if it has no curve points that lie on the corner beside them.
++    pub drops_points_on_corners: bool,
+ }
+ 
+ impl<'a, C> ScaledOutline<'a, C>
+@@ -146,6 +147,7 @@ where
+             hdmx_width,
+             dropout_control,
+             keeps_halves: false,
++            drops_points_on_corners: false,
+         }
+     }
+ 
+@@ -177,10 +179,11 @@ where
+                 let points = self.points.get(range.clone()).ok_or(DrawError::Malformed)?;
+                 let flags = self.flags.get(range).ok_or(DrawError::Malformed)?;
+                 let on_corner = |i: usize| {
+-                    [i + points.len() - 1, i + 1].iter().any(|other| {
+-                        let other = other % points.len();
+-                        flags[other].is_on_curve() && points[other] == points[i]
+-                    })
++                    self.drops_points_on_corners
++                        && [i + points.len() - 1, i + 1].iter().any(|other| {
++                            let other = other % points.len();
++                            flags[other].is_on_curve() && points[other] == points[i]
++                        })
+                 };
+                 let contour: Vec<_> = (0..points.len())
+                     .filter(|&i| flags[i].is_on_curve() || !on_corner(i))
+diff --git a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
+index c0bf535b8a..1368652e2f 100644
+--- a/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
++++ b/third_party/rust/chromium_crates_io/vendor/skrifa-v0_50/src/outline/hint.rs
+@@ -95,9 +95,10 @@ pub enum Target {
+     ///
+     /// Corresponds to `FT_LOAD_TARGET_MONO` in FreeType.
+     Mono,
+-    /// Hinting as DirectWrite does it for black and white text, and for the
+-    /// outlines that it hands out.
++    /// Hinting as DirectWrite does it for black and white text.
+     DirectWriteMono,
++    /// The same for the outlines that it hands out.
++    DirectWriteOutline,
+     /// Hinting style that is suitable for anti-aliased rasterization.
+     ///
+     /// Corresponds to the non-monochrome load targets in FreeType. See
+@@ -552,7 +553,8 @@ impl Target {
+     }
+ 
+     pub(crate) fn is_direct_write(&self) -> bool {
+-        *self == Self::DirectWriteMono || self.is_direct_write_smooth()
++        matches!(self, Self::DirectWriteMono | Self::DirectWriteOutline)
++            || self.is_direct_write_smooth()
+     }
+ 
+     pub(crate) fn is_direct_write_smooth(&self) -> bool {
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+index 244d24d4ea..defdb2a1fa 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
++++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
+@@ -17,6 +17,7 @@
+ #include "include/core/SkStream.h"
+ #include "include/effects/SkGradient.h"
+ #include "include/private/SkMutex.h"
++#include "include/private/SkOnce.h"
+ #include "src/codec/SkCodecPriv.h"
+ #include "src/core/SkFontDescriptor.h"
+ #include "src/core/SkFontPriv.h"
+@@ -1851,7 +1852,8 @@ public:
+                                           fSimulatedBold > 0, fSimulatedOblique);
+                 fHintingInstance = this->directWriteHints(
+                         fDirectWrite.fHintSize, !fDirectWrite.fBitmaps && !fDirectWrite.fBlack,
+-                        fDirectWrite.fBoldOutline, fDirectWrite.fLetterSize, fGlyphMatrix);
++                        /*forPaths=*/false, fDirectWrite.fBoldOutline,
++                        fDirectWrite.fLetterSize, fGlyphMatrix);
+             } else if (!fExactOutlines) {
+                 fHintingInstance = fontations_ffi::make_mono_hinting_instance(
+                         *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
+@@ -2217,6 +2219,7 @@ protected:
+                 if (!fRemainingMatrix.isIdentity()) {
+                     boundsRect = fRemainingMatrix.mapRect(boundsRect);
+                 }
++                boundsRect.offset(this->layersOffset(glyph));
+ 
+                 boundsRect.roundOut(&mx.bounds);
+ 
+@@ -2225,10 +2228,9 @@ protected:
+                 if (upem == 0) {
+                     mx.bounds = SkRect::MakeEmpty();
+                 } else {
+-                    SkMatrix fullTransform = fRec.getSingleMatrix();
+-                    fullTransform.preScale(1.f / upem, 1.f / upem);
+-
+-                    sk_fontations::BoundsPainter boundsPainter(*this, fullTransform, upem);
++                    const uint16_t units = this->layerUnits(!has_colrv1_glyph);
++                    sk_fontations::BoundsPainter boundsPainter(
++                            *this, this->layersMatrix(glyph, units), units);
+                     bool result = fontations_ffi::draw_colr_glyph(*fBridgeFontRef,
+                                                                   *fBridgeNormalizedCoords,
+                                                                   glyph.getGlyphID(),
+@@ -2807,25 +2809,27 @@ protected:
+ 
+     // Runs the programs of the font for a size as DirectWrite does it.
+     rust::Box<fontations_ffi::BridgeHintingInstance> directWriteHints(float size, bool clearType,
+-                                                                      int bold, float textSize,
++                                                                      bool forPaths, int bold,
++                                                                      float textSize,
+                                                                       const SkMatrix& m) const {
+         return fontations_ffi::make_direct_write_hinting_instance(
+-                *fOutlines, size, *fBridgeNormalizedCoords, clearType, fDirectWrite.fRows > 1,
+-                fDirectWrite.fSnaps, bold, textSize,
++                *fOutlines, size, *fBridgeNormalizedCoords, clearType, forPaths,
++                fDirectWrite.fRows > 1, fDirectWrite.fSnaps, bold, textSize,
+                 {m.getScaleX(), -m.getSkewX(), -m.getSkewY(), m.getScaleY()});
+     }
+ 
+     // The outline that DirectWrite gives for a path, with the black and white hints of the size
+-    // where a unit of the font is a pixel.
++    // where a unit of the font is a pixel. A drawable of a color glyph asks from another thread.
+     std::optional<SkPath> designPath(SkGlyphID glyphId, float size) {
+-        if (!fDesignInstance) {
++        fDesignOnce([&] {
+             fDesignInstance =
+                     this->directWriteHints(fUnitsPerEm,
+-                                           false,
++                                           /*clearType=*/false,
++                                           /*forPaths=*/true,
+                                            fSimulatedBold > 0 ? simulated_bold(fUnitsPerEm) : 0,
+                                            fUnitsPerEm,
+                                            this->obliqueMatrix());
+-        }
++        });
+         fontations_ffi::BridgeScalerMetrics scalerMetrics;
+         const auto path =
+                 generatePathForGlyphId(glyphId, fUnitsPerEm, **fDesignInstance, scalerMetrics);
+@@ -2834,6 +2838,51 @@ protected:
+         return scaled ? std::optional(direct_write_path(*scaled)) : std::nullopt;
+     }
+ 
++    bool drawsAsDirectWrite() const {
++        return fLibrary == SkFontationsLibrary::kDirectWrite && fDirectWrite.fRenderSize > 0;
++    }
++
++    // How many units of the layers of a color glyph are an em. DirectWrite counts in ems. That is
++    // kept for flat layers, which have no other numbers than those of their outlines: Skia takes
++    // some of them for convex or not by the last bit of a point.
++    uint16_t layerUnits(bool flat) const {
++        return flat && this->drawsAsDirectWrite() ? 1 : static_cast<uint16_t>(fUnitsPerEm);
++    }
++
++    // The outline of a part of a color glyph. That of DirectWrite comes from the size of the text,
++    // as its other paths.
++    std::optional<SkPath> layerPath(SkGlyphID glyphId, uint16_t units) {
++        if (this->drawsAsDirectWrite()) {
++            const float scale = 1.0f / fDirectWrite.fRenderSize * units;
++            const auto path = this->designPath(glyphId, fDirectWrite.fRenderSize);
++            return path ? path->tryMakeScale(scale, scale) : std::nullopt;
++        }
++        fontations_ffi::BridgeScalerMetrics scalerMetrics;
++        return this->generatePathForGlyphId(
++                glyphId, units, *fontations_ffi::no_hinting_instance(), scalerMetrics);
++    }
++
++    // The part of the place of a color glyph between two pixels, which only the code for
++    // DirectWrite keeps.
++    SkVector layersOffset(const SkGlyph& glyph) const {
++        return this->drawsAsDirectWrite() && this->isSubpixel()
++                       ? SkVector{SkFixedToScalar(glyph.getSubXFixed()),
++                                  SkFixedToScalar(glyph.getSubYFixed())}
++                       : SkVector{0, 0};
++    }
++
++    // From the units of the layers of a color glyph to its place in pixels.
++    SkMatrix layersMatrix(const SkGlyph& glyph, uint16_t units) const {
++        SkMatrix matrix = fRec.getSingleMatrix();
++        float scale = 1.0f / units;
++        if (this->drawsAsDirectWrite()) {
++            matrix = fRemainingMatrix;
++            scale *= fDirectWrite.fRenderSize;
++        }
++        matrix.preScale(scale, scale);
++        return matrix.postTranslate(this->layersOffset(glyph).fX, this->layersOffset(glyph).fY);
++    }
++
+     SkMatrix placeOfPaths() const {
+         SkMatrix matrix = fRemainingMatrix;
+         if (fCoreTextEmoji) {
+@@ -2877,17 +2926,16 @@ protected:
+             return false;
+         }
+ 
+-        SkMatrix scalerMatrix = fRec.getSingleMatrix();
+         SkAutoCanvasRestore autoRestore(canvas, true /* doSave */);
+ 
+         // Scale down so that COLR operations can happen in glyph coordinates.
+-        SkMatrix upemToPpem = SkMatrix::Scale(1.f / upem, 1.f / upem);
+-        scalerMatrix.preConcat(upemToPpem);
+-        canvas->concat(scalerMatrix);
++        const uint16_t units =
++                this->layerUnits(glyph.extraBits() == ScalerContextBits::COLRv0);
++        canvas->concat(this->layersMatrix(glyph, units));
+         SkPaint defaultPaint;
+         defaultPaint.setColor(SK_ColorRED);
+         sk_fontations::ColorPainter colorPainter(*this, *canvas, fPalette, foregroundColor,
+-                                                 SkMask::kBW_Format != fRec.fMaskFormat, upem);
++                                                 SkMask::kBW_Format != fRec.fMaskFormat, units);
+         bool result = fontations_ffi::draw_colr_glyph(
+                 *fBridgeFontRef, *fBridgeNormalizedCoords, glyph.getGlyphID(), colorPainter);
+         return result;
+@@ -3005,6 +3053,7 @@ private:
+     const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
+     const SkSpan<const SkColor> fPalette;
+     rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
++    SkOnce fDesignOnce;
+     std::optional<rust::Box<fontations_ffi::BridgeHintingInstance>> fDesignInstance;
+     const SkFontationsLibrary fLibrary;
+     const float fUnitsPerEm;
+@@ -3030,6 +3079,7 @@ private:
+     rust::Vec<fontations_ffi::FfiPoint> fPathPoints;
+ 
+     friend class sk_fontations::ColorPainter;
++    friend class sk_fontations::BoundsPainter;
+ };
+ 
+ std::unique_ptr<SkStreamAsset> SkTypeface_Fontations::onOpenStream(int* ttcIndex) const {
+@@ -3416,17 +3466,16 @@ void ColorPainter::pop_transform() { fCanvas.restore(); }
+ 
+ void ColorPainter::push_clip_glyph(uint16_t glyph_id) {
+     fCanvas.save();
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                      *fontations_ffi::no_hinting_instance(),
+-                                                      scalerMetrics);
++    auto path = fScalerContext.layerPath(glyph_id, fUpem);
+     fCanvas.clipPath(path.has_value() ? *path : SkPath(), fAntialias);
+ }
+ 
+ void ColorPainter::push_clip_rectangle(float x_min, float y_min, float x_max, float y_max) {
+     fCanvas.save();
+     SkRect clipRect = SkRect::MakeLTRB(x_min, -y_min, x_max, -y_max);
+-    fCanvas.clipRect(clipRect, fAntialias);
++    // The code for DirectWrite cuts the box of the whole glyph, the first one, at whole pixels.
++    const bool whole = fScalerContext.drawsAsDirectWrite() && !std::exchange(fHasClip, true);
++    fCanvas.clipRect(clipRect, fAntialias && !whole);
+ }
+ 
+ void ColorPainter::pop_clip() { fCanvas.restore(); }
+@@ -3453,10 +3502,7 @@ void ColorPainter::fill_solid(uint16_t palette_index, float alpha) {
+ }
+ 
+ void ColorPainter::fill_glyph_solid(uint16_t glyph_id, uint16_t palette_index, float alpha) {
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    if (auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                          *fontations_ffi::no_hinting_instance(),
+-                                                          scalerMetrics)) {
++    if (auto path = fScalerContext.layerPath(glyph_id, fUpem)) {
+         SkPaint paint;
+         configure_solid_paint(palette_index, alpha, paint);
+         fCanvas.drawPath(*path, paint);
+@@ -3514,10 +3560,16 @@ void ColorPainter::fill_glyph_linear(uint16_t glyph_id,
+                                      const fontations_ffi::FillLinearParams& linear_params,
+                                      fontations_ffi::BridgeColorStops& bridge_stops,
+                                      uint8_t extend_mode) {
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    if (auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                          *fontations_ffi::no_hinting_instance(),
+-                                                          scalerMetrics)) {
++    // The code for DirectWrite knows only a clip for this.
++    if (fScalerContext.drawsAsDirectWrite()) {
++        this->push_clip_glyph(glyph_id);
++        this->push_transform(transform);
++        this->fill_linear(linear_params, bridge_stops, extend_mode);
++        this->pop_transform();
++        this->pop_clip();
++        return;
++    }
++    if (auto path = fScalerContext.layerPath(glyph_id, fUpem)) {
+         SkPaint paint;
+         SkMatrix paintTransform = SkMatrixFromFontationsTransform(transform);
+         configure_linear_paint(linear_params, bridge_stops, extend_mode, paint, &paintTransform);
+@@ -3666,10 +3718,16 @@ void ColorPainter::fill_glyph_radial(uint16_t glyph_id,
+                                      const fontations_ffi::FillRadialParams& fill_radial_params,
+                                      fontations_ffi::BridgeColorStops& bridge_stops,
+                                      uint8_t extend_mode) {
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    if (auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                          *fontations_ffi::no_hinting_instance(),
+-                                                          scalerMetrics)) {
++    // The code for DirectWrite knows only a clip for this.
++    if (fScalerContext.drawsAsDirectWrite()) {
++        this->push_clip_glyph(glyph_id);
++        this->push_transform(transform);
++        this->fill_radial(fill_radial_params, bridge_stops, extend_mode);
++        this->pop_transform();
++        this->pop_clip();
++        return;
++    }
++    if (auto path = fScalerContext.layerPath(glyph_id, fUpem)) {
+         SkPaint paint;
+         SkMatrix paintTransform = SkMatrixFromFontationsTransform(transform);
+         configure_radial_paint(fill_radial_params, bridge_stops, extend_mode, paint, &paintTransform);
+@@ -3726,10 +3784,16 @@ void ColorPainter::fill_glyph_sweep(uint16_t glyph_id,
+                                     const fontations_ffi::FillSweepParams& sweep_params,
+                                     fontations_ffi::BridgeColorStops& bridge_stops,
+                                     uint8_t extend_mode) {
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    if (auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                          *fontations_ffi::no_hinting_instance(),
+-                                                          scalerMetrics)) {
++    // The code for DirectWrite knows only a clip for this.
++    if (fScalerContext.drawsAsDirectWrite()) {
++        this->push_clip_glyph(glyph_id);
++        this->push_transform(transform);
++        this->fill_sweep(sweep_params, bridge_stops, extend_mode);
++        this->pop_transform();
++        this->pop_clip();
++        return;
++    }
++    if (auto path = fScalerContext.layerPath(glyph_id, fUpem)) {
+         SkPaint paint;
+         SkMatrix paintTransform = SkMatrixFromFontationsTransform(transform);
+         configure_sweep_paint(sweep_params, bridge_stops, extend_mode, paint, &paintTransform);
+@@ -3766,10 +3830,7 @@ void BoundsPainter::pop_transform() {
+ }
+ 
+ void BoundsPainter::push_clip_glyph(uint16_t glyph_id) {
+-    fontations_ffi::BridgeScalerMetrics scalerMetrics;
+-    if (auto path = fScalerContext.generatePathForGlyphId(glyph_id, fUpem,
+-                                                          *fontations_ffi::no_hinting_instance(),
+-                                                          scalerMetrics)) {
++    if (auto path = fScalerContext.layerPath(glyph_id, fUpem)) {
+         if (auto newpath = path->tryMakeTransform(fMatrixStack.back())) {
+             fBounds.join(newpath->getBounds());
+         }
+diff --git a/third_party/skia/src/ports/SkTypeface_fontations_priv.h b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
+index 79acf163da..61b5677d55 100644
+--- a/third_party/skia/src/ports/SkTypeface_fontations_priv.h
++++ b/third_party/skia/src/ports/SkTypeface_fontations_priv.h
+@@ -126,6 +126,7 @@ private:
+     SkColor fForegroundColor;
+     bool fAntialias;
+     uint16_t fUpem;
++    bool fHasClip = false;
+ };
+ 
+ /** Tracks transforms and clips to compute a bounding box without drawing pixels. */
+diff --git a/third_party/skia/src/ports/fontations/src/ffi.rs b/third_party/skia/src/ports/fontations/src/ffi.rs
+index 853973663d..4dbf471634 100644
+--- a/third_party/skia/src/ports/fontations/src/ffi.rs
++++ b/third_party/skia/src/ports/fontations/src/ffi.rs
+@@ -249,12 +249,13 @@ pub mod ffi {
+             autohinting_control: AutoHintingControl,
+         ) -> Box<BridgeHintingInstance>;
+         /// Hints as DirectWrite does in the mode NATURAL_SYMMETRIC, GDI_CLASSIC or NATURAL, or
+-        /// without ClearType.
++        /// without ClearType, for the letters that it draws or for paths.
+         fn make_direct_write_hinting_instance(
+             outlines: &BridgeOutlineCollection,
+             size: f32,
+             coords: &BridgeNormalizedCoords,
+             clear_type: bool,
++            for_paths: bool,
+             symmetric: bool,
+             gdi: bool,
+             bold: i32,
+diff --git a/third_party/skia/src/ports/fontations/src/hinting.rs b/third_party/skia/src/ports/fontations/src/hinting.rs
+index 01d88551b0..c7fc85a0d0 100644
+--- a/third_party/skia/src/ports/fontations/src/hinting.rs
++++ b/third_party/skia/src/ports/fontations/src/hinting.rs
+@@ -116,6 +116,7 @@ pub fn make_direct_write_hinting_instance(
+     size: f32,
+     coords: &BridgeNormalizedCoords,
+     clear_type: bool,
++    for_paths: bool,
+     symmetric: bool,
+     gdi: bool,
+     bold: i32,
+@@ -139,6 +140,8 @@ pub fn make_direct_write_hinting_instance(
+                         symmetric_rendering: symmetric,
+                         preserve_linear_metrics: !gdi,
+                     }
++                } else if for_paths {
++                    Target::DirectWriteOutline
+                 } else {
+                     Target::DirectWriteMono
+                 },

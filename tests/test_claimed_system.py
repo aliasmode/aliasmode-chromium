@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import shutil
 import struct
@@ -426,6 +427,17 @@ def test_a_page_reads_the_claimed_system(opened, record):
     assert record["light"] and {k: record[k] for k in SYSTEMS[system]} == SYSTEMS[system]
 
 
+def test_a_date_before_1601_is_zeros_only_on_windows(opened, record):
+    system, page = opened
+    for year in ("1500", "1700"):
+        page.route(f"**/{year}.html", lambda route, _, year=year: route.fulfill(
+            headers={"last-modified": f"Mon, 01 Jan {year} 12:00:00 GMT"}, content_type="text/html", body="x"))
+        page.goto(f"{page.url.rsplit('/', 1)[0]}/{year}.html")
+        record[year] = page.evaluate("document.lastModified.slice(0, -9)")
+    assert record["1500"] == ("00/00/0000" if system == "windows" else "01/01/1500")
+    assert record["1700"] == "01/01/1700"
+
+
 def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
     system, page = opened
     record["bars"] = bars = page.evaluate(BARS, [None, 0])
@@ -498,6 +510,31 @@ def test_the_messages_have_the_region_and_the_marks_of_the_claimed_system(server
     assert "14:05" in british[0]
     assert (" 14:05 " if system == "linux" else " 2:05 ") in australian[0]  # the interface is British in both; Chrome on Linux knows no region
     assert [text.startswith(chr(0x200F)) for text in egyptian] == 3 * [system == "linux"]
+
+
+def test_a_number_in_a_text_is_read_as_on_the_claimed_system(opened, record):
+    """The C library of Windows reads a few numbers differently from the ones of macOS and Linux."""
+    system, page = opened
+    half = "1.00000000000000011102230246251565404236316680908203125"  # the point between 1 and the next number
+    expected = {
+        " 12.5abc": ([12, 12.5], [12, 12.5]),
+        "4294967298": ([2, 4294967298], [2147483647, 4294967298]),
+        "0." + 6000 * "0" + "1e6001": ([0, 1], [0, math.inf]),
+        half + 800 * "0" + "1": ([1, 1.0000000000000002], [1, 1]),
+        "0x1.fffffffffffffp-1023": ([0, 2.2250738585072014e-308], [0, 0]),
+    }
+    record["numbers"] = numbers = page.evaluate("""async (texts) => {
+        const canvas = document.createElement("canvas"), numbers = [];
+        canvas.getContext("2d");
+        for (const text of texts) {
+            const [track] = canvas.captureStream().getVideoTracks();
+            await track.applyConstraints({mandatory: {maxWidth: text, maxAspectRatio: text}});
+            const {width, aspectRatio} = track.getConstraints();
+            numbers.push([width.max, aspectRatio.max]);
+        }
+        return numbers;
+    }""", list(expected))
+    assert numbers == [pair[system == "windows"] for pair in expected.values()]
 
 
 def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
@@ -741,6 +778,15 @@ def test_the_first_window_fills_the_claimed_work_area(server, binary, record):
     screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
     assert [screen[name] for name in ("outerWidth", "outerHeight", "innerWidth")] == [
         screen[name] for name in ("availWidth", "availHeight", "availWidth")]
+
+
+@pytest.mark.skipif(HOST != "linux", reason="the browser draws the border of its window only there")
+def test_a_window_as_large_as_its_display_has_a_frame(server, binary, record):
+    """It is not maximized. A window manager that tiles makes such windows."""
+    launch = harness.Launch("windows", "42", headed=True, args=[
+        "--fingerprint-screen-width=3840", "--fingerprint-screen-height=2160", "--window-size=3840,2160"])
+    screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
+    assert screen["outerWidth"] - screen["innerWidth"] == 16
 
 
 def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
