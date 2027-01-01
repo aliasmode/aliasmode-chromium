@@ -89,6 +89,8 @@ STOCK_LAYERS = {
     "33px C outlined": "8b007175",
     "300px BC": "6d668d15",
 }
+# The system draws the layers itself: stock Chrome on Windows Server 2022, with its older DirectWrite.
+SERVER_2022_LAYERS = {"12px AB": "71f27966", "24px AB": "44e7d998"}
 # Stock Chrome 160 on each system: the height of a line, the height and the place of its word, for a font of 100 px with a
 # height that no `long` of 32 bits, or of 64 bits, can hold.
 STOCK_HUGE = {
@@ -171,7 +173,8 @@ def test_a_word_has_the_pixels_of_windows(server, binary, record, full_hinting):
 
 def test_layers_and_paths_of_letters_have_the_pixels_of_windows(server, binary, record, full_hinting):
     record.update(_read(server, binary, "windows"))
-    assert record["layers"] == STOCK_LAYERS
+    older = sys.platform == "win32" and sys.getwindowsversion().build < 22000
+    assert record["layers"] == STOCK_LAYERS | (SERVER_2022_LAYERS if older else {})
 
 
 @pytest.mark.parametrize("system", ["windows", "macos", "linux"])
