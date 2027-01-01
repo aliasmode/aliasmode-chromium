@@ -5,12 +5,7 @@
 // What a shader of WebGL and one of WebGPU compute, for test_shader_cache.py.
 (async () => {
   const seen = {};
-  let gl;
-  // A busy computer can refuse the first contexts.
-  for (let i = 0; !gl && i < 20; i++) {
-    gl = document.createElement("canvas").getContext("webgl2");
-    if (!gl) await new Promise((resolve) => setTimeout(resolve, 250));
-  }
+  const gl = document.createElement("canvas").getContext("webgl2");
   if (gl) {
     const program = gl.createProgram();
     for (const [kind, text] of [[gl.VERTEX_SHADER, `#version 300 es
