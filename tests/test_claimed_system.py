@@ -427,6 +427,17 @@ def test_a_page_reads_the_claimed_system(opened, record):
     assert record["light"] and {k: record[k] for k in SYSTEMS[system]} == SYSTEMS[system]
 
 
+def test_a_date_before_1601_is_zeros_only_on_windows(opened, record):
+    system, page = opened
+    for year in ("1500", "1700"):
+        page.route(f"**/{year}.html", lambda route, _, year=year: route.fulfill(
+            headers={"last-modified": f"Mon, 01 Jan {year} 12:00:00 GMT"}, content_type="text/html", body="x"))
+        page.goto(f"{page.url.rsplit('/', 1)[0]}/{year}.html")
+        record[year] = page.evaluate("document.lastModified.slice(0, -9)")
+    assert record["1500"] == ("00/00/0000" if system == "windows" else "01/01/1500")
+    assert record["1700"] == "01/01/1700"
+
+
 def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
     system, page = opened
     record["bars"] = bars = page.evaluate(BARS, [None, 0])

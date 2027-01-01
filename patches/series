@@ -290,3 +290,5 @@
 0305-paint-a-spelling-error-has-the-line-of-the-claimed-system.patch
 0306-text-a-profile-hyphenates-like-the-claimed-system.patch
 0307-media-a-number-in-a-text-is-read-as-on-the-claimed-system.patch
+0308-fonts-the-emoji-of-a-windows-profile-have-the-pixels-of-directwrite.patch
+0309-fonts-huge-heights-of-a-font-are-rounded-as-on-the-claimed-system.patch
