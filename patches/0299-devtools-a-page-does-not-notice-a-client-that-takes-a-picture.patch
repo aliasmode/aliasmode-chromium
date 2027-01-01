@@ -16,8 +16,8 @@ pixel larger.
 With Target.setAutoAttach, which a client needs to follow new tabs, a new window
 waits for the client, and all pages of the process are paused. The page that opened
 it lost blur and visibilitychange, and right after window.open() it already read
-"hidden". These changes now wait until the pages go on, as they do when the script
-of a page is still running.
+"hidden" and document.hasFocus() false. These changes now wait until the pages go
+on, as they do when the script of a page is still running.
 
 diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
 index 518e9cbea5..0fd327f947 100644
@@ -315,10 +315,28 @@ index f4f551ef21..f049e52eb3 100644
  
      // For android.webkit.WebSettings.setUseWideViewport()
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-index 35a4611b00..3c54734e04 100644
+index 35a4611b00..2233e9b7df 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-@@ -2131,6 +2131,17 @@ void WebFrameWidgetImpl::FocusChanged(mojom::blink::FocusState focus_state) {
+@@ -1119,6 +1119,17 @@ gfx::Size WebFrameWidgetImpl::DIPsToCeiledBlinkSpace(const gfx::Size& size) {
+ }
+ 
+ void WebFrameWidgetImpl::SetActive(bool active) {
++  if (WebDevToolsAgentImpl::HoldsPages()) {
++    // Apostate: as in FocusChanged(). document.hasFocus() reads this too.
++    WebDevToolsAgentImpl::RunWhenPagesGoOn(BindOnce(
++        [](WebFrameWidgetImpl* widget, bool active) {
++          if (widget && widget->local_root_) {
++            widget->SetActive(active);
++          }
++        },
++        WrapWeakPersistent(this), active));
++    return;
++  }
+   View()->SetIsActive(active);
+ }
+ 
+@@ -2131,6 +2142,17 @@ void WebFrameWidgetImpl::FocusChanged(mojom::blink::FocusState focus_state) {
    // these maybe should goto the local root so that the rest of input messages
    // sent to those are preserved in order.
    DCHECK(ForMainFrame());
@@ -336,7 +354,7 @@ index 35a4611b00..3c54734e04 100644
    View()->SetIsActive(focus_state == mojom::blink::FocusState::kFocused ||
                        focus_state ==
                            mojom::blink::FocusState::kNotFocusedAndActive);
-@@ -2726,10 +2737,8 @@ void WebFrameWidgetImpl::EnableDeviceEmulation(
+@@ -2726,10 +2748,8 @@ void WebFrameWidgetImpl::EnableDeviceEmulation(
      return;
    }
    if (!device_emulator_) {
@@ -348,7 +366,7 @@ index 35a4611b00..3c54734e04 100644
          widget_base_->VisibleViewportSize(), widget_base_->WidgetScreenRect(),
          widget_base_->WindowScreenRect());
    }
-@@ -5827,14 +5836,14 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
+@@ -5827,14 +5847,14 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
  
  void WebFrameWidgetImpl::SetScreenInfoAndSize(
      const display::ScreenInfos& screen_infos,
