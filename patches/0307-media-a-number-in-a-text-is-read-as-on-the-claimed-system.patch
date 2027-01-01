@@ -1,0 +1,221 @@
+Subject: [PATCH] media: a number in a text is read as on the claimed system
+
+The old names of the constraints of a media track, such as `maxWidth`, take their
+numbers as text, and Chrome gives that text to the C library. The one of Windows
+reads a few texts differently from the ones of macOS and Linux:
+
+- its `long` has 32 bits, so 4294967297 becomes 2147483647 and not 1;
+- it gives up at an exponent beyond 5200, whatever the digits before it say;
+- it drops every digit after the 768th, also when that decides the rounding;
+- it loses the exponent of a hexadecimal number that is rounded up to the
+  smallest normal one.
+
+`getConstraints()` of a captured canvas shows the result without a permission.
+A profile reads such a text as its claimed system when that is on the other side
+of this difference.
+
+diff --git a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
+index d3d11f3..2797f8c 100644
+--- a/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
++++ b/third_party/blink/renderer/modules/mediastream/media_constraints_impl.cc
+@@ -30,7 +30,20 @@
+ 
+ #include "third_party/blink/renderer/modules/mediastream/media_constraints_impl.h"
+ 
++#include <algorithm>
++#include <bit>
++#include <cmath>
++#include <cstdlib>
++#include <limits>
++#include <string>
++#include <string_view>
++
++#include "base/apostate/profile.h"
+ #include "base/notreached.h"
++#include "base/numerics/safe_conversions.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/platform/web_string.h"
+ #include "third_party/blink/renderer/bindings/core/v8/dictionary.h"
+@@ -168,6 +181,149 @@ static bool ToBoolean(const String& as_string) {
+   // https://crbug.com/576582
+ }
+ 
++constexpr bool kOnWindows = BUILDFLAG(IS_WIN);
++
++// Apostate: whether the numbers of this profile are the ones of Windows' C
++// library.
++bool ReadsNumbersAsWindows() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile && profile->ua_platform()
++             ? *profile->ua_platform() == "Windows"
++             : kOnWindows;
++}
++
++std::string_view WithoutSpaces(std::string_view text) {
++  return base::TrimString(text, " \t\n\v\f\r", base::TRIM_LEADING);
++}
++
++// `atoi()`. It goes through a `long`, which has 32 bits on Windows.
++int TextToInt(const String& value) {
++  const std::string text = value.Utf8();
++  int64_t number = 0;
++  base::StringToInt64(WithoutSpaces(text), &number);
++  return ReadsNumbersAsWindows() ? base::saturated_cast<int>(number)
++                                 : static_cast<int>(number);
++}
++
++// The number 0.<digits> * 16 * 2^`exponent`, with `digits` in base 16.
++double HexToDouble(std::string_view digits, int64_t exponent, bool as_windows) {
++  constexpr int kBits = std::numeric_limits<double>::digits;
++  constexpr int kSmallestExponent = -1074;
++  uint64_t mantissa = 0;
++  while (!digits.empty() && mantissa < (uint64_t{1} << kBits)) {
++    mantissa = mantissa * 16 + base::HexDigitToInt(digits.front());
++    digits.remove_prefix(1);
++    exponent -= 4;
++  }
++  const int length = std::bit_width(mantissa);
++  const int64_t dropped =
++      std::max<int64_t>(length - kBits, kSmallestExponent - exponent);
++  if (dropped > length) {
++    return 0;
++  }
++  if (dropped > 0) {
++    const uint64_t half = uint64_t{1} << (dropped - 1);
++    const uint64_t rest = mantissa & (2 * half - 1);
++    mantissa >>= dropped;
++    exponent += dropped;
++    if (rest > half || (rest == half && (!digits.empty() || mantissa & 1))) {
++      ++mantissa;
++      // Windows forgets the exponent of a number that grows to a normal one.
++      if (as_windows && dropped > length - kBits &&
++          mantissa == uint64_t{1} << (kBits - 1)) {
++        return std::bit_cast<double>(static_cast<uint64_t>(length - kBits)
++                                     << (kBits - 1));
++      }
++    }
++  }
++  return std::ldexp(static_cast<double>(mantissa), static_cast<int>(exponent));
++}
++
++// `atof()`.
++double TextToDouble(const String& value) {
++  const std::string text = value.Utf8();
++  const bool as_windows = ReadsNumbersAsWindows();
++  std::string_view rest = WithoutSpaces(text);
++  const bool negative = rest.starts_with('-');
++  if (negative || rest.starts_with('+')) {
++    rest.remove_prefix(1);
++  }
++  // The systems agree about everything that does not begin with a digit.
++  if (as_windows == kOnWindows ||
++      !std::ranges::any_of(rest.substr(rest.starts_with('.') ? 1 : 0, 1),
++                           &base::IsAsciiDigit<char>)) {
++    return atof(text.c_str());
++  }
++  const bool hex =
++      base::StartsWith(rest, "0x", base::CompareCase::INSENSITIVE_ASCII);
++  if (hex) {
++    rest.remove_prefix(2);
++  }
++
++  // The number is 0.<digits> times the base to the power of `exponent`.
++  std::string digits;
++  int64_t exponent = 0;
++  bool in_fraction = false;
++  for (; !rest.empty(); rest.remove_prefix(1)) {
++    const char c = rest.front();
++    if (c == '.' && !in_fraction) {
++      in_fraction = true;
++    } else if (!(hex ? base::IsHexDigit(c) : base::IsAsciiDigit(c))) {
++      break;
++    } else if (c == '0' && digits.empty()) {
++      exponent -= in_fraction;
++    } else {
++      digits.push_back(c);
++      exponent += !in_fraction;
++    }
++  }
++  int64_t written = 0;
++  if (!rest.empty() && base::ToLowerASCII(rest.front()) == (hex ? 'p' : 'e')) {
++    rest.remove_prefix(1);
++    const bool down = rest.starts_with('-');
++    if (down || rest.starts_with('+')) {
++      rest.remove_prefix(1);
++    }
++    constexpr int64_t kFarAway = 1'000'000'000'000;
++    for (; !rest.empty() && base::IsAsciiDigit(rest.front());
++         rest.remove_prefix(1)) {
++      written = std::min(written * 10 + (rest.front() - '0'), kFarAway);
++    }
++    written = down ? -written : written;
++  }
++  exponent = written + exponent * (hex ? 4 : 1);
++
++  // No point between two numbers needs more than 767 digits. Another system
++  // than Windows also asks whether there is anything behind them.
++  constexpr size_t kDigits = 768;
++  if (as_windows && digits.size() > kDigits) {
++    digits.resize(kDigits);
++  }
++  digits.erase(digits.find_last_not_of('0') + 1);
++  if (digits.size() > kDigits) {
++    digits.resize(kDigits);
++    digits.back() = '1';
++  }
++
++  constexpr int64_t kFarthest = 5200;
++  if (as_windows && std::abs(written) > kFarthest) {
++    exponent = written;
++  }
++  double number;
++  if (digits.empty() || exponent < -kFarthest) {
++    number = 0;
++  } else if (exponent > kFarthest) {
++    number = std::numeric_limits<double>::infinity();
++  } else if (hex) {
++    number = HexToDouble(digits, exponent, as_windows);
++  } else {
++    number =
++        atof(base::StrCat({"0.", digits, "e", base::NumberToString(exponent)})
++                 .c_str());
++  }
++  return negative ? -number : number;
++}
++
+ static void ParseOldStyleNames(
+     ExecutionContext* context,
+     const Vector<NameValueStringConstraint>& old_names,
+@@ -177,21 +333,21 @@ static void ParseOldStyleNames(
+   }
+   for (const NameValueStringConstraint& constraint : old_names) {
+     if (constraint.name_ == kMinAspectRatio) {
+-      result.aspect_ratio.SetMin(atof(constraint.value_.Utf8().c_str()));
++      result.aspect_ratio.SetMin(TextToDouble(constraint.value_));
+     } else if (constraint.name_ == kMaxAspectRatio) {
+-      result.aspect_ratio.SetMax(atof(constraint.value_.Utf8().c_str()));
++      result.aspect_ratio.SetMax(TextToDouble(constraint.value_));
+     } else if (constraint.name_ == kMaxWidth) {
+-      result.width.SetMax(atoi(constraint.value_.Utf8().c_str()));
++      result.width.SetMax(TextToInt(constraint.value_));
+     } else if (constraint.name_ == kMinWidth) {
+-      result.width.SetMin(atoi(constraint.value_.Utf8().c_str()));
++      result.width.SetMin(TextToInt(constraint.value_));
+     } else if (constraint.name_ == kMaxHeight) {
+-      result.height.SetMax(atoi(constraint.value_.Utf8().c_str()));
++      result.height.SetMax(TextToInt(constraint.value_));
+     } else if (constraint.name_ == kMinHeight) {
+-      result.height.SetMin(atoi(constraint.value_.Utf8().c_str()));
++      result.height.SetMin(TextToInt(constraint.value_));
+     } else if (constraint.name_ == kMinFrameRate) {
+-      result.frame_rate.SetMin(atof(constraint.value_.Utf8().c_str()));
++      result.frame_rate.SetMin(TextToDouble(constraint.value_));
+     } else if (constraint.name_ == kMaxFrameRate) {
+-      result.frame_rate.SetMax(atof(constraint.value_.Utf8().c_str()));
++      result.frame_rate.SetMax(TextToDouble(constraint.value_));
+     } else if (constraint.name_ == kEchoCancellation) {
+       result.echo_cancellation.SetExactBoolean(ToBoolean(constraint.value_));
+     } else if (constraint.name_ == kMediaStreamSource) {
