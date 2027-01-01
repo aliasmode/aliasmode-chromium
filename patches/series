@@ -286,3 +286,4 @@
 0301-pdf-a-document-has-the-zone-of-the-profile.patch
 0302-profile-files-and-the-clipboard-are-those-of-the-claimed-system.patch
 0303-gpu-the-compiled-metal-shaders-of-a-profile-have-a-folder-of-their-own.patch
+0304-gpu-the-compiled-direct3d-shaders-of-a-profile-are-its-own.patch

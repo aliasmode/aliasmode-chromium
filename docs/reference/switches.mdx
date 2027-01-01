@@ -405,16 +405,18 @@ Gives a macOS persona on Linux or Windows the fonts of macOS from a folder, and 
 - The persona's list still decides which families a page sees.
 - A Mac and the other personas ignore the switch.
 
-## Compiled shaders on a Mac
+## Compiled shaders
 
 ### `--aliasmode-shader-cache`
 
-Keeps the shaders that Metal compiled for this profile in a folder of the profile. macOS keeps them in one folder for all profiles of the browser, and a page can time whether a shader is ready there, so a page in one profile can leave a mark that a page in another profile reads.
+Keeps the shaders that the graphics driver compiled for this profile apart from those of the other profiles. The driver keeps them for all programs of a user, and a page can time whether a shader is ready, so a page in one profile can leave a mark that a page in another profile reads.
 
-- **Value.** The name of a folder, without a slash, such as `--aliasmode-shader-cache=profile-7`. The browser makes a folder of this name in each of the folders that `getconf DARWIN_USER_CACHE_DIR`, `getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_DIR` print. Give a profile the same name at every start, and delete the three folders with the profile.
-- **Default.** None. Without the switch the profiles share the folder, as in stock Chrome.
+- **Value.** A name without a slash, such as `--aliasmode-shader-cache=profile-7`. Give a profile the same name at every start.
+- **macOS.** Metal keeps the shaders in a folder of this name. The browser makes one in each of the folders that `getconf DARWIN_USER_CACHE_DIR`, `getconf DARWIN_USER_TEMP_DIR` and `getconf DARWIN_USER_DIR` print. Delete the three folders with the profile.
+- **Windows.** The browser writes a number made of the name into the code of each shader for Direct3D 11 and 12, where it changes no instruction. The driver finds a compiled shader by its code.
+- **Linux.** The switch does nothing. The drivers take a folder from the environment: `MESA_SHADER_CACHE_DIR` for Mesa and `__GL_SHADER_DISK_CACHE_PATH` for NVIDIA.
+- **Default.** None. Without the switch the profiles share the compiled shaders, as in stock Chrome.
 - Only the first start of a profile compiles the shaders of the browser again.
-- On Linux the drivers take a folder from the environment: `MESA_SHADER_CACHE_DIR` for Mesa and `__GL_SHADER_DISK_CACHE_PATH` for NVIDIA. Windows and Linux ignore the switch.
 
 ## Precedence
 
