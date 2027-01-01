@@ -27,13 +27,14 @@ ask().then((estimate) => fetch(`/result${location.search}`, {method: "POST", bod
 def test_the_size_of_the_disk_is_the_profiles_own(server, binary, record, tmp_path):
     def disk(seed, system=None):
         answer = harness.read_page(server, binary, "disk.html", [f"--fingerprint={seed}", *([f"--fingerprint-platform={system}"] if system else [])], timeout=240)
-        assert (answer["above"], answer["far"]) == (full, "QuotaExceededError"), (seed, system, answer)
-        return answer["fits"] / 0.6
+        size = answer["fits"] / 0.6
+        full = windows and system != "macos" and not any(0 <= disk - size < 2600 * MIB for disk in (computer.total, *DISKS))  # the free space ends before the 60% of a site
+        assert (answer["above"], answer["far"]) == ("InvalidStateError" if full else "QuotaExceededError", "QuotaExceededError"), (seed, system, answer)
+        return size
 
     computer = shutil.disk_usage(tmp_path)
     windows = sys.platform == "win32"
     slack = 0.02 * computer.free if windows else MIB  # Windows takes the space of a file at once, and other programs write too
-    full = "InvalidStateError" if windows and computer.free < 0.6 * computer.total else "QuotaExceededError"  # the disk is full before the limit of a site
     own, first, again, second, mac = record["disks"] = [disk(*of) for of in (("host",), (41, "windows"), (41, "windows"), (42, "windows"), (41, "macos"))]
     assert abs(own - min(computer.total, computer.free / 0.6 if windows else computer.total)) < slack
     assert abs(first - again) < slack
@@ -56,7 +57,7 @@ def test_the_free_space_is_the_profiles_own(server, binary, record, tmp_path):
 
     computer = shutil.disk_usage(tmp_path)
     free = record["free"] = computer.free
-    own, first, again, second = record["left"] = [left(seed) for seed in ("host", 41, 41, 42)]
+    own, first, again, second = record["left"] = [left(seed) for seed in ("host", 41, 41, 43)]  # both have a disk of 1 TB
     slack = 0.02 * free  # other programs write too
     least = 0.4 * free * min(1, min(DISKS.values()) / computer.total)
     assert abs(own - free) < slack
