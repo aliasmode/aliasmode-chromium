@@ -780,6 +780,15 @@ def test_the_first_window_fills_the_claimed_work_area(server, binary, record):
         screen[name] for name in ("availWidth", "availHeight", "availWidth")]
 
 
+@pytest.mark.skipif(HOST != "linux", reason="the browser draws the border of its window only there")
+def test_a_window_as_large_as_its_display_has_a_frame(server, binary, record):
+    """It is not maximized. A window manager that tiles makes such windows."""
+    launch = harness.Launch("windows", "42", headed=True, args=[
+        "--fingerprint-screen-width=3840", "--fingerprint-screen-height=2160", "--window-size=3840,2160"])
+    screen = record["screen"] = harness.run_probe(server, binary, launch).values["page"]["screen"]
+    assert screen["outerWidth"] - screen["innerWidth"] == 16
+
+
 def test_a_picture_in_picture_window_fits_the_claimed_computer(opened, record):
     """Its page gets the size that it asks for, the next one the size of the last, and no window more than a quarter of the screen (0253)."""
     system, page = opened

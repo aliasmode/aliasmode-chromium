@@ -332,7 +332,7 @@ index 2765c34..8b9ce05 100644
  }
  
 diff --git a/ui/display/display_util.cc b/ui/display/display_util.cc
-index 2e0cc52..3edba87 100644
+index 2e0cc52..ffef524 100644
 --- a/ui/display/display_util.cc
 +++ b/ui/display/display_util.cc
 @@ -4,7 +4,11 @@
@@ -376,7 +376,7 @@ index 2e0cc52..3edba87 100644
  // static
  std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
      const Display& display,
-@@ -70,6 +96,103 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
+@@ -70,6 +96,104 @@ std::optional<gfx::Rect> DisplayUtil::GetProfileWorkArea(
                     *profile.screen_avail_height());
  }
  
@@ -436,8 +436,9 @@ index 2e0cc52..3edba87 100644
 +  ScreenInfo screen_info;
 +  DisplayToScreenInfo(&screen_info, display);
 +  const bool to_windows = claimed == "Windows";
-+  // Maximized. On macOS and Linux a popup keeps its title bar then.
-+  if (window == display.work_area() && (to_windows || !title_bar)) {
++  // Maximized, so without a border. On macOS and Linux a popup keeps its title
++  // bar then.
++  if (window == display.work_area() && !border && (to_windows || !title_bar)) {
 +    return gfx::Insets();
 +  }
 +  // The first window of a Windows profile has the size of the claimed work area
