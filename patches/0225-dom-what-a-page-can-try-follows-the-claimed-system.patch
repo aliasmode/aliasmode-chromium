@@ -15,16 +15,17 @@ on. They now follow the platform the profile claims, on every host:
   another text colour there.
 - A thin scroll bar is 11 px wide on macOS and 10 px elsewhere. On macOS a
   bar has no buttons, a line at each side and a lighter, round thumb. A page
-  sees it in an SVG image on a canvas. On a Mac, a profile of another system
-  still has the picture of the Mac.
+  sees it in an SVG image on a canvas. The arrows of Windows 11 come from a
+  font that the other systems do not have, also when the computer has it.
 - Text editing: moving by a word stops behind the space on Windows, a
   double click there also takes the space, and macOS has its own rules for
   growing a selection, for bold text and for deleting a word.
 - Chrome on Linux has no AAC encoder for WebCodecs and MediaRecorder, and on
   Windows the one of WebCodecs takes four bitrates only. A macOS profile on
   Windows takes the others too, and gets the next one that Windows has.
-- Windows sends contextmenu when the right button goes up, the others when
-  it goes down. A click with Control still opens the menu on a Mac.
+- Windows sends contextmenu when the right button or the menu key goes up,
+  the others when it goes down. A click with Control still opens the menu on a
+  Mac.
 - A click with the middle button starts to scroll on Windows, without an
   auxclick. On the others the page gets the auxclick.
 - A link of a type that no program has opens a dialog on Linux, and the page

@@ -18,6 +18,9 @@ the mouse and of a key told so, also in a macOS profile. There it is now off, an
 its key is called Clear. In a profile of another system on a Mac it is on for the
 keys of a number pad, which types numbers.
 
+macOS has no AltGr either. There Option types the third sign of a key, and a
+page sees Alt. Windows gives AltGr the number of Alt (18) and Linux 225.
+
 Chrome on Linux sends a keypress for the Delete key. No other system has a
 character for it, so a Windows or macOS profile there has none either.
 

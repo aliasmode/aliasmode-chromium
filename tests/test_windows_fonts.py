@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
 import harness
+from test_claimed_system import ARROW, BARS
 
 FOLDER = os.environ.get("ALIASMODE_WINDOWS_FONTS")
 WINDOWS = sys.platform == "win32"
@@ -124,6 +126,13 @@ def test_a_font_answers_as_on_windows(page, record):
     assert record["letters"] == LETTERS
     for font, widths in UNITS.items():
         assert record["units"][font] == pytest.approx(widths, abs=0.02), font
+
+
+def test_the_arrows_of_a_scroll_bar_are_letters_of_windows(page, record):
+    if not (Path(FOLDER or "C:/Windows/Fonts") / "SegoeIcons.ttf").exists():
+        pytest.skip("only Windows 11 has the font Segoe Fluent Icons")
+    record["bars"] = page.evaluate(BARS, [None, 0])
+    assert ARROW(record["bars"]) == 7
 
 
 def test_a_font_is_local_under_its_full_names(page, record):

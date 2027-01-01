@@ -1,0 +1,15 @@
+<!doctype html>
+<script>
+// The largest file that the page may make: 60% of the disk, less what the page has stored.
+(async () => {
+  const folder = await navigator.storage.getDirectory();
+  let fits = 0, fails = 2 ** 42;
+  while (fails - fits > 1) {
+    const length = Math.floor((fits + fails) / 2);
+    const stream = await (await folder.getFileHandle(`file${length}`, {create: true})).createWritable();
+    await stream.truncate(length).then(() => { fits = length; }, () => { fails = length; });
+    await stream.abort().catch(() => {}); // after an error it is closed already
+  }
+  fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify({fits})});
+})();
+</script>

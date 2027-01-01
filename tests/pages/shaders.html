@@ -4,7 +4,8 @@
 <script>
 // What a shader of WebGL and one of WebGPU compute, for test_shader_cache.py.
 (async () => {
-  const gl = document.createElement("canvas").getContext("webgl2"), seen = {};
+  const seen = {};
+  const gl = document.createElement("canvas").getContext("webgl2");
   if (gl) {
     const program = gl.createProgram();
     for (const [kind, text] of [[gl.VERTEX_SHADER, `#version 300 es

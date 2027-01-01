@@ -9,6 +9,9 @@ the computer's clipboard, or none, where Chrome on Windows gives a page
 <html><body><!--StartFragment--> around it and Chrome on macOS
 <meta charset='utf-8'> before it.
 
+One more difference is in the private files of a page: Windows takes a letter and
+a colon at the start of a name for a drive, and lists the file "a:b" as "b".
+
 Such a profile now asks a table of the claimed system's types (Windows 11,
 macOS 15, a Linux desktop) instead of the computer, and reads pasted HTML in the
 frame of the claimed system. The computer's clipboard stays as it is, and a

@@ -1,14 +1,21 @@
-Subject: [PATCH] quota: a profile has a free disk space of its own
+Subject: [PATCH] quota: a profile has a disk of its own
 
-navigator.storage.estimate() gives every site the same 10 GiB, except a site
-that an extension lets store without a limit. Google Docs Offline, which every
-profile has (0209), does that for docs.google.com and drive.google.com, so these
-pages read the free space of the disk to the byte. All profiles of a computer
-had the same number at the same time.
+A site may store 60% of the disk. It finds that limit in a second and without a
+permission: it makes one file of its private file system longer until that
+fails. So every page read the size of the disk to the byte, and on Windows,
+where a file takes its space at once, the free space when that was less. All
+profiles of a computer gave the same number.
 
-Such a page now reads 40 to 100% of the free space, a share of the profile's
-own, in whole clusters. What it may store does not change. Without a profile
-nothing changes.
+A profile now has a disk of a size that is sold, drawn from the profile: for
+macOS the volume of every Mac with that disk, otherwise the disk without the
+partitions to start and to repair the system. Its free space is as large a part
+as on the real disk, times a share of 40 to 100% of the profile's own. On Windows
+the limit of a site also keeps to that, or the real disk would refuse first.
+
+A site that an extension lets store without a limit reads the free space in
+navigator.storage.estimate(). Google Docs Offline, which every profile has
+(0209), does that for docs.google.com and drive.google.com. Every other site
+reads 10 GiB there, as before. Without a profile nothing changes.
 
 diff --git a/storage/browser/quota/quota_manager_impl.cc b/storage/browser/quota/quota_manager_impl.cc
 index 8e7fbd3301..a14bfa4d7d 100644

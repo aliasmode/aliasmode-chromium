@@ -13,7 +13,9 @@ Linux knows no region and stays with the language of the browser.
 The systems also differ: Windows puts a space between a date and a time, and
 ICU, which macOS and Chrome on Linux use, a comma in most languages. A Windows
 profile on another computer now has the space, and a macOS or Linux profile on
-Windows uses the ICU code. Without a profile nothing changes.
+Windows uses the ICU code. Before AM and PM, Chrome on Linux has the narrow
+space of ICU (U+202F) and the others a normal one, which a page reads in the
+message about a wrong time. Without a profile nothing changes.
 
 diff --git a/content/browser/sandbox_support_win_impl.cc b/content/browser/sandbox_support_win_impl.cc
 index 17de583b05..bd802285d9 100644

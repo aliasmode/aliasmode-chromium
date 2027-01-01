@@ -1,0 +1,138 @@
+Subject: [PATCH] paint: a spelling error has the line of the claimed system
+
+Chrome marks a spelling or a grammar error with a wave. On macOS it draws round
+dots, twice as thick and in other colours. A page reads the colours of
+::spelling-error with getComputedStyle(), and the line itself with
+text-decoration: spelling-error in an SVG image on a canvas. Both were those of
+the computer.
+
+They are now those of the system that the profile claims.
+
+diff --git a/third_party/blink/renderer/core/layout/layout_theme.cc b/third_party/blink/renderer/core/layout/layout_theme.cc
+index 05c29a95fc..99d44ad5e2 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme.cc
++++ b/third_party/blink/renderer/core/layout/layout_theme.cc
+@@ -475,12 +475,17 @@ Color LayoutTheme::InactiveListBoxSelectionForegroundColor(
+   return PlatformInactiveListBoxSelectionForegroundColor(color_scheme);
+ }
+ 
++// static
++bool LayoutTheme::MarksErrorsWithDots() {
++  return PersonaIsMac().value_or(BUILDFLAG(IS_MAC));
++}
++
+ Color LayoutTheme::PlatformSpellingMarkerUnderlineColor() const {
+-  return Color(255, 0, 0);
++  return MarksErrorsWithDots() ? Color(255, 59, 48, 191) : Color(255, 0, 0);
+ }
+ 
+ Color LayoutTheme::PlatformGrammarMarkerUnderlineColor() const {
+-  return Color(192, 192, 192);
++  return MarksErrorsWithDots() ? Color(25, 175, 50, 191) : Color(192, 192, 192);
+ }
+ 
+ Color LayoutTheme::PlatformActiveSpellingMarkerHighlightColor() const {
+diff --git a/third_party/blink/renderer/core/layout/layout_theme.h b/third_party/blink/renderer/core/layout/layout_theme.h
+index 46cc498975..c297ccd54b 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme.h
++++ b/third_party/blink/renderer/core/layout/layout_theme.h
+@@ -116,6 +116,9 @@ class CORE_EXPORT LayoutTheme : public RefCounted<LayoutTheme> {
+   Color InactiveListBoxSelectionForegroundColor(
+       mojom::blink::ColorScheme color_scheme) const;
+ 
++  // AliasMode (0305): whether the claimed system marks a spelling or a grammar
++  // error with the dots of macOS, not with a wave.
++  static bool MarksErrorsWithDots();
+   virtual Color PlatformSpellingMarkerUnderlineColor() const;
+   virtual Color PlatformGrammarMarkerUnderlineColor() const;
+ 
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_mac.h b/third_party/blink/renderer/core/layout/layout_theme_mac.h
+index 8d7e85754b..1e1bfa791b 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_mac.h
++++ b/third_party/blink/renderer/core/layout/layout_theme_mac.h
+@@ -43,8 +43,6 @@ class LayoutThemeMac final : public LayoutThemeDefault {
+       mojom::blink::ColorScheme color_scheme) const override;
+   Color PlatformActiveSelectionForegroundColor(
+       mojom::blink::ColorScheme color_scheme) const override;
+-  Color PlatformSpellingMarkerUnderlineColor() const override;
+-  Color PlatformGrammarMarkerUnderlineColor() const override;
+   Color FocusRingColor(mojom::blink::ColorScheme color_scheme) const override;
+   String DisplayNameForFile(const File& file) const override;
+   bool PopsMenuByArrowKeys() const override { return true; }
+diff --git a/third_party/blink/renderer/core/layout/layout_theme_mac.mm b/third_party/blink/renderer/core/layout/layout_theme_mac.mm
+index 26b84a923b..70f6f86fc9 100644
+--- a/third_party/blink/renderer/core/layout/layout_theme_mac.mm
++++ b/third_party/blink/renderer/core/layout/layout_theme_mac.mm
+@@ -81,18 +81,6 @@ Color LayoutThemeMac::PlatformActiveSelectionForegroundColor(
+   return Color::kBlack;
+ }
+ 
+-Color LayoutThemeMac::PlatformSpellingMarkerUnderlineColor() const {
+-  // Using the same color than WebKit (see
+-  // https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/cocoa/GraphicsContextCocoa.mm#L167).
+-  return Color(255, 59, 48, 191);
+-}
+-
+-Color LayoutThemeMac::PlatformGrammarMarkerUnderlineColor() const {
+-  // Using the same color than WebKit (see
+-  // https://github.com/WebKit/WebKit/blob/main/Source/WebCore/platform/graphics/cocoa/GraphicsContextCocoa.mm#L175).
+-  return Color(25, 175, 50, 191);
+-}
+-
+ bool LayoutThemeMac::IsAccentColorCustomized(
+     mojom::blink::ColorScheme color_scheme) const {
+   static const Color kControlBlueAccentColor =
+diff --git a/third_party/blink/renderer/core/paint/text_decoration_info.cc b/third_party/blink/renderer/core/paint/text_decoration_info.cc
+index 557da3db02..b7a3043086 100644
+--- a/third_party/blink/renderer/core/paint/text_decoration_info.cc
++++ b/third_party/blink/renderer/core/paint/text_decoration_info.cc
+@@ -132,7 +132,6 @@ static enum StrokeStyle TextDecorationStyleToStrokeStyle(
+   }
+ }
+ 
+-#if !BUILDFLAG(IS_APPLE)
+ WaveDefinition MakeSpellingGrammarWave(float effective_zoom) {
+   const float wavelength = 6 * effective_zoom;
+   return {
+@@ -143,7 +142,6 @@ WaveDefinition MakeSpellingGrammarWave(float effective_zoom) {
+       .phase = -0.75f * wavelength,
+   };
+ }
+-#endif
+ 
+ }  // namespace
+ 
+@@ -479,12 +477,15 @@ DecorationGeometry TextDecorationInfo::ComputeLineData(
+       style = kWavyStroke;
+       spelling_wave = MakeSpellingGrammarWave(decoration.effective_zoom);
+     }
+-#elif BUILDFLAG(IS_APPLE)
+-    style = kDottedStroke;
+-    antialias = true;
+ #else
+-    style = kWavyStroke;
+-    spelling_wave = MakeSpellingGrammarWave(decoration.effective_zoom);
++    // AliasMode (0305): as on the claimed system.
++    if (LayoutTheme::MarksErrorsWithDots()) {
++      style = kDottedStroke;
++      antialias = true;
++    } else {
++      style = kWavyStroke;
++      spelling_wave = MakeSpellingGrammarWave(decoration.effective_zoom);
++    }
+ #endif
+   } else {
+     style = TextDecorationStyleToStrokeStyle(
+@@ -709,10 +710,9 @@ float TextDecorationInfo::ComputeThickness(
+     return (base::FeatureList::IsEnabled(features::kAndroidSpellcheckNativeUi))
+                ? 2.5f * decoration.effective_zoom
+                : 1.f * decoration.effective_zoom;
+-#elif BUILDFLAG(IS_APPLE)
+-    return 2.f * decoration.effective_zoom;
+ #else
+-    return 1.f * decoration.effective_zoom;
++    return (LayoutTheme::MarksErrorsWithDots() ? 2.f : 1.f) *
++           decoration.effective_zoom;
+ #endif
+   }
+   const float thickness =

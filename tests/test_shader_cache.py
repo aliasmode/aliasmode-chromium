@@ -37,8 +37,16 @@ def test_the_compiled_shaders_of_a_profile_have_their_own_folder(binary, server,
 def test_direct3d_runs_shaders_with_a_number_as_those_without(binary, server, record):
     # Only the driver of a graphics card keeps shaders, so this cannot show that the profiles no longer share them.
     args = [*harness.switches(harness.Launch("windows", "42")), "--ignore-gpu-blocklist", "--use-angle=d3d11-warp", "--enable-unsafe-webgpu"]
-    plain, *own = [harness.read_page(server, binary, "shaders.html", [*args, *more])
-                   for more in ([], ["--aliasmode-shader-cache=one"], ["--aliasmode-shader-cache=two"])]
+
+    def start(*more):
+        # A start on a busy computer can lose its graphics process, and WebGL with it.
+        for _ in range(3):
+            seen = harness.read_page(server, binary, "shaders.html", [*args, *more])
+            if "webgl" in seen:
+                break
+        return seen
+
+    plain, *own = start(), start("--aliasmode-shader-cache=one"), start("--aliasmode-shader-cache=two")
     record.update(kinds=sorted(plain))
     assert plain["webgl"][0] == 0 and any(plain["webgl"][1:])
     assert own == [plain, plain]
