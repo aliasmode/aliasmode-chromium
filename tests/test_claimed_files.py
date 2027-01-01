@@ -74,3 +74,16 @@ def test_pasted_rich_text_has_the_frame_of_the_claimed_system(claimed, record):
     assert copied.startswith("<") and not copied.startswith(("<html", "<meta", "<!--")) and "two" in copied
     # The frame is around the copied part: none of it reaches the text that the paste puts in.
     assert "two" in record["inserted"] and "Fragment" not in record["inserted"]
+
+
+def test_a_private_folder_lists_names_as_on_the_claimed_system(claimed, record):
+    """Windows takes a letter and a colon at the start of a name for a drive."""
+    system, page = claimed
+    if sys.platform == "win32" and system != "windows":
+        pytest.skip("Windows has lost the letter when it reads the folder")
+    record["names"] = page.evaluate("""async () => {
+        const folder = await navigator.storage.getDirectory(), names = [];
+        for (const name of ["a:b", "C:x", "D:", "ab:c", "a:b:c"]) await folder.getFileHandle(name, {create: true});
+        for await (const name of folder.keys()) names.push(name);
+        return names.sort(); }""")
+    assert record["names"] == (["ab:c", "b", "b:c", "x"] if system == "windows" else ["C:x", "D:", "a:b", "a:b:c", "ab:c"])

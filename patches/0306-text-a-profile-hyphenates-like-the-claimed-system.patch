@@ -1,0 +1,158 @@
+Subject: [PATCH] text: a profile hyphenates like the claimed system
+
+With `hyphens: auto` Chrome breaks a word at the places that a dictionary gives.
+On macOS that is the one of the system. On Windows and Linux it is a component
+that Chrome downloads in the first minutes of a new user data directory, with
+other languages and other places. A page reads both in the height of a narrow
+text.
+
+- On a Mac, a profile that claims Windows or Linux uses the component. The code
+  for it is now in that build too, and the browser asks for the component only
+  for such a profile.
+- Elsewhere, a profile that claims macOS breaks no words of a language that
+  macOS does not hyphenate. The places in the others stay those of the
+  component, and Catalan, Finnish, Polish and Romanian are missing in it.
+
+diff --git a/chrome/browser/component_updater/registration.cc b/chrome/browser/component_updater/registration.cc
+index 2e1d374..8b68f37 100644
+--- a/chrome/browser/component_updater/registration.cc
++++ b/chrome/browser/component_updater/registration.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "chrome/browser/component_updater/registration.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/feature_list.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+@@ -184,7 +185,13 @@ void RegisterComponentsForUpdate() {
+   apps::chrome_app_deprecation::RegisterAllowlistComponentUpdater(cus);
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+ 
+-#if BUILDFLAG(USE_MINIKIN_HYPHENATION) && !BUILDFLAG(IS_ANDROID)
++#if BUILDFLAG(IS_MAC)
++  // Apostate: macOS has dictionaries of its own (hyphenation_apple.cc).
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform().value_or("macOS") != "macOS") {
++    RegisterHyphenationComponent(cus);
++  }
++#elif BUILDFLAG(USE_MINIKIN_HYPHENATION) && !BUILDFLAG(IS_ANDROID)
+   RegisterHyphenationComponent(cus);
+ #endif
+ 
+diff --git a/third_party/blink/public/public_features.gni b/third_party/blink/public/public_features.gni
+index 821cae5..4273c95 100644
+--- a/third_party/blink/public/public_features.gni
++++ b/third_party/blink/public/public_features.gni
+@@ -10,7 +10,8 @@ import("//build/config/ui.gni")
+ enable_unhandled_tap = is_android
+ 
+ # Use Minikin hyphenation engine.
+-use_minikin_hyphenation = !is_apple
++# Apostate: on a Mac for a profile that claims another system.
++use_minikin_hyphenation = !is_apple || is_mac
+ 
+ # Web Smart Card API is currently supported only on chromeos.
+ # TODO(crbug.com/470349523): Migrate more smart card files to this flag.
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index b1fed9b..218b111 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -2044,6 +2044,9 @@ component("platform") {
+       "text/hyphenation/hyphenator_aosp.cc",
+       "text/hyphenation/hyphenator_aosp.h",
+     ]
++    if (is_mac) {
++      sources += [ "text/apple/hyphenation_apple.cc" ]
++    }
+   } else if (is_apple) {
+     sources += [ "text/apple/hyphenation_apple.cc" ]
+   } else {
+diff --git a/third_party/blink/renderer/platform/text/apple/hyphenation_apple.cc b/third_party/blink/renderer/platform/text/apple/hyphenation_apple.cc
+index 5918b07..472b39f 100644
+--- a/third_party/blink/renderer/platform/text/apple/hyphenation_apple.cc
++++ b/third_party/blink/renderer/platform/text/apple/hyphenation_apple.cc
+@@ -6,7 +6,12 @@
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ 
++#include "base/apostate/profile.h"
+ #include "base/apple/scoped_typeref.h"
++#include "build/build_config.h"
++#if BUILDFLAG(IS_MAC)
++#include "third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.h"
++#endif
+ #include "third_party/blink/renderer/platform/wtf/text/string_view.h"
+ #include "third_party/blink/renderer/platform/wtf/text/unicode.h"
+ 
+@@ -80,6 +85,12 @@ class HyphenationCF final : public Hyphenation {
+ 
+ scoped_refptr<Hyphenation> Hyphenation::PlatformGetHyphenation(
+     const AtomicString& locale) {
++#if BUILDFLAG(IS_MAC)
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform().value_or("macOS") != "macOS") {
++    return HyphenationMinikin::Create(locale);
++  }
++#endif
+   base::apple::ScopedCFTypeRef<CFStringRef> locale_cf_string(
+       locale.Impl()->CreateCFString());
+   base::apple::ScopedCFTypeRef<CFLocaleRef> locale_cf(
+diff --git a/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.cc b/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.cc
+index 2a99c2b..15238a2 100644
+--- a/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.cc
++++ b/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.cc
+@@ -9,7 +9,9 @@
+ #include <algorithm>
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/compiler_specific.h"
++#include "base/containers/fixed_flat_set.h"
+ #include "base/files/file.h"
+ #include "base/files/memory_mapped_file.h"
+ #include "base/logging.h"
+@@ -298,8 +300,30 @@ AtomicString HyphenationMinikin::MapLocale(const AtomicString& locale) {
+   }
+ }
+ 
++#if !BUILDFLAG(IS_MAC)  // hyphenation_apple.cc has the one of a Mac.
+ scoped_refptr<Hyphenation> Hyphenation::PlatformGetHyphenation(
+     const AtomicString& locale) {
++  // Apostate: the languages that macOS 15 and 26 hyphenate, as far as there is
++  // a dictionary here.
++  static constexpr auto kLanguagesOfMac =
++      base::MakeFixedFlatSet<std::string_view>(
++          {"cs", "da", "de", "el", "en", "es", "fr", "hr", "hu", "it", "nb",
++           "nl", "no", "pt", "ru", "sk", "sv", "uk"});
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform() == "macOS" &&
++      !kLanguagesOfMac.contains(locale.ToAsciiLower()
++                                    .GetString()
++                                    .substr(0, locale.find('-'))
++                                    .Ascii())) {
++    return nullptr;
++  }
++  return HyphenationMinikin::Create(locale);
++}
++#endif  // !BUILDFLAG(IS_MAC)
++
++// static
++scoped_refptr<Hyphenation> HyphenationMinikin::Create(
++    const AtomicString& locale) {
+   const AtomicString mapped_locale = HyphenationMinikin::MapLocale(locale);
+   if (!EqualIgnoringAsciiCase(mapped_locale, locale)) {
+     return LayoutLocale::Get(mapped_locale)->GetHyphenation();
+diff --git a/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.h b/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.h
+index c0e230f..1cf6455 100644
+--- a/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.h
++++ b/third_party/blink/renderer/platform/text/hyphenation/hyphenation_minikin.h
+@@ -22,6 +22,8 @@ namespace blink {
+ 
+ class PLATFORM_EXPORT HyphenationMinikin final : public Hyphenation {
+  public:
++  static scoped_refptr<Hyphenation> Create(const AtomicString& locale);
++
+   bool OpenDictionary(const AtomicString& locale);
+ 
+   wtf_size_t LastHyphenLocation(const StringView& text,

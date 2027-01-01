@@ -1,17 +1,121 @@
-Subject: [PATCH] quota: a profile has a free disk space of its own
+Subject: [PATCH] quota: a profile has a disk of its own
 
-navigator.storage.estimate() gives every site the same 10 GiB, except a site
-that an extension lets store without a limit. Google Docs Offline, which every
-profile has (0209), does that for docs.google.com and drive.google.com, so these
-pages read the free space of the disk to the byte. All profiles of a computer
-had the same number at the same time.
+A site may store 60% of the disk. It finds that limit in a second and without a
+permission: it makes one file of its private file system longer until that
+fails. So every page read the size of the disk to the byte, and on Windows,
+where a file takes its space at once, the free space when that was less. All
+profiles of a computer gave the same number.
 
-Such a page now reads 40 to 100% of the free space, a share of the profile's
-own, in whole clusters. What it may store does not change. Without a profile
-nothing changes.
+A profile now has a disk of a size that is sold, drawn from the profile: for
+macOS the volume of every Mac with that disk, otherwise the disk without the
+partitions to start and to repair the system. Its free space is as large a part
+as on the real disk, times a share of 40 to 100% of the profile's own. On Windows
+the limit of a site also keeps to that, or the real disk would refuse first.
 
+A site that an extension lets store without a limit reads the free space in
+navigator.storage.estimate(). Google Docs Offline, which every profile has
+(0209), does that for docs.google.com and drive.google.com. Every other site
+reads 10 GiB there, as before. Without a profile nothing changes.
+
+diff --git a/storage/browser/quota/quota_device_info_helper.cc b/storage/browser/quota/quota_device_info_helper.cc
+index 7ebf699..beef86d 100644
+--- a/storage/browser/quota/quota_device_info_helper.cc
++++ b/storage/browser/quota/quota_device_info_helper.cc
+@@ -4,16 +4,77 @@
+ 
+ #include "storage/browser/quota/quota_device_info_helper.h"
+ 
++#include <algorithm>
++
+ #include "base/apostate/profile.h"
+ 
+ #include "base/byte_size.h"
++#include "base/hash/hash.h"
++#include "base/notreached.h"
++#include "base/strings/strcat.h"
+ 
+ namespace storage {
+ 
++namespace {
++
++// AliasMode: the system volume of this profile, on a disk of a size that is
++// sold. The real one is the same for all profiles of a computer.
++int64_t DiskOfProfile(const base::apostate::Profile& profile) {
++  struct Disk {
++    uint32_t percent;
++    int64_t bytes;
++    int64_t mac_volume;  // macOS makes the same volume on every such disk.
++  };
++  static constexpr Disk kDisks[] = {
++      {42, 512'110'190'592, 494'384'795'648},
++      {30, 256'060'514'304, 245'107'195'904},
++      {23, 1'000'204'886'016, 994'662'584'320},
++      {5, 2'000'398'934'016, 1'995'218'165'760},
++  };
++  constexpr int64_t kMiB = 1024 * 1024;
++  const uint32_t draw =
++      base::PersistentHash(base::StrCat({"disk ", profile.source_id()}));
++  uint32_t percent = draw % 100;
++  for (const Disk& disk : kDisks) {
++    if (percent >= disk.percent) {
++      percent -= disk.percent;
++      continue;
++    }
++    if (profile.ua_platform() == "macOS") {
++      return disk.mac_volume;
++    }
++    // The rest of the disk are the partitions to start and to repair the
++    // system. NTFS keeps the last cluster for itself.
++    return (disk.bytes / kMiB - 500 - draw / 100 % 2048) * kMiB -
++           (profile.ua_platform() == "Windows" ? 4096 : 0);
++  }
++  NOTREACHED();
++}
++
++}  // namespace
++
++int64_t FreeSpaceOfProfile(int64_t available_space, int64_t total_space) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile) {
++    return available_space;
++  }
++  // The disk of the profile is as full as the real one, times a share of the
++  // profile's own. It never has more free space than the real one.
++  const double share =
++      std::min(1.0, static_cast<double>(DiskOfProfile(*profile)) / total_space) *
++      (1 - base::PersistentHash(
++               base::StrCat({"free-disk ", profile->source_id()})) %
++               600'000 / 1e6);
++  return static_cast<int64_t>(available_space * share) / 4096 * 4096;
++}
++
+ QuotaDeviceInfoHelper::~QuotaDeviceInfoHelper() = default;
+ 
+ int64_t QuotaDeviceInfoHelper::AmountOfTotalDiskSpace(
+     const base::FilePath& path) const {
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    return DiskOfProfile(*profile);
++  }
+   return base::SysInfo::AmountOfTotalDiskSpace(path).value_or(-1);
+ }
+ 
+diff --git a/storage/browser/quota/quota_device_info_helper.h b/storage/browser/quota/quota_device_info_helper.h
+index be56495..42b315d 100644
+--- a/storage/browser/quota/quota_device_info_helper.h
++++ b/storage/browser/quota/quota_device_info_helper.h
+@@ -10,6 +10,10 @@
+ 
+ namespace storage {
+ 
++// AliasMode: the free space that a page of this profile sees on a disk with so
++// many free bytes of so many in all. Without a profile the real one.
++int64_t FreeSpaceOfProfile(int64_t available_space, int64_t total_space);
++
+ // Interface used by the quota system to gather disk space information.
+ // Can be overridden in tests.
+ // Subclasses must be thread-safe.
 diff --git a/storage/browser/quota/quota_manager_impl.cc b/storage/browser/quota/quota_manager_impl.cc
-index aa23896..75a5ada 100644
+index aa23896..282a3e6 100644
 --- a/storage/browser/quota/quota_manager_impl.cc
 +++ b/storage/browser/quota/quota_manager_impl.cc
 @@ -14,6 +14,7 @@
@@ -22,43 +126,40 @@ index aa23896..75a5ada 100644
  #include "base/barrier_callback.h"
  #include "base/barrier_closure.h"
  #include "base/check.h"
-@@ -25,6 +26,7 @@
- #include "base/functional/callback_helpers.h"
- #include "base/functional/concurrent_callbacks.h"
- #include "base/functional/concurrent_closures.h"
-+#include "base/hash/hash.h"
- #include "base/logging.h"
- #include "base/memory/raw_ptr.h"
- #include "base/memory/scoped_refptr.h"
-@@ -132,6 +134,22 @@ base::FilePath CreateMediaLicenseBucketPath(const base::FilePath& profile_path,
-   return bucket_directory.Append(kMediaLicenseDirectory);
- }
+@@ -59,6 +60,7 @@
+ #include "storage/browser/quota/client_usage_tracker.h"
+ #include "storage/browser/quota/quota_callbacks.h"
+ #include "storage/browser/quota/quota_client_type.h"
++#include "storage/browser/quota/quota_device_info_helper.h"
+ #include "storage/browser/quota/quota_macros.h"
+ #include "storage/browser/quota/quota_manager_observer.mojom.h"
+ #include "storage/browser/quota/quota_manager_proxy.h"
+@@ -221,6 +223,15 @@ class QuotaManagerImpl::UsageAndQuotaInfoGatherer : public QuotaTask {
+           concurrent.CreateClosure()));
+     } else {
+       // For limited storage,  OnGotSettings will set the host quota.
++#if BUILDFLAG(IS_WIN)
++      // AliasMode: a file on Windows takes its space at once, so there the real
++      // free space limits every site. The profile's own comes first.
++      if (base::apostate::Profile::Get() && !manager()->is_incognito_) {
++        manager()->GetStorageCapacity(base::BindOnce(
++            &UsageAndQuotaInfoGatherer::OnGotCapacity,
++            weak_factory_.GetWeakPtr(), concurrent.CreateClosure()));
++      }
++#endif
+     }
  
-+// AliasMode: the free disk space that a page sees. The real one is the same for
-+// all profiles of a computer.
-+int64_t FreeSpaceOfProfile(int64_t available_space) {
-+  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  if (!profile) {
-+    return available_space;
-+  }
-+  constexpr int64_t kCluster = 4096;
-+  constexpr int64_t kWhole = 1'000'000;
-+  const int64_t share =
-+      kWhole -
-+      base::PersistentHash(base::StrCat({"free-disk ", profile->source_id()})) %
-+          600'000;
-+  return available_space / kCluster * share / kWhole * kCluster;
-+}
-+
- int64_t CalculateReportedQuota(int64_t total_space_bytes,
-                                int64_t usage_bytes,
-                                bool is_incognito) {
-@@ -261,7 +279,7 @@ class QuotaManagerImpl::UsageAndQuotaInfoGatherer : public QuotaTask {
+     std::move(concurrent)
+@@ -261,8 +272,11 @@ class QuotaManagerImpl::UsageAndQuotaInfoGatherer : public QuotaTask {
            available_space_ - settings_.must_remain_available;
        // Constrain the desired quota to something that fits.
        if (quota > temp_pool_free_space) {
 -        quota = available_space_ + usage_;
-+        quota = FreeSpaceOfProfile(available_space_) + usage_;
++        quota = FreeSpaceOfProfile(available_space_, total_space_) + usage_;
        }
++    } else if (total_space_ > 0) {  // AliasMode: asked for in Run()
++      quota = std::min(
++          quota, FreeSpaceOfProfile(available_space_, total_space_) + usage_);
      }
  
+     std::move(callback_).Run(usage_ >= 0

@@ -394,6 +394,8 @@ MAC_BARS = {
     "red blue": {"across": "0.255x15", "down": "0.255x1 239.16x1 255.0x16 239.16x1 0.255x61"},
     "dark": {"across": "61x1 44x13 81x1", "down": "45x1 102x1 107x16 102x1 44x31 43x15 44x14 81x1"},
 }
+# The rows of the upper arrow: a triangle, or a letter of the font that Windows 11 has for it.
+ARROW = lambda bars: sum(int(run.split("x")[1]) for run in bars["auto"]["down"].split("252x")[1].split()[1:])
 FLUENT_ACROSS = {"auto": "252x3 139x9 252x3", "thin": "252x10", "red blue": "0.255x3 255.0x9 0.255x3", "dark": "44x3 159x9 44x3"}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
@@ -426,8 +428,6 @@ def test_a_page_reads_the_claimed_system(opened, record):
 
 def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
     system, page = opened
-    if HOST == "macos" and system != "macos":
-        pytest.skip("a Mac has only the picture of its own bars")
     record["bars"] = bars = page.evaluate(BARS, [None, 0])
     page.set_content('<body style="margin:0;background:white"><div style="width:90px;height:80px;overflow:scroll"><p style="width:200px;height:300px;margin:0"></p></div>')
     shot = page.screenshot(clip={"x": 0, "y": 0, "width": 90, "height": 80})
@@ -438,6 +438,31 @@ def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
     else:
         assert {style: bar["across"] for style, bar in bars.items()} == FLUENT_ACROSS
         assert record["screen"] == "252x3 139x9 252x3"
+        assert ARROW(bars) == 5 or system == "windows"
+
+
+def test_a_spelling_error_has_the_line_of_the_claimed_system(opened, record):
+    """Dots on macOS, a wave elsewhere: in the picture of an SVG the colours that touch the line, and its rows."""
+    system, page = opened
+    record["colours"] = page.evaluate("""["::spelling-error", "::grammar-error"].map((of) => getComputedStyle(document.body, of).textDecorationColor)""")
+    record["rows"], record["strong"] = page.evaluate("""async () => {
+        const image = new Image(), canvas = new OffscreenCanvas(200, 40), context = canvas.getContext("2d", {willReadFrequently: true});
+        image.src = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="40"><foreignObject width="200" height="40">
+            <p xmlns="http://www.w3.org/1999/xhtml" style="margin:0;font:20px sans-serif;color:transparent;text-decoration:spelling-error">wwwwwwwwww</p></foreignObject></svg>`);
+        await image.decode(); context.drawImage(image, 0, 0);
+        const {data} = context.getImageData(0, 0, 200, 40), rows = new Set(); let strong = [0, 0, 0, 0];
+        for (let i = 0; i < data.length; i += 4) if (data[i + 3]) { rows.add(Math.floor(i / 800)); if (data[i + 3] > strong[3]) strong = [...data.slice(i, i + 4)]; }
+        return [rows.size, strong]; }""")
+    mac = system == "macos"
+    assert record["colours"] == (["rgba(255, 59, 48, 0.75)", "rgba(25, 175, 50, 0.75)"] if mac else ["rgb(255, 0, 0)", "rgb(192, 192, 192)"])
+    assert record["rows"] == (2 if mac else 5) and (record["strong"][1] > 0) == mac
+
+
+def test_the_time_in_a_message_is_written_as_on_the_claimed_system(opened, record):
+    system, page = opened
+    page.set_content('<input type="time" min="14:05" value="10:00">')
+    record["message"] = message = page.evaluate("document.querySelector('input').validationMessage")
+    assert f"2:05{chr(0x202f) if system == 'linux' else ' '}PM" in message
 
 
 def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
@@ -445,6 +470,16 @@ def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record
     page.mouse.click(300, 30, button="right")
     record["log"] = page.evaluate("log")
     assert record["log"].index("contextmenu") == (2 if system == "windows" else 1)
+
+
+def test_the_menu_key_opens_the_menu_as_on_the_claimed_system(opened, record):
+    system, page = opened
+    page.set_content("""<script>window.log = []; addEventListener("contextmenu", (event) => { event.preventDefault(); log.push("menu"); });
+        for (const type of ["keydown", "keyup"]) addEventListener(type, () => log.push(type));</script>""")
+    page.keyboard.press("ContextMenu")
+    page.wait_for_function("log.length > 2")
+    record["log"] = page.evaluate("log")
+    assert record["log"] == (["keydown", "keyup", "menu"] if system == "windows" else ["keydown", "menu", "keyup"])
 
 
 def test_the_middle_button_scrolls_on_windows_only(opened, record):
@@ -934,6 +969,17 @@ def test_the_command_key_is_the_one_of_the_claimed_system(opened, record):
         cdp.send("Input.dispatchMouseEvent", {**held, "type": kind, "x": 300, "y": 30, "button": "left", "clickCount": 1})
     record["again"] = page.evaluate("again()")
     assert record["again"] == [down[:2], down[:2], False]
+
+
+@pytest.mark.skipif(HOST != "linux", reason="Windows and macOS have another number for the key")
+def test_alt_gr_is_the_one_of_the_claimed_system(opened, record):
+    """macOS has no such key: the third sign of a key is typed with Option there."""
+    system, page = opened
+    page.evaluate("() => addEventListener('keydown', (e) => { window.pressed = [e.key, e.code, e.keyCode]; })")
+    page.context.new_cdp_session(page).send("Input.dispatchKeyEvent", {
+        "type": "rawKeyDown", "key": "AltGraph", "code": "AltRight", "windowsVirtualKeyCode": 225, "location": 2})
+    record["pressed"] = page.evaluate("pressed")
+    assert record["pressed"] == ["Alt" if system == "macos" else "AltGraph", "AltRight", 225 if system == "linux" else 18]
 
 
 @pytest.mark.skipif(HOST == "macos", reason="Playwright sends no editing commands of macOS to a browser of another system")
