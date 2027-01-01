@@ -57,7 +57,7 @@ def test_the_free_space_is_the_profiles_own(server, binary, record, tmp_path):
 
     computer = shutil.disk_usage(tmp_path)
     free = record["free"] = computer.free
-    own, first, again, second = record["left"] = [left(seed) for seed in ("host", 41, 41, 42)]
+    own, first, again, second = record["left"] = [left(seed) for seed in ("host", 41, 41, 43)]  # both have a disk of 1 TB
     slack = 0.02 * free  # other programs write too
     least = 0.4 * free * min(1, min(DISKS.values()) / computer.total)
     assert abs(own - free) < slack
