@@ -11,19 +11,19 @@ elsewhere, and a worker has a stack of its own.
 
 ---
 diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
-index a205c3c..e1b5628 100644
+index a7e290f..7f4506e 100644
 --- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
 +++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
-@@ -31,6 +31,7 @@
- #include <utility>
+@@ -32,6 +32,7 @@
  
  #include "base/apostate/profile.h"
+ #include "base/apostate/windows_tick.h"
 +#include "base/command_line.h"
  #include "base/memory/scoped_refptr.h"
  #include "base/no_destructor.h"
  #include "base/numerics/safe_conversions.h"
-@@ -114,6 +115,10 @@
- #include "v8/include/v8-profiler.h"
+@@ -116,6 +117,10 @@
+ #include "v8/include/v8-wait-tick.h"
  #include "v8/include/v8.h"
  
 +#if BUILDFLAG(IS_MAC)
@@ -33,7 +33,7 @@ index a205c3c..e1b5628 100644
  #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
  #include "gin/public/v8_snapshot_file_type.h"
  #endif
-@@ -1036,6 +1041,25 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+@@ -1044,6 +1049,25 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
        ThreadState::Current()->ReleaseCppHeap());
    scheduler->SetV8Isolate(isolate);
  

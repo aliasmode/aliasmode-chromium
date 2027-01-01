@@ -6,6 +6,8 @@ HTML are those of Chrome on each system.
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 import harness
@@ -47,6 +49,8 @@ def claimed(request, binary, server, tmp_path):
 
 def test_a_chosen_file_has_the_type_of_the_claimed_system(claimed, record, tmp_path):
     system, page = claimed
+    if system == "windows" and sys.platform == "win32":
+        pytest.skip("a Windows computer asks its own registry, as with Google Chrome")
     for name in FILES:
         (tmp_path / name).write_bytes(b"x")
     page.set_input_files("input", [tmp_path / name for name in FILES])
@@ -54,6 +58,7 @@ def test_a_chosen_file_has_the_type_of_the_claimed_system(claimed, record, tmp_p
     assert record["types"] == TYPES[system]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Chrome's headless clipboard keeps no frame, and on Windows there is none to replace")
 def test_pasted_rich_text_has_the_frame_of_the_claimed_system(claimed, record):
     system, page = claimed
     page.evaluate("getSelection().selectAllChildren(document.getElementById('from'))")
