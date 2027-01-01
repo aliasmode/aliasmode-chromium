@@ -651,7 +651,7 @@ diff --git a/third_party/ffmpeg/ffmpeg_generated.gni b/third_party/ffmpeg/ffmpeg
 index d148161..ee3131d 100644
 --- a/third_party/ffmpeg/ffmpeg_generated.gni
 +++ b/third_party/ffmpeg/ffmpeg_generated.gni
-@@ -745,3 +745,33 @@ if ((current_cpu == "arm64" || current_cpu == "arm64e") &&
+@@ -745,3 +745,34 @@ if ((current_cpu == "arm64" || current_cpu == "arm64e") &&
      "libavcodec/aarch64/hevcpred_neon.S",
    ]
  }
@@ -670,6 +670,7 @@ index d148161..ee3131d 100644
 +    "libavcodec/audio_frame_queue.c",
 +    "libavcodec/lpc.c",
 +    "libavcodec/psymodel.c",
++    "libavutil/lls.c",
 +  ]
 +  if (current_cpu == "x64") {
 +    ffmpeg_c_sources += [

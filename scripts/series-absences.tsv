@@ -92,7 +92,6 @@ third_party/blink/renderer/platform/text/locale_icu.cc	macos-*	platform	third_pa
 third_party/blink/renderer/platform/text/locale_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1802 adds it under `if (is_mac)` (line 1789)
 third_party/blink/renderer/platform/text/locale_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1841 adds it under `if (is_win)` (line 1831)
 skia/ext/windows_font_collection.cc	windows-*	platform	patches/0227-fonts-the-fonts-of-windows-in-a-folder.patch adds it to skia/BUILD.gn under `if (is_linux || is_mac)`
-third_party/skia/src/ports/SkTypeface_mac_ct.cpp	windows-*,linux-*	platform	skia/BUILD.gn:466 adds skia_ports_fontmgr_coretext_sources, which lists it, under `if (is_apple)` (line 463)
 
 # ---------------------------------------------------------------------- ffmpeg
 # The list files are include-only, and they are verified as such on linux-x64,
