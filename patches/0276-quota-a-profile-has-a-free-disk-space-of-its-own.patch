@@ -10,18 +10,57 @@ A profile now has a disk of a size that is sold, drawn from the profile: for
 macOS the volume of every Mac with that disk, otherwise the disk without the
 partitions to start and to repair the system. Its free space is as large a part
 as on the real disk, times a share of 40 to 100% of the profile's own. On Windows
-the limit of a site also keeps to that, or the real disk would refuse first.
+the limit of a site also keeps to that, or the real disk would refuse first. A
+file that is too large for the free space only has the error of a full disk.
 
 A site that an extension lets store without a limit reads the free space in
 navigator.storage.estimate(). Google Docs Offline, which every profile has
 (0209), does that for docs.google.com and drive.google.com. Every other site
 reads 10 GiB there, as before. Without a profile nothing changes.
 
+diff --git a/storage/browser/file_system/obfuscated_file_util.cc b/storage/browser/file_system/obfuscated_file_util.cc
+index 1bc9829..ea24bd9 100644
+--- a/storage/browser/file_system/obfuscated_file_util.cc
++++ b/storage/browser/file_system/obfuscated_file_util.cc
+@@ -26,6 +26,7 @@
+ #include "base/threading/thread_restrictions.h"
+ #include "base/time/time.h"
+ #include "base/types/expected_macros.h"
++#include "build/build_config.h"
+ #include "components/services/storage/public/cpp/buckets/bucket_init_params.h"
+ #include "storage/browser/file_system/file_observers.h"
+ #include "storage/browser/file_system/file_system_context.h"
+@@ -35,6 +36,7 @@
+ #include "storage/browser/file_system/quota/quota_limit_type.h"
+ #include "storage/browser/file_system/sandbox_file_system_backend.h"
+ #include "storage/browser/file_system/sandbox_origin_database.h"
++#include "storage/browser/quota/quota_device_info_helper.h"
+ #include "storage/browser/quota/quota_manager.h"
+ #include "storage/common/database/database_identifier.h"
+ #include "storage/common/file_system/file_system_types.h"
+@@ -565,8 +567,16 @@ base::File::Error ObfuscatedFileUtil::Truncate(
+     return error;
+ 
+   int64_t growth = length - file_info.size;
+-  if (!AllocateQuota(context, growth))
++  if (!AllocateQuota(context, growth)) {
++#if BUILDFLAG(IS_WIN)
++    // AliasMode: there the limit is also the free space of the profile's disk.
++    // Where only that is too small, Windows refuses the file, not the quota.
++    if (DiskOfProfileAllows(length)) {
++      return base::File::FILE_ERROR_FAILED;
++    }
++#endif
+     return base::File::FILE_ERROR_NO_SPACE;
++  }
+   error = delegate_->Truncate(local_path, length);
+   if (error == base::File::FILE_OK) {
+     UpdateUsage(context, url, growth);
 diff --git a/storage/browser/quota/quota_device_info_helper.cc b/storage/browser/quota/quota_device_info_helper.cc
-index 7ebf699..beef86d 100644
+index 7ebf699..c71e89d 100644
 --- a/storage/browser/quota/quota_device_info_helper.cc
 +++ b/storage/browser/quota/quota_device_info_helper.cc
-@@ -4,16 +4,77 @@
+@@ -4,16 +4,83 @@
  
  #include "storage/browser/quota/quota_device_info_helper.h"
  
@@ -89,6 +128,12 @@ index 7ebf699..beef86d 100644
 +  return static_cast<int64_t>(available_space * share) / 4096 * 4096;
 +}
 +
++bool DiskOfProfileAllows(int64_t size) {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  // A site may use 60% of the disk: see quota_settings.cc.
++  return profile && size <= DiskOfProfile(*profile) / 5 * 3;
++}
++
  QuotaDeviceInfoHelper::~QuotaDeviceInfoHelper() = default;
  
  int64_t QuotaDeviceInfoHelper::AmountOfTotalDiskSpace(
@@ -100,16 +145,20 @@ index 7ebf699..beef86d 100644
  }
  
 diff --git a/storage/browser/quota/quota_device_info_helper.h b/storage/browser/quota/quota_device_info_helper.h
-index be56495..42b315d 100644
+index be56495..9079f4d 100644
 --- a/storage/browser/quota/quota_device_info_helper.h
 +++ b/storage/browser/quota/quota_device_info_helper.h
-@@ -10,6 +10,10 @@
+@@ -10,6 +10,14 @@
  
  namespace storage {
  
 +// AliasMode: the free space that a page of this profile sees on a disk with so
 +// many free bytes of so many in all. Without a profile the real one.
 +int64_t FreeSpaceOfProfile(int64_t available_space, int64_t total_space);
++
++// AliasMode: whether the disk of this profile is large enough for a site to
++// make a file of `size` bytes, if it is empty.
++bool DiskOfProfileAllows(int64_t size);
 +
  // Interface used by the quota system to gather disk space information.
  // Can be overridden in tests.
