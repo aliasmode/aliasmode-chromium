@@ -1,14 +1,21 @@
 <!doctype html>
 <script>
-// The largest file that the page may make: 60% of the disk, less what the page has stored.
+// The largest file that the page may make: 60% of the disk, less what the page has stored. The search comes from above: a file that is too
+// large is refused at once, but Windows takes the space of one that fits, which can need many seconds. Then 128 MiB are exact enough.
 (async () => {
   const folder = await navigator.storage.getDirectory();
-  let fits = 0, fails = 2 ** 42;
-  while (fails - fits > 1) {
-    const length = Math.floor((fits + fails) / 2);
-    const stream = await (await folder.getFileHandle(`file${length}`, {create: true})).createWritable();
-    await stream.truncate(length).then(() => { fits = length; }, () => { fails = length; });
+  let fits, fails = 2 ** 42, took;
+  const may = async (length) => {
+    const stream = await (await folder.getFileHandle(`file${length}`, {create: true})).createWritable(), start = performance.now();
+    const answer = await stream.truncate(length).then(() => true, () => false);
+    took = performance.now() - start;
     await stream.abort().catch(() => {}); // after an error it is closed already
+    return answer;
+  };
+  for (const step of [2 ** 41, 2 ** 34, 2 ** 27, 2 ** 20, 2 ** 13]) {
+    while (!await may(fails - step)) fails -= step;
+    fits = fails - step;
+    if (step === 2 ** 27 && took > 1000) break;
   }
   fetch(`/result${location.search}`, {method: "POST", body: JSON.stringify({fits})});
 })();

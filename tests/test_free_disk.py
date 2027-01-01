@@ -26,7 +26,7 @@ ask().then((estimate) => fetch(`/result${location.search}`, {method: "POST", bod
 
 def test_the_size_of_the_disk_is_the_profiles_own(server, binary, record, tmp_path):
     def disk(seed, system=None):
-        return harness.read_page(server, binary, "disk.html", [f"--fingerprint={seed}", *([f"--fingerprint-platform={system}"] if system else [])])["fits"] / 0.6
+        return harness.read_page(server, binary, "disk.html", [f"--fingerprint={seed}", *([f"--fingerprint-platform={system}"] if system else [])], timeout=240)["fits"] / 0.6
 
     computer = shutil.disk_usage(tmp_path)
     windows = sys.platform == "win32"
