@@ -231,7 +231,14 @@ def test_a_wait_ends_at_a_tick_on_windows_only(opened, record):
         for (let i = 0; i < 20; i++) {
             const start = performance.now(); await scheduler.postTask(() => 0, { delay: 1 }); waits.push(performance.now() - start); }
         return waits; }""")
-    assert (statistics.median(record["waits"]) > 10) == (system == "windows")
+    record["blocked"] = page.evaluate("""async () => {
+        const worker = new Worker(URL.createObjectURL(new Blob([`
+            const cell = new Int32Array(new WebAssembly.Memory({initial: 1, maximum: 1, shared: true}).buffer), waits = [];
+            for (let i = 0; i < 20; i++) { const start = performance.now(); Atomics.wait(cell, 0, 0, 1); waits.push(performance.now() - start); }
+            postMessage(waits)`])));
+        return new Promise((done) => worker.onmessage = (event) => done(event.data)); }""")
+    for waits in (record["waits"], record["blocked"]):
+        assert (statistics.median(waits) > 10) == (system == "windows"), record
 
 
 def test_a_refused_connection_takes_as_long_as_on_the_claimed_system(opened, record):

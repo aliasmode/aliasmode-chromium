@@ -11,55 +11,46 @@ In a process that runs pages, such a wait of a Windows profile on another system
 now ends at a tick too. Where the ticks stand is the profile's own. On Windows,
 every wait of a profile of another system asks for the precision.
 
-Atomics.wait() keeps the clock of the computer.
+Atomics.wait() of such a profile, which V8 does itself, ends at the same ticks.
 
 ---
-diff --git a/base/message_loop/message_pump.cc b/base/message_loop/message_pump.cc
-index d281a23595..b8f891da99 100644
---- a/base/message_loop/message_pump.cc
-+++ b/base/message_loop/message_pump.cc
-@@ -4,12 +4,19 @@
- 
- #include "base/message_loop/message_pump.h"
- 
-+#include <algorithm>
+diff --git a/base/apostate/windows_tick.h b/base/apostate/windows_tick.h
+new file mode 100644
+index 0000000000..9f669904b7
+--- /dev/null
++++ b/base/apostate/windows_tick.h
+@@ -0,0 +1,45 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef BASE_APOSTATE_WINDOWS_TICK_H_
++#define BASE_APOSTATE_WINDOWS_TICK_H_
++
 +#include <optional>
 +
 +#include "base/apostate/profile.h"
- #include "base/check.h"
 +#include "base/command_line.h"
 +#include "base/hash/hash.h"
- #include "base/message_loop/io_watcher.h"
- #include "base/message_loop/message_pump_default.h"
- #include "base/message_loop/message_pump_for_io.h"
- #include "base/message_loop/message_pump_for_ui.h"
- #include "base/notreached.h"
 +#include "base/strings/strcat.h"
- #include "base/task/current_thread.h"
- #include "base/task/task_features.h"
- #include "base/threading/platform_thread.h"
-@@ -42,6 +49,36 @@ std::atomic<uint64_t> g_align_wake_ups_and_leeway =
- 
- MessagePump::MessagePumpFactory* message_pump_for_ui_factory_ = nullptr;
- 
-+#if !BUILDFLAG(IS_WIN)
-+constexpr TimeDelta kWindowsTick = Microseconds(15625);
++#include "base/time/time.h"
++#include "build/build_config.h"
 +
-+// The leeway that Chrome has on Windows. It is longer than a tick, so a precise
-+// task never waits for the tick of another one.
-+constexpr TimeDelta kWindowsLeeway = Milliseconds(16);
++namespace base::apostate {
 +
-+// A tick of the clock of a Windows profile, in a process that runs pages.
-+// Where its ticks stand is the profile's own.
-+const std::optional<TimeTicks>& GetWindowsTick() {
++inline constexpr TimeDelta kWindowsTick = Microseconds(15625);
++
++// A tick of the clock of a Windows profile, in a process that runs pages on
++// another system. Where its ticks stand is the profile's own.
++inline const std::optional<TimeTicks>& GetWindowsTick() {
 +  static const std::optional<TimeTicks> tick =
 +      []() -> std::optional<TimeTicks> {
-+    if (!CommandLine::InitializedForCurrentProcess() ||
++    if (BUILDFLAG(IS_WIN) || !CommandLine::InitializedForCurrentProcess() ||
 +        CommandLine::ForCurrentProcess()->GetSwitchValueASCII("type") !=
 +            "renderer") {
 +      return std::nullopt;
 +    }
-+    const apostate::Profile* profile = apostate::Profile::Get();
++    const Profile* profile = Profile::Get();
 +    if (!profile || profile->ua_platform() != "Windows") {
 +      return std::nullopt;
 +    }
@@ -70,12 +61,41 @@ index d281a23595..b8f891da99 100644
 +  }();
 +  return tick;
 +}
++
++}  // namespace base::apostate
++
++#endif  // BASE_APOSTATE_WINDOWS_TICK_H_
+diff --git a/base/message_loop/message_pump.cc b/base/message_loop/message_pump.cc
+index d281a23595..9939638d3a 100644
+--- a/base/message_loop/message_pump.cc
++++ b/base/message_loop/message_pump.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "base/message_loop/message_pump.h"
+ 
++#include <algorithm>
++
++#include "base/apostate/windows_tick.h"
+ #include "base/check.h"
+ #include "base/message_loop/io_watcher.h"
+ #include "base/message_loop/message_pump_default.h"
+@@ -42,6 +45,15 @@ std::atomic<uint64_t> g_align_wake_ups_and_leeway =
+ 
+ MessagePump::MessagePumpFactory* message_pump_for_ui_factory_ = nullptr;
+ 
++#if !BUILDFLAG(IS_WIN)
++using apostate::GetWindowsTick;
++using apostate::kWindowsTick;
++
++// The leeway that Chrome has on Windows. It is longer than a tick, so a precise
++// task never waits for the tick of another one.
++constexpr TimeDelta kWindowsLeeway = Milliseconds(16);
 +#endif  // !BUILDFLAG(IS_WIN)
 +
  #if BUILDFLAG(IS_POSIX)
  class MessagePumpForIOFdWatchImpl : public IOWatcher::FdWatch,
                                      public MessagePumpForIO::FdWatcher {
-@@ -227,8 +264,13 @@ void MessagePump::OverrideAlignWakeUpsState(bool enabled, TimeDelta leeway) {
+@@ -227,8 +239,13 @@ void MessagePump::OverrideAlignWakeUpsState(bool enabled, TimeDelta leeway) {
  
  // static
  void MessagePump::ResetAlignWakeUpsState() {
@@ -91,7 +111,7 @@ index d281a23595..b8f891da99 100644
  }
  
  // static
-@@ -280,6 +322,11 @@ TimeTicks MessagePump::AdjustDelayedRunTime(TimeTicks earliest_time,
+@@ -280,6 +297,11 @@ TimeTicks MessagePump::AdjustDelayedRunTime(TimeTicks earliest_time,
          earliest_time.SnappedToNextTick(TimeTicks(), leeway);
      return std::min(aligned_run_time, latest_time);
    }
@@ -139,3 +159,132 @@ index 41e2ae19dc..f4b4706a99 100644
  }
  #endif  // BUILDFLAG(IS_WIN)
  
+diff --git a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+index 21a37958ec..e738178b34 100644
+--- a/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
++++ b/third_party/blink/renderer/bindings/core/v8/v8_initializer.cc
+@@ -31,6 +31,7 @@
+ #include <utility>
+ 
+ #include "base/apostate/profile.h"
++#include "base/apostate/windows_tick.h"
+ #include "base/memory/scoped_refptr.h"
+ #include "base/no_destructor.h"
+ #include "base/numerics/safe_conversions.h"
+@@ -114,6 +115,7 @@
+ #include "v8/include/v8-claimed-pow.h"
+ #include "v8/include/v8-initialization.h"
+ #include "v8/include/v8-profiler.h"
++#include "v8/include/v8-wait-tick.h"
+ #include "v8/include/v8.h"
+ 
+ #if defined(V8_USE_EXTERNAL_STARTUP_DATA)
+@@ -1036,6 +1038,12 @@ v8::Isolate* V8Initializer::InitializeMainThread() {
+     }
+ #endif
+   }
++  // AliasMode (0291): Atomics.wait() ends at a tick of the clock of Windows too.
++  if (const auto& tick = base::apostate::GetWindowsTick()) {
++    const base::TimeDelta since_tick =
++        (base::TimeTicks::Now() - *tick) % base::apostate::kWindowsTick;
++    v8::EndWaitsAtTicksOfWindows(since_tick.InMicroseconds());
++  }
+   v8::Isolate* isolate = V8PerIsolateData::Initialize(
+       scheduler->V8TaskRunner(), scheduler->V8UserVisibleTaskRunner(),
+       scheduler->V8BestEffortTaskRunner(), snapshot_mode,
+diff --git a/v8/BUILD.gn b/v8/BUILD.gn
+index 3ead6f18cc..2b028cd7b5 100644
+--- a/v8/BUILD.gn
++++ b/v8/BUILD.gn
+@@ -4112,6 +4112,7 @@ v8_header_set("v8_headers") {
+     "include/v8-util.h",
+     "include/v8-value-serializer.h",
+     "include/v8-value.h",
++    "include/v8-wait-tick.h",
+     "include/v8-wasm.h",
+     "include/v8-weak-callback-info.h",
+     "include/v8.h",
+diff --git a/v8/include/v8-wait-tick.h b/v8/include/v8-wait-tick.h
+new file mode 100644
+index 0000000000..e649ba123a
+--- /dev/null
++++ b/v8/include/v8-wait-tick.h
+@@ -0,0 +1,23 @@
++// Copyright 2026 The AliasMode Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef INCLUDE_V8_WAIT_TICK_H_
++#define INCLUDE_V8_WAIT_TICK_H_
++
++#include <stdint.h>
++
++#include "v8config.h"  // NOLINT(build/include_directory)
++
++namespace v8 {
++
++/**
++ * From now on a timeout of Atomics.wait() ends at a tick of the clock of
++ * Windows, 15.625 ms apart. The last tick was this many microseconds ago. Not
++ * in v8.h, which nearly every file of Blink includes.
++ */
++V8_EXPORT void EndWaitsAtTicksOfWindows(int64_t microseconds_since_tick);
++
++}  // namespace v8
++
++#endif  // INCLUDE_V8_WAIT_TICK_H_
+diff --git a/v8/src/execution/futex-emulation.cc b/v8/src/execution/futex-emulation.cc
+index f2883d9460..2e3d784e6d 100644
+--- a/v8/src/execution/futex-emulation.cc
++++ b/v8/src/execution/futex-emulation.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <limits>
+ 
++#include "include/v8-wait-tick.h"
+ #include "src/api/api-inl.h"
+ #include "src/base/bounds.h"
+ #include "src/base/lazy-instance.h"
+@@ -25,6 +26,22 @@
+ 
+ namespace v8::internal {
+ 
++namespace {
++
++// AliasMode (0291): a tick of the clock of Windows, or null.
++base::TimeTicks g_windows_tick;
++
++// When a wait with this timeout ends: on Windows at the next tick.
++base::TimeTicks EndOfWait(base::TimeTicks timeout_time) {
++  if (g_windows_tick.IsNull()) return timeout_time;
++  constexpr int64_t kTick = 15625;
++  const int64_t past = (timeout_time - g_windows_tick).InMicroseconds() % kTick;
++  return timeout_time +
++         base::TimeDelta::FromMicroseconds((kTick - past) % kTick);
++}
++
++}  // namespace
++
+ // A {FutexWaitList} manages all contexts waiting (synchronously or
+ // asynchronously) on any address.
+ class FutexWaitList {
+@@ -555,7 +572,8 @@ DirectHandle<Object> FutexEmulation::WaitSyncImpl(
+         break;
+       }
+ 
+-      base::TimeDelta time_until_timeout = timeout_time - current_time;
++      base::TimeDelta time_until_timeout =
++          EndOfWait(timeout_time) - current_time;
+       DCHECK_GE(time_until_timeout.InMicroseconds(), 0);
+       bool wait_for_result =
+           node->cond_.WaitFor(GetWaitList()->mutex(), time_until_timeout);
+@@ -1127,3 +1145,9 @@ bool FutexWaitList::NodeIsOnList(FutexWaitListNode* node,
+ }
+ 
+ }  // namespace v8::internal
++
++void v8::EndWaitsAtTicksOfWindows(int64_t microseconds_since_tick) {
++  internal::g_windows_tick =
++      base::TimeTicks::Now() -
++      base::TimeDelta::FromMicroseconds(microseconds_since_tick);
++}
