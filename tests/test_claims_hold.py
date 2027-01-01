@@ -151,6 +151,11 @@ PROBE = """async () => {
         row.encodes = (await VideoEncoder.isConfigSupported({...config, hardwareAcceleration: 'prefer-hardware'})).supported;
         const made = await encoded({...config, hardwareAcceleration: 'prefer-hardware'});
         row.encoded = typeof made === 'string' ? made : 'a picture';
+        row.layers = {};
+        for (const scalabilityMode of codec.startsWith('avc1') ? ['L1T1', 'L1T2', 'L1T3'] : []) {
+            const layered = {...config, scalabilityMode, hardwareAcceleration: 'prefer-hardware'};
+            row.layers[scalabilityMode] = [(await VideoEncoder.isConfigSupported(layered)).supported, typeof await encoded(layered) !== 'string'];
+        }
         const software = await encoded(config);
         if (typeof software === 'string') continue;
         const decoded = (hardwareAcceleration) => new Promise((resolve) => {
@@ -290,6 +295,9 @@ def test_the_hardware_codecs_are_those_of_the_claimed_card(answers, record, requ
                     assert (row["plain"], row["decoded"]) == (picture, picture if in_hardware else "OperationError"), codec
             assert (row["encoded"] == "a picture") == row["encodes"], codec
         assert seen["hardware"]["avc1.42001f"]["encodes"] == (platform != "linux")
+        # The encoder of a Mac makes two time layers at most.
+        most = {"windows": 3, "macos": 2, "linux": 0}[platform]
+        assert list(seen["hardware"]["avc1.42001f"]["layers"].values()) == [[layer < most] * 2 for layer in range(3)]
 
 
 def test_the_line_is_a_first_estimate_of_chrome(answers, record):

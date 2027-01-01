@@ -17,11 +17,14 @@ They are left out without a persona, with --user-agent, which the
 validation would not match, and for a release whose value is not in the
 table yet.
 
+The suggestions of the address bar name a key as well. It comes from the same
+table; while the table has none, it stays the key of this build.
+
 diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
-index 7c0ce453fc..efedf76ddf 100644
+index 7c0ce453fc..91e3bee35f 100644
 --- a/base/apostate/chrome_release.h
 +++ b/base/apostate/chrome_release.h
-@@ -18,12 +18,16 @@ namespace base::apostate {
+@@ -18,12 +18,19 @@ namespace base::apostate {
  struct ChromeRelease {
    std::string_view platform;  // As in Sec-CH-UA-Platform.
    std::string_view version;
@@ -29,15 +32,18 @@ index 7c0ce453fc..efedf76ddf 100644
 +  // It is made from the User-Agent and from a value that is new in every
 +  // release, so take it from the release itself.
 +  std::string_view validation;
++  // What that release sends as "sugkey" with the suggestions of Google's
++  // search.
++  std::string_view suggest_key;
  };
  
  inline constexpr ChromeRelease kChromeReleases[] = {
--    {"Windows", "161.0.8219.17"},
--    {"macOS", "161.0.8219.17"},
--    {"Linux", "161.0.8219.17"},
-+    {"Windows", "161.0.8219.17", ""},
-+    {"macOS", "161.0.8219.17", ""},
-+    {"Linux", "161.0.8219.17", ""},
+-    {"Windows", "160.0.8195.83"},
+-    {"macOS", "160.0.8195.83"},
+-    {"Linux", "160.0.8195.83"},
++    {"Windows", "160.0.8195.83", "", ""},
++    {"macOS", "160.0.8195.83", "", ""},
++    {"Linux", "160.0.8195.83", "", ""},
  };
  
  // The release of the persona's system. Null without a persona.
@@ -192,3 +198,32 @@ index c5f6f03209..489c1541fa 100644
  #if BUILDFLAG(ENABLE_BOUND_SESSION_CREDENTIALS)
    // Elements of these enum are ordered in such a way that two independent
    // statuses can be merged together using `std::max()` function to get an
+diff --git a/components/search_engines/template_url.cc b/components/search_engines/template_url.cc
+index 6b53029449..ca4a9dd136 100644
+--- a/components/search_engines/template_url.cc
++++ b/components/search_engines/template_url.cc
+@@ -12,6 +12,7 @@
+ #include <tuple>
+ #include <vector>
+ 
++#include "base/apostate/chrome_release.h"
+ #include "base/base64.h"
+ #include "base/base64url.h"
+ #include "base/check_op.h"
+@@ -1012,8 +1013,14 @@ bool TemplateURLRef::ParseParameter(size_t start,
+   } else if (parameter == "google:sourceId") {
+     replacements->push_back(Replacement(GOOGLE_SEARCH_SOURCE_ID, start));
+   } else if (parameter == "google:suggestAPIKeyParameter") {
+-    url->insert(start,
+-                base::EscapeQueryParamValue(google_apis::GetAPIKey(), false));
++    // AliasMode (0208): a build without Google's key names another one here, in
++    // a request that carries the cookies of the account.
++    const auto* release = base::apostate::GetChromeRelease();
++    url->insert(start, base::EscapeQueryParamValue(
++                           release && !release->suggest_key.empty()
++                               ? release->suggest_key
++                               : google_apis::GetAPIKey(),
++                           false));
+   } else if (parameter == "google:suggestPath") {
+     replacements->push_back(Replacement(GOOGLE_SUGGEST_PATH, start));
+   } else if (parameter == "google:suggestClient") {

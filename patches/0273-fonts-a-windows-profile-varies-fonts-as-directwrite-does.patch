@@ -378,7 +378,7 @@ index 7cb2413337..871a6d4354 100644
          let ins = glyph.instructions();
          let is_hinted = self.is_hinted;
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index f2596d9343..ac7b42e4a3 100644
+index b1fc509531..20a88bec2b 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -106,13 +106,16 @@ static_assert(sizeof(fontations_ffi::SkiaDesignCoordinate) ==
@@ -409,7 +409,7 @@ index f2596d9343..ac7b42e4a3 100644
      SkFontStyle style;
      fontations_ffi::BridgeFontStyle fontStyle;
      if (fontations_ffi::get_font_style(*bridgeFontRef, *normalizedCoords, fontStyle)) {
-@@ -2765,7 +2768,8 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -2760,7 +2763,8 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
      fusedArgs.setPalette(args.getPalette());
  
      rust::cxxbridge1::Box<fontations_ffi::BridgeNormalizedCoords> normalized_args =

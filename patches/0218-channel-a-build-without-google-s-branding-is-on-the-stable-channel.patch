@@ -18,10 +18,10 @@ product, its version and the system. Both now say what Google Chrome says on
 the persona's system. A profile that registered before keeps its text.
 
 diff --git a/base/apostate/chrome_release.h b/base/apostate/chrome_release.h
-index efedf76ddf..154c12cea0 100644
+index 91e3bee35f..40646061fd 100644
 --- a/base/apostate/chrome_release.h
 +++ b/base/apostate/chrome_release.h
-@@ -44,6 +44,12 @@ inline const ChromeRelease* GetChromeRelease() {
+@@ -47,6 +47,12 @@ inline const ChromeRelease* GetChromeRelease() {
    return nullptr;
  }
  

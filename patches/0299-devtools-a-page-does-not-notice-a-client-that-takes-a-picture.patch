@@ -1,0 +1,453 @@
+Subject: [PATCH] devtools: a page does not notice a client that takes a picture
+ or waits for a new tab
+
+Page.captureScreenshot with captureBeyondViewport, which every client sends for a
+picture of the whole page, changed the page. It lost the scroll bar until it was
+loaded again, so clientWidth grew by 15. It got the size 1x1 and back, with resize
+events and media queries. The free area of the screen became the whole screen, with
+two change events of window.screen.
+
+All scroll bars stay in the layout and are only not painted into the picture, so
+the 1x1 step, which was there to remove them, is not needed. An
+emulation that does not name a screen keeps the free area. The page keeps its exact
+size while a picture is made: at a scale of 125% its size in DIPs, rounded, was one
+pixel larger.
+
+With Target.setAutoAttach, which a client needs to follow new tabs, a new window
+waits for the client, and all pages of the process are paused. The page that opened
+it lost blur and visibilitychange, and right after window.open() it already read
+"hidden". These changes now wait until the pages go on, as they do when the script
+of a page is still running.
+
+diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
+index 518e9cbea5..0fd327f947 100644
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -1791,21 +1791,11 @@ void PageHandler::CaptureScreenshotImpl(
+         *pending_request->original_web_prefs;
+     blink::web_pref::WebPreferences modified_web_prefs = original_web_prefs;
+ 
+-    // Hiding scrollbar is needed to avoid scrollbar artefacts on the
+-    // screenshot. Details: https://crbug.com/1003629.
+-    modified_web_prefs.hide_scrollbars = true;
++    // Apostate: this also keeps all scroll bars out of the picture.
++    // hide_scrollbars would take them out of the page.
+     modified_web_prefs.record_whole_document = true;
+     host_->render_view_host()->GetDelegate()->SetWebPreferences(
+         modified_web_prefs);
+-
+-    {
+-      // TODO(crbug.com/40727379): Remove the bug is fixed.
+-      // Walkaround for the bug. Emulated `view_size` has to be set twice,
+-      // otherwise the scrollbar will be on the screenshot present.
+-      blink::DeviceEmulationParams tmp_params = modified_params;
+-      tmp_params.view_size = gfx::Size(1, 1);
+-      emulation_handler_->SetDeviceEmulationParams(tmp_params);
+-    }
+   }
+ 
+   // We use DeviceEmulationParams to either emulate, set viewport or both.
+diff --git a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
+index 9ec71aad55..cd53e3c288 100644
+--- a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.cc
+@@ -36,6 +36,7 @@
+ #include <utility>
+ 
+ #include "base/auto_reset.h"
++#include "base/task/single_thread_task_runner.h"
+ #include "base/unguessable_token.h"
+ #include "third_party/blink/public/common/features.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -147,6 +148,16 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+       instance_->RunForPageWait(frame);
+   }
+ 
++  static bool HoldsPages() {
++    return instance_ && (instance_->running_for_page_wait_ ||
++                         !instance_->changes_after_page_wait_.empty());
++  }
++
++  static void RunWhenPagesGoOn(base::OnceClosure change) {
++    CHECK(HoldsPages());
++    instance_->changes_after_page_wait_.push_back(std::move(change));
++  }
++
+  private:
+   // A RAII class that disables input events for frames that belong to the
+   // same browsing context group. Note that this does not support nesting, as
+@@ -282,6 +293,18 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+       DoQuitNormalPause();
+     }
+     running_for_page_wait_ = false;
++    // A task of its own: the script that opened the window goes on first.
++    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce([] {
++          if (!instance_ || instance_->running_for_page_wait_) {
++            return;
++          }
++          Vector<base::OnceClosure> changes;
++          changes.swap(instance_->changes_after_page_wait_);
++          for (auto& change : changes) {
++            std::move(change).Run();
++          }
++        }));
+   }
+ 
+   void DoQuitNormalPause() {
+@@ -304,6 +327,7 @@ class ClientMessageLoopAdapter : public MainThreadDebugger::ClientMessageLoop {
+ 
+   std::optional<MessageLoopKind> running_for_debug_break_kind_;
+   bool running_for_page_wait_ = false;
++  Vector<base::OnceClosure> changes_after_page_wait_;
+   std::unique_ptr<Platform::NestedMessageLoopRunner> message_loop_;
+   std::unique_ptr<ScopedInputEventsDisabler> input_events_disabler_;
+   std::unique_ptr<WebScopedPagePauser> page_pauser_;
+@@ -568,6 +592,16 @@ void WebDevToolsAgentImpl::WaitForDebugger() {
+   ClientMessageLoopAdapter::PauseForPageWait(web_local_frame_impl_);
+ }
+ 
++// static
++bool WebDevToolsAgentImpl::HoldsPages() {
++  return ClientMessageLoopAdapter::HoldsPages();
++}
++
++// static
++void WebDevToolsAgentImpl::RunWhenPagesGoOn(base::OnceClosure change) {
++  ClientMessageLoopAdapter::RunWhenPagesGoOn(std::move(change));
++}
++
+ bool WebDevToolsAgentImpl::IsPausedForNewWindow() {
+   return is_paused_for_new_window_shown_;
+ }
+diff --git a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
+index 6ccdcec980..cb1a8fefb0 100644
+--- a/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
++++ b/third_party/blink/renderer/core/exported/web_dev_tools_agent_impl.h
+@@ -99,6 +99,12 @@ class CORE_EXPORT WebDevToolsAgentImpl final
+   // Activate the paused debugger window if possible.
+   static void ActivatePausedDebuggerWindow(WebLocalFrameImpl* local_root);
+ 
++  // Apostate: true while a new window waits for a client. The pages of this
++  // process are paused then, and an event that is sent to them is lost.
++  static bool HoldsPages();
++  // Runs `change` when the pages go on, in the order of the calls.
++  static void RunWhenPagesGoOn(base::OnceClosure change);
++
+  private:
+   friend class ClientMessageLoopAdapter;
+ 
+diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
+index b4e2b9caed..8a6f65fd73 100644
+--- a/third_party/blink/renderer/core/exported/web_view_impl.cc
++++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
+@@ -2642,6 +2642,25 @@ void WebViewImpl::SetPageLifecycleState(
+     mojom::blink::PageRestoreParamsPtr page_restore_params,
+     SetPageLifecycleStateCallback callback) {
+   TRACE_EVENT0("navigation", "WebViewImpl::SetPageLifecycleState");
++  if (WebDevToolsAgentImpl::HoldsPages()) {
++    // Apostate: visibilitychange would be lost, and the script that opened the
++    // window would already read "hidden".
++    WebDevToolsAgentImpl::RunWhenPagesGoOn(blink::BindOnce(
++        [](Page* page, mojom::blink::PageLifecycleStatePtr state,
++           mojom::blink::PageRestoreParamsPtr page_restore_params,
++           SetPageLifecycleStateCallback callback) {
++          WebViewImpl* view =
++              page ? page->GetChromeClient().GetWebView() : nullptr;
++          if (view) {
++            view->SetPageLifecycleState(std::move(state),
++                                        std::move(page_restore_params),
++                                        std::move(callback));
++          }
++        },
++        WrapWeakPersistent(GetPage()), std::move(state),
++        std::move(page_restore_params), std::move(callback)));
++    return;
++  }
+   SetPageLifecycleStateInternal(std::move(state),
+                                 std::move(page_restore_params));
+   // Tell the browser that the lifecycle update was successful.
+diff --git a/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc b/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc
+index 9f0a1a816b..33f39ebf1e 100644
+--- a/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc
++++ b/third_party/blink/renderer/core/frame/screen_metrics_emulator.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "third_party/blink/renderer/core/frame/screen_metrics_emulator.h"
+ 
++#include <cmath>
++
+ #include "base/numerics/safe_conversions.h"
+ #include "third_party/blink/public/common/widget/visual_properties.h"
+ #include "third_party/blink/renderer/core/frame/web_frame_widget_impl.h"
+@@ -14,13 +16,13 @@ namespace blink {
+ ScreenMetricsEmulator::ScreenMetricsEmulator(
+     WebFrameWidgetImpl* frame_widget,
+     const display::ScreenInfos& screen_infos,
+-    const gfx::Size& widget_size_dips,
++    const gfx::Size& widget_size,
+     const gfx::Size& visible_viewport_size,
+     const gfx::Rect& view_screen_rect,
+     const gfx::Rect& window_screen_rect)
+     : frame_widget_(frame_widget),
+       original_screen_infos_(screen_infos),
+-      original_widget_size_dips_(widget_size_dips),
++      original_widget_size_(widget_size),
+       original_visible_viewport_size_(visible_viewport_size),
+       original_view_screen_rect_(view_screen_rect),
+       original_window_screen_rect_(window_screen_rect) {}
+@@ -35,13 +37,18 @@ void ScreenMetricsEmulator::DisableAndApply() {
+                                 original_window_screen_rect_);
+   frame_widget_->SetViewportSegments(original_root_viewport_segments_);
+   frame_widget_->SetScreenInfoAndSize(original_screen_infos_,
+-                                      original_widget_size_dips_,
++                                      original_widget_size_,
+                                       original_visible_viewport_size_);
+ }
+ 
+ void ScreenMetricsEmulator::ChangeEmulationParams(
+     const DeviceEmulationParams& params,
+     const mojom::blink::DeviceEmulationCacheBehavior& cache_behavior) {
++  if (params.viewport_offset.x() < 0) {
++    page_size_in_picture_.reset();
++  } else if (!page_size_in_picture_) {
++    page_size_in_picture_ = frame_widget_->Size();
++  }
+   emulation_params_ = params;
+   Apply(cache_behavior);
+ }
+@@ -59,7 +66,8 @@ void ScreenMetricsEmulator::Apply(
+     const mojom::blink::DeviceEmulationCacheBehavior& cache_behavior) {
+   // The WidgetScreenRect gets derived from the widget size of the main frame
+   // widget, not from the original WidgetScreenRect.
+-  gfx::Size widget_size = original_widget_size_dips_;
++  gfx::Size widget_size =
++      frame_widget_->BlinkSpaceToFlooredDIPs(original_widget_size_);
+   // The WindowScreenRect gets derived from the original WindowScreenRect,
+   // though.
+   gfx::Size window_size = original_window_rect().size();
+@@ -155,11 +163,25 @@ void ScreenMetricsEmulator::Apply(
+       emulated_screen_infos.mutable_current();
+   emulated_screen_info.device_scale_factor = device_scale_factor;
+   emulated_screen_info.rect = screen_rect;
+-  emulated_screen_info.available_rect = screen_rect;
++  if (screen_rect != original_screen_info.rect) {
++    emulated_screen_info.available_rect = screen_rect;
++  }
+   emulated_screen_info.orientation_type = orientation_type;
+   emulated_screen_info.orientation_angle = orientation_angle;
++  gfx::Size size = frame_widget_->DIPsToCeiledBlinkSpace(widget_size);
++  if (page_size_in_picture_) {
++    // Apostate: the client's size is the page's, rounded to DIPs. The exact one
++    // spares the page a resize by one pixel.
++    const float scale = original_screen_info.device_scale_factor;
++    if (std::abs(page_size_in_picture_->width() - widget_size.width() * scale) <
++            scale &&
++        std::abs(page_size_in_picture_->height() -
++                 widget_size.height() * scale) < scale) {
++      size = *page_size_in_picture_;
++    }
++  }
+   frame_widget_->SetScreenInfoAndSize(emulated_screen_infos,
+-                                      /*widget_size=*/widget_size,
++                                      /*widget_size=*/size,
+                                       /*visible_viewport_size=*/widget_size);
+ }
+ 
+@@ -171,9 +193,7 @@ void ScreenMetricsEmulator::UpdateVisualProperties(
+ 
+   original_screen_infos_ = visual_properties.screen_infos;
+ 
+-  original_widget_size_dips_ = gfx::ScaleToFlooredSize(
+-      visual_properties.new_size_device_px,
+-      1 / original_screen_infos_.current().device_scale_factor);
++  original_widget_size_ = visual_properties.new_size_device_px;
+ 
+   original_visible_viewport_size_ =
+       visual_properties.visible_viewport_size_device_px;
+diff --git a/third_party/blink/renderer/core/frame/screen_metrics_emulator.h b/third_party/blink/renderer/core/frame/screen_metrics_emulator.h
+index 49f21cefcf..9a12220780 100644
+--- a/third_party/blink/renderer/core/frame/screen_metrics_emulator.h
++++ b/third_party/blink/renderer/core/frame/screen_metrics_emulator.h
+@@ -6,6 +6,7 @@
+ #define THIRD_PARTY_BLINK_RENDERER_CORE_FRAME_SCREEN_METRICS_EMULATOR_H_
+ 
+ #include <memory>
++#include <optional>
+ #include <vector>
+ 
+ #include "third_party/blink/public/common/widget/device_emulation_params.h"
+@@ -32,7 +33,7 @@ class ScreenMetricsEmulator : public GarbageCollected<ScreenMetricsEmulator> {
+  public:
+   ScreenMetricsEmulator(WebFrameWidgetImpl* frame_widget,
+                         const display::ScreenInfos& screen_infos,
+-                        const gfx::Size& widget_size_dips,
++                        const gfx::Size& widget_size,
+                         const gfx::Size& visible_viewport_size,
+                         const gfx::Rect& view_screen_rect,
+                         const gfx::Rect& window_screen_rect);
+@@ -94,9 +95,12 @@ class ScreenMetricsEmulator : public GarbageCollected<ScreenMetricsEmulator> {
+   // Parameters as passed by `WebFrameWidgetImpl::EnableDeviceEmulation()`
+   DeviceEmulationParams emulation_params_;
+ 
++  // Apostate: the size of the page when a client began to take a picture.
++  std::optional<gfx::Size> page_size_in_picture_;
++
+   // Original values to restore back after emulation ends.
+   display::ScreenInfos original_screen_infos_;
+-  gfx::Size original_widget_size_dips_;
++  gfx::Size original_widget_size_;
+   gfx::Size original_visible_viewport_size_;
+   gfx::Rect original_view_screen_rect_;
+   gfx::Rect original_window_screen_rect_;
+diff --git a/third_party/blink/renderer/core/frame/settings.json5 b/third_party/blink/renderer/core/frame/settings.json5
+index f4f551ef21..f049e52eb3 100644
+--- a/third_party/blink/renderer/core/frame/settings.json5
++++ b/third_party/blink/renderer/core/frame/settings.json5
+@@ -531,7 +531,8 @@
+     {
+       name: "mainFrameClipsContent",
+       initial: true,
+-      invalidate: ["ViewportPaintProperties"],
++      // Apostate: "Paint" for the scroll bars, see ScrollableAreaPainter.
++      invalidate: ["ViewportPaintProperties", "Paint"],
+     },
+ 
+     // For android.webkit.WebSettings.setUseWideViewport()
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+index 35a4611b00..3c54734e04 100644
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
+@@ -2131,6 +2131,17 @@ void WebFrameWidgetImpl::FocusChanged(mojom::blink::FocusState focus_state) {
+   // these maybe should goto the local root so that the rest of input messages
+   // sent to those are preserved in order.
+   DCHECK(ForMainFrame());
++  if (WebDevToolsAgentImpl::HoldsPages()) {
++    // Apostate: the page would lose its focus or blur event.
++    WebDevToolsAgentImpl::RunWhenPagesGoOn(BindOnce(
++        [](WebFrameWidgetImpl* widget, mojom::blink::FocusState focus_state) {
++          if (widget && widget->local_root_) {
++            widget->FocusChanged(focus_state);
++          }
++        },
++        WrapWeakPersistent(this), focus_state));
++    return;
++  }
+   View()->SetIsActive(focus_state == mojom::blink::FocusState::kFocused ||
+                       focus_state ==
+                           mojom::blink::FocusState::kNotFocusedAndActive);
+@@ -2726,10 +2737,8 @@ void WebFrameWidgetImpl::EnableDeviceEmulation(
+     return;
+   }
+   if (!device_emulator_) {
+-    gfx::Size size_in_dips = widget_base_->BlinkSpaceToFlooredDIPs(Size());
+-
+     device_emulator_ = MakeGarbageCollected<ScreenMetricsEmulator>(
+-        this, widget_base_->screen_infos(), size_in_dips,
++        this, widget_base_->screen_infos(), Size(),
+         widget_base_->VisibleViewportSize(), widget_base_->WidgetScreenRect(),
+         widget_base_->WindowScreenRect());
+   }
+@@ -5827,14 +5836,14 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
+ 
+ void WebFrameWidgetImpl::SetScreenInfoAndSize(
+     const display::ScreenInfos& screen_infos,
+-    const gfx::Size& widget_size_in_dips,
++    const gfx::Size& widget_size,
+     const gfx::Size& visible_viewport_size) {
+   // Emulation happens on regular main frames which don't use auto-resize mode.
+   DCHECK(!AutoResizeMode());
+ 
+   UpdateScreenInfo(screen_infos);
+   widget_base_->SetVisibleViewportSize(visible_viewport_size);
+-  Resize(widget_base_->DIPsToCeiledBlinkSpace(widget_size_in_dips));
++  Resize(widget_size);
+ }
+ 
+ float WebFrameWidgetImpl::GetCompositingScaleFactor() {
+diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.h b/third_party/blink/renderer/core/frame/web_frame_widget_impl.h
+index 6c39cacb55..0ba500690d 100644
+--- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.h
++++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.h
+@@ -784,7 +784,7 @@ class CORE_EXPORT WebFrameWidgetImpl
+       const mojom::blink::DeviceEmulationCacheBehavior& cache_behavior =
+           mojom::blink::DeviceEmulationCacheBehavior::kClearCache);
+   void SetScreenInfoAndSize(const display::ScreenInfos& screen_infos,
+-                            const gfx::Size& widget_size_in_dips,
++                            const gfx::Size& widget_size,
+                             const gfx::Size& visible_viewport_size_in_dips);
+ 
+   // Update the surface allocation information, compositor viewport rect and
+diff --git a/third_party/blink/renderer/core/layout/layout_view.cc b/third_party/blink/renderer/core/layout/layout_view.cc
+index a4727311f6..f0feefc393 100644
+--- a/third_party/blink/renderer/core/layout/layout_view.cc
++++ b/third_party/blink/renderer/core/layout/layout_view.cc
+@@ -686,18 +686,12 @@ void LayoutView::CalculateScrollbarModes(
+     // that page content will not be shifted during the paint preview capture.
+     bool disable_scrollbars =
+         !GetDocument().AreScrollbarsAllowedInPaintPreview();
+-#if BUILDFLAG(IS_ANDROID)
+-    // However, Android WebView has a setting recordFullDocument. When it's set
+-    // to true, ClipsContent() is false here, while WebView still expects blink
+-    // to provide scrolling mechanism. The flag can be set through WebView API,
+-    // or is forced if the app's target SDK version < LOLLIPOP.
+-    // Synchronous compositing indicates Android WebView.
+-    if (Platform::Current()
+-            ->IsSynchronousCompositingEnabledForAndroidWebView() &&
+-        !GetDocument().IsPrintingOrPaintingPreview()) {
++    // Apostate: a client that takes a picture of the whole page is the other
++    // case. The page keeps its scroll bars and its width, and
++    // ScrollableAreaPainter leaves them out of the picture.
++    if (!GetDocument().IsPrintingOrPaintingPreview()) {
+       disable_scrollbars = false;
+     }
+-#endif
+     if (disable_scrollbars) {
+       RETURN_SCROLLBAR_MODE(mojom::blink::ScrollbarMode::kAlwaysOff);
+     }
+diff --git a/third_party/blink/renderer/core/paint/scrollable_area_painter.cc b/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
+index 635a05e7fe..77de0c8aba 100644
+--- a/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
++++ b/third_party/blink/renderer/core/paint/scrollable_area_painter.cc
+@@ -6,6 +6,8 @@
+ 
+ #include <optional>
+ 
++#include "third_party/blink/renderer/core/frame/local_frame.h"
++#include "third_party/blink/renderer/core/frame/settings.h"
+ #include "third_party/blink/renderer/core/frame/visual_viewport.h"
+ #include "third_party/blink/renderer/core/layout/custom_scrollbar.h"
+ #include "third_party/blink/renderer/core/layout/layout_view.h"
+@@ -285,18 +287,21 @@ bool ScrollableAreaPainter::PaintOverflowControls(
+                                           box, DisplayItem::kOverflowControls);
+   }
+ 
+-  if (scrollable_area_.HorizontalScrollbar()) {
+-    PaintScrollbar(paint_info, *scrollable_area_.HorizontalScrollbar(),
+-                   paint_offset, paint_info.GetCullRect());
+-  }
+-  if (scrollable_area_.VerticalScrollbar()) {
+-    PaintScrollbar(paint_info, *scrollable_area_.VerticalScrollbar(),
+-                   paint_offset, paint_info.GetCullRect());
+-  }
++  // Apostate: a picture of the whole page shows no scroll bars.
++  if (box.GetFrame()->GetSettings()->GetMainFrameClipsContent()) {
++    if (scrollable_area_.HorizontalScrollbar()) {
++      PaintScrollbar(paint_info, *scrollable_area_.HorizontalScrollbar(),
++                     paint_offset, paint_info.GetCullRect());
++    }
++    if (scrollable_area_.VerticalScrollbar()) {
++      PaintScrollbar(paint_info, *scrollable_area_.VerticalScrollbar(),
++                     paint_offset, paint_info.GetCullRect());
++    }
+ 
+-  // We fill our scroll corner with white if we have a scrollbar that doesn't
+-  // run all the way up to the edge of the box.
+-  PaintScrollCorner(paint_info, paint_offset, paint_info.GetCullRect());
++    // We fill our scroll corner with white if we have a scrollbar that doesn't
++    // run all the way up to the edge of the box.
++    PaintScrollCorner(paint_info, paint_offset, paint_info.GetCullRect());
++  }
+ 
+   // Paint our resizer last, since it sits on top of the scroll corner.
+   PaintResizer(paint_info, paint_offset, paint_info.GetCullRect());

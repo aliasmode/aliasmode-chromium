@@ -29,6 +29,53 @@
     const digest = await crypto.subtle.digest("SHA-256", c.getImageData(0, 0, 128, 128).data);
     value[name] = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
+  // Shapes of a few pixels: an arc on 2x2 pixels, a circle, a round corner and a curve.
+  value.tiny = [
+    [2, (c) => c.arc(0, 0, 2, 0, 1, true)],
+    [8, (c) => c.arc(4, 4, 3, 0, 7)],
+    [8, (c) => c.roundRect(1, 1, 6, 6, 2)],
+    [8, (c) => c.bezierCurveTo(1, 7, 7, 7, 7, 1)],
+  ].map(([size, draw]) => {
+    const canvas = document.createElement("canvas"), c = canvas.getContext("2d");
+    canvas.width = canvas.height = size;
+    c.fillStyle = "#000";
+    c.fillRect(0, 0, size, size);
+    c.fillStyle = "#fff";
+    c.beginPath();
+    draw(c);
+    c.closePath();
+    c.fill();
+    return c.getImageData(0, 0, size, size).data.filter((_, index) => index % 4 === 0).join();
+  });
+  // Drawings whose levels a page can work out: the area of a pixel under a shape or a letter, the
+  // colour at a place of a gradient, and the pixels on which a hard edge of a very long or very far one lies.
+  const gradient = (made, stops) => (c) => {
+    const fill = made(c);
+    for (const [place, color] of stops) fill.addColorStop(place, color);
+    c.fillStyle = fill;
+    c.rect(0, 0, 64, 64);
+  };
+  const plain = [[0, "#000"], [1, "#fff"]], hard = [[0, "#000"], [0.25, "#000"], [0.25, "#fff"], [1, "#fff"]];
+  value.levels = {};
+  for (const [name, draw] of Object.entries({
+    circle: (c) => c.arc(32, 32, 20.25, 0, 7),
+    linear: gradient((c) => c.createLinearGradient(0, 0, 64, 40), plain),
+    radial: gradient((c) => c.createRadialGradient(32, 32, 3, 32, 32, 40), plain),
+    conic: gradient((c) => c.createConicGradient(0, 32, 32), plain),
+    edge: gradient((c) => c.createLinearGradient(32 - 64000, 0, 32 + 192000, 0), hard),
+    turn: gradient((c) => c.createConicGradient(0, -100000, 32), plain),
+    text: (c) => { c.font = "16px sans-serif"; c.fillText("Hello, w", 2, 40); },
+  })) {
+    const canvas = document.createElement("canvas"), c = canvas.getContext("2d");
+    canvas.width = canvas.height = 64;
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, 64, 64);
+    c.fillStyle = "#000";
+    c.beginPath();
+    draw(c);
+    c.fill();
+    value.levels[name] = [...c.getImageData(0, 0, 64, 64).data.filter((_, index) => index % 4 === 0)];
+  }
   fetch(`/result${location.search}`, { method: "POST", body: JSON.stringify(value) });
 })();
 </script>

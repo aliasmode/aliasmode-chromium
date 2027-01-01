@@ -13,7 +13,7 @@ well, because it is a variable font.
 
 Only the text of such a profile uses these functions, so no other text changes.
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index ac7b42e4a3..e3d84b0aa8 100644
+index 20a88bec2b..1208a0db29 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -113,9 +113,15 @@ rust::Box<fontations_ffi::BridgeNormalizedCoords> make_normalized_coords(
@@ -35,7 +35,7 @@ index ac7b42e4a3..e3d84b0aa8 100644
  }
  
  SkMatrix SkMatrixFromFontationsTransform(const fontations_ffi::Transform& transformArg) {
-@@ -1747,11 +1753,13 @@ public:
+@@ -1742,11 +1748,13 @@ public:
      // yScale is only used if hintinInstance is set to Unhinted,
      // otherwise the size is controlled by the configured hintingInstance.
      // hintingInstance argument is needed as COLRv1 drawing performs unhinted,
@@ -51,7 +51,7 @@ index ac7b42e4a3..e3d84b0aa8 100644
          // See https://crbug.com/390889644 - while SkScalerContexts are single-thread
          // in general, generateYScalePathForGlyphId() can be called from a COLRv1
          // SkDrawable as well (see generateDrawable()). For this reason access to the
-@@ -1766,6 +1774,7 @@ public:
+@@ -1761,6 +1769,7 @@ public:
                                                     yScale,
                                                     *fBridgeNormalizedCoords,
                                                     hintingInstance,
@@ -59,7 +59,7 @@ index ac7b42e4a3..e3d84b0aa8 100644
                                                     fPathVerbs,
                                                     fPathPoints,
                                                     scalerMetrics)) {
-@@ -1789,7 +1798,12 @@ public:
+@@ -1784,7 +1793,12 @@ public:
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
                  fontations_ffi::no_hinting_instance();
@@ -73,7 +73,7 @@ index ac7b42e4a3..e3d84b0aa8 100644
          if (!path) {
              return std::nullopt;
          }
-@@ -1804,15 +1818,16 @@ public:
+@@ -1799,15 +1813,16 @@ public:
  
      // A width in fractions of a pixel, with the rounding of the library.
      float exactAdvance(SkGlyphID glyphId) {

@@ -21,89 +21,68 @@ and no coloured edges.
 So the settings of a Linux desktop reach a Linux profile only, a box is
 that of the outline for macOS and that of the pixels for the others, web
 fonts follow the same rules, and text on an opaque canvas has coloured
-edges in a Windows profile and none in one of macOS. The contrast and
-gamma of a Windows profile are around those of Windows.
+edges in a Windows profile and none in one of macOS. Windows has a setting
+for the contrast and gamma of text, so those of a Windows profile lie around
+Chrome's values there, and its edges round as they are (0200).
 
 The bold and the slant that DirectWrite simulates (0227) come after the
 hints now, as there. Profiles of the system they run on do not change.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index 6615f0c644..b050958772 100644
+index 9e4dcdc7d7..d6ea8071c4 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
-@@ -121,28 +121,43 @@ float ProfileFontSizeScale(std::string_view family) {
+@@ -119,6 +119,18 @@ float ProfileFontSizeScale(std::string_view family) {
    return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
  
-+namespace {
-+
-+// Two draws from -1 to 1, times the amount of this surface. 0 without noise.
-+TextCurve TextCurveDraws() {
++TextCurve ProfileDirectWriteCurve() {
++  // Two draws from -1 to 1, times the amount of this surface.
 +  const float scale = ProfileNoiseVersion() < 2
 +                          ? 0.0f
-+                          : ProfileNoiseScale(NoiseSurface::kTextCurve);
++                          : ProfileNoiseScale(NoiseSurface::kText);
 +  const uint64_t bits = ProfileNoiseBits("text-curve/v1");
 +  const float contrast = static_cast<float>(bits & 0xffff) / 32767.5f - 1.0f;
 +  const float gamma =
 +      static_cast<float>((bits >> 16) & 0xffff) / 32767.5f - 1.0f;
-+  return {contrast * scale, gamma * scale};
-+}
-+
-+}  // namespace
-+
- std::optional<TextCurve> ProfileTextCurve() {
-   const float scale = ProfileNoiseScale(NoiseSurface::kTextCurve);
-   if (ProfileNoiseVersion() < 2 || scale <= 0.0f) {
-     return std::nullopt;
-   }
--  // Two draws from -1 to 1. Skia keeps the contrast in steps of 1/255 and the
--  // gamma in steps of 1/64, so there are about 2300 curves on Linux and 1000 on
--  // macOS.
--  const uint64_t bits = ProfileNoiseBits("text-curve/v1");
--  const float contrast = static_cast<float>(bits & 0xffff) / 32767.5f - 1.0f;
--  const float gamma =
--      static_cast<float>((bits >> 16) & 0xffff) / 32767.5f - 1.0f;
-+  // Skia keeps the contrast in steps of 1/255 and the gamma in steps of 1/64,
-+  // so there are about 2300 curves on Linux and 1000 on macOS.
-+  const TextCurve draws = TextCurveDraws();
- #if BUILDFLAG(IS_MAC)
-   // No contrast is the least there is, so the profiles start from it.
--  return TextCurve{0.08f * (1.0f + contrast) * scale,
--                   2.2f + 0.2f * gamma * scale};
-+  return TextCurve{0.08f * (scale + draws.contrast), 2.2f + 0.2f * draws.gamma};
- #else
--  return TextCurve{0.2f + 0.18f * contrast * scale,
--                   1.2f + 0.2f * gamma * scale};
-+  return TextCurve{0.2f + 0.18f * draws.contrast, 1.2f + 0.2f * draws.gamma};
- #endif
- }
- 
-+TextCurve ProfileDirectWriteCurve() {
-+  const TextCurve draws = TextCurveDraws();
-+  return {0.5f + 0.3f * draws.contrast, 1.8f + 0.3f * draws.gamma};
++  return {0.5f + 0.3f * contrast * scale, 1.8f + 0.3f * gamma * scale};
 +}
 +
  VertexPlacement ProfileVertexPlacement() {
    const uint64_t bits = ProfileNoiseBits("webgl-raster/v3");
    const float scale = ProfileNoiseScale(NoiseSurface::kWebGLRaster);
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index f15fff905e..9c616a0ef0 100644
+index 0237675119..ce99bff8ce 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
-@@ -66,6 +66,11 @@ struct TextCurve {
- // 2 or the amount of the "text" surface is 0.
- BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
+@@ -37,7 +37,7 @@ enum class NoiseSurface {
+   kWebGLRaster,      // "webgl": the move of WebGL and WebGPU vertices.
+   kFontSize,         // "fonts": the size factor of a font family.
+   kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
+-  kText,             // "text": the rounding of text edges on Linux and macOS.
++  kText,             // "text": the rounding of text edges, or the text curve.
+ };
  
-+// The same for letters that are drawn on Linux and macOS as DirectWrite draws
-+// them (0235): around the values that Chrome has on Windows, and those without
-+// --fingerprint-noise.
+ // The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
+@@ -53,6 +53,16 @@ BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
+ // family, any letter case. 1 when ProfileNoiseEnabled() is false.
+ BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
+ 
++// The contrast and gamma of the text of a Windows profile that is drawn on
++// another system as DirectWrite draws it (0235). Windows has a setting for
++// them, so they lie around the values that Chrome has there, 0.5 and 1.8, and
++// are those without --fingerprint-noise.
++struct TextCurve {
++  float contrast;
++  float gamma;
++};
 +BASE_EXPORT TextCurve ProfileDirectWriteCurve();
 +
  // How far the vertices that a page draws with WebGL or WebGPU land from where
  // its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):
  // a vertex moves 1/128 to 7/128 of a pixel on each axis, and its place adds
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index b1f969eef7..d0118b3d58 100644
+index 9664480fb2..4a3b1a50c8 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
 @@ -177,6 +177,7 @@
@@ -114,7 +93,7 @@ index b1f969eef7..d0118b3d58 100644
  #include "third_party/blink/renderer/platform/fonts/generic_font_family_settings.h"
  #include "third_party/blink/renderer/platform/graphics/image.h"
  #include "third_party/blink/renderer/platform/graphics/paint/cull_rect.h"
-@@ -3767,10 +3768,22 @@ void WebViewImpl::UpdateBaseBackgroundColor() {
+@@ -3774,10 +3775,22 @@ void WebViewImpl::UpdateBaseBackgroundColor() {
  
  void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
  #if !BUILDFLAG(IS_MAC)
@@ -141,7 +120,7 @@ index b1f969eef7..d0118b3d58 100644
    // Cache the system font metrics in blink.
    WebFontRendering::SetMenuFontMetrics(
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index cdb97c7947..790cb145b7 100644
+index 7d61345240..1c6c60607e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
 @@ -68,6 +68,7 @@
@@ -152,34 +131,55 @@ index cdb97c7947..790cb145b7 100644
  #include "third_party/blink/renderer/platform/fonts/font_performance.h"
  #include "third_party/blink/renderer/platform/fonts/font_platform_data_cache.h"
  #include "third_party/blink/renderer/platform/fonts/font_unique_name_lookup.h"
-@@ -453,13 +454,27 @@ FontCache::FontCache() {
-   // comes in steps of 1/64 px, so profiles would share their drawings of it.
-   // The curve sets them apart. Every thread that draws text makes its
-   // FontCache first. On macOS web fonts are the Fontations typefaces.
-+  //
-+  // For a profile of another system these typefaces also measure and draw
-+  // letters as its font library does.
-   static const bool curve_set = [] {
-+    const FontMetrics::System system = FontMetrics::ClaimedSystem();
-     if (const auto curve = base::apostate::ProfileTextCurve()) {
-       SkTypeface_Fontations_SetTextCurve(curve->contrast, curve->gamma);
- #if BUILDFLAG(IS_MAC)
-       SkTypeface_Mac_SetTextCurve(curve->contrast, curve->gamma / 2.2f);
+@@ -94,6 +95,7 @@
+ 
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+ #include "third_party/skia/include/core/SkGraphics.h"
++#include "third_party/skia/include/ports/SkTypeface_fontations.h"
  #endif
-     }
+ 
+ namespace blink {
+@@ -445,10 +447,20 @@ FontCache& FontCache::Get() {
+ 
+ FontCache::FontCache() {
+ #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+-  // AliasMode: text is as wide in every profile as in Google Chrome, so
+-  // profiles would share their drawings of it. The rounding of its edges sets
+-  // them apart. Every thread that draws text makes its FontCache first.
++  // AliasMode: every thread that draws text makes its FontCache first.
+   static const bool text_set = [] {
++    const FontMetrics::System system = FontMetrics::ClaimedSystem();
 +    if (system == FontMetrics::System::kWindows) {
++      // The Fontations typefaces measure and draw letters as DirectWrite does,
++      // with a contrast and gamma that a computer could be set to.
 +      const auto curve = base::apostate::ProfileDirectWriteCurve();
 +      SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
 +      SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kDirectWrite);
++      return true;
 +    }
++    // Other systems have no such setting. Text is as wide in every profile as
++    // in Google Chrome, so profiles would share their drawings of it. The
++    // rounding of its edges sets them apart.
+     if (base::apostate::ProfileNoiseVersion() >= 2) {
+       SkGraphics::SetTextRounding(
+           static_cast<uint32_t>(
+@@ -456,6 +468,16 @@ FontCache::FontCache() {
+           base::apostate::ProfileNoiseScale(
+               base::apostate::NoiseSurface::kText));
+     }
 +#if BUILDFLAG(IS_LINUX)
 +    if (system == FontMetrics::System::kMac) {
 +      SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
 +    }
++#else
++    if (system == FontMetrics::System::kLinux) {
++      // The contrast and gamma that Chrome is built with there.
++      SkTypeface_Fontations_SetTextCurve(0.2f, 1.2f);
++    }
 +#endif
      return true;
    }();
-   (void)curve_set;
+   (void)text_set;
 diff --git a/third_party/blink/renderer/platform/fonts/font_metrics.cc b/third_party/blink/renderer/platform/fonts/font_metrics.cc
 index 4dac56aa3f..4d495b82e9 100644
 --- a/third_party/blink/renderer/platform/fonts/font_metrics.cc
@@ -453,7 +453,7 @@ index db0a6ee64b..c541f1d24a 100644
  
  sk_sp<SkTypeface> MakeVariationsTypeface(
 diff --git a/third_party/skia/include/ports/SkTypeface_fontations.h b/third_party/skia/include/ports/SkTypeface_fontations.h
-index 7ee5ed8a95..10c2841509 100644
+index e939fa8637..10c2841509 100644
 --- a/third_party/skia/include/ports/SkTypeface_fontations.h
 +++ b/third_party/skia/include/ports/SkTypeface_fontations.h
 @@ -13,6 +13,7 @@
@@ -464,7 +464,7 @@ index 7ee5ed8a95..10c2841509 100644
  #include <memory>
  
  SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(std::unique_ptr<SkStreamAsset> fontData,
-@@ -33,6 +34,27 @@ SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData
+@@ -33,4 +34,31 @@ SK_API sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData
                                                      const SkFontArguments& args,
                                                      SkFontationsSimulations simulations);
  
@@ -489,14 +489,34 @@ index 7ee5ed8a95..10c2841509 100644
 +SK_API SkScalar SkTypeface_Fontations_DirectWriteSize(const SkTypeface&, SkScalar size,
 +                                                      bool embeddedBitmaps, bool* bitmaps);
 +
- /** AliasMode: the contrast and gamma for the anti-aliased glyph masks of every Fontations
-  *  typeface of this process, in place of those of the surface. A surface that asks for no
-  *  contrast and no gamma keeps none. Call it before the first text is drawn.
++/** AliasMode: the contrast and gamma for the anti-aliased glyph masks of every Fontations
++ *  typeface of this process, in place of those of the surface. A surface that asks for no
++ *  contrast and no gamma keeps none. Call it before the first text is drawn.
++ */
++SK_API void SkTypeface_Fontations_SetTextCurve(SkScalar contrast, SkScalar gamma);
++
+ #endif
+diff --git a/third_party/skia/src/core/SkScalerContext.h b/third_party/skia/src/core/SkScalerContext.h
+index 9b8528178d..97b654e81a 100644
+--- a/third_party/skia/src/core/SkScalerContext.h
++++ b/third_party/skia/src/core/SkScalerContext.h
+@@ -115,6 +115,11 @@ public:
+         fContrast = InternalContrastFromExternal(c);
+     }
+ 
++    /** Whether a mask of this record goes through a contrast or gamma curve. */
++    bool hasMaskCurve() const {
++        return fContrast != 0 || fDeviceGamma != InternalGammaFromExternal(1);
++    }
++
+     static const SkMaskGamma& CachedMaskGamma(uint8_t contrast, uint8_t gamma);
+     const SkMaskGamma& cachedMaskGamma() const {
+         return CachedMaskGamma(fContrast, fDeviceGamma);
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 53cc92cbd3..8ee8358d3a 100644
+index ba2b2d943e..8ee8358d3a 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-@@ -12,13 +12,16 @@
+@@ -12,22 +12,27 @@
  #include "include/core/SkData.h"
  #include "include/core/SkFontMetrics.h"
  #include "include/core/SkImage.h"
@@ -513,7 +533,10 @@ index 53cc92cbd3..8ee8358d3a 100644
  #include "src/core/SkScopeExit.h"
  #include "src/partition_alloc/raw_ref.h"
  #include "src/ports/SkTypeface_fontations_priv.h"
-@@ -29,6 +32,7 @@
+ #include "src/ports/fontations/src/skpath_bridge.h"
+ 
+ #include <algorithm>
++#include <atomic>
  #include <cmath>
  #include <optional>
  #include <utility>
@@ -521,17 +544,21 @@ index 53cc92cbd3..8ee8358d3a 100644
  
  namespace {
  
-@@ -56,6 +60,9 @@ bool embeddedBitmapStrikeCloseEnough(float strikePpem, float requestedPpem) {
- std::atomic<float> gTextContrast{-1.0f};
- std::atomic<float> gTextGamma{1.0f};
+@@ -51,6 +56,13 @@ bool embeddedBitmapStrikeCloseEnough(float strikePpem, float requestedPpem) {
  
+ [[maybe_unused]] static inline const constexpr bool kSkShowTextBlitCoverage = false;
+ 
++// Set once per process, by SkTypeface_Fontations_SetTextCurve(). A negative contrast is unset.
++std::atomic<float> gTextContrast{-1.0f};
++std::atomic<float> gTextGamma{1.0f};
++
 +// Set once per process, by SkTypeface_Fontations_SetLibrary().
 +std::atomic<SkFontationsLibrary> gLibrary{SkFontationsLibrary::kFontations};
 +
  sk_sp<const SkData> streamToData(const std::unique_ptr<SkStreamAsset>& font_data) {
      if (!font_data) {
          return SkData::MakeEmpty();
-@@ -122,8 +129,200 @@ bool isAxisAligned(const SkScalerContextRec& rec) {
+@@ -117,8 +129,205 @@ bool isAxisAligned(const SkScalerContextRec& rec) {
                                    bothZero(rec.fPost2x2[0][0], rec.fPost2x2[1][1]));
  }
  
@@ -729,10 +756,15 @@ index 53cc92cbd3..8ee8358d3a 100644
 +    return found.fSize;
 +}
 +
- void SkTypeface_Fontations_SetTextCurve(SkScalar contrast, SkScalar gamma) {
-     gTextGamma.store(gamma, std::memory_order_relaxed);
-     gTextContrast.store(contrast, std::memory_order_release);
-@@ -145,6 +344,12 @@ sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
++void SkTypeface_Fontations_SetTextCurve(SkScalar contrast, SkScalar gamma) {
++    gTextGamma.store(gamma, std::memory_order_relaxed);
++    gTextContrast.store(contrast, std::memory_order_release);
++}
++
+ sk_sp<SkTypeface> SkTypeface_Make_Fontations(std::unique_ptr<SkStreamAsset> fontData,
+                                              const SkFontArguments& args) {
+     return SkTypeface_Fontations::MakeFromStream(std::move(fontData), args);
+@@ -135,6 +344,12 @@ sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
      return SkTypeface_Fontations::MakeFromData(std::move(fontData), args, simulations);
  }
  
@@ -745,7 +777,7 @@ index 53cc92cbd3..8ee8358d3a 100644
  static_assert(
          sizeof(fontations_ffi::PaletteOverride) == sizeof(SkFontArguments::Palette::Override) &&
                  sizeof(fontations_ffi::PaletteOverride::index) ==
-@@ -181,6 +386,14 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromStream(std::unique_ptr<SkStream
+@@ -171,6 +386,14 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromStream(std::unique_ptr<SkStream
  sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
                                                        const SkFontArguments& args,
                                                        SkFontationsSimulations simulations) {
@@ -760,7 +792,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      uint32_t ttcIndex = args.getCollectionIndex() & 0xFFFF;
      rust::Box<fontations_ffi::BridgeFontRef> bridgeFontRef = make_bridge_font_ref(data, ttcIndex);
      if (!fontations_ffi::font_ref_is_valid(*bridgeFontRef)) {
-@@ -261,6 +474,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
+@@ -251,6 +474,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::MakeFromData(sk_sp<const SkData> data,
                                                                      std::move(glyphStyles),
                                                                      std::move(palette)));
      typeface->fSimulations = simulations;
@@ -768,7 +800,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      return typeface;
  }
  
-@@ -342,37 +556,44 @@ float SkTypeface_Fontations::getSimulatedBold() const {
+@@ -332,37 +556,52 @@ float SkTypeface_Fontations::getSimulatedBold() const {
  
  void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
      rec->useStrokeForFakeBold();
@@ -784,19 +816,12 @@ index 53cc92cbd3..8ee8358d3a 100644
 -    if (fSimulations.fOblique) {
 -        rec->fPreSkewX -= SK_Scalar1 / 3;
 -    }
--
+ 
 -    // See https://issues.skia.org/issues/396360753
 -    // We would like Fontations anti-aliasing on a surface with unknown pixel geometry to
 -    // look like the FreeType backend in order to avoid perceived regressions
 -    // in sharpness, so we ignore SkScalerContext::kGenA8FromLCD_Flag in fRec.fFlags.
 -    rec->fFlags &= ~SkScalerContext::kGenA8FromLCD_Flag;
- 
--    // Opportunistic hinting downgrades copied from SkFontHost_FreeType.cpp
--    SkFontHinting h = rec->getHinting();
--    if (SkFontHinting::kFull == h && !isLCD(*rec)) {
--        // Collapse full->normal hinting if we're not doing LCD.
--        h = SkFontHinting::kNormal;
--    }
 +    if (fLibrary == SkFontationsLibrary::kFontations) {
 +        // See https://issues.skia.org/issues/396360753
 +        // We would like Fontations anti-aliasing on a surface with unknown pixel geometry to
@@ -811,9 +836,11 @@ index 53cc92cbd3..8ee8358d3a 100644
 +            h = SkFontHinting::kNormal;
 +        }
  
--    // Rotated text looks bad with hinting, so we disable it as needed.
--    if (!isAxisAligned(*rec)) {
--        h = SkFontHinting::kNone;
+-    // Opportunistic hinting downgrades copied from SkFontHost_FreeType.cpp
+-    SkFontHinting h = rec->getHinting();
+-    if (SkFontHinting::kFull == h && !isLCD(*rec)) {
+-        // Collapse full->normal hinting if we're not doing LCD.
+-        h = SkFontHinting::kNormal;
 +        // Rotated text looks bad with hinting, so we disable it as needed.
 +        if (!isAxisAligned(*rec)) {
 +            h = SkFontHinting::kNone;
@@ -837,11 +864,22 @@ index 53cc92cbd3..8ee8358d3a 100644
 +            rec->setHinting(mac ? SkFontHinting::kNone : SkFontHinting::kNormal);
 +        }
      }
--    rec->setHinting(h);
  
-     // Here, and not in the surface properties, so that every surface of the process draws one
-     // text the same: some are made with the default properties.
-@@ -421,15 +642,44 @@ public:
+-    // Rotated text looks bad with hinting, so we disable it as needed.
+-    if (!isAxisAligned(*rec)) {
+-        h = SkFontHinting::kNone;
++    // Here, and not in the surface properties, so that every surface of the process draws one
++    // text the same: some are made with the default properties.
++    const float contrast = gTextContrast.load(std::memory_order_acquire);
++    if (contrast >= 0.0f && rec->hasMaskCurve()) {
++        rec->setContrast(contrast);
++        rec->setDeviceGamma(gTextGamma.load(std::memory_order_relaxed));
+     }
+-    rec->setHinting(h);
+ }
+ 
+ class SkrifaLocalizedStrings : public SkTypeface::LocalizedStrings {
+@@ -403,15 +642,44 @@ public:
              , fGlyphStyles(realTypeface.getGlyphStyles())
              , fMappingIndex(realTypeface.getMappingIndex())
              , fPalette(realTypeface.getPalette())
@@ -888,7 +926,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          // See below for the exception for SkFontHinting::kSlight.
          bool forceAutoHinting = SkToBool(fRec.fFlags & kForceAutohinting_Flag);
          AutoHinting autoHintingControl = forceAutoHinting ? AutoHinting::ForceForGlyfAndCff
-@@ -533,8 +783,10 @@ public:
+@@ -515,8 +783,10 @@ public:
              return {};
          }
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
@@ -901,7 +939,7 @@ index 53cc92cbd3..8ee8358d3a 100644
              return glyphPath->getBounds().height();
          }
          return {};
-@@ -580,6 +832,57 @@ public:
+@@ -562,6 +832,57 @@ public:
                              SkPathFillType::kWinding);
      }
  
@@ -959,7 +997,7 @@ index 53cc92cbd3..8ee8358d3a 100644
  protected:
      struct ScalerContextBits {
          using value_type = uint16_t;
-@@ -587,6 +890,7 @@ protected:
+@@ -569,6 +890,7 @@ protected:
          static const constexpr value_type COLRv0 = 2;
          static const constexpr value_type COLRv1 = 3;
          static const constexpr value_type BITMAP = 4;
@@ -967,7 +1005,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      };
  
      GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
-@@ -628,6 +932,12 @@ protected:
+@@ -610,6 +932,12 @@ protected:
              }
          }
  
@@ -980,7 +1018,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          // Local overrides for color fonts etc. may alter the request for linear metrics.
          bool doLinearMetrics = fDoLinearMetrics;
  
-@@ -642,8 +952,11 @@ protected:
+@@ -624,8 +952,11 @@ protected:
          }
  
          float x_advance = 0.0f;
@@ -994,7 +1032,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          if (!doLinearMetrics) {
              fontations_ffi::BridgeScalerMetrics scalerMetrics;
              if (auto generatedPath = generatePathImpl(glyph.getGlyphID(),
-@@ -666,14 +979,6 @@ protected:
+@@ -648,14 +979,6 @@ protected:
                  }
              }
          }
@@ -1009,7 +1047,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          mx.advance = fRemainingMatrix.mapPoint({x_advance, 0});
  
          if (has_colrv1_glyph || has_colrv0_glyph) {
-@@ -795,6 +1100,167 @@ protected:
+@@ -777,6 +1100,167 @@ protected:
          return mx;
      }
  
@@ -1177,7 +1215,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      void generateBitmapImage(const SkGlyph& glyph, void* imageBuffer) {
          rust::cxxbridge1::Box<fontations_ffi::BridgeBitmapGlyph> bitmap_glyph =
                  fontations_ffi::bitmap_glyph(*fBridgeFontRef, glyph.getGlyphID(), fScale.y());
-@@ -884,6 +1350,8 @@ protected:
+@@ -866,6 +1350,8 @@ protected:
          ScalerContextBits::value_type format = glyph.extraBits();
          if (format == ScalerContextBits::PATH) {
              this->generateImageFromPath(glyph, imageBuffer);
@@ -1186,7 +1224,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -909,13 +1377,34 @@ protected:
+@@ -891,13 +1377,34 @@ protected:
          }
      }
  
@@ -1226,7 +1264,7 @@ index 53cc92cbd3..8ee8358d3a 100644
                  return {{
                      *newpath,
                      !matrix.isIdentity()
-@@ -928,7 +1417,8 @@ protected:
+@@ -910,7 +1417,8 @@ protected:
      // For hinted glyphs, generateMetrics provides a shortcut to set a generated path on
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
@@ -1236,7 +1274,7 @@ index 53cc92cbd3..8ee8358d3a 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -1049,7 +1539,6 @@ protected:
+@@ -1031,7 +1539,6 @@ protected:
  private:
      SkVector fScale;
      SkMatrix fRemainingMatrix;
@@ -1244,7 +1282,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      sk_sp<SkData> fFontData = nullptr;
      const raw_ref<const fontations_ffi::BridgeFontRef> fBridgeFontRef;
      const raw_ref<const fontations_ffi::BridgeNormalizedCoords> fBridgeNormalizedCoords;
-@@ -1058,6 +1547,14 @@ private:
+@@ -1040,6 +1547,14 @@ private:
      const raw_ref<const fontations_ffi::BridgeMappingIndex> fMappingIndex;
      const SkSpan<const SkColor> fPalette;
      rust::Box<fontations_ffi::BridgeHintingInstance> fHintingInstance;
@@ -1259,7 +1297,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      bool fDoLinearMetrics = false;
      // Keeping the path extraction target buffers around significantly avoids
      // allocation churn.
-@@ -1107,7 +1604,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -1089,7 +1604,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
              make_normalized_coords(*fBridgeFontRef, fusedArgs.getVariationDesignPosition());
  
      if (!fontations_ffi::normalized_coords_equal(*normalized_args, *fBridgeNormalizedCoords)) {
@@ -1268,7 +1306,7 @@ index 53cc92cbd3..8ee8358d3a 100644
      }
  
      // TODO(skbug.com/330149870): Palette differences are not fused, see DWrite backend impl.
-@@ -1119,7 +1616,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -1101,7 +1616,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
  
      if (fPalette.size() != newPalette.size() ||
          memcmp(fPalette.data(), newPalette.data(), fPalette.size() * sizeof(fPalette[0]))) {

@@ -154,7 +154,7 @@ index 10c2841509..af8b76bbe2 100644
  /** AliasMode: the library of the typefaces that this process makes from now on without naming one.
   *  kFontations until the first call.
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 4978bea6dc..dd7b5be1d3 100644
+index accd434167..244d24d4ea 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -1417,8 +1417,9 @@ sk_sp<SkTypeface> SkTypeface_Make_Fontations(sk_sp<const SkData> fontData,
@@ -196,7 +196,7 @@ index 4978bea6dc..dd7b5be1d3 100644
  }
  
  void SkTypeface_Fontations::onGetFamilyName(SkString* familyName) const {
-@@ -1825,7 +1828,7 @@ public:
+@@ -1820,7 +1823,7 @@ public:
              , fPalette(realTypeface.getPalette())
              , fHintingInstance(fontations_ffi::no_hinting_instance())
              , fLibrary(realTypeface.getLibrary())
@@ -205,7 +205,7 @@ index 4978bea6dc..dd7b5be1d3 100644
              , fSimulatedBold(realTypeface.getSimulatedBold())
              , fSimulatedOblique(realTypeface.isSimulatedOblique()) {
          using AutoHinting = fontations_ffi::AutoHintingControl;
-@@ -2032,8 +2035,9 @@ public:
+@@ -2027,8 +2030,9 @@ public:
          const bool wholeUnits = fLibrary == SkFontationsLibrary::kCoreText &&
                                  fontations_ffi::is_varied_composite_glyph(
                                          *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
@@ -217,7 +217,7 @@ index 4978bea6dc..dd7b5be1d3 100644
          return path && fLibrary == SkFontationsLibrary::kCoreText
                         ? std::optional(core_graphics_outline(*path, fTurnsContours))
                         : path;
-@@ -3073,7 +3077,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -3068,7 +3072,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
                      *fBridgeFontRef, fusedArgs.getVariationDesignPosition(), fLibrary);
  
      if (!fontations_ffi::normalized_coords_equal(*normalized_args, *fBridgeNormalizedCoords)) {
@@ -226,7 +226,7 @@ index 4978bea6dc..dd7b5be1d3 100644
      }
  
      // TODO(skbug.com/330149870): Palette differences are not fused, see DWrite backend impl.
-@@ -3085,7 +3089,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
+@@ -3080,7 +3084,7 @@ sk_sp<SkTypeface> SkTypeface_Fontations::onMakeClone(const SkFontArguments& args
  
      if (fPalette.size() != newPalette.size() ||
          memcmp(fPalette.data(), newPalette.data(), fPalette.size() * sizeof(fPalette[0]))) {

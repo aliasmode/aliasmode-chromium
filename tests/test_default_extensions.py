@@ -201,7 +201,7 @@ def test_disable_extensions_except_keeps_it(ours, site, tmp_path, pytestconfig, 
         assert installed(profile) == {DOCS, PAYMENTS}, record
 
 
-def test_the_component_updater_names_google_chrome(command, tmp_path, pytestconfig, record):
+def test_the_component_updater_names_google_chrome(command, binary, tmp_path, pytestconfig, record):
     checks = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -209,8 +209,8 @@ def test_the_component_updater_names_google_chrome(command, tmp_path, pytestconf
             pass
 
         def do_POST(self):
-            body = self.rfile.read(int(self.headers["Content-Length"]))
-            checks.append((self.headers["X-Goog-Update-Updater"], json.loads(body)["request"]["@updater"]))
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["request"]
+            checks.append((self.headers["X-Goog-Update-Updater"], request["@updater"], request["hw"]["physmemory"]))
             self.send_response(200)
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -218,8 +218,10 @@ def test_the_component_updater_names_google_chrome(command, tmp_path, pytestconf
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     updater = f"--component-updater=fast-update,url-source=http://127.0.0.1:{server.server_port}/"
+    # Another memory than the computer's: 8 GB, and 4 GB where that is what it has.
+    claimed = 4 if harness.host_facts().get("memory_bytes", 0) < 12 * 1024**3 else 8
     try:
-        with started(command, tmp_path, pytestconfig.getoption("--headed"), updater):
+        with started(command, tmp_path, pytestconfig.getoption("--headed"), updater, f"--fingerprint-device-memory={claimed}"):
             end = time.monotonic() + 90
             while not checks and time.monotonic() < end:
                 time.sleep(0.5)
@@ -227,4 +229,6 @@ def test_the_component_updater_names_google_chrome(command, tmp_path, pytestconf
         server.shutdown()
     record["checks"] = checks[:2]
     assert checks, "no update check in 90 s"
-    assert all(header.startswith("chrome-") and name == "chrome" for header, name in checks), record
+    assert all(header.startswith("chrome-") and name == "chrome" for header, name, _ in checks), record
+    if command[0] == binary:
+        assert {memory for *_, memory in checks} == {claimed}, "the request names the memory of the computer"

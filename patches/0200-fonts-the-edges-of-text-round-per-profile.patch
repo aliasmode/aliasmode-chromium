@@ -1,0 +1,196 @@
+Subject: [PATCH] fonts: the edges of text round per profile
+
+Text is as wide in every profile as in Google Chrome, and since 0184 a canvas
+reads back what was drawn. So the profiles of one computer would draw a text
+the same, pixel for pixel.
+
+Skia passes the strength of every edge pixel through a table of whole levels,
+0 to 255. It makes the table from exact values and rounds each to the nearest
+level. Now the profile decides for each one whether it is rounded up or down.
+Every level stays within one of its exact value, and a line of text has enough
+of them to set the profiles apart.
+
+A contrast and a gamma per profile would do the same, but Linux and macOS have
+no setting for them. A page that draws letters of known areas, in a font of
+its own, would find levels that no other Chrome has there.
+
+- The table is the one place that all glyph masks of the process go through,
+  so a worker and every kind of surface draw a text as the main thread does.
+- Smooth text of Core Text goes through it too. Thin text (-webkit-font-
+  smoothing: antialiased) has no table and is that of Google Chrome.
+- Widths, bounds and colour emoji do not change.
+
+The rounding is a surface of --fingerprint-noise=2 with a name of its own,
+"text", beside those of 0193, and absent without the switch.
+
+diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
+index 46bffadfea..3a856f2637 100644
+--- a/base/apostate/profile_noise.cc
++++ b/base/apostate/profile_noise.cc
+@@ -46,13 +46,13 @@ const std::string& Identity() {
+ struct Settings {
+   int version = 1;
+   // Indexed by NoiseSurface.
+-  std::array<float, 5> scale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
++  std::array<float, 6> scale = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+ };
+ 
+ Settings ParseSettings(std::string_view value) {
+   // In the order of NoiseSurface.
+-  static constexpr std::array<std::string_view, 5> kNames = {
+-      "curves", "gradients", "webgl", "fonts", "emoji"};
++  static constexpr std::array<std::string_view, 6> kNames = {
++      "curves", "gradients", "webgl", "fonts", "emoji", "text"};
+   Settings settings;
+   bool first = true;
+   for (std::string_view token :
+diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
+index 20cde1f13e..0a94b3c156 100644
+--- a/base/apostate/profile_noise.h
++++ b/base/apostate/profile_noise.h
+@@ -37,6 +37,7 @@ enum class NoiseSurface {
+   kWebGLRaster,      // "webgl": the move of WebGL vertices.
+   kFontSize,         // "fonts": the size factor of a font family.
+   kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
++  kText,             // "text": the rounding of text edges on Linux and macOS.
+ };
+ 
+ // The amount scale of `surface`, from 0 to 1. It is 1 unless the switch value
+diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
+index 001bf80d1c..d5301c6c95 100644
+--- a/third_party/blink/renderer/platform/fonts/font_cache.cc
++++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
+@@ -38,6 +38,7 @@
+ #include <string_view>
+ 
+ #include "base/apostate/profile.h"
++#include "base/apostate/profile_noise.h"
+ #include "base/byte_size.h"
+ #include "base/containers/span.h"
+ #include "base/debug/alias.h"
+@@ -86,6 +87,10 @@
+ #include "third_party/skia/include/ports/SkTypeface_win.h"
+ #endif
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++#include "third_party/skia/include/core/SkGraphics.h"
++#endif
++
+ namespace blink {
+ 
+ const char kColorEmojiLocale[] = "und-Zsye";
+@@ -388,7 +393,24 @@ FontCache& FontCache::Get() {
+   return FontGlobalContext::GetFontCache();
+ }
+ 
+-FontCache::FontCache() = default;
++FontCache::FontCache() {
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
++  // AliasMode: text is as wide in every profile as in Google Chrome, so
++  // profiles would share their drawings of it. The rounding of its edges sets
++  // them apart. Every thread that draws text makes its FontCache first.
++  static const bool text_set = [] {
++    if (base::apostate::ProfileNoiseVersion() >= 2) {
++      SkGraphics::SetTextRounding(
++          static_cast<uint32_t>(
++              base::apostate::ProfileNoiseBits("text-rounding/v1")),
++          base::apostate::ProfileNoiseScale(
++              base::apostate::NoiseSurface::kText));
++    }
++    return true;
++  }();
++  (void)text_set;
++#endif
++}
+ 
+ FontCache::~FontCache() = default;
+ 
+diff --git a/third_party/skia/include/core/SkGraphics.h b/third_party/skia/include/core/SkGraphics.h
+index d09d75056d..11cbccd05b 100644
+--- a/third_party/skia/include/core/SkGraphics.h
++++ b/third_party/skia/include/core/SkGraphics.h
+@@ -29,6 +29,14 @@ public:
+      */
+     static void Init();
+ 
++    /**
++     *  AliasMode: the edges of text go through tables of whole levels, 0 to 255. The seed decides
++     *  for each level of them if it is rounded up or down, so it stays within one level of the
++     *  exact value. The amount, 0 to 1, says how far from the middle that is decided: at 0 each
++     *  goes to the nearest level, as without this call. Call it before any text is drawn.
++     */
++    static void SetTextRounding(uint32_t seed, float amount);
++
+     /**
+      *  Return the max number of bytes that should be used by the font cache.
+      *  If the cache needs to allocate more, it will purge previous entries.
+diff --git a/third_party/skia/src/core/SkMaskGamma.cpp b/third_party/skia/src/core/SkMaskGamma.cpp
+index c9d565a4dd..36be7ee675 100644
+--- a/third_party/skia/src/core/SkMaskGamma.cpp
++++ b/third_party/skia/src/core/SkMaskGamma.cpp
+@@ -7,11 +7,15 @@
+ 
+ #include "src/core/SkMaskGamma.h"
+ 
++#include "include/core/SkGraphics.h"
+ #include "include/core/SkTypes.h"
+ #include "include/private/SkDebug.h"
+ #include "include/private/SkFloatingPoint.h"
+ #include "include/private/SkTo.h"
++#include "src/core/SkChecksum.h"
+ 
++#include <algorithm>
++#include <atomic>
+ #include <cmath>
+ 
+ class SkLinearColorSpaceLuminance : public SkColorSpaceLuminance {
+@@ -75,6 +79,31 @@ static float apply_contrast(float srca, float contrast) {
+     return srca + ((1.0f - srca) * contrast * srca);
+ }
+ 
++// Set once per process, by SkGraphics::SetTextRounding().
++static std::atomic<uint32_t> gTextRoundingSeed{0};
++static std::atomic<float> gTextRoundingAmount{0.0f};
++
++void SkGraphics::SetTextRounding(uint32_t seed, float amount) {
++    gTextRoundingSeed.store(seed, std::memory_order_relaxed);
++    gTextRoundingAmount.store(amount, std::memory_order_release);
++}
++
++// The entry i of the table for srcI, whose exact value is `level`.
++static void set_level(uint8_t* table, U8CPU srcI, int i, float level) {
++    const float amount = gTextRoundingAmount.load(std::memory_order_acquire);
++    if (amount <= 0.0f) {
++        table[i] = SkToU8(sk_float_round2int(level));
++        return;
++    }
++    const uint32_t seed = gTextRoundingSeed.load(std::memory_order_relaxed);
++    const uint32_t bits = SkChecksum::Mix(seed ^ SkChecksum::Mix(srcI << 8 | i));
++    // From -127/256 to 127/256, so a level that is whole already stays what it is.
++    const float offset = ((bits >> 16) / 65535.0f - 0.5f) * (127.0f / 128.0f) * amount;
++    const int rounded = sk_float_floor2int(level + 0.5f + offset);
++    // A stronger edge is never drawn weaker.
++    table[i] = SkToU8(i > 0 ? std::max<int>(rounded, table[i - 1]) : rounded);
++}
++
+ void SkTMaskGamma_build_correcting_lut(uint8_t* table, U8CPU srcI, SkScalar contrast,
+                                        const SkColorSpaceLuminance& dstConvert, SkScalar dstGamma) {
+     const SkColorSpaceLuminance& srcConvert = dstConvert;
+@@ -98,7 +127,7 @@ void SkTMaskGamma_build_correcting_lut(uint8_t* table, U8CPU srcI, SkScalar cont
+         for (int i = 0; i < 256; ++i, ii += 1.0f) {
+             float rawSrca = ii / 255.0f;
+             float srca = apply_contrast(rawSrca, adjustedContrast);
+-            table[i] = SkToU8(sk_float_round2int(255.0f * srca));
++            set_level(table, srcI, i, 255.0f * srca);
+         }
+     } else {
+         // Avoid slow int to float conversion.
+@@ -122,7 +151,7 @@ void SkTMaskGamma_build_correcting_lut(uint8_t* table, U8CPU srcI, SkScalar cont
+             float result = (out - dst) / (src - dst);
+             SkASSERT(sk_float_round2int(255.0f * result) <= 255);
+ 
+-            table[i] = SkToU8(sk_float_round2int(255.0f * result));
++            set_level(table, srcI, i, 255.0f * result);
+         }
+     }
+ }

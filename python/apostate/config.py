@@ -117,6 +117,7 @@ FINGERPRINT_SWITCHES = frozenset({
     "--apostate-profile",
     "--fingerprint",
     "--fingerprint-anchor",
+    "--fingerprint-clock-offset",
     "--fingerprint-device-memory",
     "--fingerprint-explain",
     "--fingerprint-geolocation",

@@ -48,6 +48,35 @@ AAC = """async () => {
   const ok = async (bitrate) => (await AudioEncoder.isConfigSupported({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 2, bitrate })).supported;
   return [await ok(128000), await ok(100000), MediaRecorder.isTypeSupported("audio/mp4;codecs=mp4a.40.2")];
 }"""
+# A tone that starts at frame 9600 of 30000. Where a decoder gives it is the silence that the encoder puts before the sound.
+AAC_SOUND = """async () => {
+  const sound = (from, frames) => new AudioData({ format: "f32", sampleRate: 48000, numberOfChannels: 1, numberOfFrames: frames, timestamp: from / 0.048,
+    data: Float32Array.from({ length: frames }, (_, i) => from + i < 9600 ? 0 : Math.sin((from + i - 9600) / 8) / 2) });
+  const chunks = [], heard = [];
+  let config;
+  const encoder = new AudioEncoder({ output: (chunk, { decoderConfig }) => { chunks.push(chunk); config ??= decoderConfig; }, error: () => {} });
+  encoder.configure({ codec: "mp4a.40.2", sampleRate: 48000, numberOfChannels: 1, bitrate: 128000 });
+  for (let from = 0; from < 30000; from += 1000) encoder.encode(sound(from, 1000));
+  await encoder.flush();
+  const decoder = new AudioDecoder({ output: (data) => {
+    const frames = new Float32Array(data.numberOfFrames);
+    data.copyTo(frames, { planeIndex: 0, format: "f32-planar" }); heard.push(...frames); data.close();
+  }, error: () => {} });
+  decoder.configure(config);
+  for (const chunk of chunks) decoder.decode(chunk);
+  await decoder.flush();
+  const track = new MediaStreamTrackGenerator({ kind: "audio" }), writer = track.writable.getWriter();
+  const recorder = new MediaRecorder(new MediaStream([track]), { mimeType: "audio/mp4;codecs=mp4a.40.2" });
+  const parts = [], stopped = new Promise((resolve) => { recorder.onstop = resolve; });
+  recorder.ondataavailable = ({ data }) => { if (data.size) parts.push(data); };
+  recorder.start(100);
+  for (let from = 0; parts.length < 3; from += 480) { await writer.write(sound(from, 480)); await new Promise((resolve) => setTimeout(resolve)); }
+  recorder.stop(); await stopped;
+  const file = await new Blob(parts).arrayBuffer();
+  const played = (await new OfflineAudioContext(1, 1, 48000).decodeAudioData(file)).duration;
+  return { chunks: chunks.length, times: chunks.slice(0, 3).map((chunk) => chunk.timestamp), description: [...new Uint8Array(config.description)],
+    silence: heard.findIndex((value) => Math.abs(value) > 0.2) - 9600, played };
+}"""
 # Every number of metrics.ttf is another one: hhea 812 -213 37, typo 727 -287 101, win 953 359, x 520 wide and 473 high.
 FONT = (Path(__file__).parent / "pages" / "metrics.ttf").read_bytes()
 OS2 = {"fsSelection": 62, "usWinAscent": 74, "usWinDescent": 76, "sxHeight": 86}
@@ -336,6 +365,36 @@ TRANSLATED = {
     "windows-d3d11-qualcomm": ["99940d2e18cc2604", "4b9bce337b2572a9"], "macos-metal-apple": ["bb1f9f9000e0f135", "4d28ea38a094c954"],
     "linux-opengl-intel": ["cbf06214fcc9017d", "e79f79794515840b"], "linux-opengl-amd": ["cbf06214fcc9017d", "e79f79794515840b"],
 }
+# A box of 90 x 80 with both scroll bars in an SVG image: the grey (or red.blue) of the pixels across the upright bar at half
+# its height, and down the bar. For a picture of the window, the pixels across its bar at this height.
+BARS = """async ([shot, height]) => {
+  const pixels = async (url) => {
+    const image = new Image(); image.src = url; await image.decode();
+    const canvas = document.createElement("canvas"), paint = canvas.getContext("2d");
+    canvas.width = 90; canvas.height = 80; paint.drawImage(image, 0, 0);
+    const {data} = paint.getImageData(0, 0, 90, 80);
+    return (x, y) => { const [red, , blue] = data.subarray((y * 90 + x) * 4); return red === blue ? red : `${red}.${blue}`; };
+  };
+  const run = (values) => values.reduce((runs, value) => {
+    if (runs.at(-1)?.[0] === value) runs.at(-1)[1]++; else runs.push([value, 1]); return runs; }, []).map(([value, times]) => `${value}x${times}`).join(" ");
+  const row = (at, y, from = 75) => run(Array.from({length: 90 - from}, (_, i) => at(from + i, y)));
+  if (shot) return row(await pixels(shot), height);
+  const r = {};
+  for (const style of ["scrollbar-width:auto", "scrollbar-width:thin", "scrollbar-color:red blue", "color-scheme:dark"]) {
+    const box = `<div xmlns="http://www.w3.org/1999/xhtml" style="width:90px;height:80px;overflow:scroll;${style}"><div style="width:200px;height:300px"></div></div>`;
+    const at = await pixels("data:image/svg+xml," + encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="80"><foreignObject width="100%" height="100%">${box}</foreignObject></svg>`));
+    r[style.split(":")[1]] = {across: row(at, 30, style.endsWith("thin") ? 80 : 75), down: run(Array.from({length: 80}, (_, y) => at(82, y)))};
+  }
+  return r;
+}"""
+MAC_BARS = {
+    "auto": {"across": "232x1 250x13 237x1", "down": "250x1 197x1 193x16 197x1 250x60 237x1"},
+    "thin": {"across": "250x9 237x1", "down": "245x1 212x1 197x1 193x10 197x1 212x1 245x1 250x63 237x1"},
+    "red blue": {"across": "0.255x15", "down": "0.255x1 239.16x1 255.0x16 239.16x1 0.255x61"},
+    "dark": {"across": "61x1 44x13 81x1", "down": "45x1 102x1 107x16 102x1 44x31 43x15 44x14 81x1"},
+}
+FLUENT_ACROSS = {"auto": "252x3 139x9 252x3", "thin": "252x10", "red blue": "0.255x3 255.0x9 0.255x3", "dark": "44x3 159x9 44x3"}
 HOST = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
@@ -365,11 +424,49 @@ def test_a_page_reads_the_claimed_system(opened, record):
     assert record["light"] and {k: record[k] for k in SYSTEMS[system]} == SYSTEMS[system]
 
 
+def test_a_scroll_bar_has_the_picture_of_the_claimed_system(opened, record):
+    system, page = opened
+    if HOST == "macos" and system != "macos":
+        pytest.skip("a Mac has only the picture of its own bars")
+    record["bars"] = bars = page.evaluate(BARS, [None, 0])
+    page.set_content('<body style="margin:0;background:white"><div style="width:90px;height:80px;overflow:scroll"><p style="width:200px;height:300px;margin:0"></p></div>')
+    shot = page.screenshot(clip={"x": 0, "y": 0, "width": 90, "height": 80})
+    record["screen"] = page.evaluate(BARS, ["data:image/png;base64," + base64.b64encode(shot).decode(), 10 if system == "macos" else 24])  # in the thumb
+    if system == "macos":
+        assert bars == MAC_BARS
+        assert record["screen"] == "232x1 250x3 193x8 250x2 237x1"
+    else:
+        assert {style: bar["across"] for style, bar in bars.items()} == FLUENT_ACROSS
+        assert record["screen"] == "252x3 139x9 252x3"
+
+
 def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
     system, page = opened
     page.mouse.click(300, 30, button="right")
     record["log"] = page.evaluate("log")
     assert record["log"].index("contextmenu") == (2 if system == "windows" else 1)
+
+
+def test_the_middle_button_scrolls_on_windows_only(opened, record):
+    system, page = opened
+    page.set_content("""<div style="height:9000px">x</div><script>window.log = [];
+        for (const type of ["mousedown", "mouseup", "auxclick"]) addEventListener(type, (event) => log.push(type));</script>""")
+    page.mouse.click(200, 200, button="middle")
+    page.mouse.move(200, 350)
+    page.wait_for_function("scrollY > 0 || log.length > 2")
+    record.update(page.evaluate("({log, scrolled: scrollY > 0})"))
+    scrolls = system == "windows"
+    assert record["scrolled"] == scrolls and record["log"] == ["mousedown", "mouseup", *([] if scrolls else ["auxclick"])]
+
+
+@pytest.mark.parametrize("system", SYSTEMS)
+def test_a_link_that_no_program_opens_takes_the_focus_on_linux_only(binary, server, record, system):
+    # Without a debugger, which would hold the focus.
+    if system == "linux" != HOST:
+        pytest.skip("a Linux profile has no such dialog on Windows and macOS")
+    record.update(harness.read_page(server, binary, "link-type.html", harness.switches(harness.Launch(system, "42"))))
+    dialog = system == "linux"
+    assert record == {"before": True, "after": not dialog, "log": ["blur"] if dialog else []}
 
 
 def test_a_double_click_takes_the_space_on_windows_only(opened, record):
@@ -385,8 +482,14 @@ def test_aac_is_encoded_where_the_claimed_system_does(opened, record):
     record["aac"] = page.evaluate(AAC)
     if system == "linux":
         assert record["aac"] == [False, False, False]
-    elif HOST != "linux":  # a Linux host has no AAC encoder for any profile
-        assert record["aac"] == [True, system == "macos" and HOST == "macos", True]
+        return
+    assert record["aac"] == [True, system == "macos", True]
+    record["sound"] = sound = page.evaluate(AAC_SOUND)
+    assert sound["played"] > 0.1
+    if HOST in ("linux", system):  # elsewhere the encoder of the host has its own silence
+        assert sound["chunks"] == (33 if system == "macos" else 30)
+        assert sound["times"] == [0, 21333, 42666] and sound["description"] == [0x11, 0x88]
+        assert 0 <= sound["silence"] - (2112 if system == "macos" else 0) < 10
 
 
 def test_the_hardware_is_what_every_computer_of_the_claimed_system_has(opened, record, request):
@@ -529,10 +632,10 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
     if system == "macos":
         popup_height += new_title_bar(page)
     resized_height = popup_height
-    if page.evaluate("devicePixelRatio") == 1.25 and system == "windows":
-        # The screen of the profile on a Mac. The toolbar has the whole pixels of this computer, so
-        # a new popup has 71 and not the 72 of Windows at this scale. Its page is larger than asked there.
-        (width, height), popup_height, (page_width, page_height), resized_height = [14, 94], 71, (504, 360), 72
+    scaled = page.evaluate("devicePixelRatio") == 1.25 and system == "windows"
+    if scaled:
+        # The screen of the profile on a Mac. The page of a popup is larger than asked on Windows at this scale.
+        (width, height), page_width, resized_height = [14, 94], 504, 72
     cdp = page.context.new_cdp_session(page)
     window = cdp.send("Browser.getWindowForTarget")["windowId"]
     cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"left": 60, "top": 40, "width": 700, "height": 500}})
@@ -540,6 +643,12 @@ def test_a_window_has_the_frame_of_the_claimed_system(opened, record):
         page.evaluate("() => void open('frame.html', '', 'popup,width=500,height=350,left=120,top=60')")
     popup = opening.value
 
+    if scaled:  # The toolbar has the whole pixels of this computer: some Macs give a new popup 71 and not the 72 of Windows.
+        for _ in range(50):
+            if (popup_height := popup.evaluate("outerHeight - innerHeight")) in (71, 72):
+                break
+            popup.wait_for_timeout(100)
+        page_height = 431 - popup_height
     reads(record, page, 60, 40, 700, 500, 700 - width, 500 - height)
     reads(record, popup, 120, 60, page_width + width, page_height + popup_height, page_width, page_height)
     popup.evaluate("moveTo(150, 80)")
@@ -756,8 +865,11 @@ def test_a_window_is_on_the_monitor_its_page_reads_under_wayland(binary, server,
         record["full"] = page.evaluate(read)
         cdp.send("Browser.setWindowBounds", {"windowId": window, "bounds": {"windowState": "normal"}})
         page.wait_for_function("innerHeight < 900")
-        subprocess.run(["swaymsg", '[app_id=".*"] fullscreen enable'], env=wayland, check=True, stdout=subprocess.DEVNULL)
-        page.wait_for_function("innerHeight > 900")
+        for _ in range(8):  # Every Chrome misses the desktop's key in the moment after it left full screen.
+            subprocess.run(["swaymsg", '[app_id=".*"] fullscreen toggle'], env=wayland, check=True, stdout=subprocess.DEVNULL)
+            page.wait_for_timeout(700)
+            if page.evaluate("innerHeight > 900"):
+                break
         record["by the desktop"] = page.evaluate(read)
         context.close()
     assert record["second"] == [[x + 1920, y, *size], [left + 1920, top, *area]]

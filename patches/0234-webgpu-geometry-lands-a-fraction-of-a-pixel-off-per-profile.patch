@@ -23,11 +23,11 @@ Graphite uses Dawn too and is not touched: only the WebGPU instance of the
 GPU process gives Dawn the amounts.
 
 diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index fb0c4cf565..6615f0c644 100644
+index 3a856f2637..9e4dcdc7d7 100644
 --- a/base/apostate/profile_noise.cc
 +++ b/base/apostate/profile_noise.cc
-@@ -143,6 +143,25 @@ std::optional<TextCurve> ProfileTextCurve() {
- #endif
+@@ -119,6 +119,25 @@ float ProfileFontSizeScale(std::string_view family) {
+   return (bits >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
  }
  
 +VertexPlacement ProfileVertexPlacement() {
@@ -53,10 +53,10 @@ index fb0c4cf565..6615f0c644 100644
    const std::string& identity = Identity();
    if (identity.empty()) {
 diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 2d49d78d15..f15fff905e 100644
+index 0a94b3c156..0237675119 100644
 --- a/base/apostate/profile_noise.h
 +++ b/base/apostate/profile_noise.h
-@@ -35,7 +35,7 @@ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
+@@ -34,7 +34,7 @@ BASE_EXPORT uint64_t ProfileNoiseBits(std::string_view domain);
  enum class NoiseSurface {
    kCanvasCurves,     // "curves": the bend of 2D canvas curves.
    kCanvasGradients,  // "gradients": the stretch or turn of 2D canvas gradients.
@@ -64,10 +64,10 @@ index 2d49d78d15..f15fff905e 100644
 +  kWebGLRaster,      // "webgl": the move of WebGL and WebGPU vertices.
    kFontSize,         // "fonts": the size factor of a font family.
    kEmojiSkew,        // "emoji": the slant of colour emoji on macOS.
-   kTextCurve,        // "text": the contrast and gamma of text, on Linux and macOS.
-@@ -66,6 +66,19 @@ struct TextCurve {
- // 2 or the amount of the "text" surface is 0.
- BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
+   kText,             // "text": the rounding of text edges on Linux and macOS.
+@@ -53,6 +53,19 @@ BASE_EXPORT float ProfileNoiseScale(NoiseSurface surface);
+ // family, any letter case. 1 when ProfileNoiseEnabled() is false.
+ BASE_EXPORT float ProfileFontSizeScale(std::string_view family);
  
 +// How far the vertices that a page draws with WebGL or WebGPU land from where
 +// its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):

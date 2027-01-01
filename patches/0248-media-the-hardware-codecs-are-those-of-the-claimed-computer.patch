@@ -16,13 +16,16 @@ Chrome's decoders: H.264 up to 4096 x 4096, VP9 up to the same on a Mac.
   without the margin that the software decoder leaves at the right. The host's
   own card decodes nothing that the claimed one does not.
 - VideoEncoder has the H.264 encoder that every card of a Windows or macOS
-  profile has. Chrome on Linux encodes in software.
+  profile has, with two time layers at most on a Mac. Chrome on Linux
+  encodes in software. The software encoder stands in for the card's, but
+  not where a profile of the host's own system has the host's: a Mac's own
+  one says no to three time layers.
 - A Qualcomm card decodes AV1, as the three captures in resources/ do.
 - With the host's own card (--fingerprint-gpu-host) every answer is the
   host's. powerEfficient was still that of a Windows computer with a card.
 
 diff --git a/media/base/supported_types.cc b/media/base/supported_types.cc
-index d1aa78921b..1d1ddc2f24 100644
+index d1aa78921b..584cc702a1 100644
 --- a/media/base/supported_types.cc
 +++ b/media/base/supported_types.cc
 @@ -19,6 +19,7 @@
@@ -33,7 +36,7 @@ index d1aa78921b..1d1ddc2f24 100644
  #include "ui/gfx/hdr_metadata.h"
  
  #if BUILDFLAG(ENABLE_FFMPEG_VIDEO_DECODERS) && BUILDFLAG(USE_PROPRIETARY_CODECS)
-@@ -688,6 +689,162 @@ bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec) {
+@@ -688,6 +689,170 @@ bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec) {
    }
  }
  
@@ -150,8 +153,10 @@ index d1aa78921b..1d1ddc2f24 100644
 +         size.width() <= largest && size.height() <= largest;
 +}
 +
-+std::optional<bool> IsClaimedHardwareEncode(VideoCodecProfile profile,
-+                                            const gfx::Size& size) {
++std::optional<bool> IsClaimedHardwareEncode(
++    VideoCodecProfile profile,
++    const gfx::Size& size,
++    SVCScalabilityMode scalability_mode) {
 +  const base::apostate::Profile* claimed = ClaimedComputer();
 +  if (!claimed) {
 +    return std::nullopt;
@@ -164,6 +169,12 @@ index d1aa78921b..1d1ddc2f24 100644
 +    case H264PROFILE_BASELINE:
 +    case H264PROFILE_MAIN:
 +    case H264PROFILE_HIGH: {
++      // VideoToolbox makes two time layers at most.
++      if (platform == "macOS" &&
++          scalability_mode != SVCScalabilityMode::kL1T1 &&
++          scalability_mode != SVCScalabilityMode::kL1T2) {
++        return false;
++      }
 +      // The smallest pictures are those of vt_video_encode_accelerator_mac.mm
 +      // and of mf_video_encoder_util.cc.
 +      const std::string& vendor = claimed->webgpu_vendor();
@@ -197,10 +208,10 @@ index d1aa78921b..1d1ddc2f24 100644
      const base::flat_set<media::VideoCodecProfile>& profiles) {
    GetSupplementalDecoderVideoProfileCache()->UpdateCache(profiles);
 diff --git a/media/base/supported_types.h b/media/base/supported_types.h
-index 1b81a15244..42b33005d5 100644
+index 1b81a15244..51d846f9ae 100644
 --- a/media/base/supported_types.h
 +++ b/media/base/supported_types.h
-@@ -5,10 +5,16 @@
+@@ -5,9 +5,16 @@
  #ifndef MEDIA_BASE_SUPPORTED_TYPES_H_
  #define MEDIA_BASE_SUPPORTED_TYPES_H_
  
@@ -209,15 +220,15 @@ index 1b81a15244..42b33005d5 100644
  #include "base/containers/flat_set.h"
  #include "media/base/media_export.h"
  #include "media/base/media_types.h"
- 
++#include "media/base/svc_scalability_mode.h"
++
 +namespace gfx {
 +class Size;
 +}
-+
+ 
  namespace media {
  
- // These functions will attempt to delegate to MediaClient (when present) to
-@@ -40,6 +46,17 @@ MEDIA_EXPORT bool IsDecoderBuiltInVideoCodec(VideoCodec codec);
+@@ -40,6 +47,18 @@ MEDIA_EXPORT bool IsDecoderBuiltInVideoCodec(VideoCodec codec);
  // a platform software encoder, and we also allow to select this encoder.
  MEDIA_EXPORT bool MayHaveAndAllowSelectOSSoftwareEncoder(VideoCodec codec);
  
@@ -230,7 +241,8 @@ index 1b81a15244..42b33005d5 100644
 +    const gfx::Size& size);
 +MEDIA_EXPORT std::optional<bool> IsClaimedHardwareEncode(
 +    VideoCodecProfile profile,
-+    const gfx::Size& size);
++    const gfx::Size& size,
++    SVCScalabilityMode scalability_mode = SVCScalabilityMode::kL1T1);
 +
  // This function lets the caller add additional video decoder codec profiles to
  // those supported by default. Used primarily to add platform supported codec
@@ -576,45 +588,103 @@ index 60654e44a0..4a54885c61 100644
  #if BUILDFLAG(IS_FUCHSIA)
    mojo::PendingRemote<media::mojom::FuchsiaMediaCodecProvider>
 diff --git a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
-index 8b6ffe2945..f9d6c0690a 100644
+index 8b6ffe2945..1980e94d6a 100644
 --- a/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
 +++ b/third_party/blink/renderer/modules/webcodecs/video_encoder.cc
-@@ -189,6 +189,12 @@ media::EncoderStatus IsAcceleratedConfigurationSupported(
+@@ -7,7 +7,9 @@
+ #include <algorithm>
+ #include <optional>
+ #include <string>
++#include <string_view>
+ 
++#include "base/apostate/profile.h"
+ #include "base/format_macros.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -21,6 +23,7 @@
+ #include "base/time/time.h"
+ #include "base/trace_event/common/trace_event_common.h"
+ #include "base/trace_event/trace_event.h"
++#include "build/build_config.h"
+ #include "components/viz/common/gpu/raster_context_provider.h"
+ #include "gpu/GLES2/gl2extchromium.h"
+ #include "gpu/command_buffer/client/raster_interface.h"
+@@ -184,11 +187,55 @@ media::VideoEncodeAccelerator::SupportedRateControlMode BitrateToSupportedMode(
+   }
+ }
+ 
++std::optional<bool> IsClaimedHardwareEncode(
++    media::VideoCodecProfile profile,
++    const media::VideoEncoder::Options& options) {
++  return media::IsClaimedHardwareEncode(
++      profile, options.frame_size,
++      options.scalability_mode.value_or(media::SVCScalabilityMode::kL1T1));
++}
++
++// AliasMode (0248): whether the software encoder stands in for one that the
++// claimed card has. In a profile of the host's own system the host's encoder
++// answers when there is one: a setting that it refuses is refused.
++bool StandsInForClaimedEncoder(
++    media::VideoCodecProfile profile,
++    const media::VideoEncoder::Options& options,
++    media::GpuVideoAcceleratorFactories* gpu_factories) {
++  if (!IsClaimedHardwareEncode(profile, options).value_or(false)) {
++    return false;
++  }
++#if BUILDFLAG(IS_WIN)
++  constexpr std::string_view kHostPlatform = "Windows";
++#elif BUILDFLAG(IS_MAC)
++  constexpr std::string_view kHostPlatform = "macOS";
++#else
++  constexpr std::string_view kHostPlatform = "Linux";
++#endif
++  if (base::apostate::Profile::Get()->ua_platform() != kHostPlatform) {
++    return true;
++  }
++  if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
++    return true;
++  }
++  const auto host_profiles =
++      gpu_factories->GetVideoEncodeAcceleratorSupportedProfiles().value_or(
++          media::VideoEncodeAccelerator::SupportedProfiles());
++  return std::ranges::none_of(host_profiles, [&](const auto& host_profile) {
++    return host_profile.profile == profile && !host_profile.is_software_codec;
++  });
++}
++
+ media::EncoderStatus IsAcceleratedConfigurationSupported(
+     media::VideoCodecProfile profile,
      const media::VideoEncoder::Options& options,
      media::GpuVideoAcceleratorFactories* gpu_factories,
      EncoderType required_encoder_type) {
 +  // AliasMode (0248): an encoder that the claimed computer does not have.
-+  if (!media::IsClaimedHardwareEncode(profile, options.frame_size)
-+           .value_or(true)) {
++  if (!IsClaimedHardwareEncode(profile, options).value_or(true)) {
 +    return media::EncoderStatus::Codes::kEncoderUnsupportedConfig;
 +  }
 +
    if (!gpu_factories || !gpu_factories->IsGpuVideoEncodeAcceleratorEnabled()) {
      return media::EncoderStatus::Codes::kEncoderAccelerationSupportMissing;
    }
-@@ -858,7 +864,12 @@ VideoEncoder::CreateMediaVideoEncoder(
+@@ -858,7 +905,10 @@ VideoEncoder::CreateMediaVideoEncoder(
        media::MayHaveAndAllowSelectOSSoftwareEncoder(config.codec)) {
      auto result = CreateAcceleratedVideoEncoder(config.profile, config.options,
                                                  gpu_factories, config.hw_pref);
 -    if (config.hw_pref == HardwarePreference::kPreferHardware) {
-+    // AliasMode (0248): the software encoder stands in for one that the
-+    // claimed card has and the host's does not.
 +    if (config.hw_pref == HardwarePreference::kPreferHardware &&
-+        (result.has_value() || !media::IsClaimedHardwareEncode(
-+                                    config.profile, config.options.frame_size)
-+                                    .value_or(false))) {
++        (result.has_value() ||
++         !StandsInForClaimedEncoder(config.profile, config.options,
++                                    gpu_factories))) {
        return result;
      } else if (result.has_value()) {
        // 'no-preference' or 'prefer-software' and we have OS software encoders.
-@@ -1895,6 +1906,15 @@ static void isConfigSupportedWithHardwareOnly(
+@@ -1895,6 +1945,14 @@ static void isConfigSupportedWithHardwareOnly(
        IsAcceleratedConfigurationSupported(config->profile, config->options,
                                            gpu_factories, required_encoder_type)
            .is_ok();
 +  // AliasMode (0248): see CreateMediaVideoEncoder().
 +  if (!supported && config->hw_pref == HardwarePreference::kPreferHardware &&
-+      media::IsClaimedHardwareEncode(config->profile,
-+                                     config->options.frame_size)
-+          .value_or(false)) {
++      StandsInForClaimedEncoder(config->profile, config->options,
++                                gpu_factories)) {
 +    isConfigSupportedWithSoftwareOnly(
 +        ConvertToBaseOnceCallback(std::move(callback)), support, config);
 +    return;

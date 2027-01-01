@@ -1,0 +1,474 @@
+Subject: [PATCH] gpu: the compiled Direct3D shaders of a profile are its own
+
+The driver of a graphics card keeps the shaders that it compiled for all
+programs of a user, and finds them by their code. A page can time whether a
+shader is ready, so a page in one profile can leave a mark that a page in
+another profile reads. macOS and Linux keep the shaders in a folder that the
+browser can choose (0303); on Windows the driver alone decides.
+
+With --aliasmode-shader-cache=<name> each shader that FXC compiled carries a
+number made of the name, in a comment, which changes no instruction. A shader
+of DXC has the number in the name of its entry point, where Dawn already puts
+the site that a WebGPU shader belongs to. Without the switch nothing changes.
+
+diff --git a/content/browser/gpu/gpu_process_host.cc b/content/browser/gpu/gpu_process_host.cc
+index 2af42574f5..009ec57320 100644
+--- a/content/browser/gpu/gpu_process_host.cc
++++ b/content/browser/gpu/gpu_process_host.cc
+@@ -311,6 +311,8 @@ static const char* const kSwitchNames[] = {
+     sandbox::policy::switches::kEnableSandboxLogging,
+     sandbox::policy::switches::kDisableMetalShaderCache,
+     switches::kShowMacOverlayBorders,
++#endif
++#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+     "aliasmode-shader-cache",
+ #endif
+ #if BUILDFLAG(IS_OZONE)
+diff --git a/gpu/command_buffer/service/dawn_platform.cc b/gpu/command_buffer/service/dawn_platform.cc
+index bcc7f65b61..e676e78f68 100644
+--- a/gpu/command_buffer/service/dawn_platform.cc
++++ b/gpu/command_buffer/service/dawn_platform.cc
+@@ -28,6 +28,10 @@
+ #include "gpu/vulkan/vulkan_util.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "ui/gl/shader_mark_win.h"
++#endif
++
+ namespace gpu::webgpu {
+ 
+ namespace {
+@@ -350,6 +354,16 @@ dawn::platform::VertexPlacement DawnPlatform::GetVertexPlacement() {
+   return vertex_placement_;
+ }
+ 
++#if BUILDFLAG(IS_WIN)
++uint32_t DawnPlatform::GetShaderMark() {
++  return gl::ShaderMark();
++}
++
++std::vector<uint8_t> DawnPlatform::MarkShader(std::span<const uint8_t> code) {
++  return gl::MarkedShader(code);
++}
++#endif
++
+ void DawnPlatform::ReportProgress() {
+   if (progress_reporter_) {
+     progress_reporter_->ReportProgress();
+diff --git a/gpu/command_buffer/service/dawn_platform.h b/gpu/command_buffer/service/dawn_platform.h
+index 3c50188d0d..6062ad43c6 100644
+--- a/gpu/command_buffer/service/dawn_platform.h
++++ b/gpu/command_buffer/service/dawn_platform.h
+@@ -8,11 +8,14 @@
+ #include <dawn/platform/DawnPlatform.h>
+ 
+ #include <memory>
++#include <span>
++#include <vector>
+ 
+ #include "base/containers/flat_map.h"
+ #include "base/memory/ref_counted.h"
+ #include "base/synchronization/lock.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "gpu/gpu_gles2_export.h"
+ 
+ namespace gl {
+@@ -33,6 +36,12 @@ class GPU_GLES2_EXPORT DawnPlatform : public dawn::platform::Platform {
+   void PlaceVerticesOfProfile();
+   dawn::platform::VertexPlacement GetVertexPlacement() override;
+ 
++#if BUILDFLAG(IS_WIN)
++  // AliasMode (0304).
++  uint32_t GetShaderMark() override;
++  std::vector<uint8_t> MarkShader(std::span<const uint8_t> code) override;
++#endif
++
+   double MonotonicallyIncreasingTime() override;
+ 
+   void HistogramCustomCounts(const char* name,
+diff --git a/third_party/angle/include/platform/PlatformMethods.h b/third_party/angle/include/platform/PlatformMethods.h
+index f231fcd9f2..3f5f1cce60 100644
+--- a/third_party/angle/include/platform/PlatformMethods.h
++++ b/third_party/angle/include/platform/PlatformMethods.h
+@@ -263,6 +263,20 @@ inline bool DefaultGetProfileIntegerCapV1(PlatformMethods *platform,
+     return false;
+ }
+ 
++// AliasMode (0304): writes `code`, a shader compiled for Direct3D 11, to `marked` with a number of the
++// profile in a comment, which takes 16 bytes. False without a number.
++using MarkShaderFunc = bool (*)(PlatformMethods *platform,
++                                const uint8_t *code,
++                                size_t size,
++                                uint8_t *marked);
++inline bool DefaultMarkShader(PlatformMethods *platform,
++                              const uint8_t *code,
++                              size_t size,
++                              uint8_t *marked)
++{
++    return false;
++}
++
+ // Platform methods are enumerated here once.
+ #define ANGLE_PLATFORM_OP(OP)                                    \
+     OP(currentTime, CurrentTime)                                 \
+@@ -283,7 +297,8 @@ inline bool DefaultGetProfileIntegerCapV1(PlatformMethods *platform,
+     OP(placeholder3, PlaceholderCallback)                        \
+     OP(postWorkerTask, PostWorkerTask)                           \
+     OP(recordShaderCacheUse, RecordShaderCacheUse)               \
+-    OP(getProfileIntegerCapV1, GetProfileIntegerCapV1)
++    OP(getProfileIntegerCapV1, GetProfileIntegerCapV1)           \
++    OP(markShader, MarkShader)
+ 
+ #define ANGLE_PLATFORM_METHOD_DEF(Name, CapsName) CapsName##Func Name = Default##CapsName;
+ 
+@@ -306,10 +321,10 @@ inline PlatformMethods::PlatformMethods() = default;
+ // Subtract one to account for the context pointer.
+ constexpr unsigned int g_NumPlatformMethods = (sizeof(PlatformMethods) / sizeof(uintptr_t)) - 1;
+ 
+-// The fork appends one versioned callback to the frozen upstream prefix. The
++// The fork appends two callbacks to the frozen upstream prefix. The
+ // existing name/count handshake rejects an older ANGLE library. Keep all 18
+ // upstream slots, including placeholders, at their original offsets.
+-static_assert(g_NumPlatformMethods == 19, "Update the matched embedder callback ABI");
++static_assert(g_NumPlatformMethods == 20, "Update the matched embedder callback ABI");
+ 
+ #define ANGLE_PLATFORM_METHOD_STRING(Name) #Name
+ #define ANGLE_PLATFORM_METHOD_STRING2(Name, CapsName) ANGLE_PLATFORM_METHOD_STRING(Name),
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/ResourceManager11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/ResourceManager11.cpp
+index c1f3486b79..8cb7d0bf2e 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/ResourceManager11.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/ResourceManager11.cpp
+@@ -9,6 +9,7 @@
+ #include "libANGLE/renderer/d3d/d3d11/ResourceManager11.h"
+ 
+ #include "common/debug.h"
++#include "common/unsafe_buffers.h"
+ #include "libANGLE/histogram_macros.h"
+ #include "libANGLE/renderer/d3d/d3d11/Renderer11.h"
+ #include "libANGLE/renderer/d3d/d3d11/formatutils11.h"
+@@ -29,6 +30,18 @@ constexpr UINT8 kDebugStencilInitValue       = 3;
+ // for almost any demanding application.
+ constexpr UINT kMaximumBufferSizeHardLimit = std::numeric_limits<UINT>::max() >> 1;
+ 
++// AliasMode (0304): a shader as Direct3D gets it, with the number of the profile if it has one.
++std::vector<uint8_t> MarkedShader(const ShaderData &shader)
++{
++    std::vector<uint8_t> code(shader.size() + 16);
++    angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++    if (!platform->markShader(platform, shader.get(), shader.size(), code.data()))
++    {
++        code.assign(shader.get(), ANGLE_UNSAFE_BUFFERS(shader.get() + shader.size()));
++    }
++    return code;
++}
++
+ uint64_t ComputeMippedMemoryUsage(unsigned int width,
+                                   unsigned int height,
+                                   unsigned int depth,
+@@ -145,15 +158,16 @@ HRESULT CreateResource(ID3D11Device *device,
+                        const std::vector<D3D11_SO_DECLARATION_ENTRY> *initData,
+                        ID3D11GeometryShader **resourceOut)
+ {
++    const std::vector<uint8_t> code = MarkedShader(*desc);
+     if (initData)
+     {
+         return device->CreateGeometryShaderWithStreamOutput(
+-            desc->get(), desc->size(), initData->data(), static_cast<UINT>(initData->size()),
++            code.data(), code.size(), initData->data(), static_cast<UINT>(initData->size()),
+             nullptr, 0, 0, nullptr, resourceOut);
+     }
+     else
+     {
+-        return device->CreateGeometryShader(desc->get(), desc->size(), nullptr, resourceOut);
++        return device->CreateGeometryShader(code.data(), code.size(), nullptr, resourceOut);
+     }
+ }
+ 
+@@ -172,7 +186,8 @@ HRESULT CreateResource(ID3D11Device *device,
+                        ID3D11PixelShader **resourceOut)
+ {
+     SCOPED_ANGLE_HISTOGRAM_TIMER_US("GPU.ANGLE.D3D11.CreatePixelShaderUs");
+-    return device->CreatePixelShader(desc->get(), desc->size(), nullptr, resourceOut);
++    const std::vector<uint8_t> code = MarkedShader(*desc);
++    return device->CreatePixelShader(code.data(), code.size(), nullptr, resourceOut);
+ }
+ 
+ HRESULT CreateResource(ID3D11Device *device,
+@@ -245,7 +260,8 @@ HRESULT CreateResource(ID3D11Device *device,
+                        ID3D11VertexShader **resourceOut)
+ {
+     SCOPED_ANGLE_HISTOGRAM_TIMER_US("GPU.ANGLE.D3D11.CreateVertexShaderUs");
+-    return device->CreateVertexShader(desc->get(), desc->size(), nullptr, resourceOut);
++    const std::vector<uint8_t> code = MarkedShader(*desc);
++    return device->CreateVertexShader(code.data(), code.size(), nullptr, resourceOut);
+ }
+ 
+ DXGI_FORMAT GetTypedDepthStencilFormat(DXGI_FORMAT dxgiFormat)
+diff --git a/third_party/dawn/include/dawn/platform/DawnPlatform.h b/third_party/dawn/include/dawn/platform/DawnPlatform.h
+index cf12115dde..464db9bb33 100644
+--- a/third_party/dawn/include/dawn/platform/DawnPlatform.h
++++ b/third_party/dawn/include/dawn/platform/DawnPlatform.h
+@@ -34,6 +34,7 @@
+ #include <cstdint>
+ #include <memory>
+ #include <span>
++#include <vector>
+ 
+ #include "dawn/platform/dawn_platform_export.h"
+ 
+@@ -214,6 +215,11 @@ class DAWN_PLATFORM_EXPORT Platform {
+     // AliasMode (0234). Read whenever a render pipeline is made; all of a platform's life the same.
+     virtual VertexPlacement GetVertexPlacement();
+ 
++    // AliasMode (0304): a number of the profile for the shaders of Direct3D, or 0, and a shader of
++    // FXC with the number in a comment, or nothing without a number.
++    virtual uint32_t GetShaderMark();
++    virtual std::vector<uint8_t> MarkShader(std::span<const uint8_t> code);
++
+   private:
+     Platform(const Platform&) = delete;
+     Platform& operator=(const Platform&) = delete;
+diff --git a/third_party/dawn/src/dawn/native/Device.cpp b/third_party/dawn/src/dawn/native/Device.cpp
+index ebfb55aa61..b0bf72f67b 100644
+--- a/third_party/dawn/src/dawn/native/Device.cpp
++++ b/third_party/dawn/src/dawn/native/Device.cpp
+@@ -388,6 +388,10 @@ DeviceBase::DeviceBase(AdapterBase* adapter,
+     } else {
+         mIsolatedEntryPointName = "dawn_entry_point";
+     }
++    // AliasMode (0304): the code of a shader for Direct3D 12 holds this name.
++    if (const uint32_t mark = GetPlatform()->GetShaderMark()) {
++        mIsolatedEntryPointName += "_" + std::to_string(mark);
++    }
+ 
+     // Record the cache key from the adapter info. Note that currently, if a new extension
+     // descriptor is added (and probably handled here), the cache key recording needs to be
+diff --git a/third_party/dawn/src/dawn/native/d3d/ShaderUtils.cpp b/third_party/dawn/src/dawn/native/d3d/ShaderUtils.cpp
+index 1e8328bffa..b76f9e654e 100644
+--- a/third_party/dawn/src/dawn/native/d3d/ShaderUtils.cpp
++++ b/third_party/dawn/src/dawn/native/d3d/ShaderUtils.cpp
+@@ -405,6 +405,13 @@ ResultOrUnknownError<CompiledShader> CompileShader(d3d::D3DCompilationRequest r)
+                 CompileShaderFXC(r.bytecode, r.hlsl.tintOptions.remapped_entry_point_name,
+                                  compiledShader.hlslSource, dumpShadersOnFailure));
+             compiledShader.shaderBlob = CreateBlob(std::move(compiledFXCShader));
++            // AliasMode (0304): the code does not hold the name of the entry point.
++            std::vector<uint8_t> marked = r.tracePlatform.UnsafeGetValue()->MarkShader(
++                {reinterpret_cast<const uint8_t*>(compiledShader.shaderBlob.DataPtr()),
++                 compiledShader.shaderBlob.Size()});
++            if (!marked.empty()) {
++                compiledShader.shaderBlob = Blob::Create(std::move(marked));
++            }
+             break;
+         }
+     }
+diff --git a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
+index a5b20abfe2..8359dd7aaa 100644
+--- a/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
++++ b/third_party/dawn/src/dawn/platform/DawnPlatform.cpp
+@@ -130,4 +130,12 @@ VertexPlacement Platform::GetVertexPlacement() {
+     return {};
+ }
+ 
++uint32_t Platform::GetShaderMark() {
++    return 0;
++}
++
++std::vector<uint8_t> Platform::MarkShader(std::span<const uint8_t> code) {
++    return {};
++}
++
+ }  // namespace dawn::platform
+diff --git a/ui/gl/BUILD.gn b/ui/gl/BUILD.gn
+index 59ca5b4492..e45330282b 100644
+--- a/ui/gl/BUILD.gn
++++ b/ui/gl/BUILD.gn
+@@ -280,7 +280,10 @@ component("gl") {
+   }
+ 
+   if (is_win) {
++    deps += [ "//third_party/boringssl" ]
+     sources += [
++      "shader_mark_win.cc",
++      "shader_mark_win.h",
+       "child_window_win.cc",
+       "child_window_win.h",
+       "dc_commit_error.h",
+diff --git a/ui/gl/angle_platform_impl.cc b/ui/gl/angle_platform_impl.cc
+index df11448719..79d4af84cc 100644
+--- a/ui/gl/angle_platform_impl.cc
++++ b/ui/gl/angle_platform_impl.cc
+@@ -23,6 +23,10 @@
+ #include "third_party/angle/include/platform/PlatformMethods.h"
+ #include "ui/gl/gl_bindings.h"
+ 
++#if BUILDFLAG(IS_WIN)
++#include "ui/gl/shader_mark_win.h"
++#endif
++
+ namespace angle {
+ 
+ namespace {
+@@ -100,6 +104,20 @@ bool ANGLEPlatformImpl_getProfileIntegerCapV1(PlatformMethods* platform,
+   return true;
+ }
+ 
++#if BUILDFLAG(IS_WIN)
++bool ANGLEPlatformImpl_markShader(PlatformMethods* platform,
++                                  const uint8_t* code,
++                                  size_t size,
++                                  uint8_t* marked) {
++  // SAFETY: ANGLE gives `size` bytes, and 16 more for the number.
++  const std::vector<uint8_t> shader =
++      gl::MarkedShader(UNSAFE_BUFFERS(base::span(code, size)));
++  UNSAFE_BUFFERS(base::span(marked, size + 16))
++      .copy_prefix_from(base::span(shader));
++  return !shader.empty();
++}
++#endif
++
+ double ANGLEPlatformImpl_currentTime(PlatformMethods* platform) {
+   return base::Time::Now().InSecondsFSinceUnixEpoch();
+ }
+@@ -201,6 +219,9 @@ bool InitializePlatform(EGLDisplay display,
+     return false;
+   platformMethods->getProfileIntegerCapV1 =
+       ANGLEPlatformImpl_getProfileIntegerCapV1;
++#if BUILDFLAG(IS_WIN)
++  platformMethods->markShader = ANGLEPlatformImpl_markShader;
++#endif
+   platformMethods->currentTime = ANGLEPlatformImpl_currentTime;
+   platformMethods->histogramBoolean = ANGLEPlatformImpl_histogramBoolean;
+   platformMethods->histogramCustomCounts =
+diff --git a/ui/gl/shader_mark_win.cc b/ui/gl/shader_mark_win.cc
+new file mode 100644
+index 0000000000..6c9fd62312
+--- /dev/null
++++ b/ui/gl/shader_mark_win.cc
+@@ -0,0 +1,89 @@
++// Copyright 2027 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "ui/gl/shader_mark_win.h"
++
++#include <algorithm>
++#include <array>
++#include <string>
++
++#include "base/command_line.h"
++#include "base/containers/to_vector.h"
++#include "base/hash/hash.h"
++#include "third_party/boringssl/src/include/openssl/md5.h"
++
++namespace gl {
++
++namespace {
++
++// Direct3D refuses a file with a wrong checksum: MD5 of all words behind it,
++// where the last block begins with the length and not ends with it.
++void SetChecksum(base::span<uint32_t> file) {
++  const base::span<const uint32_t> text = file.subspan(5u);
++  const auto [blocks, rest] = text.split_at(text.size() / 16 * 16);
++  MD5_CTX md5;
++  MD5_Init(&md5);
++  MD5_Update(&md5, blocks.data(), blocks.size_bytes());
++  const uint32_t bits = text.size() * 32;
++  std::array<uint32_t, 16> last = {};
++  if (rest.size() > 13) {
++    base::span(last).copy_prefix_from(rest);
++    last[rest.size()] = 0x80;
++    MD5_Transform(&md5, base::as_byte_span(last).data());
++    last = {bits};
++  } else {
++    last[0] = bits;
++    base::span(last).subspan(1u).copy_prefix_from(rest);
++    last[1 + rest.size()] = 0x80;
++  }
++  last[15] = bits >> 2 | 1;
++  MD5_Transform(&md5, base::as_byte_span(last).data());
++  file.subspan<1u, 4u>().copy_from(md5.h);
++}
++
++}  // namespace
++
++uint32_t ShaderMark() {
++  static const uint32_t mark = [] {
++    const std::string name =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "aliasmode-shader-cache");
++    return name.empty() ? 0 : base::PersistentHash(name) | 1;
++  }();
++  return mark;
++}
++
++std::vector<uint8_t> MarkedShader(base::span<const uint8_t> code) {
++  const uint32_t mark = ShaderMark();
++  if (!mark) {
++    return {};
++  }
++  // The words of the file: "DXBC", four of the checksum, 1, the length, the
++  // number of the parts, and where each part begins.
++  std::vector<uint32_t> file(code.size() / 4);
++  base::as_writable_byte_span(file).copy_from(code);
++  const base::span<uint32_t> parts = base::span(file).subspan(8u, file[7]);
++  // The part with the program is called "SHEX", or "SHDR" before Direct3D 11.
++  const auto program = std::ranges::find_if(parts, [&](uint32_t part) {
++    return file[part / 4] == 0x58454853 || file[part / 4] == 0x52444853;
++  });
++  if (program == parts.end()) {
++    return {};
++  }
++  // Its words: the name, the length in bytes, the version, the length in words,
++  // the instructions. Here the first one is a comment of four words.
++  const std::array<uint32_t, 4> comment = {53, 4, mark, ~mark};
++  const size_t at = *program / 4;
++  for (uint32_t& part : parts) {
++    part += part > at * 4 ? sizeof(comment) : 0;
++  }
++  file[6] += sizeof(comment);
++  file[at + 1] += sizeof(comment);
++  file[at + 3] += comment.size();
++  file.insert(file.begin() + at + 4, comment.begin(), comment.end());
++  SetChecksum(file);
++  return base::ToVector(base::as_byte_span(file));
++}
++
++}  // namespace gl
+diff --git a/ui/gl/shader_mark_win.h b/ui/gl/shader_mark_win.h
+new file mode 100644
+index 0000000000..eb2c9cdf8e
+--- /dev/null
++++ b/ui/gl/shader_mark_win.h
+@@ -0,0 +1,30 @@
++// Copyright 2027 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef UI_GL_SHADER_MARK_WIN_H_
++#define UI_GL_SHADER_MARK_WIN_H_
++
++#include <stdint.h>
++
++#include <vector>
++
++#include "base/containers/span.h"
++#include "ui/gl/gl_export.h"
++
++// AliasMode: the driver of a graphics card keeps the shaders that it compiled
++// for all programs of a user, and finds them by their code. A number in the code
++// keeps those of a profile apart from those of the others.
++
++namespace gl {
++
++// The number for the name in --aliasmode-shader-cache, or 0.
++GL_EXPORT uint32_t ShaderMark();
++
++// `code`, a shader that FXC compiled, with the number in a comment, or nothing
++// without a number.
++GL_EXPORT std::vector<uint8_t> MarkedShader(base::span<const uint8_t> code);
++
++}  // namespace gl
++
++#endif  // UI_GL_SHADER_MARK_WIN_H_

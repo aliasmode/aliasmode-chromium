@@ -170,10 +170,10 @@ index 474d8e0a43..f49c66e1b4 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 6c66093ee0..28fed597e7 100644
+index a1451744fd..85d8f2095e 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
-@@ -145,6 +145,15 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
+@@ -142,6 +142,15 @@ bool ClaimsWindows(const base::apostate::Profile& profile) {
    return profile.ua_platform() && *profile.ua_platform() == "Windows";
  }
  
@@ -189,7 +189,7 @@ index 6c66093ee0..28fed597e7 100644
  // Whether the claimed system finds a family by the name of one of its fonts
  // too, as macOS does.
  bool AnswersFontNames(const base::apostate::Profile& profile) {
-@@ -236,6 +245,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
+@@ -233,6 +242,9 @@ bool FontCache::ProfileHidesFamily(const AtomicString& family) {
    // Courier New, Microsoft Sans Serif and Times New Roman first, on Windows
    // and on any other host. Such a name shows exactly when that family does.
    if (ClaimsWindows(*profile)) {
@@ -199,7 +199,7 @@ index 6c66093ee0..28fed597e7 100644
      const AtomicString& adjusted =
          AdjustFamilyNameToAvoidUnsupportedFonts(family);
      if (adjusted != family) {
-@@ -548,6 +560,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
+@@ -547,6 +559,17 @@ const FontPlatformData* FontCache::GetFontPlatformData(
    TRACE_EVENT0("fonts", "FontCache::GetFontPlatformData");
  
    if (creation_params.CreationType() == FontFaceCreationType::kFamily) {

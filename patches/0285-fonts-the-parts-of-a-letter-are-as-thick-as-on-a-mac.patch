@@ -19,7 +19,7 @@ version.
 
 ---
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 0d4f654df1..4978bea6dc 100644
+index c7ee627655..accd434167 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -25,6 +25,7 @@
@@ -426,7 +426,7 @@ index 0d4f654df1..4978bea6dc 100644
      std::vector<std::vector<SkPoint>> fContours;
  };
  
-@@ -1616,6 +1750,27 @@ size_t u16_at(const sk_sp<SkData>& table, size_t at) {
+@@ -1611,6 +1745,27 @@ size_t u16_at(const sk_sp<SkData>& table, size_t at) {
      return at + 1 < bytes.size() ? bytes[at] << 8 | bytes[at + 1] : 0;
  }
  
@@ -454,7 +454,7 @@ index 0d4f654df1..4978bea6dc 100644
  // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
  // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
  // units of the font.
-@@ -1707,6 +1862,7 @@ public:
+@@ -1702,6 +1857,7 @@ public:
                  if (this->isLinearMetrics()) {
                      fTracking = core_text_tracking(realTypeface, fScale.y());
                  }
@@ -462,7 +462,7 @@ index 0d4f654df1..4978bea6dc 100644
                  fHeights = this->coreGraphicsHeights(realTypeface);
              }
              return;
-@@ -1867,8 +2023,8 @@ public:
+@@ -1862,8 +2018,8 @@ public:
                              SkPathFillType::kWinding);
      }
  
@@ -473,7 +473,7 @@ index 0d4f654df1..4978bea6dc 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
                  fontations_ffi::no_hinting_instance();
-@@ -1878,6 +2034,14 @@ public:
+@@ -1873,6 +2029,14 @@ public:
                                          *fBridgeFontRef, *fBridgeNormalizedCoords, glyphId);
          const auto path =
                  generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics, wholeUnits);
@@ -488,7 +488,7 @@ index 0d4f654df1..4978bea6dc 100644
          if (!path) {
              return std::nullopt;
          }
-@@ -2217,13 +2381,7 @@ protected:
+@@ -2212,13 +2376,7 @@ protected:
          }
          const sk_sp<SkData> head = typeface.copyTableData(SkSetFourByteTag('h', 'e', 'a', 'd'));
          const sk_sp<SkData> meta = typeface.copyTableData(SkSetFourByteTag('m', 'e', 't', 'a'));
@@ -503,7 +503,7 @@ index 0d4f654df1..4978bea6dc 100644
          const sk_sp<SkData> post =
                  given ? nullptr : typeface.copyTableData(SkSetFourByteTag('p', 'o', 's', 't'));
          const double scale = static_cast<double>(size) / fUnitsPerEm;
-@@ -2261,9 +2419,23 @@ protected:
+@@ -2256,9 +2414,23 @@ protected:
          const SkMatrix matrix = fRec.getSingleMatrix();
          const float size = std::sqrt(std::abs(matrix.getScaleX() * matrix.getScaleY() +
                                                matrix.getSkewX() * matrix.getSkewY()));
@@ -529,7 +529,7 @@ index 0d4f654df1..4978bea6dc 100644
                          .coverage();
          for (int i = 0; i < SkToInt(coverage.size()); ++i) {
              int alpha = coverage[i];
-@@ -2663,6 +2835,15 @@ protected:
+@@ -2658,6 +2830,15 @@ protected:
          return scaled ? std::optional(direct_write_path(*scaled)) : std::nullopt;
      }
  
@@ -545,7 +545,7 @@ index 0d4f654df1..4978bea6dc 100644
      std::optional<GeneratedPath> generatePathImpl(SkGlyphID glyphId,
                            fontations_ffi::BridgeScalerMetrics& scalerMetrics) {
          const float size = fExactOutlines ? fDirectWrite.fRenderSize : fScale.y();
-@@ -2670,11 +2851,7 @@ protected:
+@@ -2665,11 +2846,7 @@ protected:
                          : fExactOutlines                              ? exactPath(glyphId, size)
                                           : generatePathForGlyphId(glyphId, size, *fHintingInstance,
                                                                    scalerMetrics)) {
@@ -558,7 +558,7 @@ index 0d4f654df1..4978bea6dc 100644
              if (auto newpath = path->tryMakeTransform(matrix)) {
                  return {{
                      *newpath,
-@@ -2845,6 +3022,7 @@ private:
+@@ -2840,6 +3017,7 @@ private:
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;
      CoreGraphicsHeights fHeights;

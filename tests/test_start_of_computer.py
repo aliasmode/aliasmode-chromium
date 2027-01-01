@@ -1,5 +1,8 @@
 """A page does not learn when the computer was started (0264, 0266).
 
+The timers of a hidden frame wake on whole seconds of the same clock, so the time of day at which they wake tells it too.
+So do the pictures of a computer without a monitor, one every 16.666 ms.
+
 Three clocks of a page count from that moment: the time of a picture that arrives over a call, the timestamps of WebGPU
 and, on Linux, the timestamp query of WebGL. The time of day minus such a clock is one exact moment for all profiles of
 the computer. Without a profile the browser shows the real one, as stock Chrome does.
@@ -7,6 +10,7 @@ the computer. Without a profile the browser shows the real one, as stock Chrome 
 
 from __future__ import annotations
 
+import statistics
 import sys
 
 import pytest
@@ -37,12 +41,12 @@ CLOCKS = """async () => {
     const queries = device.createQuerySet({type: "timestamp", count: 3}), size = 24;  // the third one is not written
     const from = device.createBuffer({size, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC});
     const to = device.createBuffer({size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST});
-    const encoder = device.createCommandEncoder();
+    const encoder = device.createCommandEncoder(), asked = Date.now();
     encoder.beginComputePass({timestampWrites: {querySet: queries, beginningOfPassWriteIndex: 0, endOfPassWriteIndex: 1}}).end();
     encoder.resolveQuerySet(queries, 0, 3, from, 0); encoder.copyBufferToBuffer(from, 0, to, 0, size);
     device.queue.submit([encoder.finish()]); await to.mapAsync(GPUMapMode.READ);
     const [begin, end, unwritten] = new BigUint64Array(to.getMappedRange());
-    return {...seen, card: Date.now() - Number(begin) / 1e6, pass: Number(end - begin) / 1e6, unwritten: Number(unwritten)};
+    return {...seen, card: Date.now() - Number(begin) / 1e6, waited: Date.now() - asked, pass: Number(end - begin) / 1e6, unwritten: Number(unwritten)};
 }"""
 
 
@@ -138,3 +142,82 @@ def test_a_webgl_timestamp_answers_as_in_the_claimed_system(timers, record):
         for start in (linux, again):
             assert 3 * 60 < start["time"] / 1000 < 3 * 86400 + 600, "a claimed computer runs for 3 minutes to 3 days"
         assert abs((linux["sent"] - linux["time"]) - (again["sent"] - again["time"])) > 1000, "two starts name one moment"
+
+
+# A hidden frame of another site: the part of the second at which its timers wake.
+WAKES = r"""() => new Promise((done) => {
+    const frame = document.createElement("iframe");
+    frame.sandbox = "allow-scripts"; frame.style.display = "none";
+    frame.srcdoc = `<script>const wakes = [], wake = () => {
+        wakes.push(performance.timeOrigin + performance.now());
+        if (wakes.length < 9) setTimeout(wake, 300); else parent.postMessage(wakes, "*");
+    }; setTimeout(wake, 300)<\/script>`;
+    addEventListener("message", (event) => done(event.data.slice(4)));
+    document.body.append(frame);
+})"""
+
+
+def _apart(one, other, grid=1000):
+    """How far two moments are from each other within a second, or another step of a grid, in milliseconds."""
+    return abs((one - other + grid / 2) % grid - grid / 2)
+
+
+def test_the_timers_of_a_hidden_frame_do_not_tell_it(server, binary, record, tmp_path):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        for name, persona, seed in (("real", None, "host"), ("first", "windows", "42"), ("again", "windows", "42"), ("other", "macos", "7")):
+            context = playwright.chromium.launch_persistent_context(str(tmp_path / name), executable_path=binary, headless=True, args=harness.switches(harness.Launch(persona, seed)),
+                                                                      ignore_default_args=["--disable-background-timer-throttling"])
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            record[name] = page.evaluate(WAKES)
+            context.close()
+    for name, wakes in record.items():
+        assert statistics.median(_apart(wake, wakes[0]) for wake in wakes) < 20, f"{name}: the timers still wake on a grid of whole seconds"
+    middle = {name: sorted(wakes, key=lambda wake: wake % 1000)[len(wakes) // 2] for name, wakes in record.items()}
+    assert max(_apart(middle["first"], middle[name]) for name in ("again", "other")) > 5, "the starts share one part of the second"
+
+
+# The time of day of each picture that a page draws.
+PICTURES = """() => new Promise((done) => {
+    const seen = [], next = (now) => {
+        seen.push(performance.timeOrigin + now);
+        if (seen.length < 60) requestAnimationFrame(next); else done(seen.slice(20));
+    };
+    requestAnimationFrame(next);
+})"""
+
+# Two playing videos, as in a call: the browser then sets the time between two pictures again.
+TWO_VIDEOS = """async () => {
+    for (let count = 0; count < 2; count++) {
+        const canvas = document.createElement("canvas"), video = document.createElement("video");
+        const context = canvas.getContext("2d");
+        setInterval(() => { context.fillStyle = `hsl(${Date.now() / 10 % 360} 90% 50%)`; context.fillRect(0, 0, 300, 150); }, 30);
+        video.muted = true;
+        video.srcObject = canvas.captureStream(30);
+        document.body.append(video);
+        await video.play();
+        for (let shown = 0; shown < 20; shown++) await new Promise((done) => video.requestVideoFrameCallback(done));
+    }
+}"""
+
+
+def test_the_pictures_of_a_computer_without_a_monitor_do_not_tell_it(server, binary, record, tmp_path):
+    """Chrome draws them on a grid of 16.666 ms, and without a monitor nothing but the browser says where it starts."""
+    from playwright.sync_api import sync_playwright
+
+    grid = 16.666
+    with sync_playwright() as playwright:
+        for seed in ("42", "43", "44", "45"):
+            context = playwright.chromium.launch_persistent_context(str(tmp_path / seed), executable_path=binary, headless=True, args=harness.switches(harness.Launch("windows", seed)))
+            page = context.pages[0]
+            page.goto(f"{server.origin}/frame.html")
+            for kind in ("still", "videos"):
+                if kind == "videos":
+                    page.evaluate(TWO_VIDEOS)
+                pictures = page.evaluate(PICTURES)
+                record[f"{kind} {seed}"] = pictures[0] + statistics.median((picture - pictures[0] + grid / 2) % grid - grid / 2 for picture in pictures)
+            context.close()
+    for kind in ("still", "videos"):
+        assert max(_apart(record[f"{kind} 42"], record[f"{kind} {seed}"], grid) for seed in ("43", "44", "45")) > 0.5, f"the starts share one part of a picture's time ({kind})"

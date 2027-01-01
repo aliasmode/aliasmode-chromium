@@ -3,7 +3,7 @@
 Readback round trips are exact with --fingerprint-noise (0184), a draw reaches every pixel and a
 shader result reads the same through every path (0184, 0186), a WebGL limit is usable at its reported value (0187), native
 line endings are the persona's platform's (0188), and a shape is the same by every route a page has
-to it, and the same in every profile where the processor draws it (0185).
+to it, and the same in every profile where the processor draws it or where it is very small (0185).
 """
 
 from __future__ import annotations
@@ -120,6 +120,31 @@ def test_the_processor_draws_a_shape_as_in_every_chrome(server, binary):
     assert len({shape["processor"] for shape in shapes}) == 1
     if gpu:
         assert len({shape["ordinary"] for shape in shapes}) == 3
+
+
+def test_a_very_small_shape_is_the_same_in_every_profile(server, binary):
+    """It touches so few samples that cards give only a few results, and a page can know them all (0185)."""
+    gpu = GPU_CANVAS if sys.platform.startswith("linux") else ()
+    launches = [["--fingerprint=42"], *(["--fingerprint=" + seed, "--fingerprint-noise=2"] for seed in ("42", "43", "44", "45", "46"))]
+    exact, *varied = [harness.read_page(server, binary, "shapes.html", [*switches, *gpu])["tiny"] for switches in launches]
+    assert varied == [exact] * len(varied)
+
+
+def test_a_drawing_is_within_a_level_of_the_exact_one(server, binary, record):
+    """A page can work out the right levels, so a larger change shows without any reference data (0185, 0200)."""
+    gpu = GPU_CANVAS if sys.platform.startswith("linux") else ()
+    own = "--fingerprint-platform=" + {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    launches = [["--fingerprint=42"], *(["--fingerprint=" + seed, "--fingerprint-noise=2,fonts=0"] for seed in ("42", "43", "44", "45", "46"))]
+    exact, *varied = [harness.read_page(server, binary, "shapes.html", [own, *switches, *gpu])["levels"] for switches in launches]
+    largest = {name: max(abs(level - right) for drawn in varied for level, right in zip(drawn[name], levels, strict=True))
+               for name, levels in exact.items()}
+    record["largest"] = largest
+    # SwiftShader places the corners of a shape on sixteenths of a pixel, cards on 1/256 and finer.
+    circle = largest.pop("circle")
+    assert gpu or circle <= 2, circle
+    assert largest.pop("edge") == largest.pop("turn") == 0 and max(largest.values()) <= 1, largest
+    if gpu:
+        assert all(len({tuple(drawn[name]) for drawn in varied}) > 1 for name in largest)
 
 
 @pytest.mark.parametrize("seed", ["1", "2", "3"])

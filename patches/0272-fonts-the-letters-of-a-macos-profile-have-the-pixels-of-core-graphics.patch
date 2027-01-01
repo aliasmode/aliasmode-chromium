@@ -29,70 +29,13 @@ antialiased, which Blink now reads for such a profile as it does on a Mac. On
 an opaque canvas Skia asks for coloured edges, and for them macOS always
 answers with smooth grey text.
 
-The curve of a profile (0212) is the same on every computer.
-
 Every number was measured on macOS 15 and 26. Profiles of the system they run
 on do not change.
-diff --git a/base/apostate/profile_noise.cc b/base/apostate/profile_noise.cc
-index b050958772..92db13dbe2 100644
---- a/base/apostate/profile_noise.cc
-+++ b/base/apostate/profile_noise.cc
-@@ -144,11 +144,10 @@ std::optional<TextCurve> ProfileTextCurve() {
-   }
-   // Skia keeps the contrast in steps of 1/255 and the gamma in steps of 1/64,
-   // so there are about 2300 curves on Linux and 1000 on macOS.
--  const TextCurve draws = TextCurveDraws();
- #if BUILDFLAG(IS_MAC)
--  // No contrast is the least there is, so the profiles start from it.
--  return TextCurve{0.08f * (scale + draws.contrast), 2.2f + 0.2f * draws.gamma};
-+  return ProfileCoreGraphicsCurve();
- #else
-+  const TextCurve draws = TextCurveDraws();
-   return TextCurve{0.2f + 0.18f * draws.contrast, 1.2f + 0.2f * draws.gamma};
- #endif
- }
-@@ -158,6 +157,17 @@ TextCurve ProfileDirectWriteCurve() {
-   return {0.5f + 0.3f * draws.contrast, 1.8f + 0.3f * draws.gamma};
- }
- 
-+TextCurve ProfileCoreGraphicsCurve() {
-+  const float scale = ProfileNoiseScale(NoiseSurface::kTextCurve);
-+  if (ProfileNoiseVersion() < 2 || scale <= 0.0f) {
-+    // Skia takes a gamma of 0 for the curve of sRGB.
-+    return {0.0f, 0.0f};
-+  }
-+  // No contrast is the least there is, so the profiles start from it.
-+  const TextCurve draws = TextCurveDraws();
-+  return {0.08f * (scale + draws.contrast), 2.2f + 0.2f * draws.gamma};
-+}
-+
- VertexPlacement ProfileVertexPlacement() {
-   const uint64_t bits = ProfileNoiseBits("webgl-raster/v3");
-   const float scale = ProfileNoiseScale(NoiseSurface::kWebGLRaster);
-diff --git a/base/apostate/profile_noise.h b/base/apostate/profile_noise.h
-index 9c616a0ef0..488a5bd779 100644
---- a/base/apostate/profile_noise.h
-+++ b/base/apostate/profile_noise.h
-@@ -66,10 +66,11 @@ struct TextCurve {
- // 2 or the amount of the "text" surface is 0.
- BASE_EXPORT std::optional<TextCurve> ProfileTextCurve();
- 
--// The same for letters that are drawn on Linux and macOS as DirectWrite draws
--// them (0235): around the values that Chrome has on Windows, and those without
--// --fingerprint-noise.
-+// The same for letters that are drawn on another system as DirectWrite (0235)
-+// or Core Graphics (0272) draws them: around the values that Chrome has on
-+// Windows or macOS, and those without --fingerprint-noise.
- BASE_EXPORT TextCurve ProfileDirectWriteCurve();
-+BASE_EXPORT TextCurve ProfileCoreGraphicsCurve();
- 
- // How far the vertices that a page draws with WebGL or WebGPU land from where
- // its shader puts them, in 1/65536 of a pixel, fixed per profile (0186, 0234):
 diff --git a/third_party/blink/renderer/core/exported/web_view_impl.cc b/third_party/blink/renderer/core/exported/web_view_impl.cc
-index 7c3dba80d6..91d61dc62f 100644
+index 3746e83ee9..b4e2b9caed 100644
 --- a/third_party/blink/renderer/core/exported/web_view_impl.cc
 +++ b/third_party/blink/renderer/core/exported/web_view_impl.cc
-@@ -3771,17 +3771,14 @@ void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
+@@ -3778,17 +3778,14 @@ void WebViewImpl::UpdateFontRenderingFromRendererPrefs() {
    SkPixelGeometry pixel_geometry =
        gfx::FontRenderParams::SubpixelRenderingToSkiaPixelGeometry(
            renderer_preferences_.subpixel_rendering);
@@ -116,18 +59,18 @@ index 7c3dba80d6..91d61dc62f 100644
        pixel_geometry, renderer_preferences_.text_contrast,
        renderer_preferences_.text_gamma);
 diff --git a/third_party/blink/renderer/platform/fonts/font_cache.cc b/third_party/blink/renderer/platform/fonts/font_cache.cc
-index 28fed597e7..1eb14377f7 100644
+index 85d8f2095e..a4d0ff7538 100644
 --- a/third_party/blink/renderer/platform/fonts/font_cache.cc
 +++ b/third_party/blink/renderer/platform/fonts/font_cache.cc
-@@ -513,6 +513,8 @@ FontCache::FontCache() {
+@@ -507,6 +507,8 @@ FontCache::FontCache() {
      }
  #if !BUILDFLAG(IS_MAC)
      if (system == FontMetrics::System::kMac) {
-+      const auto curve = base::apostate::ProfileCoreGraphicsCurve();
-+      SkTypeface_Fontations_SetTextCurve(curve.contrast, curve.gamma);
++      // No contrast, and the curve of sRGB, for which Skia takes a gamma of 0.
++      SkTypeface_Fontations_SetTextCurve(0.0f, 0.0f);
        SkTypeface_Fontations_SetLibrary(SkFontationsLibrary::kCoreText);
      }
- #endif
+ #else
 diff --git a/third_party/blink/renderer/platform/fonts/font_platform_data.cc b/third_party/blink/renderer/platform/fonts/font_platform_data.cc
 index 0bc0573277..a0b7ba1629 100644
 --- a/third_party/blink/renderer/platform/fonts/font_platform_data.cc
@@ -238,7 +181,7 @@ index ab4496e81a..18a5d9ba37 100644
    }
  
 diff --git a/third_party/skia/src/ports/SkTypeface_fontations.cpp b/third_party/skia/src/ports/SkTypeface_fontations.cpp
-index 6d916e43cb..f2596d9343 100644
+index 6d916e43cb..b1fc509531 100644
 --- a/third_party/skia/src/ports/SkTypeface_fontations.cpp
 +++ b/third_party/skia/src/ports/SkTypeface_fontations.cpp
 @@ -22,6 +22,7 @@
@@ -525,16 +468,7 @@ index 6d916e43cb..f2596d9343 100644
  // The square that CoreText gives the picture of an emoji, larger than the text at small sizes.
  struct EmojiSquare {
      explicit EmojiSquare(float size)
-@@ -1166,6 +1436,8 @@ float SkTypeface_Fontations::getSimulatedBold() const {
- 
- void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
-     rec->useStrokeForFakeBold();
-+    const float contrast = gTextContrast.load(std::memory_order_acquire);
-+    float gamma = gTextGamma.load(std::memory_order_relaxed);
- 
-     if (fLibrary == SkFontationsLibrary::kFontations) {
-         // See https://issues.skia.org/issues/396360753
-@@ -1186,31 +1458,47 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
+@@ -1186,22 +1456,35 @@ void SkTypeface_Fontations::onFilterRec(SkScalerContextRec* rec) const {
              h = SkFontHinting::kNone;
          }
          rec->setHinting(h);
@@ -554,12 +488,8 @@ index 6d916e43cb..f2596d9343 100644
 +            rec->setLuminanceColor(SkColorSetRGB(
 +                    SkColorGetR(color) / 2, SkColorGetG(color) / 2, SkColorGetB(color) / 2));
 +        } else if (SkMask::kA8_Format == rec->fMaskFormat) {
-+            // Thin text has no curve. That of a profile is slight, and the same for every colour.
-+            gamma /= 2.2f;
-+            rec->setLuminanceColor(SK_ColorBLACK);
-+            if (gamma == 0) {
-+                rec->ignorePreBlend();
-+            }
++            // Thin text has no curve.
++            rec->ignorePreBlend();
 +        }
      } else {
 -        // As DWriteFontTypeface and SkTypeface_Mac filter it. macOS has no coloured text edges and
@@ -586,17 +516,7 @@ index 6d916e43cb..f2596d9343 100644
          }
      }
  
-     // Here, and not in the surface properties, so that every surface of the process draws one
-     // text the same: some are made with the default properties.
--    const float contrast = gTextContrast.load(std::memory_order_acquire);
-     if (contrast >= 0.0f && rec->hasMaskCurve()) {
-         rec->setContrast(contrast);
--        rec->setDeviceGamma(gTextGamma.load(std::memory_order_relaxed));
-+        rec->setDeviceGamma(gamma);
-     }
- }
- 
-@@ -1241,6 +1529,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
+@@ -1241,6 +1524,11 @@ SkTypeface::LocalizedStrings* SkTypeface_Fontations::onCreateFamilyNameIterator(
  
  namespace {
  
@@ -608,7 +528,7 @@ index 6d916e43cb..f2596d9343 100644
  // AliasMode: what Core Text adds to the width of each glyph of a font that has a `STAT` table: the
  // tracking of normal text in its `trak` table at this size, linear between the sizes there. In
  // units of the font.
-@@ -1249,10 +1542,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
+@@ -1249,10 +1537,7 @@ float core_text_tracking(const SkTypeface& typeface, float size) {
      if (!trak || typeface.getTableSize(SkSetFourByteTag('S', 'T', 'A', 'T')) == 0) {
          return 0;
      }
@@ -620,7 +540,7 @@ index 6d916e43cb..f2596d9343 100644
      const auto s16 = [&u16](size_t at) { return static_cast<int16_t>(u16(at)); };
      const auto fixed = [&](size_t at) { return s16(at) + u16(at + 2) / 65536.0f; };
      const size_t horizontal = u16(6);
-@@ -1330,8 +1620,11 @@ public:
+@@ -1330,8 +1615,11 @@ public:
                  fHintingInstance = fontations_ffi::make_mono_hinting_instance(
                          *fOutlines, fScale.y(), *fBridgeNormalizedCoords);
              }
@@ -634,7 +554,7 @@ index 6d916e43cb..f2596d9343 100644
              }
              return;
          }
-@@ -1494,7 +1787,16 @@ public:
+@@ -1494,7 +1782,16 @@ public:
          const rust::Box<fontations_ffi::BridgeHintingInstance> noHints =
                  fontations_ffi::no_hinting_instance();
          const auto path = generatePathForGlyphId(glyphId, fUnitsPerEm, *noHints, scalerMetrics);
@@ -652,7 +572,7 @@ index 6d916e43cb..f2596d9343 100644
      }
  
      // A width in fractions of a pixel, with the rounding of the library.
-@@ -1551,6 +1853,7 @@ protected:
+@@ -1551,6 +1848,7 @@ protected:
          static const constexpr value_type COLRv1 = 3;
          static const constexpr value_type BITMAP = 4;
          static const constexpr value_type DIRECTWRITE = 5;
@@ -660,7 +580,7 @@ index 6d916e43cb..f2596d9343 100644
      };
  
      GlyphMetrics generateMetrics(const SkGlyph& glyph, SkArenaAlloc*) override {
-@@ -1767,10 +2070,97 @@ protected:
+@@ -1767,10 +2065,97 @@ protected:
          } else {
              mx.extraBits = ScalerContextBits::PATH;
              mx.computeFromPath = true;
@@ -758,7 +678,7 @@ index 6d916e43cb..f2596d9343 100644
      // Where a glyph begins in its first pixel. Whole-pixel text begins at the nearest edge.
      SkVector offsetOf(const SkGlyph& glyph) const {
          if (!this->isSubpixel()) {
-@@ -2092,6 +2482,8 @@ protected:
+@@ -2092,6 +2477,8 @@ protected:
              this->generateImageFromPath(glyph, imageBuffer);
          } else if (format == ScalerContextBits::DIRECTWRITE) {
              this->generateDirectWriteImage(glyph, imageBuffer);
@@ -767,7 +687,7 @@ index 6d916e43cb..f2596d9343 100644
          } else if (format == ScalerContextBits::COLRv1 || format == ScalerContextBits::COLRv0) {
              SkASSERT(glyph.maskFormat() == SkMask::kARGB32_Format);
              SkBitmap dstBitmap;
-@@ -2172,7 +2564,8 @@ protected:
+@@ -2172,7 +2559,8 @@ protected:
      // SkGlyph - so this method will not be called when a path has already been set.
      std::optional<GeneratedPath> generatePath(const SkGlyph& glyph) override {
          SkASSERT(glyph.extraBits() == ScalerContextBits::PATH ||
@@ -777,7 +697,7 @@ index 6d916e43cb..f2596d9343 100644
          fontations_ffi::BridgeScalerMetrics scalerMetrics;
          return generatePathImpl(glyph.getGlyphID(), scalerMetrics);
      }
-@@ -2325,6 +2718,7 @@ private:
+@@ -2325,6 +2713,7 @@ private:
      // See core_text_tracking(). Text has it, which has linear metrics on macOS. A width that Blink
      // asks Core Text itself for has none (SimpleFontData::WidthForGlyph).
      float fTracking = 0;

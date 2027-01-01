@@ -9,31 +9,38 @@ edges, straight lines, images and putImageData pixels come out the same
 on all of them.
 
 With --fingerprint-noise each curved segment of a shape that is filled,
-stroked or used as a clip is bent by 1/256 to 1/32 of a device pixel:
+stroked or used as a clip is bent by 1/2048 to 1/256 of a device pixel:
 a conic through its weight, a cubic along its end tangents, a quad from
 the middle of its chord. No on-curve point moves, so lines, corners and
-joins stay exact. A control point moves by a step on a grid of 1/4096 of
+joins stay exact. A control point moves by a step on a grid of 1/16384 of
 a pixel, so a shape with points at whole or half pixels is still an exact
 copy of itself when a page moves it by whole pixels, as in stock Chrome.
 Linear gradients spread 1 to 8 parts in 10,000 longer or shorter about
 their middle, radial gradients scale by as much about the middle of their
 two centres (so Skia never draws a different kind of conical gradient),
-and a conic gradient turns by 0.005 to 0.04 degrees. Each amount comes
-from the profile and the kind of drawing, and never from the geometry. So
-a drawing varies the same way on every read and launch, a shape draws the
-same at any position, a curve bends the same from either end, and a
-gradient written from its other end with its stops reversed is the same
-image, as in stock Chrome. Text varies through the font sizes of 0166
-and 0183. Nothing a page reads back is touched.
+and a conic gradient turns by 0.001 to 0.004 degrees.
+
+A page can know the right answer: the exact area of a pixel under a
+circle, or the pixel on which a hard edge lies in a gradient of 100,000
+pixels. So an edge pixel changes by about one of 255 levels at most, as
+between real cards, and no point between the ends of a linear or radial
+gradient moves by more than 1/16 of a pixel. A conic gradient with its
+centre far outside of the canvas turns by as little. Larger changes show in
+all of them.
+
+Each amount comes from the profile and the kind of drawing, and never from
+the place. So a drawing varies the same way on every read and launch, a
+shape draws the same at any position, a curve bends the same from either
+end, and a gradient written from its other end with its stops reversed is
+the same image, as in stock Chrome. Text varies in its own way (0200).
+Nothing a page reads back is touched.
 
 Only what the GPU process draws varies. A canvas that Skia draws on the
 processor is stock Chrome's to the last bit: one a page asks for with
 willReadFrequently, every canvas on a host with no graphics card, and an
 SVG image made into an ImageBitmap, a pattern or a WebGL texture. Those
 pixels depend on no card and no driver, so every computer gives the same,
-and checkers hold them. overpoweredjs.com draws its arcs and gradients
-with willReadFrequently and names a browser with a bend there an
-anti-detect browser, and Fingerprint Pro does so for some seeds.
+and a page can hold them.
 
 The variation is made as a canvas flush is serialised for the GPU
 process, in cc/paint, and not where the page makes the drawing. So a
@@ -47,7 +54,7 @@ Scope and is as in stock Chrome.
 The GPU process has no profile and draws what it is sent. The serialiser
 sends each op as the kind of op it is, with other numbers, and writes a
 gradient shader with the profile's geometry. A path goes over bent. An
-oval and the oval of an arc go over 1/256 to 1/32 of a device pixel
+oval and the oval of an arc go over 1/2048 to 1/256 of a device pixel
 larger or smaller, and a rounded rectangle with corner radii longer or
 shorter by so much that the middle of each round corner moves that far;
 so does a path that Skia knows as an oval or as a rounded rectangle
@@ -58,8 +65,10 @@ come out one level apart (alpha 179 and 178 for an opacity of 0.7 on
 Ganesh), and a page can compare the inside of a circle with the inside of
 a rectangle. So a shape that went over as a path would show.
 
-A matrix with perspective is drawn as it is. isPointInPath keeps the
-page's own path, at most 1/32 of a pixel away.
+A matrix with perspective is drawn as it is, and so is a shape of less than
+8 device pixels: it touches so few samples that cards give only a few
+results, and a page can know them all, as for an arc on 2x2 pixels.
+isPointInPath keeps the page's own path, at most 1/256 of a pixel away.
 
 diff --git a/cc/paint/BUILD.gn b/cc/paint/BUILD.gn
 index 36d859f603..ab4451f702 100644
@@ -76,16 +85,17 @@ index 36d859f603..ab4451f702 100644
      "color_filter.cc",
 diff --git a/cc/paint/apostate_raster_variation.cc b/cc/paint/apostate_raster_variation.cc
 new file mode 100644
-index 0000000000..57194e719e
+index 0000000000..f12c6ef803
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.cc
-@@ -0,0 +1,489 @@
+@@ -0,0 +1,530 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
 +
 +#include "cc/paint/apostate_raster_variation.h"
 +
++#include <algorithm>
 +#include <array>
 +#include <cmath>
 +#include <cstddef>
@@ -143,28 +153,41 @@ index 0000000000..57194e719e
 +  return static_cast<float>((draw >> 8) & 0xFFFFFFu) / 16777216.0f;
 +}
 +
-+// A signed distance between 1/256 and 1/32 of a device pixel. Below 1/256
-+// most rasterisers round the change away; at 1/32 it is still far from the
-+// pixel centres and the MSAA samples beside a pixel-aligned edge.
++// A signed distance between 1/2048 and 1/256 of a device pixel. So the pixels
++// at an edge change by one of 255 levels at most, which is as far as the
++// rasterisers of real cards are apart. A page that knows the exact area of a
++// pixel under a circle finds more than that.
 +float SubpixelDistance(uint64_t draw) {
-+  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 256.0f;
++  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 2048.0f;
 +  return (draw >> 63) ? magnitude : -magnitude;
 +}
 +
-+// A factor between 1 and 8 parts in 10,000 above or below 1.
-+float Stretch(uint64_t draw) {
-+  const float magnitude = (1.0f + 7.0f * Unit(draw)) / 10000.0f;
++// A factor between 1 and 8 parts in 10,000 above or below 1, for a gradient
++// that ends `reach` device pixels from the point that stays in place. Its end
++// moves by 1/16 of a pixel at most: a page can make a gradient of 100,000
++// pixels with a hard edge in it, and see on which pixel the edge lies.
++float Stretch(uint64_t draw, float reach) {
++  const float magnitude = (1.0f + 7.0f * Unit(draw)) *
++                          std::min(1.0f / 10000.0f, 1.0f / (128.0f * reach));
 +  return (draw >> 63) ? 1.0f + magnitude : 1.0f - magnitude;
 +}
 +
-+// A point moves by a step on a grid of 1/4096 of a pixel. A page that draws
++// A point moves by a step on a grid of 1/16384 of a pixel. A page that draws
 +// one shape at two places a whole number of pixels apart gets two exact
 +// copies from stock Chrome when the shape's points are whole or half pixels,
 +// since the move loses no bits. A step with a full mantissa would round
 +// differently at the two places, and the rasteriser can draw two shapes that
 +// differ in the last bit tens of pixels apart. On the grid the sum is exact
-+// up to 4096 pixels, so the two copies stay exact.
-+constexpr float kStepGrid = 4096.0f;
++// up to 1024 pixels, so the two copies stay exact.
++constexpr float kStepGrid = 16384.0f;
++
++// `step`, in the space of a page's own points, cut to `kStepGrid` where the
++// grid has room for it. Not rounded: under a large scale a longer step would
++// show on the device.
++float OnGrid(float step) {
++  const float cut = std::trunc(step * kStepGrid) / kStepGrid;
++  return std::isfinite(cut) && cut != 0.0f ? cut : step;
++}
 +
 +// `control` moved `distance` along the line from `anchor` through it.
 +// `control` itself when the two coincide.
@@ -299,17 +322,13 @@ index 0000000000..57194e719e
 +}
 +
 +// Half-shift for a pair of points stretched by `factor` about their middle:
-+// `start + shift` and `end - shift`. Snapped to `kStepGrid` where the grid
-+// has room for it, so the same gradient at two whole-pixel places moves by
-+// the exact same vector (as in AwayFrom()) and stays exact when reversed.
++// `start + shift` and `end - shift`. On the grid, so the same gradient at two
++// whole-pixel places moves by the exact same vector (as in AwayFrom()) and
++// stays exact when reversed.
 +SkVector StretchShift(const SkPoint& start, const SkPoint& end, float factor) {
 +  const float delta = factor - 1.0f;
-+  const auto on_grid = [](float step) {
-+    const float rounded = std::round(step * kStepGrid) / kStepGrid;
-+    return std::isfinite(rounded) && rounded != 0.0f ? rounded : step;
-+  };
-+  return SkVector{on_grid((start.x() - end.x()) * 0.5f * delta),
-+                  on_grid((start.y() - end.y()) * 0.5f * delta)};
++  return SkVector{OnGrid((start.x() - end.x()) * 0.5f * delta),
++                  OnGrid((start.y() - end.y()) * 0.5f * delta)};
 +}
 +
 +}  // namespace
@@ -324,6 +343,13 @@ index 0000000000..57194e719e
 +
 +namespace {
 +
++// Whether a shape is so small on the device that it touches only a few
++// samples. Then cards give only a few results, and a page can know them all.
++bool IsTiny(const SkRect& bounds, const SkMatrix& ctm) {
++  const SkRect on_device = ctm.mapRect(bounds);
++  return on_device.width() < 8.0f && on_device.height() < 8.0f;
++}
++
 +bool HasCurves(const SkPath& path) {
 +  constexpr uint32_t kCurves = SkPath::kQuad_SegmentMask |
 +                               SkPath::kConic_SegmentMask |
@@ -333,7 +359,7 @@ index 0000000000..57194e719e
 +
 +bool CanVary(const SkPath& path, const SkMatrix& ctm) {
 +  return CurvesVary() && HasCurves(path) && path.isFinite() && ctm.isFinite() &&
-+         !ctm.hasPerspective();
++         !ctm.hasPerspective() && !IsTiny(path.getBounds(), ctm);
 +}
 +
 +// `path` bent on the device and brought back through `ctm`, or nothing when it
@@ -375,8 +401,7 @@ index 0000000000..57194e719e
 +}
 +
 +// The profile's distance for arcs, as a step along each axis of the space
-+// that `ctm` maps to the device. On the grid of AwayFrom() where the grid has
-+// room for the step.
++// that `ctm` maps to the device.
 +std::optional<SkVector> StepsUnder(const SkMatrix& ctm) {
 +  if (!CurvesVary() || !ctm.isFinite() || ctm.hasPerspective()) {
 +    return std::nullopt;
@@ -388,18 +413,15 @@ index 0000000000..57194e719e
 +    return std::nullopt;
 +  }
 +  const float distance = SubpixelDistance(DrawFor(ProfileBits(), Kind::kConic));
-+  const auto on_grid = [](float step) {
-+    const float rounded = std::round(step * kStepGrid) / kStepGrid;
-+    return rounded != 0.0f ? rounded : step;
-+  };
-+  return SkVector{on_grid(distance / along_x), on_grid(distance / along_y)};
++  return SkVector{OnGrid(distance / along_x), OnGrid(distance / along_y)};
 +}
 +
 +}  // namespace
 +
 +std::optional<SkRect> VariedOval(const SkRect& oval, const SkMatrix& ctm) {
 +  const std::optional<SkVector> steps = StepsUnder(ctm);
-+  if (!steps || !oval.isFinite() || !oval.isSorted() || oval.isEmpty()) {
++  if (!steps || !oval.isFinite() || !oval.isSorted() || oval.isEmpty() ||
++      IsTiny(oval, ctm)) {
 +    return std::nullopt;
 +  }
 +  const SkRect varied = oval.makeOutset(steps->x(), steps->y());
@@ -411,7 +433,8 @@ index 0000000000..57194e719e
 +
 +std::optional<SkRRect> VariedRRect(const SkRRect& rrect, const SkMatrix& ctm) {
 +  const std::optional<SkVector> steps = StepsUnder(ctm);
-+  if (!steps || !rrect.isValid() || rrect.isEmpty() || rrect.isRect()) {
++  if (!steps || !rrect.isValid() || rrect.isEmpty() || rrect.isRect() ||
++      IsTiny(rrect.rect(), ctm)) {
 +    return std::nullopt;
 +  }
 +  if (rrect.isOval()) {
@@ -469,11 +492,24 @@ index 0000000000..57194e719e
 +
 +namespace {
 +
-+void VaryLinearGradient(SkPoint& start, SkPoint& end) {
++// How many device pixels `along`, a step in a gradient's own space, covers.
++float DeviceLength(const SkMatrix& to_device, const SkVector& along) {
++  return to_device.mapVector(along.x(), along.y()).length();
++}
++
++// The same for a radius, in the direction in which it is longest.
++float DeviceRadius(const SkMatrix& to_device, float radius) {
++  return radius * std::max(to_device.getMaxScale(), 0.0f);
++}
++
++void VaryLinearGradient(const SkMatrix& to_device,
++                        SkPoint& start,
++                        SkPoint& end) {
 +  if (start == end) {
 +    return;
 +  }
-+  const float factor = Stretch(DrawFor(ProfileBits(), Kind::kLinearGradient));
++  const float factor = Stretch(DrawFor(ProfileBits(), Kind::kLinearGradient),
++                               DeviceLength(to_device, end - start) * 0.5f);
 +  // About the middle, so that the same gradient written from its other end
 +  // with its stops reversed is still the same gradient, as in stock Chrome.
 +  const SkVector shift = StretchShift(start, end, factor);
@@ -489,23 +525,28 @@ index 0000000000..57194e719e
 +  end = varied_end;
 +}
 +
-+void VaryRadialGradient(SkScalar& radius) {
++void VaryRadialGradient(const SkMatrix& to_device, SkScalar& radius) {
 +  const float varied =
-+      radius * Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient));
++      radius * Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient),
++                       DeviceRadius(to_device, radius));
 +  if (!std::isfinite(varied) || varied <= 0.0f) {
 +    return;
 +  }
 +  radius = varied;
 +}
 +
-+void VaryTwoPointConicalGradient(SkPoint& start,
++void VaryTwoPointConicalGradient(const SkMatrix& to_device,
++                                 SkPoint& start,
 +                                 SkScalar& start_radius,
 +                                 SkPoint& end,
 +                                 SkScalar& end_radius) {
 +  if (start_radius == 0.0f && end_radius == 0.0f) {
 +    return;
 +  }
-+  const float factor = Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient));
++  const float factor =
++      Stretch(DrawFor(ProfileBits(), Kind::kRadialGradient),
++              DeviceLength(to_device, end - start) * 0.5f +
++                  DeviceRadius(to_device, std::max(start_radius, end_radius)));
 +  const float varied_start_radius = start_radius * factor;
 +  const float varied_end_radius = end_radius * factor;
 +  // About the middle of the two centres, so that the gradient with its two
@@ -529,7 +570,7 @@ index 0000000000..57194e719e
 +
 +float SweepGradientTurnDegrees() {
 +  const uint64_t draw = DrawFor(ProfileBits(), Kind::kConicGradient);
-+  const float turn = (5.0f + 35.0f * Unit(draw)) / 1000.0f;
++  const float turn = (1.0f + 3.0f * Unit(draw)) / 1000.0f;
 +  return (draw >> 63) ? turn : -turn;
 +}
 +
@@ -537,23 +578,32 @@ index 0000000000..57194e719e
 +
 +GradientGeometry VariedGradient(PaintShader::Type type,
 +                                GradientGeometry geometry,
-+                                const SkPoint& center) {
++                                const SkPoint& center,
++                                const SkMatrix& ctm) {
 +  if (!GradientsVary()) {
 +    return geometry;
 +  }
++  const SkMatrix to_device = geometry.local_matrix
++                                 ? SkMatrix::Concat(ctm, *geometry.local_matrix)
++                                 : ctm;
 +  switch (type) {
 +    case PaintShader::Type::kLinearGradient:
-+      VaryLinearGradient(geometry.start_point, geometry.end_point);
++      VaryLinearGradient(to_device, geometry.start_point, geometry.end_point);
 +      break;
 +    case PaintShader::Type::kRadialGradient:
-+      VaryRadialGradient(geometry.start_radius);
++      VaryRadialGradient(to_device, geometry.start_radius);
 +      break;
 +    case PaintShader::Type::kTwoPointConicalGradient:
-+      VaryTwoPointConicalGradient(geometry.start_point, geometry.start_radius,
-+                                  geometry.end_point, geometry.end_radius);
++      VaryTwoPointConicalGradient(to_device, geometry.start_point,
++                                  geometry.start_radius, geometry.end_point,
++                                  geometry.end_radius);
 +      break;
 +    case PaintShader::Type::kSweepGradient: {
-+      const float turn = SweepGradientTurnDegrees();
++      // With a centre far outside of the canvas the whole canvas would move
++      // by pixels, not by an angle. Then it moves by 1/16 of a pixel at most.
++      const float away = to_device.mapPoint(center).distanceToOrigin();
++      const float turn =
++          SweepGradientTurnDegrees() * std::min(1.0f, 900.0f / away);
 +      if (turn != 0.0f && center.isFinite()) {
 +        if (!geometry.local_matrix) {
 +          geometry.local_matrix.emplace();
@@ -571,10 +621,10 @@ index 0000000000..57194e719e
 +}  // namespace cc::apostate_raster_variation
 diff --git a/cc/paint/apostate_raster_variation.h b/cc/paint/apostate_raster_variation.h
 new file mode 100644
-index 0000000000..07b6295f05
+index 0000000000..77d829365b
 --- /dev/null
 +++ b/cc/paint/apostate_raster_variation.h
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,137 @@
 +// Copyright 2026 The AliasMode Authors
 +// Use of this source code is governed by a GPL-3.0 license that can be
 +// found in the LICENSE file.
@@ -647,8 +697,8 @@ index 0000000000..07b6295f05
 +// a circle with the inside of a rectangle. So each op stays the kind of op it
 +// is, and only its numbers vary.
 +
-+// A path. Each curved segment (quad, conic, cubic) is bent by between 1/256
-+// and 1/32 of a device pixel, by an amount and a direction fixed for this
++// A path. Each curved segment (quad, conic, cubic) is bent by between 1/2048
++// and 1/256 of a device pixel, by an amount and a direction fixed for this
 +// profile and the kind of segment. The bend is made on the shape as it lies
 +// on the device and brought back through `ctm`, so the same device shape
 +// bends the same whatever mix of geometry and transform a route used to get
@@ -665,7 +715,7 @@ index 0000000000..07b6295f05
 +CC_PAINT_EXPORT std::optional<SkPath> VariedPath(const SkPath& path,
 +                                                 const SkMatrix& ctm,
 +                                                 bool keep_kind);
-+// An oval, and the oval of an arc: each side 1/256 to 1/32 of a device pixel
++// An oval, and the oval of an arc: each side 1/2048 to 1/256 of a device pixel
 +// further out or further in.
 +CC_PAINT_EXPORT std::optional<SkRect> VariedOval(const SkRect& oval,
 +                                                 const SkMatrix& ctm);
@@ -686,10 +736,11 @@ index 0000000000..07b6295f05
 +
 +// `geometry` of a shader of `type` centred on `center` as this profile draws
 +// it: changed inside a Scope with variation on, as it is everywhere else and
-+// for a shader that is no gradient. Every change is relative to the
-+// gradient's own geometry, so it is the same at any transform and position,
-+// and the same for a canvas gradient and an SVG or CSS one with the same
-+// geometry.
++// for a shader that is no gradient. Every change is relative to the size that
++// the gradient has on the device under the total matrix `ctm`, so it is the
++// same at any position, and the same for a canvas gradient and an SVG or CSS
++// one with the same geometry. No point of a linear or radial gradient between
++// its ends moves by more than 1/16 of a device pixel.
 +//
 +// A linear gradient: between 1 and 8 parts in 10,000 longer or shorter about
 +// its middle, so it is the same written from either end.
@@ -697,12 +748,14 @@ index 0000000000..07b6295f05
 +// A two-point conical gradient: both radii and the distance between the
 +// centres, about the middle of the two centres, so the kind of conical
 +// gradient Skia draws never changes and the two circles can swap.
-+// A sweep (conic) gradient: a turn about its centre of between 0.005 and
-+// 0.04 of a degree either way, in its local matrix, which is where Blink
-+// puts a conic gradient's start angle.
++// A sweep (conic) gradient: a turn about its centre of between 0.001 and
++// 0.004 of a degree either way, in its local matrix, which is where Blink
++// puts a conic gradient's start angle. A centre outside of the canvas, more
++// than 900 device pixels away, turns less: by 1/16 of a pixel on the canvas.
 +CC_PAINT_EXPORT GradientGeometry VariedGradient(PaintShader::Type type,
 +                                                GradientGeometry geometry,
-+                                                const SkPoint& center);
++                                                const SkPoint& center,
++                                                const SkMatrix& ctm);
 +
 +}  // namespace apostate_raster_variation
 +
@@ -861,7 +914,7 @@ index 6d1dd16712..39f4d86209 100644
    // Playback on analysis canvas first to make sure the canvas transform is set
    // correctly for analysis of records in filters.
 diff --git a/cc/paint/paint_op_writer.cc b/cc/paint/paint_op_writer.cc
-index e7db45f1ad..8f8a1133f5 100644
+index e7db45f1ad..049d48cb39 100644
 --- a/cc/paint/paint_op_writer.cc
 +++ b/cc/paint/paint_op_writer.cc
 @@ -13,6 +13,7 @@
@@ -883,7 +936,7 @@ index e7db45f1ad..8f8a1133f5 100644
 +          shader->shader_type_,
 +          {shader->start_point_, shader->end_point_, shader->start_radius_,
 +           shader->end_radius_, shader->local_matrix_},
-+          shader->center_);
++          shader->center_, current_ctm.asM33());
    WriteSimple(true);
    WriteSimple(shader->shader_type_);
    WriteSimple(shader->flags_);

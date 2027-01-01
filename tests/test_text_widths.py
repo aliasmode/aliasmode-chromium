@@ -29,5 +29,4 @@ def test_every_profile_draws_its_own_text(server, binary):
     with ThreadPoolExecutor(4) as pool:
         drawn = [result["drawn"] for result in pool.map(lambda seed: _read(server, binary, seed, True), range(1000, 1024))]
     for text in range(3):
-        # A Mac has fewer steps of contrast and gamma: 37 to 40 of 40 profiles differ there.
-        assert len({result[text] for result in drawn}) >= len(drawn) - (4 if MACOS else 0)
+        assert len({result[text] for result in drawn}) == len(drawn)

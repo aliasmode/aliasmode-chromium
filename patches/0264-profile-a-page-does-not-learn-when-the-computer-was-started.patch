@@ -13,6 +13,14 @@ do in stock Chrome, and the time between two readings does not change. A query
 that was not written stays 0. Some cards count the time of day instead; those
 stay within a second of it. Without a profile nothing changes.
 
+The timers of a hidden tab, and of a frame of another site that is hidden or
+outside of the window, wake on whole seconds of the same clock. The time of day
+at such a moment, modulo a second, was the same in all profiles too, such as
+783.3 ms. These seconds now count from the start of the claimed computer, and so
+do the 64 ticks per second of the timers of a call. All pages of a browser still
+wake together. The pictures of a computer without a monitor, which has no clock
+to draw them by, start from there as well.
+
 diff --git a/base/apostate/compose.cc b/base/apostate/compose.cc
 index d9e0face91..5fcfd683ea 100644
 --- a/base/apostate/compose.cc
@@ -148,6 +156,55 @@ index 911ab86a7c..4d86f6d286 100644
        "fingerprint-webrtc-ip",
        // Read in the network service, where it decides whether WebRTC's UDP
        // sockets are relayed through the configured proxy, sent directly, or
+diff --git a/components/viz/common/frame_sinks/delay_based_time_source.cc b/components/viz/common/frame_sinks/delay_based_time_source.cc
+index 19b7132b9f..b8e6c3b9dd 100644
+--- a/components/viz/common/frame_sinks/delay_based_time_source.cc
++++ b/components/viz/common/frame_sinks/delay_based_time_source.cc
+@@ -9,6 +9,7 @@
+ #include <cstdint>
+ #include <string>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_op.h"
+ #include "base/functional/bind.h"
+ #include "base/location.h"
+@@ -21,13 +22,25 @@
+ 
+ namespace viz {
+ 
++namespace {
++
++// AliasMode (0264): a computer without a monitor draws on a grid that starts
++// here. From TimeTicks() on it told a page the start of this computer, modulo
++// one picture.
++base::TimeTicks StartOfGrid() {
++  return base::TimeTicks() -
++         base::apostate::TimeSinceComputerStart(base::TimeTicks());
++}
++
++}  // namespace
++
+ // The following methods correspond to the DelayBasedTimeSource that uses
+ // the base::TimeTicks::Now as the timebase.
+ DelayBasedTimeSource::DelayBasedTimeSource(
+     base::SingleThreadTaskRunner* task_runner)
+     : client_(nullptr),
+       active_(false),
+-      timebase_(base::TimeTicks()),
++      timebase_(StartOfGrid()),
+       interval_(BeginFrameArgs::DefaultInterval()),
+       last_tick_time_(base::TimeTicks() - interval_),
+       task_runner_(task_runner),
+@@ -89,7 +102,8 @@ void DelayBasedTimeSource::SetClient(DelayBasedTimeSourceClient* client) {
+ void DelayBasedTimeSource::SetTimebaseAndInterval(base::TimeTicks timebase,
+                                                   base::TimeDelta interval) {
+   interval_ = interval;
+-  timebase_ = timebase;
++  // A new interval, as for two playing videos, comes without a monitor's time.
++  timebase_ = timebase.is_null() ? StartOfGrid() : timebase;
+ }
+ 
+ base::TimeTicks DelayBasedTimeSource::Now() const {
 diff --git a/gpu/command_buffer/service/dawn_instance.cc b/gpu/command_buffer/service/dawn_instance.cc
 index 13a7107070..ac918f94da 100644
 --- a/gpu/command_buffer/service/dawn_instance.cc
@@ -197,6 +254,64 @@ index 39722ed7ad..ee85c853ee 100644
      }
    }
  
+diff --git a/third_party/blink/renderer/platform/scheduler/common/throttling/wake_up_budget_pool.cc b/third_party/blink/renderer/platform/scheduler/common/throttling/wake_up_budget_pool.cc
+index c73e6f5d3e..f0b1317ea4 100644
+--- a/third_party/blink/renderer/platform/scheduler/common/throttling/wake_up_budget_pool.cc
++++ b/third_party/blink/renderer/platform/scheduler/common/throttling/wake_up_budget_pool.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/apostate/profile.h"
+ #include "third_party/blink/renderer/platform/scheduler/common/throttling/task_queue_throttler.h"
+ #include "third_party/blink/renderer/platform/scheduler/common/tracing_helper.h"
+ 
+@@ -72,6 +73,13 @@ base::TimeTicks WakeUpBudgetPool::GetNextAllowedRunTime(
+     return desired_run_time;
+   }
+ 
++  // AliasMode (0264): the wake ups count from the start of the claimed
++  // computer. Counted from TimeTicks() they told a page the start of this one,
++  // modulo a second.
++  const base::TimeTicks start =
++      base::TimeTicks() -
++      base::apostate::TimeSinceComputerStart(base::TimeTicks());
++
+   // If there hasn't been a wake up in the last wake up interval, the next wake
+   // up is simply aligned on |wake_up_alignment_if_no_recent_wake_up_|.
+   if (!wake_up_alignment_if_no_recent_wake_up_.is_zero()) {
+@@ -79,26 +87,24 @@ base::TimeTicks WakeUpBudgetPool::GetNextAllowedRunTime(
+     // |wake_up_alignment_if_no_recent_wake_up_|.
+     if (!last_wake_up_.has_value()) {
+       return desired_run_time.SnappedToNextTick(
+-          base::TimeTicks(), wake_up_alignment_if_no_recent_wake_up_);
++          start, wake_up_alignment_if_no_recent_wake_up_);
+     }
+ 
+     // The next wake up is allowed at least |wake_up_interval_| after the last
+     // wake up.
+     auto next_aligned_wake_up =
+         std::max(desired_run_time, last_wake_up_.value() + wake_up_interval_)
+-            .SnappedToNextTick(base::TimeTicks(),
+-                               wake_up_alignment_if_no_recent_wake_up_);
++            .SnappedToNextTick(start, wake_up_alignment_if_no_recent_wake_up_);
+ 
+     // A wake up is also allowed every |wake_up_interval_|.
+-    auto next_wake_up_at_interval = desired_run_time.SnappedToNextTick(
+-        base::TimeTicks(), wake_up_interval_);
++    auto next_wake_up_at_interval =
++        desired_run_time.SnappedToNextTick(start, wake_up_interval_);
+ 
+     // Pick the earliest of the two allowed run times.
+     return std::min(next_aligned_wake_up, next_wake_up_at_interval);
+   }
+ 
+-  return desired_run_time.SnappedToNextTick(base::TimeTicks(),
+-                                            wake_up_interval_);
++  return desired_run_time.SnappedToNextTick(start, wake_up_interval_);
+ }
+ 
+ void WakeUpBudgetPool::OnWakeUp(base::TimeTicks now) {
 diff --git a/third_party/dawn/include/dawn/native/DawnNative.h b/third_party/dawn/include/dawn/native/DawnNative.h
 index b6b0edd71f..688a11edcc 100644
 --- a/third_party/dawn/include/dawn/native/DawnNative.h
@@ -339,3 +454,28 @@ index 7f57ccbeba..6f5f62c761 100644
  MaybeError EncodeConvertTimestampsToNanoseconds(CommandEncoder* encoder,
                                                  BufferBase* timestamps,
                                                  const TimestampParams& params);
+diff --git a/third_party/webrtc_overrides/timer_based_tick_provider.cc b/third_party/webrtc_overrides/timer_based_tick_provider.cc
+index 84f1d10e4a..7a332fca4d 100644
+--- a/third_party/webrtc_overrides/timer_based_tick_provider.cc
++++ b/third_party/webrtc_overrides/timer_based_tick_provider.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <utility>
+ 
++#include "base/apostate/profile.h"
+ #include "base/location.h"
+ #include "base/task/delay_policy.h"
+ #include "base/task/sequenced_task_runner.h"
+@@ -16,7 +17,11 @@ namespace blink {
+ base::TimeTicks TimerBasedTickProvider::TimeSnappedToNextTick(
+     base::TimeTicks time,
+     base::TimeDelta period) {
+-  return time.SnappedToNextTick(base::TimeTicks(), period);
++  // AliasMode (0264): from the start of the claimed computer, not of this one.
++  return time.SnappedToNextTick(
++      base::TimeTicks() -
++          base::apostate::TimeSinceComputerStart(base::TimeTicks()),
++      period);
+ }
+ 
+ TimerBasedTickProvider::TimerBasedTickProvider(base::TimeDelta tick_period)
