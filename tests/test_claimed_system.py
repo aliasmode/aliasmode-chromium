@@ -465,6 +465,17 @@ def test_the_time_in_a_message_is_written_as_on_the_claimed_system(opened, recor
     assert f"2:05{chr(0x202f) if system == 'linux' else ' '}PM" in message
 
 
+@pytest.mark.parametrize("system", ("windows", "macos", "linux"))
+def test_the_messages_have_the_region_and_the_marks_of_the_claimed_system(server, binary, record, system):
+    def messages(locale):
+        return harness.read_page(server, binary, "messages.html", ["--fingerprint=41", f"--fingerprint-platform={system}", f"--fingerprint-locale={locale}"])["texts"]
+
+    british, australian, egyptian = record["messages"] = [messages(locale) for locale in ("en-GB", "en-AU", "ar-EG")]
+    assert "14:05" in british[0]
+    assert (" 14:05 " if system == "linux" else " 2:05 ") in australian[0]  # the interface is British in both; Chrome on Linux knows no region
+    assert [text.startswith(chr(0x200F)) for text in egyptian] == 3 * [system == "linux"]
+
+
 def test_the_right_button_opens_the_menu_as_on_the_claimed_system(opened, record):
     system, page = opened
     page.mouse.click(300, 30, button="right")

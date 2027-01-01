@@ -77,7 +77,7 @@ index d9e0face91..5fcfd683ea 100644
    // And the locale environment, from the accessor rather than from a second
    // reading of the same inputs: ComposedApplicationLocale() is what
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index e18e242c2b..1876398733 100644
+index eb37a1c623..03f40d9cb7 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
 @@ -30,6 +30,7 @@
@@ -88,7 +88,7 @@ index e18e242c2b..1876398733 100644
  #include "base/values.h"
  #include "third_party/zlib/zlib.h"
  
-@@ -1599,4 +1600,15 @@ bool Profile::FontFamilyAnswers(std::string_view family) const {
+@@ -1602,4 +1603,15 @@ bool Profile::FontFamilyAnswers(std::string_view family) const {
           unlisted_font_families_.contains(ToLowerASCII(family));
  }
  
@@ -105,7 +105,7 @@ index e18e242c2b..1876398733 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index d3f080353d..ec37ff0c24 100644
+index 03947054f7..2ed09062d5 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
 @@ -14,6 +14,7 @@
@@ -116,7 +116,7 @@ index d3f080353d..ec37ff0c24 100644
  
  namespace base {
  class CommandLine;
-@@ -891,6 +892,12 @@ class BASE_EXPORT Profile {
+@@ -898,6 +899,12 @@ class BASE_EXPORT Profile {
    std::optional<ProxyCredentials> proxy_credentials_;
  };
  

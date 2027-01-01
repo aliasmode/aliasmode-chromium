@@ -6,17 +6,60 @@ where the language is the same, so every English profile on a computer in
 Britain had the 24 hours and the date order of Britain, and a user who changed
 the format changed it in all profiles. A page measures the width of the field.
 
-A profile now has the formats of the first language it claims. They are those
-that Windows or macOS has for the region before a user changes them. Chrome on
-Linux knows no region and stays with the language of the browser.
+A profile now has the formats of the language and the region it claims, also of
+a region without an interface of Chrome: with the language en-AU the browser
+says en-GB, and Windows and macOS write the time as in Australia. They are the
+formats before a user changes them. Chrome on Linux knows no region and stays
+with the language of the browser.
 
 The systems also differ: Windows puts a space between a date and a time, and
 ICU, which macOS and Chrome on Linux use, a comma in most languages. A Windows
 profile on another computer now has the space, and a macOS or Linux profile on
 Windows uses the ICU code. Before AM and PM, Chrome on Linux has the narrow
 space of ICU (U+202F) and the others a normal one, which a page reads in the
-message about a wrong time. Without a profile nothing changes.
+message about a wrong time. Chrome on Linux alone starts each text of its
+interface in Arabic or Hebrew with a mark (U+200F), also those messages; that
+follows the claimed system too. Without a profile nothing changes.
 
+diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
+index e18e242c2b..eb37a1c623 100644
+--- a/base/apostate/profile.cc
++++ b/base/apostate/profile.cc
+@@ -1486,6 +1486,9 @@ Profile* Profile::ParseOrNull(const std::string& encoded) {
+     if (const std::string* v = locale2->FindString("accept_languages")) {
+       profile->accept_languages_ = *v;
+     }
++    if (const std::string* v = locale2->FindString("application")) {
++      profile->application_locale_ = *v;
++    }
+   }
+ 
+   if (const DictValue* input = dict->FindDict("input")) {
+diff --git a/base/apostate/profile.h b/base/apostate/profile.h
+index d3f080353d..03947054f7 100644
+--- a/base/apostate/profile.h
++++ b/base/apostate/profile.h
+@@ -693,6 +693,12 @@ class BASE_EXPORT Profile {
+     return accept_languages_;
+   }
+ 
++  // The language and region of a launch that names one tag, such as "en-AU".
++  // Chrome has no interface for most regions, and its own list says "en-GB".
++  const std::optional<std::string>& application_locale() const {
++    return application_locale_;
++  }
++
+   // The network the claimed device is on, as the Network Information API
+   // reports it.
+   //
+@@ -873,6 +879,7 @@ class BASE_EXPORT Profile {
+   std::optional<std::string> timezone_;
+   std::optional<bool> prefers_dark_;
+   std::optional<std::string> accept_languages_;
++  std::optional<std::string> application_locale_;
+   std::optional<std::string> network_effective_type_;
+   std::optional<int> network_http_rtt_ms_;
+   std::optional<double> network_downlink_mbps_;
 diff --git a/content/browser/sandbox_support_win_impl.cc b/content/browser/sandbox_support_win_impl.cc
 index 17de583b05..bd802285d9 100644
 --- a/content/browser/sandbox_support_win_impl.cc
@@ -181,7 +224,7 @@ index 2906d7d29b..23ec240b0d 100644
  }
  
 diff --git a/third_party/blink/renderer/platform/text/locale_win.cc b/third_party/blink/renderer/platform/text/locale_win.cc
-index 09d53afdf9..9683862701 100644
+index 09d53afdf9..d893d253e8 100644
 --- a/third_party/blink/renderer/platform/text/locale_win.cc
 +++ b/third_party/blink/renderer/platform/text/locale_win.cc
 @@ -36,6 +36,7 @@
@@ -210,7 +253,7 @@ index 09d53afdf9..9683862701 100644
                                    user_default_language_code))
      return user_default_lcid;
    // `locale` is null when the embedder reports an empty default locale; treat
-@@ -376,10 +379,17 @@ String ConvertWindowsDateTimeFormat(const String& format) {
+@@ -376,10 +379,21 @@ String ConvertWindowsDateTimeFormat(const String& format) {
  }  // namespace
  
  std::unique_ptr<Locale> Locale::Create(const String& locale) {
@@ -227,11 +270,15 @@ index 09d53afdf9..9683862701 100644
 +  bool defaults_for_locale = profile || WebTestSupport::IsRunningWebTest();
 +  auto lcid_day = GetLcidAndFirstDayOfWeek(LocaleOfClaimedUser(locale),
 +                                           defaults_for_locale);
++  // AliasMode: Windows has no number for many small regions, such as "en-AG".
++  if (lcid_day.first == LOCALE_CUSTOM_UNSPECIFIED) {
++    lcid_day = GetLcidAndFirstDayOfWeek(locale, defaults_for_locale);
++  }
    return LocaleWin::Create(lcid_day.first, lcid_day.second,
                             defaults_for_locale);
  }
 diff --git a/third_party/blink/renderer/platform/text/platform_locale.cc b/third_party/blink/renderer/platform/text/platform_locale.cc
-index e5583f85f1..ca8016511a 100644
+index e5583f85f1..832d87a30b 100644
 --- a/third_party/blink/renderer/platform/text/platform_locale.cc
 +++ b/third_party/blink/renderer/platform/text/platform_locale.cc
 @@ -32,6 +32,7 @@
@@ -242,17 +289,18 @@ index e5583f85f1..ca8016511a 100644
  #include "third_party/blink/public/platform/platform.h"
  #include "third_party/blink/public/strings/grit/blink_strings.h"
  #include "third_party/blink/renderer/platform/text/date_time_format.h"
-@@ -46,6 +47,25 @@ namespace {
+@@ -46,6 +47,26 @@ namespace {
  Locale* g_default_locale;
  }
  
 +String LocaleOfClaimedUser(const String& locale) {
 +  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  if (!profile || !profile->accept_languages() ||
-+      profile->ua_platform() == "Linux") {
++  if (!profile || profile->ua_platform() == "Linux") {
 +    return locale;
 +  }
-+  const String languages = String::FromUtf8(*profile->accept_languages());
++  const String languages =
++      String::FromUtf8(profile->application_locale().value_or(
++          profile->accept_languages().value_or("")));
 +  const String first = languages.substr(0, languages.find(','));
 +  return DeprecatedEqualIgnoringCase(first.substr(0, first.find('-')),
 +                                     locale.substr(0, locale.find('-')))
@@ -269,14 +317,14 @@ index e5583f85f1..ca8016511a 100644
   public:
    // The argument objects must be alive until this object dies.
 diff --git a/third_party/blink/renderer/platform/text/platform_locale.h b/third_party/blink/renderer/platform/text/platform_locale.h
-index ffcb9e9b71..2e2a2024f4 100644
+index ffcb9e9b71..e7bb400620 100644
 --- a/third_party/blink/renderer/platform/text/platform_locale.h
 +++ b/third_party/blink/renderer/platform/text/platform_locale.h
 @@ -36,6 +36,15 @@
  
  namespace blink {
  
-+// AliasMode: the first language of the profile if it has the language of
++// AliasMode: the language and region of the profile if it has the language of
 +// `locale`, else `locale`. Windows and macOS use the region in the settings of
 +// the computer in this way, Chrome on Linux knows no region.
 +PLATFORM_EXPORT String LocaleOfClaimedUser(const String& locale);
@@ -288,3 +336,40 @@ index ffcb9e9b71..2e2a2024f4 100644
  class PLATFORM_EXPORT Locale {
    USING_FAST_MALLOC(Locale);
  
+diff --git a/ui/base/l10n/localized_strings.cc b/ui/base/l10n/localized_strings.cc
+index 8381de533b..d896c0643f 100644
+--- a/ui/base/l10n/localized_strings.cc
++++ b/ui/base/l10n/localized_strings.cc
+@@ -9,6 +9,7 @@
+ #include <string_view>
+ #include <vector>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check.h"
+ #include "base/check_op.h"
+ #include "base/debug/crash_logging.h"
+@@ -32,11 +33,21 @@ namespace {
+ // cases.
+ void AdjustParagraphDirectionality(std::u16string* paragraph) {
+ #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_APPLE) && !BUILDFLAG(IS_ANDROID)
+-  if (base::i18n::IsRTL() &&
+-      base::i18n::StringContainsStrongRTLChars(*paragraph)) {
++  constexpr char kSystem[] = "Linux";
++#else
++  constexpr char kSystem[] = "";
++#endif
++  if (!base::i18n::IsRTL() ||
++      !base::i18n::StringContainsStrongRTLChars(*paragraph)) {
++    return;
++  }
++  // AliasMode: a page reads such a text in validationMessage, so the claimed
++  // system decides.
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if ((profile ? profile->ua_platform().value_or(kSystem) : kSystem) ==
++      "Linux") {
+     paragraph->insert(0, 1, char16_t{base::i18n::kRightToLeftMark});
+   }
+-#endif
+ }
+ 
+ // Returns the tag of the locale loaded in `rb`, or an empty string if none.

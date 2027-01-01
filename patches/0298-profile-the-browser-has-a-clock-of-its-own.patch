@@ -29,10 +29,10 @@ all unpacked files would end in the same milliseconds.
 Without the switch nothing changes.
 
 diff --git a/base/apostate/profile.cc b/base/apostate/profile.cc
-index 1876398733..b4ab3aa961 100644
+index 03f40d9cb7..5534cbeec4 100644
 --- a/base/apostate/profile.cc
 +++ b/base/apostate/profile.cc
-@@ -1611,4 +1611,24 @@ TimeDelta TimeSinceComputerStart(TimeTicks time) {
+@@ -1614,4 +1614,24 @@ TimeDelta TimeSinceComputerStart(TimeTicks time) {
    return time - TimeTicks() + longer;
  }
  
@@ -58,10 +58,10 @@ index 1876398733..b4ab3aa961 100644
 +
  }  // namespace base::apostate
 diff --git a/base/apostate/profile.h b/base/apostate/profile.h
-index ec37ff0c24..77f2420776 100644
+index 2ed09062d5..1084000968 100644
 --- a/base/apostate/profile.h
 +++ b/base/apostate/profile.h
-@@ -898,6 +898,14 @@ class BASE_EXPORT Profile {
+@@ -905,6 +905,14 @@ class BASE_EXPORT Profile {
  // the real one.
  BASE_EXPORT TimeDelta TimeSinceComputerStart(TimeTicks time);
  
