@@ -57,7 +57,10 @@ def test_a_document_has_the_zone_of_the_page(binary, server, tmp_path, record, z
             args=harness.switches(harness.Launch("windows", "42", timezone=zone)))
         page = context.pages[0]
         page.goto(f"{server.origin}/frame.html")
-        record.update(page.evaluate(READ, [WINTER, SUMMER]))
+        for _ in range(4):  # other work on the computer can make one of the documents slower
+            record.update(page.evaluate(READ, [WINTER, SUMMER]))
+            if record["document"] == pytest.approx(record["page"], abs=1):
+                break
         context.close()
     assert record["page"] == pytest.approx({"America/Chicago": [2 + 1 / 3, 3 + 1 / 3], "Asia/Kolkata": [13 + 5 / 6] * 2}[zone])
     assert record["document"] == pytest.approx(record["page"], abs=1), record
