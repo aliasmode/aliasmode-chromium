@@ -17,6 +17,45 @@ macOS 15, a Linux desktop) instead of the computer, and reads pasted HTML in the
 frame of the claimed system. The computer's clipboard stays as it is, and a
 profile of the computer's own system reads as before.
 
+diff --git a/content/browser/file_system_access/file_system_access_directory_handle_impl.cc b/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
+index 646314c17a..0ed8c01be3 100644
+--- a/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
++++ b/content/browser/file_system_access/file_system_access_directory_handle_impl.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ 
++#include "base/apostate/profile.h"
+ #include "base/barrier_callback.h"
+ #include "base/feature_list.h"
+ #include "base/functional/bind.h"
+@@ -807,6 +808,26 @@ void FileSystemAccessDirectoryHandleImpl::DidReadDirectory(
+     return;
+   }
+ 
++#if !BUILDFLAG(IS_WIN)
++  // AliasMode: Windows takes a letter and a colon at the start of a name for a
++  // drive. A private folder lists "a:b" as "b" there, and "a:" not at all.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      url().type() == storage::kFileSystemTypeTemporary && profile &&
++      profile->ua_platform() == "Windows") {
++    std::erase_if(file_list, [](filesystem::mojom::DirectoryEntry& entry) {
++      const std::string name = storage::FilePathToString(entry.name.path());
++      if (name.size() < 2 || name[1] != ':' || !base::IsAsciiAlpha(name[0])) {
++        return false;
++      }
++      entry.display_name.clear();
++      entry.name =
++          base::SafeBaseName::Create(storage::StringToFilePath(name.substr(2)))
++              .value_or(base::SafeBaseName());
++      return entry.name.empty();
++    });
++  }
++#endif
++
+   ++listener_holder->total_batch_count;
+   listener_holder->has_received_final_batch = !has_more_entries;
+ 
 diff --git a/content/browser/renderer_host/clipboard_host_impl.cc b/content/browser/renderer_host/clipboard_host_impl.cc
 index 646fb21395..cb867fa004 100644
 --- a/content/browser/renderer_host/clipboard_host_impl.cc

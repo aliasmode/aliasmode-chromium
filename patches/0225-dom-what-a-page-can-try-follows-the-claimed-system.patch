@@ -208,10 +208,27 @@ index 8786643261..9664480fb2 100644
    RuntimeEnabledFeatures::SetTranslateServiceEnabled(
        prefs.translate_service_available);
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-index 1d91a4f5f3..35a4611b00 100644
+index 1d91a4f5f3..3def7e741a 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-@@ -1339,9 +1339,19 @@ WebInputEventResult WebFrameWidgetImpl::HandleMouseUp(
+@@ -1190,12 +1190,11 @@ WebInputEventResult WebFrameWidgetImpl::HandleKeyEvent(
+         is_key_down || event.GetType() == WebInputEvent::Type::kKeyDown;
+   }
+ #endif
+-#if BUILDFLAG(IS_WIN)
++  // AliasMode: the key for the menu goes with the right button.
+   bool is_context_menu_key_triggering_event =
+-      event.GetType() == WebInputEvent::Type::kKeyUp;
+-#else
+-  bool is_context_menu_key_triggering_event = is_key_down;
+-#endif
++      GetPage()->GetSettings().GetShowContextMenuOnMouseUp()
++          ? event.GetType() == WebInputEvent::Type::kKeyUp
++          : is_key_down;
+ 
+   bool is_unmodified_menu_key =
+       !(event.GetModifiers() & WebInputEvent::kInputModifiers) &&
+@@ -1339,9 +1338,19 @@ WebInputEventResult WebFrameWidgetImpl::HandleMouseUp(
    if (GetPage()->GetSettings().GetShowContextMenuOnMouseUp()) {
      // Dispatch the contextmenu event regardless of if the click was swallowed.
      // On Mac/Linux, we handle it on mouse down, not up.
@@ -389,8 +406,49 @@ index dec4eecd12..26b84a923b 100644
    if (std::optional<Color> custom_color = CustomFocusRingColor()) {
      return color_scheme == mojom::blink::ColorScheme::kDark
                 ? Color::FromRGB(0x99, 0xC8, 0xFF)
+diff --git a/third_party/blink/renderer/core/scroll/build.gni b/third_party/blink/renderer/core/scroll/build.gni
+index f2779ad190..b220077996 100644
+--- a/third_party/blink/renderer/core/scroll/build.gni
++++ b/third_party/blink/renderer/core/scroll/build.gni
+@@ -46,6 +46,10 @@ if (is_mac) {
+   blink_core_sources_scroll += [
+     "mac_scrollbar_animator_impl.h",
+     "mac_scrollbar_animator_impl.mm",
++    "scrollbar_theme_aura.cc",
++    "scrollbar_theme_aura.h",
++    "scrollbar_theme_fluent.cc",
++    "scrollbar_theme_fluent.h",
+     "scrollbar_theme_mac.cc",
+     "scrollbar_theme_mac.h",
+     "web_scrollbar_theme.mm",
+diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme.cc
+index a370b8a41b..a1a54596e9 100644
+--- a/third_party/blink/renderer/core/scroll/scrollbar_theme.cc
++++ b/third_party/blink/renderer/core/scroll/scrollbar_theme.cc
+@@ -111,8 +111,11 @@ void ScrollbarTheme::PaintScrollCorner(
+   DrawingRecorder recorder(context, display_item_client,
+                            DisplayItem::kScrollCorner, corner_rect);
+ #if BUILDFLAG(IS_MAC)
+-  context.FillRect(corner_rect, Color::kWhite, AutoDarkMode::Disabled());
+-#else
++  if (!UsesFluentScrollbars()) {
++    context.FillRect(corner_rect, Color::kWhite, AutoDarkMode::Disabled());
++    return;
++  }
++#endif
+   WebThemeEngine::ScrollbarTrackExtraParams scrollbar_track;
+   const Scrollbar* scrollbar = scrollable_area.VerticalScrollbar();
+   if (!scrollbar) {
+@@ -133,7 +136,6 @@ void ScrollbarTheme::PaintScrollCorner(
+       scrollbar->InForcedColorsMode(), color_scheme,
+       scrollbar->GetPreferredContrast(),
+       scrollbar->GetColorProvider(color_scheme));
+-#endif
+ }
+ 
+ void ScrollbarTheme::PaintTickmarks(const PaintInfo& paint_info,
 diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
-index b0116dea84..efe410450d 100644
+index b0116dea84..81914cdc56 100644
 --- a/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
 +++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_aura.cc
 @@ -30,12 +30,17 @@
@@ -420,10 +478,21 @@ index b0116dea84..efe410450d 100644
  
  namespace blink {
  
-@@ -110,9 +117,221 @@ ScrollbarThemeAura& ClassicAuraTheme() {
+@@ -105,14 +112,231 @@ PartPaintingParams ButtonPartPaintingParams(const Scrollbar& scrollbar,
+                                 : state);
+ }
+ 
++#if !BUILDFLAG(IS_MAC)
+ ScrollbarThemeAura& ClassicAuraTheme() {
+   static base::NoDestructor<ScrollbarThemeAura> theme;
    return *theme;
  }
  
++bool ClaimsMac() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  return profile && profile->ua_platform() == "macOS";
++}
++
 +// Apostate: the scrollbars of a Mac with a mouse, for a profile that claims
 +// macOS. A page sees them in an SVG image that it draws on a canvas. The code
 +// of a Mac is not in this build: the sizes are those of scrollbar_theme_mac.cc,
@@ -628,69 +697,62 @@ index b0116dea84..efe410450d 100644
 +    }
 +  }
 +};
++#endif  // !BUILDFLAG(IS_MAC)
 +
  }  // namespace
  
++#if !BUILDFLAG(IS_MAC)
  ScrollbarTheme& ScrollbarTheme::NativeTheme() {
-+  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+      profile && profile->ua_platform() == "macOS" &&
-+      !OverlayScrollbarsEnabled()) {
-+    static base::NoDestructor<ScrollbarThemeClaimedMac> claimed_mac_theme;
-+    return *claimed_mac_theme;
++  if (ClaimsMac() && !OverlayScrollbarsEnabled()) {
++    return NativeClassicTheme();
 +  }
 +
    if (FluentScrollbarsEnabled()) {
      return ScrollbarThemeFluent::GetInstance(GlobalMode());
    }
-diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-index 18bd5836bc..5e5a63bd95 100644
---- a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-+++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
-@@ -27,8 +27,10 @@
- 
- #include <variant>
- 
-+#include "base/apostate/profile.h"
- #include "base/check.h"
- #include "base/no_destructor.h"
-+#include "base/numerics/safe_conversions.h"
- #include "skia/ext/skia_utils_mac.h"
- #include "third_party/blink/public/common/input/web_mouse_event.h"
- #include "third_party/blink/public/platform/mac/web_scrollbar_theme.h"
-@@ -71,6 +73,13 @@ struct NSScrollerImpValues {
-   float track_end_inset;
-   float knob_end_inset;
- };
-+// Apostate: a thin scrollbar is 10 px wide on Windows and Linux.
-+float LegacySmallWidth() {
-+  const base::apostate::Profile* profile = base::apostate::Profile::Get();
-+  return profile && profile->ua_platform().value_or("macOS") != "macOS" ? 10.0
-+                                                                        : 11.0;
-+}
-+
- const NSScrollerImpValues& GetScrollbarPainterValues(bool overlay,
-                                                      EScrollbarWidth width) {
-   static NSScrollerImpValues overlay_small_values = {
-@@ -80,7 +89,7 @@ const NSScrollerImpValues& GetScrollbarPainterValues(bool overlay,
-       16.0, 16.0, 26.0, 0.0, 0.0, 0.0, 1.0,
-   };
-   static NSScrollerImpValues legacy_small_values = {
--      11.0, 11.0, 16.0, 0.0, 0.0, 0.0, 2.0,
-+      LegacySmallWidth(), LegacySmallWidth(), 16.0, 0.0, 0.0, 0.0, 2.0,
-   };
-   static NSScrollerImpValues legacy_regular_values = {
-       15.0, 15.0, 20.0, 0.0, 0.0, 0.0, 2.0,
-@@ -324,7 +333,9 @@ int ScrollbarThemeMac::ScrollbarThickness(
-     return 0;
-   const auto& painter_values =
-       GetScrollbarPainterValues(UsesOverlayScrollbars(), scrollbar_width);
--  return painter_values.track_box_width * scale_from_dip;
-+  // Apostate: rounded as on Windows and Linux (scrollbar_theme_fluent.cc). It
-+  // is a whole number at every scale that macOS has.
-+  return base::ClampRound(painter_values.track_box_width * scale_from_dip);
+@@ -125,12 +349,18 @@ ScrollbarTheme& ScrollbarTheme::NativeTheme() {
  }
  
- bool ScrollbarThemeMac::UsesOverlayScrollbars() const {
+ ScrollbarTheme& ScrollbarTheme::NativeClassicTheme() {
++  if (ClaimsMac()) {
++    static base::NoDestructor<ScrollbarThemeClaimedMac> claimed_mac_theme;
++    return *claimed_mac_theme;
++  }
++
+   if (FluentScrollbarsEnabled()) {
+     return ScrollbarThemeFluent::GetInstance(Mode::kClassic);
+   }
+ 
+   return ClassicAuraTheme();
+ }
++#endif  // !BUILDFLAG(IS_MAC)
+ 
+ bool ScrollbarThemeAura::SupportsDragSnapBack() const {
+ // Disable snapback on desktop Linux to better integrate with the desktop
+diff --git a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
+index 18bd5836bc..550fced17f 100644
+--- a/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
++++ b/third_party/blink/renderer/core/scroll/scrollbar_theme_mac.cc
+@@ -36,6 +36,7 @@
+ #include "third_party/blink/renderer/core/paint/paint_info.h"
+ #include "third_party/blink/renderer/core/scroll/mac_scrollbar_animator.h"
+ #include "third_party/blink/renderer/core/scroll/scrollable_area.h"
++#include "third_party/blink/renderer/core/scroll/scrollbar_theme_fluent.h"
+ #include "third_party/blink/renderer/platform/graphics/graphics_context.h"
+ #include "third_party/blink/renderer/platform/graphics/graphics_context_state_saver.h"
+ #include "third_party/blink/renderer/platform/graphics/paint/drawing_recorder.h"
+@@ -105,6 +106,11 @@ ScrollbarTheme& ScrollbarTheme::NativeTheme() {
+ }
+ 
+ ScrollbarTheme& ScrollbarTheme::NativeClassicTheme() {
++  // Apostate: a profile that claims Windows or Linux.
++  if (FluentScrollbarsEnabled()) {
++    return ScrollbarThemeFluent::GetInstance(Mode::kClassic);
++  }
++
+   static base::NoDestructor<ScrollbarThemeMac> classic_theme(Mode::kClassic);
+   return *classic_theme;
+ }
 diff --git a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc b/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
 index 595428c3ab..befcd11e10 100644
 --- a/third_party/blink/renderer/modules/webcodecs/audio_encoder.cc
@@ -743,29 +805,150 @@ index 595428c3ab..befcd11e10 100644
          if (!VerifyParameterValues(config->options.sample_rate,
                                     "Unsupported sample rate.", {44100, 48000},
                                     js_error_message)) {
-diff --git a/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc b/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
-index f0ca139ecd..f34be130ee 100644
---- a/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
-+++ b/third_party/blink/renderer/platform/widget/compositing/layer_tree_settings.cc
+diff --git a/third_party/blink/renderer/platform/theme/web_theme_engine_mac.cc b/third_party/blink/renderer/platform/theme/web_theme_engine_mac.cc
+index ecb2723266..99162794b2 100644
+--- a/third_party/blink/renderer/platform/theme/web_theme_engine_mac.cc
++++ b/third_party/blink/renderer/platform/theme/web_theme_engine_mac.cc
 @@ -7,6 +7,7 @@
- #include <algorithm>
- #include <tuple>
+ #include <variant>
+ 
+ #include "third_party/blink/renderer/platform/theme/web_theme_engine_conversions.h"
++#include "ui/native_theme/features/native_theme_features.h"
+ #include "ui/native_theme/native_theme.h"
+ 
+ namespace blink {
+@@ -21,7 +22,8 @@ void WebThemeEngineMac::Paint(cc::PaintCanvas* canvas,
+                               mojom::blink::PreferredContrast contrast,
+                               const ui::ColorProvider* color_provider,
+                               const std::optional<SkColor>& accent_color) {
+-  if (IsScrollbarPart(part)) {
++  // Apostate: the other scrollbars are those of Windows and Linux.
++  if (IsScrollbarPart(part) && !ui::IsFluentScrollbarEnabled()) {
+     PaintMacScrollBarParts(canvas, color_provider, part, state, rect,
+                            extra_params, forced_colors, color_scheme);
+     return;
+diff --git a/ui/native_theme/features/native_theme_features.cc b/ui/native_theme/features/native_theme_features.cc
+index 13c7661b42..8e54612daa 100644
+--- a/ui/native_theme/features/native_theme_features.cc
++++ b/ui/native_theme/features/native_theme_features.cc
+@@ -4,6 +4,7 @@
+ 
+ #include "ui/native_theme/features/native_theme_features.h"
  
 +#include "base/apostate/profile.h"
- #include "base/base_switches.h"
- #include "base/byte_size.h"
- #include "base/command_line.h"
-@@ -449,7 +450,12 @@ cc::LayerTreeSettings GenerateLayerTreeSettings(
-   const bool using_low_memory_policy = base::SysInfo::IsLowEndDevice();
- #endif  // BUILDFLAG(IS_ANDROID)
+ #include "base/feature_list.h"
+ #include "base/metrics/field_trial_params.h"
+ #include "build/build_config.h"
+@@ -61,6 +62,11 @@ bool IsFluentOverlayScrollbarEnabled() {
+ }
  
--  settings.enable_fluent_scrollbar = ui::IsFluentScrollbarEnabled();
-+  // Apostate: a profile that claims macOS paints the thumb of a Mac
-+  // (scrollbar_theme_aura.cc). The compositor draws none of it for fluent bars.
-+  const base::apostate::Profile* const profile = base::apostate::Profile::Get();
-+  settings.enable_fluent_scrollbar =
-+      ui::IsFluentScrollbarEnabled() &&
-+      !(profile && profile->ua_platform() == "macOS");
-   settings.enable_fluent_overlay_scrollbar =
-       ui::IsFluentOverlayScrollbarEnabled();
+ bool IsFluentScrollbarEnabled() {
++  // Apostate: the scrollbars are those of the claimed system.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      profile && profile->ua_platform()) {
++    return *profile->ua_platform() != "macOS";
++  }
+ // Fluent scrollbars are only used for some OSes due to UI design guidelines.
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
+   return true;
+@@ -77,6 +83,12 @@ bool ShouldUseOverlayScrollbar(bool os_prefers_overlay_scrollbars) {
+   if (!base::FeatureList::IsEnabled(features::kOverlayScrollbar)) {
+     return false;
+   }
++#if BUILDFLAG(IS_MAC)
++  // Apostate: the feature is off on Windows and Linux.
++  if (IsFluentScrollbarEnabled()) {
++    return false;
++  }
++#endif
+   const auto mode = features::kScrollbarMode.Get();
+   return mode == features::ScrollbarMode::kOverlay ||
+          (mode == features::ScrollbarMode::kDevice &&
+diff --git a/ui/native_theme/native_theme.cc b/ui/native_theme/native_theme.cc
+index bf308892f4..9caab24e01 100644
+--- a/ui/native_theme/native_theme.cc
++++ b/ui/native_theme/native_theme.cc
+@@ -51,6 +51,7 @@
  
+ #if BUILDFLAG(IS_MAC)
+ #include "ui/native_theme/native_theme_aura.h"
++#include "ui/native_theme/native_theme_fluent.h"
+ #include "ui/native_theme/native_theme_mac.h"
+ #elif defined(USE_AURA)
+ #include "ui/native_theme/native_theme_aura.h"
+@@ -83,7 +84,16 @@ base::RepeatingClosureList& PreferredColorSchemeOverrideCallbacks() {
+ 
+ #if BUILDFLAG(IS_MAC)
+ using NativeUiTheme = NativeThemeMac;
+-using WebUiTheme = NativeThemeAura;
++// Apostate: a profile that claims Windows or Linux has the scrollbars of that
++// system.
++NativeTheme* GetInstanceForWebImpl() {
++  if (IsFluentScrollbarEnabled()) {
++    static base::NoDestructor<NativeThemeFluent> s_web_theme;
++    return s_web_theme.get();
++  }
++  static base::NoDestructor<NativeThemeAura> s_web_theme;
++  return s_web_theme.get();
++}
+ #elif defined(USE_AURA)
+ #if BUILDFLAG(IS_WIN)
+ using NativeUiTheme = NativeThemeWin;
+@@ -187,7 +197,7 @@ NativeTheme* NativeTheme::GetInstanceForNativeUi() {
+ 
+ // static
+ NativeTheme* NativeTheme::GetInstanceForWeb() {
+-#if defined(USE_AURA)
++#if defined(USE_AURA) || BUILDFLAG(IS_MAC)
+   NativeTheme* const native_theme = GetInstanceForWebImpl();
+ #else
+   static base::NoDestructor<WebUiTheme> s_web_theme;
+diff --git a/ui/native_theme/native_theme_fluent.cc b/ui/native_theme/native_theme_fluent.cc
+index 36452a3ce2..aedc121e56 100644
+--- a/ui/native_theme/native_theme_fluent.cc
++++ b/ui/native_theme/native_theme_fluent.cc
+@@ -8,8 +8,10 @@
+ #include <cmath>
+ #include <optional>
+ 
++#include "base/apostate/profile.h"
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/numerics/safe_conversions.h"
++#include "build/build_config.h"
+ #include "cc/paint/paint_canvas.h"
+ #include "cc/paint/paint_flags.h"
+ #include "skia/ext/font_utils.h"
+@@ -39,6 +41,10 @@
+ #include "ui/native_theme/native_theme_base.h"
+ #include "ui/native_theme/os_settings_provider.h"
+ 
++#if !BUILDFLAG(IS_WIN)
++#include "skia/ext/windows_font_collection.h"
++#endif
++
+ namespace ui {
+ 
+ namespace {
+@@ -343,8 +349,20 @@ void NativeThemeFluent::PaintScrollbarCorner(
+ 
+ sk_sp<SkTypeface> NativeThemeFluent::GetArrowIconTypeface() const {
+   if (!typeface_.has_value()) {
+-    const sk_sp<SkFontMgr> font_manager(skia::DefaultFontMgr());
+-    typeface_ = font_manager->matchFamilyStyle("Segoe Fluent Icons", {});
++    static constexpr char kFamily[] = "Segoe Fluent Icons";
++    // Apostate: only Windows 11 has this font, and not every computer that runs
++    // such a profile.
++    if (const base::apostate::Profile* profile =
++            base::apostate::Profile::Get();
++        profile && !profile->FontFamilyAnswers(kFamily)) {
++      typeface_.emplace();
++#if !BUILDFLAG(IS_WIN)
++    } else if (const auto* fonts = skia::WindowsFontCollection::Get()) {
++      typeface_ = fonts->MatchFamily(kFamily, {});
++#endif
++    } else {
++      typeface_ = skia::DefaultFontMgr()->matchFamilyStyle(kFamily, {});
++    }
+   }
+   return typeface_.value();
+ }

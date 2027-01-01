@@ -55,10 +55,18 @@ index c2160a9944..880a067626 100644
  
    // Return whether the event was cancelled or not to JS not that it
 diff --git a/third_party/blink/renderer/core/events/keyboard_event.cc b/third_party/blink/renderer/core/events/keyboard_event.cc
-index 0d8e426cdb..6e444625bc 100644
+index 0d8e426cdb..4d4016b688 100644
 --- a/third_party/blink/renderer/core/events/keyboard_event.cc
 +++ b/third_party/blink/renderer/core/events/keyboard_event.cc
-@@ -139,6 +139,10 @@ KeyboardEvent::KeyboardEvent(const WebKeyboardEvent& key,
+@@ -22,6 +22,7 @@
+ 
+ #include "third_party/blink/renderer/core/events/keyboard_event.h"
+ 
++#include "base/apostate/profile.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/input/web_input_event.h"
+ #include "third_party/blink/public/platform/platform.h"
+@@ -139,6 +140,17 @@ KeyboardEvent::KeyboardEvent(const WebKeyboardEvent& key,
    if (key.native_key_code == 0xE5)  // VKEY_PROCESSKEY
      key_code_ = 0xE5;
  #endif
@@ -66,10 +74,17 @@ index 0d8e426cdb..6e444625bc 100644
 +  if (HasOtherCommandKey(dom_window)) {
 +    UseOtherCommandKey();
 +  }
++#if BUILDFLAG(IS_LINUX)
++  // AliasMode (0231): on Windows, AltGr has the number of Alt.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get();
++      key_ == "AltGraph" && profile && profile->ua_platform() == "Windows") {
++    key_code_ = VK_MENU;
++  }
++#endif
  }
  
  KeyboardEvent::KeyboardEvent(const AtomicString& event_type,
-@@ -213,6 +217,33 @@ bool KeyboardEvent::IsEnterKeyKeydownEvent(Event& event) {
+@@ -213,6 +225,36 @@ bool KeyboardEvent::IsEnterKeyKeydownEvent(Event& event) {
           !keyboard_event->repeat();
  }
  
@@ -91,6 +106,9 @@ index 0d8e426cdb..6e444625bc 100644
 +    key_ = "Meta";
 +    code_ = right ? "MetaRight" : "MetaLeft";
 +    key_code_ = right ? VK_APPS : VK_LWIN;
++  } else if (key_ == "AltGraph") {
++    key_ = "Alt";
++    key_code_ = VK_MENU;
 +  } else if (code_ == "NumLock") {
 +    key_ = "Clear";
 +    key_code_ = VK_CLEAR;
@@ -116,7 +134,7 @@ index af9072bd06..b3fbbc94f0 100644
    std::unique_ptr<WebKeyboardEvent> key_event_;
    String code_;
 diff --git a/third_party/blink/renderer/core/events/keyboard_event.idl b/third_party/blink/renderer/core/events/keyboard_event.idl
-index 6ef9b987b8..e3f00d1f01 100644
+index 6ef9b987b8..eecabb251c 100644
 --- a/third_party/blink/renderer/core/events/keyboard_event.idl
 +++ b/third_party/blink/renderer/core/events/keyboard_event.idl
 @@ -32,10 +32,10 @@
@@ -126,14 +144,15 @@ index 6ef9b987b8..e3f00d1f01 100644
 -    readonly attribute boolean          ctrlKey;
 +    [ImplementedAs=ctrlKeyForScript] readonly attribute boolean ctrlKey;
      readonly attribute boolean          shiftKey;
-     readonly attribute boolean          altKey;
+-    readonly attribute boolean          altKey;
 -    readonly attribute boolean          metaKey;
++    [ImplementedAs=altKeyForScript] readonly attribute boolean altKey;
 +    [ImplementedAs=metaKeyForScript] readonly attribute boolean metaKey;
      readonly attribute boolean          repeat;
      readonly attribute boolean          isComposing;
      boolean getModifierState(DOMString keyArg);
 diff --git a/third_party/blink/renderer/core/events/mouse_event.idl b/third_party/blink/renderer/core/events/mouse_event.idl
-index f0cbbddb5f..30d0a8cc96 100644
+index f0cbbddb5f..df28e03c7e 100644
 --- a/third_party/blink/renderer/core/events/mouse_event.idl
 +++ b/third_party/blink/renderer/core/events/mouse_event.idl
 @@ -27,10 +27,10 @@
@@ -143,28 +162,31 @@ index f0cbbddb5f..30d0a8cc96 100644
 -    readonly attribute boolean          ctrlKey;
 +    [ImplementedAs=ctrlKeyForScript] readonly attribute boolean ctrlKey;
      readonly attribute boolean          shiftKey;
-     readonly attribute boolean          altKey;
+-    readonly attribute boolean          altKey;
 -    readonly attribute boolean          metaKey;
++    [ImplementedAs=altKeyForScript] readonly attribute boolean altKey;
 +    [ImplementedAs=metaKeyForScript] readonly attribute boolean metaKey;
      readonly attribute short            button;
      readonly attribute unsigned short   buttons;
      readonly attribute EventTarget?     relatedTarget;
 diff --git a/third_party/blink/renderer/core/events/touch_event.idl b/third_party/blink/renderer/core/events/touch_event.idl
-index 80d28b6d7a..fe611b29d5 100644
+index 80d28b6d7a..13447c894f 100644
 --- a/third_party/blink/renderer/core/events/touch_event.idl
 +++ b/third_party/blink/renderer/core/events/touch_event.idl
-@@ -33,7 +33,7 @@
+@@ -32,8 +32,8 @@
+     readonly attribute TouchList touches;
      readonly attribute TouchList targetTouches;
      readonly attribute TouchList changedTouches;
-     readonly attribute boolean altKey;
+-    readonly attribute boolean altKey;
 -    readonly attribute boolean metaKey;
 -    readonly attribute boolean ctrlKey;
++    [ImplementedAs=altKeyForScript] readonly attribute boolean altKey;
 +    [ImplementedAs=metaKeyForScript] readonly attribute boolean metaKey;
 +    [ImplementedAs=ctrlKeyForScript] readonly attribute boolean ctrlKey;
      readonly attribute boolean shiftKey;
  };
 diff --git a/third_party/blink/renderer/core/events/ui_event_with_key_state.cc b/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
-index 9f467fb22f..9a63880d14 100644
+index 9f467fb22f..88c1a0e4ce 100644
 --- a/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
 +++ b/third_party/blink/renderer/core/events/ui_event_with_key_state.cc
 @@ -20,11 +20,26 @@
@@ -194,7 +216,7 @@ index 9f467fb22f..9a63880d14 100644
  UIEventWithKeyState::UIEventWithKeyState(
      const AtomicString& type,
      Bubbles bubbles,
-@@ -109,24 +124,59 @@ void UIEventWithKeyState::SetFromWebInputEventModifiers(
+@@ -109,24 +124,64 @@ void UIEventWithKeyState::SetFromWebInputEventModifiers(
      initializer->setModifierSymbol(true);
  }
  
@@ -225,6 +247,11 @@ index 9f467fb22f..9a63880d14 100644
 +  // macOS has no Num Lock. Elsewhere a number pad types numbers only with it.
 +  if (is_mac) {
 +    modifiers &= ~WebInputEvent::kNumLockOn;
++    // Option is the AltGr of macOS. Windows holds Control together with AltGr.
++    if (modifiers & WebInputEvent::kAltGrKey) {
++      modifiers &= ~(WebInputEvent::kAltGrKey | WebInputEvent::kControlKey);
++      modifiers |= WebInputEvent::kAltKey;
++    }
 +  } else if (modifiers & WebInputEvent::kIsKeyPad) {
 +    modifiers |= WebInputEvent::kNumLockOn;
 +  }
@@ -262,7 +289,7 @@ index 9f467fb22f..9a63880d14 100644
        {"Fn", WebInputEvent::kFnKey},
        {"CapsLock", WebInputEvent::kCapsLockOn},
        {"ScrollLock", WebInputEvent::kScrollLockOn},
-@@ -135,7 +185,7 @@ bool UIEventWithKeyState::getModifierState(const String& key_identifier) const {
+@@ -135,7 +190,7 @@ bool UIEventWithKeyState::getModifierState(const String& key_identifier) const {
    };
    for (const auto& identifier : kIdentifiers) {
      if (key_identifier == identifier.identifier)
@@ -272,10 +299,10 @@ index 9f467fb22f..9a63880d14 100644
    return false;
  }
 diff --git a/third_party/blink/renderer/core/events/ui_event_with_key_state.h b/third_party/blink/renderer/core/events/ui_event_with_key_state.h
-index 7d5e5359e6..1cb971ae60 100644
+index 7d5e5359e6..fe89a03593 100644
 --- a/third_party/blink/renderer/core/events/ui_event_with_key_state.h
 +++ b/third_party/blink/renderer/core/events/ui_event_with_key_state.h
-@@ -39,6 +39,24 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
+@@ -39,6 +39,27 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
    bool altKey() const { return modifiers_ & WebInputEvent::kAltKey; }
    bool metaKey() const { return modifiers_ & WebInputEvent::kMetaKey; }
  
@@ -283,6 +310,9 @@ index 7d5e5359e6..1cb971ae60 100644
 +  // which the browser acts.
 +  bool ctrlKeyForScript() const {
 +    return ModifiersForScript() & WebInputEvent::kControlKey;
++  }
++  bool altKeyForScript() const {
++    return ModifiersForScript() & WebInputEvent::kAltKey;
 +  }
 +  bool metaKeyForScript() const {
 +    return ModifiersForScript() & WebInputEvent::kMetaKey;
@@ -300,7 +330,7 @@ index 7d5e5359e6..1cb971ae60 100644
    // We ignore the new tab modifiers (ctrl or meta, depending on OS) set by
    // JavaScript when processing events.  However, scripts running in isolated
    // worlds (aka content scripts) are not subject to this restriction. Since it
-@@ -89,6 +107,10 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
+@@ -89,6 +110,10 @@ class CORE_EXPORT UIEventWithKeyState : public UIEvent {
    unsigned modifiers_;
  
   private:
