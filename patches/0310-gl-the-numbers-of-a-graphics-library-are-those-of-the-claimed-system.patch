@@ -12,6 +12,9 @@ backend sets them. A profile of another system read those of this computer:
   uniform blocks of a vertex shader,
     of a fragment shader, of both     12, 12, 24    16, 16, 32   15, 15, 45
   alignment of a uniform buffer       256           16           the card's
+  how a page reads a target of RGB8   as RGBA       as RGBA      as RGB
+  what the compiler says about a
+    division by zero                  X4008         nothing      nothing
 
 The uniform blocks join the limits that a page reads and hardly ever reaches
 (0187). The first three rows are limits of extensions, which no captured card
@@ -24,9 +27,27 @@ them, as a Mac does.
 Direct3D binds a part of a buffer at multiples of 256 bytes. Buffer11 already
 copies the part for devices that cannot bind one at all. It now does so for
 every other offset too, and the alignment of the claimed card holds on Windows.
+Elsewhere the larger one of both cards holds, because it suits the other too.
 
+Direct3D and Metal keep three colors of 8, 16 or 32 bits in a format of four,
+which is the one that a page may read. OpenGL reads them as the page made them.
+A canvas without alpha is such a target. Direct3D's compiler writes its warnings
+into the log of a good program. Only a card that Direct3D draws for shows them.
+
+diff --git a/third_party/angle/src/libANGLE/Caps.h b/third_party/angle/src/libANGLE/Caps.h
+index 1c5be8c..11b62fb 100644
+--- a/third_party/angle/src/libANGLE/Caps.h
++++ b/third_party/angle/src/libANGLE/Caps.h
+@@ -240,6 +240,7 @@ struct Caps
+     GLfloat minAliasedPointSize   = 1.0f;
+     GLfloat maxAliasedPointSize   = 1.0f;
+     bool profilePointSizeClamp   = false;
++    GLenum profileReadFormatOfRGB = GL_NONE;
+     GLfloat minAliasedLineWidth   = 0.0f;
+     GLfloat maxAliasedLineWidth   = 0.0f;
+ 
 diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
-index 93e729c..e13edfa 100644
+index 93e729c..5127309 100644
 --- a/third_party/angle/src/libANGLE/Context.cpp
 +++ b/third_party/angle/src/libANGLE/Context.cpp
 @@ -133,6 +133,18 @@ SupportedSampleSet GetClaimedSampleCounts(int64_t maxSamples)
@@ -48,15 +69,18 @@ index 93e729c..e13edfa 100644
  void ApplyProfileIntegerCaps(Caps *caps)
  {
      ApplyProfilePointSizeCaps(caps);
-@@ -210,6 +222,33 @@ void ApplyProfileIntegerCaps(Caps *caps)
+@@ -210,6 +222,37 @@ void ApplyProfileIntegerCaps(Caps *caps)
              std::min<int64_t>(bindings, IMPLEMENTATION_MAX_UNIFORM_BUFFER_BINDINGS));
      }
  
-+    // AliasMode (0310): Buffer11 copies a part that starts where Direct3D cannot bind it.
++    // AliasMode (0310): on Windows Buffer11 copies a part that starts where Direct3D cannot bind it.
++    // Elsewhere the larger alignment holds, which suits the card of this computer too.
 +    int64_t alignment = 0;
-+    if (angle::IsWindows() && GetProfileIntegerCap("UNIFORM_BUFFER_OFFSET_ALIGNMENT", &alignment))
++    if (GetProfileIntegerCap("UNIFORM_BUFFER_OFFSET_ALIGNMENT", &alignment))
 +    {
-+        caps->uniformBufferOffsetAlignment = static_cast<GLint>(alignment);
++        const GLint claimed = static_cast<GLint>(alignment);
++        caps->uniformBufferOffsetAlignment =
++            angle::IsWindows() ? claimed : std::max(caps->uniformBufferOffsetAlignment, claimed);
 +    }
 +
 +    // AliasMode (0310): what the library of the claimed card sets for every card. Each driver of
@@ -77,12 +101,13 @@ index 93e729c..e13edfa 100644
 +            caps->maxCullDistances                = 0;
 +            caps->maxCombinedClipAndCullDistances = 0;
 +        }
++        caps->profileReadFormatOfRGB = claimsOpenGL ? GL_RGB : GL_RGBA;
 +    }
 +
      int64_t blockSize = 0;
      if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
      {
-@@ -2797,10 +2836,11 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
+@@ -2797,10 +2840,11 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
              }
              break;
          case GL_MAX_CULL_DISTANCES_EXT:
@@ -96,7 +121,7 @@ index 93e729c..e13edfa 100644
              break;
          // GLES1 emulation: Vertex attribute queries
          case GL_VERTEX_ARRAY_BUFFER_BINDING:
-@@ -2858,7 +2898,8 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
+@@ -2858,7 +2902,8 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
              *params = mState.getCaps().maxPixelLocalStoragePlanes;
              break;
          case GL_MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_ANGLE:
@@ -106,6 +131,46 @@ index 93e729c..e13edfa 100644
              break;
  
          case GL_QUERY_COUNTER_BITS_EXT:
+diff --git a/third_party/angle/src/libANGLE/Framebuffer.cpp b/third_party/angle/src/libANGLE/Framebuffer.cpp
+index 7f2fad7..7a92d92 100644
+--- a/third_party/angle/src/libANGLE/Framebuffer.cpp
++++ b/third_party/angle/src/libANGLE/Framebuffer.cpp
+@@ -1871,6 +1871,15 @@ angle::Result Framebuffer::clearBufferfi(const Context *context,
+ 
+ GLenum Framebuffer::getImplementationColorReadFormat(const Context *context)
+ {
++    // AliasMode (0310): Direct3D and Metal keep three equal colors in a format of four, but for
++    // the one with a shared exponent, which Metal has.
++    const gl::InternalFormat &made = *mState.getReadAttachment()->getFormat().info;
++    const GLenum claimed           = context->getCaps().profileReadFormatOfRGB;
++    if (claimed != GL_NONE && made.format == GL_RGB && made.redBits == made.greenBits &&
++        made.redBits == made.blueBits && made.sharedBits == 0)
++    {
++        return claimed;
++    }
+     const gl::InternalFormat &format = mImpl->getImplementationColorReadFormat(context);
+     return format.getReadPixelsFormat(context->getExtensions());
+ }
+diff --git a/third_party/angle/src/libANGLE/Program.cpp b/third_party/angle/src/libANGLE/Program.cpp
+index 167730f..b573811 100644
+--- a/third_party/angle/src/libANGLE/Program.cpp
++++ b/third_party/angle/src/libANGLE/Program.cpp
+@@ -263,6 +263,15 @@ void InfoLog::getLog(GLsizei bufSize, GLsizei *length, char *infoLog) const
+ // messages, so lets remove all occurrences of this fake file path from the log.
+ void InfoLog::appendSanitized(std::string message)
+ {
++    // AliasMode (0310): Direct3D does not draw for a card of a Mac or of Linux (0233).
++    angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++    int64_t vendor                   = 0;
++    if (platform->getProfileIntegerCapV1(platform, "APOSTATE_SHADER_TEXT_VENDOR", &vendor) &&
++        (vendor == 0x106B || vendor >= 0x10000))
++    {
++        return;
++    }
++
+     ensureInitialized();
+ 
+     while (1)
 diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp
 index ea30a9f..50f4cd1 100644
 --- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp

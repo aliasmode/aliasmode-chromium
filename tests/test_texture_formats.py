@@ -57,7 +57,7 @@ LIBRARY = {
     "linux": {"offsets": [-0.5, 0.5], "distances": [8, 8, 8], "planes": [16], "blocks": [15, 15, 45]},
     "windows": {"offsets": [-0.5, 0.4375], "distances": [8, 8, 8], "planes": [16], "blocks": [12, 12, 24]},
 }
-INVALID_VALUE, INVALID_OPERATION, INCOMPLETE_ATTACHMENT = 0x0501, 0x0502, 0x8CD6
+INVALID_VALUE, INVALID_OPERATION, INCOMPLETE_ATTACHMENT, RGB, RGBA = 0x0501, 0x0502, 0x8CD6, 0x1907, 0x1908
 REFUSED = {"plain part": INVALID_OPERATION, "mipmap": INVALID_OPERATION, "unaligned": INVALID_OPERATION, "short": INVALID_VALUE}
 
 PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
@@ -153,6 +153,19 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
         };
         row.culls = !!linked('#extension GL_ANGLE_clip_cull_distance : require\\nin vec2 p; out highp float gl_CullDistance[1]; void main() { gl_CullDistance[0] = 1.; gl_Position = vec4(p, 0., 1.); }',
                              'precision highp float; out vec4 o; void main() { o = vec4(1.); }');
+        const said = linked('in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }',
+            'precision highp float; out vec4 o; void main() { float z = 0.; o = vec4(1. / z, gl_FragCoord.x / z, 0., 1.); }');
+        row.said = gl.getProgramInfoLog(said);
+        const target = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, target); gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB8, 1, 1);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, gl.createFramebuffer()); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, target);
+        gl.clearColor(.2, .4, .6, 1.); gl.clear(gl.COLOR_BUFFER_BIT);
+        const pixel = new Uint8Array(4), opaque = document.createElement('canvas').getContext('webgl2', {alpha: false});
+        row.three = [gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT), after(() => gl.readPixels(0, 0, 1, 1, gl.RGB, gl.UNSIGNED_BYTE, pixel)), ...pixel];
+        row.opaque = opaque.getParameter(opaque.IMPLEMENTATION_COLOR_READ_FORMAT);
+        // Only Metal draws into the format with a shared exponent.
+        row.shared = gl.getExtension('WEBGL_render_shared_exponent') &&
+            (gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB9_E5, 1, 1), gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT));
         const views = gl.getExtension('OVR_multiview2');
         row.views = views && [gl.getParameter(views.MAX_VIEWS_OVR), gl.getError()];
         // Parts of one uniform buffer at each place that the alignment allows, drawn, changed and drawn again.
@@ -294,6 +307,19 @@ def test_the_numbers_of_the_graphics_library_are_those_of_the_claimed_system(see
     # A Mac refuses a shader that writes cull distances. So does this browser where the computer is a Mac.
     if library["distances"]:
         assert row["culls"] == (library["distances"][1] > 0 and sys.platform != "darwin")
+
+
+def test_the_graphics_library_reads_and_speaks_as_on_the_claimed_system(seen, record):
+    """Direct3D and Metal keep three colours in a format of four. Only the compiler of Direct3D warns of a division by zero (0310)."""
+    card, answers = seen
+    system = card.split("-")[0] if card else {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
+    three, opaque, said = record["reads and says"] = [answers["webgl2"][name] for name in ("three", "opaque", "said")]
+    # Chrome on Linux draws with Vulkan in software, which keeps four colours too.
+    if card or system != "linux":
+        assert three == ([RGB, 0, 51, 102, 153, 0] if system == "linux" else [RGBA, INVALID_OPERATION, 0, 0, 0, 0])
+        assert opaque == three[0]
+    assert answers["webgl2"]["shared"] in (None, RGB)
+    assert ("X4008" in said) == (system == "windows" and sys.platform == "win32"), said
 
 
 def test_a_part_of_a_uniform_buffer_starts_where_the_page_may_put_it(seen, record):
