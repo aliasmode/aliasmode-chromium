@@ -221,9 +221,9 @@ def test_a_limit_is_where_the_browser_stops(answers, record):
     if not limits:
         pytest.skip("no WebGL on this host")
     for name, (limit, at_the_limit, above_it) in limits.items():
-        # Direct3D has 12 uniform blocks for a shader. A claimed Mac or Linux card says more there (0310).
-        fewer = sys.platform == "win32" and limit > 12 and name.endswith("_UNIFORM_BLOCKS")
-        assert at_the_limit != fewer and not above_it, (name, limit)
+        # Direct3D has 12 uniform blocks for a shader, SwiftShader 14. A claimed Mac or Linux card says more there (0310).
+        assert at_the_limit or limit > 12 and name.endswith("_UNIFORM_BLOCKS"), (name, limit)
+        assert not above_it, (name, limit)
     assert answers["without"]["constants"] == []
 
 
