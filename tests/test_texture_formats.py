@@ -84,6 +84,9 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     const after = (call) => { while (gl.getError()) {} call(); return gl.getError(); };
+    // A vertex beyond the buffer, an index of such a vertex, and more indices than there are.
+    gl.useProgram(programs[0]); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array([0, 1, 9]), gl.STATIC_DRAW);
+    row.beyond = [() => gl.drawArrays(gl.TRIANGLES, 0, 9), ...[3, 6].map((count) => () => gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_SHORT, 0))].map(after);
     const texture = (target = gl.TEXTURE_2D) => {
         gl.bindTexture(target, gl.createTexture());
         for (const name of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(target, gl[`TEXTURE_${name}`], gl.NEAREST);
@@ -321,6 +324,17 @@ def test_the_graphics_library_reads_and_speaks_as_on_the_claimed_system(seen, re
     # SwiftShader reads it as RGBA.
     assert answers["webgl2"]["shared"] in (None, False, RGB) or sys.platform != "darwin"
     assert ("X4008" in said) == (system == "windows" and sys.platform == "win32"), said
+
+
+def test_a_draw_beyond_a_buffer_answers_as_on_the_claimed_system(seen, record):
+    """Direct3D and the OpenGL of Linux read zeros there. Metal cannot, so Chrome refuses the draw (0314)."""
+    card, answers = seen
+    system = card.split("-")[0] if card else {"win32": "windows", "darwin": "macos"}.get(sys.platform)
+    if not system:
+        pytest.skip("in Chrome on Linux the display decides")
+    refused = INVALID_OPERATION if system == "macos" else 0
+    record["beyond"] = {kind: row["beyond"] for kind, row in answers.items()}
+    assert record["beyond"] == dict.fromkeys(answers, [refused, refused, INVALID_OPERATION])
 
 
 def test_a_part_of_a_uniform_buffer_starts_where_the_page_may_put_it(seen, record):
