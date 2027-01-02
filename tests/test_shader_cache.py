@@ -39,8 +39,8 @@ def test_direct3d_runs_shaders_with_a_number_as_those_without(binary, server, re
     args = [*harness.switches(harness.Launch("windows", "42")), "--ignore-gpu-blocklist", "--use-angle=d3d11-warp", "--enable-unsafe-webgpu"]
 
     def start(*more):
-        # A start on a busy computer can lose its graphics process, and WebGL with it.
-        for _ in range(3):
+        # In a session without a desktop, about one start in three loses its graphics process, and WebGL with it.
+        for _ in range(8):
             seen = harness.read_page(server, binary, "shaders.html", [*args, *more])
             if "webgl" in seen:
                 break

@@ -1,0 +1,35 @@
+Subject: [PATCH] net: no single sign-on of the system in a profile
+
+On a Mac that a company manages, Chrome asks the system's single sign-on
+extension for headers and adds them to requests for the sign-in pages of
+Microsoft. They name the person of the computer. A profile is another person,
+so it has this off, as Chrome has on Windows.
+
+---
+diff --git a/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc b/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
+index cbdca18068..aeafd1aea7 100644
+--- a/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
++++ b/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
+@@ -8,6 +8,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_is_test.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -52,9 +53,11 @@ void PlatformAuthPolicyObserver::RegisterPrefs(
+   pref_registry->RegisterIntegerPref(GetPrefName(), 0);
+ #elif BUILDFLAG(IS_MAC)
+   base::ListValue all_idps;
+-  for (const auto& metadata :
+-       enterprise_auth::GetSupportedIdentityProviders()) {
+-    all_idps.Append(metadata.idp_name);
++  if (!base::apostate::Profile::Get()) {
++    for (const auto& metadata :
++         enterprise_auth::GetSupportedIdentityProviders()) {
++      all_idps.Append(metadata.idp_name);
++    }
+   }
+   pref_registry->RegisterListPref(prefs::kExtensibleEnterpriseSSOEnabledIdps,
+                                   std::move(all_idps));
