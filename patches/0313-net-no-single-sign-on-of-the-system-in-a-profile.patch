@@ -1,0 +1,30 @@
+Subject: [PATCH] net: no single sign-on of the system in a profile
+
+On a Mac that a company manages, Chrome asks the system's single sign-on
+extension for headers and adds them to requests for the sign-in pages of
+Microsoft. They name the person of the computer. A profile is another person,
+so it has this off, as Chrome has on Windows.
+
+---
+diff --git a/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc b/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
+index 05a77be..dc16ab7 100644
+--- a/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
++++ b/chrome/browser/enterprise/platform_auth/platform_auth_policy_observer.cc
+@@ -8,6 +8,7 @@
+ 
+ #include <memory>
+ 
++#include "base/apostate/profile.h"
+ #include "base/check_is_test.h"
+ #include "base/functional/bind.h"
+ #include "base/functional/callback.h"
+@@ -51,7 +52,8 @@ void PlatformAuthPolicyObserver::RegisterPrefs(
+ #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_ANDROID)
+   pref_registry->RegisterIntegerPref(GetPrefName(), 0);
+ #elif BUILDFLAG(IS_MAC)
+-  pref_registry->RegisterIntegerPref(GetPrefName(), 1);
++  pref_registry->RegisterIntegerPref(GetPrefName(),
++                                     base::apostate::Profile::Get() ? 0 : 1);
+   base::ListValue all_idps;
+   for (const auto& metadata :
+        enterprise_auth::GetSupportedIdentityProviders()) {
