@@ -1,0 +1,214 @@
+Subject: [PATCH] gl: the numbers of a graphics library are those of the claimed
+ system
+
+Some numbers of WebGL 2 are the same on every card of a system, because ANGLE's
+backend sets them. A profile of another system read those of this computer:
+
+                                      Direct3D 11   Apple chip   Mesa
+  highest offset of interpolation     0.4375        0.5          0.5
+  cull distances, with clip distances 8, 8          0, 0         8, 8
+  draw buffers and planes of pixel
+    local storage                     16            8            16
+  uniform blocks of a vertex shader,
+    of a fragment shader, of both     12, 12, 24    16, 16, 32   15, 15, 45
+  alignment of a uniform buffer       256           16           the card's
+  how a page reads a target of RGB8   as RGBA       as RGBA      as RGB
+  what the compiler says about a
+    division by zero                  X4008         nothing      nothing
+
+The uniform blocks join the limits that a page reads and hardly ever reaches
+(0187). The first three rows are limits of extensions, which no captured card
+holds, so they follow from the library that the claimed card is drawn with.
+Cull distances and planes are claimed in the answer alone, because the shaders
+and the draw buffers of this computer hang on its own numbers. A claimed Mac has
+no cull distances in the translator either: it refuses a shader that writes
+them, as a Mac does.
+
+Direct3D binds a part of a buffer at multiples of 256 bytes. Buffer11 already
+copies the part for devices that cannot bind one at all. It now does so for
+every other offset too, and the alignment of the claimed card holds on Windows.
+Elsewhere the larger one of both cards holds, because it suits the other too.
+
+Direct3D and Metal keep three colors of 8, 16 or 32 bits in a format of four,
+which is the one that a page may read. OpenGL reads them as the page made them.
+A canvas without alpha is such a target. Direct3D's compiler writes its warnings
+into the log of a good program. Only a card that Direct3D draws for shows them.
+
+diff --git a/third_party/angle/src/libANGLE/Caps.h b/third_party/angle/src/libANGLE/Caps.h
+index ad3a6ab8cd..4f204987e6 100644
+--- a/third_party/angle/src/libANGLE/Caps.h
++++ b/third_party/angle/src/libANGLE/Caps.h
+@@ -240,6 +240,7 @@ struct Caps
+     GLfloat minAliasedPointSize   = 1.0f;
+     GLfloat maxAliasedPointSize   = 1.0f;
+     bool profilePointSizeClamp   = false;
++    GLenum profileReadFormatOfRGB = GL_NONE;
+     GLfloat minAliasedLineWidth   = 0.0f;
+     GLfloat maxAliasedLineWidth   = 0.0f;
+ 
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+index 70354398ef..92860a50ea 100644
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -133,6 +133,18 @@ SupportedSampleSet GetClaimedSampleCounts(int64_t maxSamples)
+     return counts;
+ }
+ 
++// AliasMode (0310): a limit that is the same on every card of a graphics library. The shaders and
++// the draw buffers of this computer hang on its own, so only the answer is the claimed one.
++GLint GetClaimedLibraryLimit(GLint real, GLint metal, GLint others)
++{
++    int64_t vendor = 0;
++    if (!GetProfileIntegerCap("APOSTATE_SHADER_TEXT_VENDOR", &vendor))
++    {
++        return real;
++    }
++    return vendor == 0x106B ? metal : others;
++}
++
+ void ApplyProfileIntegerCaps(Caps *caps)
+ {
+     ApplyProfilePointSizeCaps(caps);
+@@ -210,6 +222,37 @@ void ApplyProfileIntegerCaps(Caps *caps)
+             std::min<int64_t>(bindings, IMPLEMENTATION_MAX_UNIFORM_BUFFER_BINDINGS));
+     }
+ 
++    // AliasMode (0310): on Windows Buffer11 copies a part that starts where Direct3D cannot bind it.
++    // Elsewhere the larger alignment holds, which suits the card of this computer too.
++    int64_t alignment = 0;
++    if (GetProfileIntegerCap("UNIFORM_BUFFER_OFFSET_ALIGNMENT", &alignment))
++    {
++        const GLint claimed = static_cast<GLint>(alignment);
++        caps->uniformBufferOffsetAlignment =
++            angle::IsWindows() ? claimed : std::max(caps->uniformBufferOffsetAlignment, claimed);
++    }
++
++    // AliasMode (0310): what the library of the claimed card sets for every card. Each driver of
++    // OpenGL has offsets of its own. Without cull distances the translator refuses a shader that
++    // writes them, as on a Mac.
++    int64_t vendor = 0;
++    if (GetProfileIntegerCap("APOSTATE_SHADER_TEXT_VENDOR", &vendor))
++    {
++        const bool claimsMetal  = vendor == 0x106B;
++        const bool claimsOpenGL = vendor >= 0x10000;
++        if (!claimsOpenGL || !angle::IsLinux())
++        {
++            caps->minInterpolationOffset = -0.5f;
++            caps->maxInterpolationOffset = claimsMetal || claimsOpenGL ? 0.5f : 0.4375f;
++        }
++        if (claimsMetal)
++        {
++            caps->maxCullDistances                = 0;
++            caps->maxCombinedClipAndCullDistances = 0;
++        }
++        caps->profileReadFormatOfRGB = claimsOpenGL ? GL_RGB : GL_RGBA;
++    }
++
+     int64_t blockSize = 0;
+     if (GetProfileIntegerCap("MAX_UNIFORM_BLOCK_SIZE", &blockSize))
+     {
+@@ -2805,10 +2848,11 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
+             }
+             break;
+         case GL_MAX_CULL_DISTANCES_EXT:
+-            *params = mState.getCaps().maxCullDistances;
++            *params = GetClaimedLibraryLimit(mState.getCaps().maxCullDistances, 0, 8);
+             break;
+         case GL_MAX_COMBINED_CLIP_AND_CULL_DISTANCES_EXT:
+-            *params = mState.getCaps().maxCombinedClipAndCullDistances;
++            *params =
++                GetClaimedLibraryLimit(mState.getCaps().maxCombinedClipAndCullDistances, 0, 8);
+             break;
+         // GLES1 emulation: Vertex attribute queries
+         case GL_VERTEX_ARRAY_BUFFER_BINDING:
+@@ -2866,7 +2910,8 @@ void Context::getIntegervImpl(GLenum pname, GLint *params) const
+             *params = mState.getCaps().maxPixelLocalStoragePlanes;
+             break;
+         case GL_MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_ANGLE:
+-            *params = mState.getCaps().maxCombinedDrawBuffersAndPixelLocalStoragePlanes;
++            *params = GetClaimedLibraryLimit(
++                mState.getCaps().maxCombinedDrawBuffersAndPixelLocalStoragePlanes, 8, 16);
+             break;
+ 
+         case GL_QUERY_COUNTER_BITS_EXT:
+diff --git a/third_party/angle/src/libANGLE/Framebuffer.cpp b/third_party/angle/src/libANGLE/Framebuffer.cpp
+index 3060aebdcb..09da438705 100644
+--- a/third_party/angle/src/libANGLE/Framebuffer.cpp
++++ b/third_party/angle/src/libANGLE/Framebuffer.cpp
+@@ -1874,6 +1874,15 @@ angle::Result Framebuffer::clearBufferfi(const Context *context,
+ 
+ GLenum Framebuffer::getImplementationColorReadFormat(const Context *context)
+ {
++    // AliasMode (0310): Direct3D and Metal keep three equal colors in a format of four, but for
++    // the one with a shared exponent, which Metal has.
++    const gl::InternalFormat &made = *mState.getReadAttachment()->getFormat().info;
++    const GLenum claimed           = context->getCaps().profileReadFormatOfRGB;
++    if (claimed != GL_NONE && made.format == GL_RGB && made.redBits == made.greenBits &&
++        made.redBits == made.blueBits && made.sharedBits == 0)
++    {
++        return claimed;
++    }
+     const gl::InternalFormat &format = mImpl->getImplementationColorReadFormat(context);
+     return format.getReadPixelsFormat(context->getExtensions());
+ }
+diff --git a/third_party/angle/src/libANGLE/Program.cpp b/third_party/angle/src/libANGLE/Program.cpp
+index 167730fd57..b573811df4 100644
+--- a/third_party/angle/src/libANGLE/Program.cpp
++++ b/third_party/angle/src/libANGLE/Program.cpp
+@@ -263,6 +263,15 @@ void InfoLog::getLog(GLsizei bufSize, GLsizei *length, char *infoLog) const
+ // messages, so lets remove all occurrences of this fake file path from the log.
+ void InfoLog::appendSanitized(std::string message)
+ {
++    // AliasMode (0310): Direct3D does not draw for a card of a Mac or of Linux (0233).
++    angle::PlatformMethods *platform = ANGLEPlatformCurrent();
++    int64_t vendor                   = 0;
++    if (platform->getProfileIntegerCapV1(platform, "APOSTATE_SHADER_TEXT_VENDOR", &vendor) &&
++        (vendor == 0x106B || vendor >= 0x10000))
++    {
++        return;
++    }
++
+     ensureInitialized();
+ 
+     while (1)
+diff --git a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp
+index ea30a9fd59..50f4cd137a 100644
+--- a/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp
++++ b/third_party/angle/src/libANGLE/renderer/d3d/d3d11/Buffer11.cpp
+@@ -747,6 +747,8 @@ angle::Result Buffer11::getConstantBufferRange(const gl::Context *context,
+     NativeStorage *bufferStorage = nullptr;
+     if ((offset == 0 && size < maxUniformBlockSize) ||
+         (mRenderer->getRenderer11DeviceCaps().supportsConstantBufferOffsets &&
++         // AliasMode (0310): a claimed card may take offsets that Direct3D does not.
++         static_cast<size_t>(offset) % kConstantBufferOffsetAlignment == 0 &&
+          static_cast<size_t>(offset) < mSize))
+     {
+         ANGLE_TRY(getBufferStorage(context, BUFFER_USAGE_UNIFORM, &bufferStorage, feedback));
+diff --git a/ui/gl/gl_gl_api_implementation.cc b/ui/gl/gl_gl_api_implementation.cc
+index ae34b6efa0..60ed8d9bb7 100644
+--- a/ui/gl/gl_gl_api_implementation.cc
++++ b/ui/gl/gl_gl_api_implementation.cc
+@@ -302,7 +302,9 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+     // Windows machine still disagreed with, and every one of them reports a
+     // number SwiftShader happens to set higher than the real GPU does. The
+     // clamp handles that on its own — nothing here can over-claim.
+-    {GL_MAX_COMBINED_UNIFORM_BLOCKS, "MAX_COMBINED_UNIFORM_BLOCKS"},
++    // The uniform blocks are the claim (0310): hardly a page fills them.
++    {GL_MAX_COMBINED_UNIFORM_BLOCKS, "MAX_COMBINED_UNIFORM_BLOCKS",
++     /*is_minimum=*/false, /*serve_claim=*/true},
+     {GL_MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS,
+      "MAX_COMBINED_VERTEX_UNIFORM_COMPONENTS", /*is_minimum=*/false,
+      /*serve_claim=*/true},
+@@ -310,8 +312,10 @@ constexpr ApostateGlLimit kApostateGlLimits[] = {
+      "MAX_COMBINED_FRAGMENT_UNIFORM_COMPONENTS", /*is_minimum=*/false,
+      /*serve_claim=*/true},
+     {GL_MAX_UNIFORM_BUFFER_BINDINGS, "MAX_UNIFORM_BUFFER_BINDINGS"},
+-    {GL_MAX_VERTEX_UNIFORM_BLOCKS, "MAX_VERTEX_UNIFORM_BLOCKS"},
+-    {GL_MAX_FRAGMENT_UNIFORM_BLOCKS, "MAX_FRAGMENT_UNIFORM_BLOCKS"},
++    {GL_MAX_VERTEX_UNIFORM_BLOCKS, "MAX_VERTEX_UNIFORM_BLOCKS",
++     /*is_minimum=*/false, /*serve_claim=*/true},
++    {GL_MAX_FRAGMENT_UNIFORM_BLOCKS, "MAX_FRAGMENT_UNIFORM_BLOCKS",
++     /*is_minimum=*/false, /*serve_claim=*/true},
+     {GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, "MAX_FRAGMENT_UNIFORM_COMPONENTS"},
+     {GL_MAX_VERTEX_OUTPUT_COMPONENTS, "MAX_VERTEX_OUTPUT_COMPONENTS"},
+     {GL_MAX_FRAGMENT_INPUT_COMPONENTS, "MAX_FRAGMENT_INPUT_COMPONENTS"},

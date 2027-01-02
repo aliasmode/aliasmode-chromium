@@ -150,10 +150,10 @@ index d9afb11cfb..ac0ce157ea 100644
               base::FeatureList::IsEnabled(kMediaRecorderSeekableWebm)) {
      // Write a seekable WebM instead of a live one.
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 474d8e0a43..f49c66e1b4 100644
+index d8f912822b..9f7ba45913 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -4004,6 +4004,15 @@ WebGLContextAttributes* WebGLRenderingContextBase::getContextAttributes()
+@@ -4005,6 +4005,15 @@ WebGLContextAttributes* WebGLRenderingContextBase::getContextAttributes()
    result->setAntialias(GetDrawingBuffer()->Multisample());
    result->setXrCompatible(xr_compatible_);
    result->setDesynchronized(Host()->LowLatencyEnabled());

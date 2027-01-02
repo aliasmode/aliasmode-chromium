@@ -1,17 +1,77 @@
 Subject: [PATCH] webgl: serve claimed extensions that need no driver support
 
-getSupportedExtensions() and getExtension() include five extensions when
+getSupportedExtensions() and getExtension() include six extensions when
 the profile claims them, whatever the driver supports: EXT_render_snorm,
 EXT_texture_norm16, WEBGL_blend_func_extended,
-WEBGL_compressed_texture_pvrtc and WEBGL_render_shared_exponent. Each
-exposes only constants, so getExtension() returns a real object and a
-page that lists and hashes extensions sees the claimed GPU's set.
-Extensions with methods stay off unless the driver supports them, since
+WEBGL_compressed_texture_pvrtc, WEBGL_render_shared_exponent and
+OVR_multiview2. The first five expose only constants, so getExtension()
+returns a real object and a page that lists and hashes extensions sees
+the claimed GPU's set. OVR_multiview2 has one method, for headsets, which
+raises GL_INVALID_OPERATION where the driver has no views. Every card of
+Direct3D 11 and of Linux has this extension and no Mac, so a Windows
+profile on a Mac had a list that no Windows computer has. Other
+extensions with methods stay off unless the driver supports them, since
 calling one would fail. Extensions the profile does not claim are
 removed.
 
+diff --git a/third_party/blink/renderer/modules/webgl/ovr_multiview_2.cc b/third_party/blink/renderer/modules/webgl/ovr_multiview_2.cc
+index 235772a24c..db698fc987 100644
+--- a/third_party/blink/renderer/modules/webgl/ovr_multiview_2.cc
++++ b/third_party/blink/renderer/modules/webgl/ovr_multiview_2.cc
+@@ -14,7 +14,7 @@ OVRMultiview2::OVRMultiview2(WebGLRenderingContextBase* context,
+                              ExecutionContext*)
+     : WebGLExtension(context) {
+   context->ExtensionsUtil()->EnsureExtensionEnabled("GL_OVR_multiview2");
+-  context->ContextGL()->GetIntegerv(GL_MAX_VIEWS_OVR, &max_views_ovr_);
++  max_views_ovr_ = MaxViews(context);
+ }
+ 
+ WebGLExtensionName OVRMultiview2::GetName() const {
+@@ -87,6 +87,12 @@ void OVRMultiview2::framebufferTextureMultiviewOVR(GLenum target,
+                                         "opaque framebuffer bound");
+     return;
+   }
++  if (!Supported(scoped.Context())) {
++    scoped.Context()->SynthesizeGLError(GL_INVALID_OPERATION,
++                                        "framebufferTextureMultiviewOVR",
++                                        "views not available");
++    return;
++  }
+ 
+   framebuffer_binding->SetAttachmentForBoundFramebuffer(
+       target, attachment, textarget, texture, level, base_view_index,
+@@ -98,6 +104,14 @@ bool OVRMultiview2::Supported(WebGLRenderingContextBase* context) {
+   return context->ExtensionsUtil()->SupportsExtension("GL_OVR_multiview2");
+ }
+ 
++GLint OVRMultiview2::MaxViews(WebGLRenderingContextBase* context) {
++  GLint views = 4;
++  if (Supported(context)) {
++    context->ContextGL()->GetIntegerv(GL_MAX_VIEWS_OVR, &views);
++  }
++  return views;
++}
++
+ const char* OVRMultiview2::ExtensionName() {
+   return "OVR_multiview2";
+ }
+diff --git a/third_party/blink/renderer/modules/webgl/ovr_multiview_2.h b/third_party/blink/renderer/modules/webgl/ovr_multiview_2.h
+index c4a32c4d96..2f052b7bcd 100644
+--- a/third_party/blink/renderer/modules/webgl/ovr_multiview_2.h
++++ b/third_party/blink/renderer/modules/webgl/ovr_multiview_2.h
+@@ -20,6 +20,10 @@ class OVRMultiview2 final : public WebGLExtension {
+   static bool Supported(WebGLRenderingContextBase*);
+   static const char* ExtensionName();
+ 
++  // Apostate (0104): the driver's number, or that of every card that has the
++  // extension where only the claimed card does.
++  static GLint MaxViews(WebGLRenderingContextBase*);
++
+   OVRMultiview2(WebGLRenderingContextBase*, ExecutionContext*);
+ 
+   WebGLExtensionName GetName() const override;
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 3d2946d19c..a2cb871c86 100644
+index 3d2946d19c..8737569170 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -25,7 +25,9 @@
@@ -24,7 +84,15 @@ index 3d2946d19c..a2cb871c86 100644
  
  #include "base/apostate/profile.h"
  
-@@ -4034,8 +4036,74 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+@@ -118,6 +120,7 @@
+ #include "third_party/blink/renderer/modules/webgl/oes_texture_half_float.h"
+ #include "third_party/blink/renderer/modules/webgl/oes_texture_half_float_linear.h"
+ #include "third_party/blink/renderer/modules/webgl/oes_vertex_array_object.h"
++#include "third_party/blink/renderer/modules/webgl/ovr_multiview_2.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_active_info.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_buffer.h"
+ #include "third_party/blink/renderer/modules/webgl/webgl_compressed_texture_astc.h"
+@@ -4034,8 +4037,83 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
    if (tracker->Developer() &&
        !RuntimeEnabledFeatures::WebGLDeveloperExtensionsEnabled())
      return false;
@@ -34,21 +102,26 @@ index 3d2946d19c..a2cb871c86 100644
 +  // WebGL extension names a profile may claim on a host whose GL stack does
 +  // not provide them.
 +  //
-+  // Short and by name on purpose. Every entry exposes constants, internal
-+  // formats or blend factors and NO methods, so the object getExtension()
-+  // returns is a complete object: a page enumerates it, reads its constants
-+  // and hashes the list, and all of that succeeds. What does not succeed is a
-+  // page that renders THROUGH one -- an R16 texture on a stack without
-+  // GL_EXT_texture_norm16 raises GL_INVALID_ENUM -- and that residual is
-+  // narrower than the name being absent, which every detector reads.
++  // Short and by name on purpose. Every entry but the first exposes constants,
++  // internal formats or blend factors and NO methods, so the object
++  // getExtension() returns is a complete object: a page enumerates it, reads
++  // its constants and hashes the list, and all of that succeeds. What does not
++  // succeed is a page that renders THROUGH one -- an R16 texture on a stack
++  // without GL_EXT_texture_norm16 raises GL_INVALID_ENUM -- and that residual
++  // is narrower than the name being absent, which every detector reads.
++  //
++  // OVR_multiview2 has a method. But it is the one name that every card of
++  // Direct3D 11 and of Linux has and no Mac, so that on a Mac a list without it
++  // is the list of no Windows computer. Only pages for headsets call the
++  // method, which then raises GL_INVALID_OPERATION.
 +  //
 +  // Deliberately absent, each for its own reason:
 +  //
-+  //   OVR_multiview2                   framebufferTextureMultiviewOVR() is a
-+  //                                    method; a page told the extension
-+  //                                    exists and then calling it gets an
-+  //                                    error out of a call that was promised.
-+  //   WEBGL_provoking_vertex           the same, provokingVertexWEBGL().
++  //   WEBGL_provoking_vertex           provokingVertexWEBGL() is a method; a
++  //                                    page told the extension exists and then
++  //                                    calling it gets an error out of a call
++  //                                    that was promised. Only drawing in
++  //                                    software lacks it.
 +  //   EXT_disjoint_timer_query_webgl2  methods, and worse than useless here: a
 +  //                                    working GPU timer on a software
 +  //                                    rasteriser hands a page the throughput
@@ -61,9 +134,13 @@ index 3d2946d19c..a2cb871c86 100644
 +  //                                    the deployment target: patch 0052
 +  //                                    enables it natively on desktop
 +  //                                    SwiftShader.
-+  static constexpr std::array<std::string_view, 5> kServableWithoutDriver = {
-+      "EXT_render_snorm", "EXT_texture_norm16", "WEBGL_blend_func_extended",
-+      "WEBGL_compressed_texture_pvrtc", "WEBGL_render_shared_exponent"};
++  static constexpr std::array<std::string_view, 6> kServableWithoutDriver = {
++      "OVR_multiview2",
++      "EXT_render_snorm",
++      "EXT_texture_norm16",
++      "WEBGL_blend_func_extended",
++      "WEBGL_compressed_texture_pvrtc",
++      "WEBGL_render_shared_exponent"};
 +
 +  // The profile's extension list, spelled as getSupportedExtensions() spells
 +  // the names. An empty list means the profile does not describe its
@@ -101,7 +178,7 @@ index 3d2946d19c..a2cb871c86 100644
    if (disabled_extensions_.Contains(String(tracker->ExtensionName())))
      return false;
  
-@@ -4046,18 +4114,12 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
+@@ -4046,18 +4124,12 @@ bool WebGLRenderingContextBase::ExtensionSupportedAndAllowed(
    // D3D11 machine never exposes. The extension list is hashed by fingerprinting
    // scripts, so three extra entries make the hash match no real Windows Chrome.
    //
@@ -126,3 +203,12 @@ index 3d2946d19c..a2cb871c86 100644
    }
    return true;
  }
+@@ -4524,7 +4596,7 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case GL_MAX_VIEWS_OVR:
+       if (ExtensionEnabled(kOVRMultiview2Name))
+-        return GetIntParameter(script_state, pname);
++        return WebGLAny(script_state, OVRMultiview2::MaxViews(this));
+       SynthesizeGLError(GL_INVALID_ENUM, "getParameter",
+                         "invalid parameter name, OVR_multiview2 not enabled");
+       return ScriptValue::CreateNull(script_state->GetIsolate());

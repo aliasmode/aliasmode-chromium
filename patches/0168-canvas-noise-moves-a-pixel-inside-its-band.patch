@@ -1267,7 +1267,7 @@ index c8e4461f75..92bece1e37 100644
  // route, which recorded it when readPixels wrote the buffer. `rectangle`
  // begins at pixel (0, 0).
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index cbc78ace4f..474d8e0a43 100644
+index 9dccd40786..d8f912822b 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 @@ -81,6 +81,7 @@
@@ -1278,7 +1278,7 @@ index cbc78ace4f..474d8e0a43 100644
  #include "third_party/blink/renderer/core/execution_context/execution_context.h"
  #include "third_party/blink/renderer/core/frame/local_dom_window.h"
  #include "third_party/blink/renderer/core/frame/local_frame.h"
-@@ -5628,20 +5629,35 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5638,20 +5639,35 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
    if (isContextLost() || !GetDrawingBuffer())
      return;
  

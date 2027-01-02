@@ -1775,10 +1775,10 @@ index 0000000000..c8e4461f75
 +
 +#endif  // THIRD_PARTY_BLINK_RENDERER_MODULES_WEBGL_WEBGL_READBACK_NOISE_H_
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index a2cb871c86..cbc78ace4f 100644
+index 8737569170..9dccd40786 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -137,6 +137,7 @@
+@@ -138,6 +138,7 @@
  #include "third_party/blink/renderer/modules/webgl/webgl_framebuffer.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_lose_context.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_program.h"
@@ -1786,7 +1786,7 @@ index a2cb871c86..cbc78ace4f 100644
  #include "third_party/blink/renderer/modules/webgl/webgl_renderbuffer.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_shader.h"
  #include "third_party/blink/renderer/modules/webgl/webgl_shader_precision_format.h"
-@@ -2982,6 +2983,8 @@ void WebGLRenderingContextBase::BufferDataImpl(GLenum target,
+@@ -2983,6 +2984,8 @@ void WebGLRenderingContextBase::BufferDataImpl(GLenum target,
      return;
  
    buffer->SetSize(size);
@@ -1795,7 +1795,7 @@ index a2cb871c86..cbc78ace4f 100644
  
    ContextGL()->BufferData(target, static_cast<GLsizeiptr>(size), data, usage);
  }
-@@ -3036,6 +3039,8 @@ void WebGLRenderingContextBase::BufferSubDataImpl(GLenum target,
+@@ -3037,6 +3040,8 @@ void WebGLRenderingContextBase::BufferSubDataImpl(GLenum target,
      SynthesizeGLError(GL_INVALID_VALUE, "bufferSubData", "buffer overflow");
      return;
    }
@@ -1804,7 +1804,7 @@ index a2cb871c86..cbc78ace4f 100644
  
    ContextGL()->BufferSubData(target, static_cast<GLintptr>(offset),
                               static_cast<GLintptr>(size), data);
-@@ -5630,6 +5635,17 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5640,6 +5645,17 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
      }
      ContextGL()->ReadPixels(x, y, width, height, format, type, data);
    }
