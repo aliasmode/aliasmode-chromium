@@ -1,4 +1,6 @@
-"""A claimed card lists its own WebGL extensions, and the compressed textures among them work, on every computer (0052, 0262).
+"""A claimed card lists its own WebGL extensions, and the compressed textures among them work, on every computer (0052, 0104, 0262).
+
+So do the numbers that the graphics library of a system sets for every card (0310).
 
 An Apple chip and an Intel card on Linux read the textures of phones: ASTC, ETC1 and ETC2. The cards of most PCs do
 not, and there the browser decodes them. The pictures and the errors are those of stock Chrome 160 on an Apple chip.
@@ -28,8 +30,6 @@ CARDS = {
 PHONES = {"WEBGL_compressed_texture_astc", "WEBGL_compressed_texture_etc", "WEBGL_compressed_texture_etc1"}
 # Drawing in software lacks these, and Chrome 160 lists one more than the captured Chrome 152.
 SOFTWARE_LACKS = {"EXT_disjoint_timer_query", "EXT_disjoint_timer_query_webgl2", "WEBGL_provoking_vertex"}
-# Metal draws no views at once, and 0104 lists no extension whose method would fail.
-METAL_LACKS = {"OVR_multiview2"} if sys.platform == "darwin" else set()
 NEWER = {"WEBGL_shader_pixel_local_storage"}
 
 ASTC, ETC, PUNCH = "4220755ffb97853a0747cb68fd39dc00", "4a4a2ef000000013", "4b286ef200000013"
@@ -49,6 +49,13 @@ FORMATS = {
     "signed r11": ("etc", 0x9271, EAC, "0001000100010001", "008080ff 318080ff", "7f8080ff"),
     "rg11": ("etc", 0x9272, EAC * 2, "0001000100010001", "787800ff b0b000ff", "000000ff"),
     "signed rg11": ("etc", 0x9273, EAC * 2, "0001000100010001", "000080ff 313180ff", "7f7f80ff"),
+}
+# What the library of a system sets for every card: the offsets of interpolation, the clip and cull distances and both together, the draw buffers
+# and planes of pixel local storage together, and the uniform blocks of a vertex shader, of a fragment shader and of both.
+LIBRARY = {
+    "macos": {"offsets": [-0.5, 0.5], "distances": [8, 0, 0], "planes": [8], "blocks": [16, 16, 32]},
+    "linux": {"offsets": [-0.5, 0.5], "distances": [8, 8, 8], "planes": [16], "blocks": [15, 15, 45]},
+    "windows": {"offsets": [-0.5, 0.4375], "distances": [8, 8, 8], "planes": [16], "blocks": [12, 12, 24]},
 }
 INVALID_VALUE, INVALID_OPERATION, INCOMPLETE_ATTACHMENT = 0x0501, 0x0502, 0x8CD6
 REFUSED = {"plain part": INVALID_OPERATION, "mipmap": INVALID_OPERATION, "unaligned": INVALID_OPERATION, "short": INVALID_VALUE}
@@ -128,6 +135,42 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
     if (kind === 'webgl2') {
         const most = gl.getParameter(gl.MAX_UNIFORM_BUFFER_BINDINGS), block = gl.createBuffer();
         row.bindings = [most, ...[most - 1, most].map((index) => after(() => gl.bindBufferBase(gl.UNIFORM_BUFFER, index, block)))];
+        const read = (object, ...names) => object && names.map((name) => gl.getParameter(object[name]));
+        row.library = {
+            offsets: read(gl.getExtension('OES_shader_multisample_interpolation'), 'MIN_FRAGMENT_INTERPOLATION_OFFSET_OES', 'MAX_FRAGMENT_INTERPOLATION_OFFSET_OES'),
+            distances: read(gl.getExtension('WEBGL_clip_cull_distance'), 'MAX_CLIP_DISTANCES_WEBGL', 'MAX_CULL_DISTANCES_WEBGL', 'MAX_COMBINED_CLIP_AND_CULL_DISTANCES_WEBGL'),
+            planes: read(gl.getExtension('WEBGL_shader_pixel_local_storage'), 'MAX_COMBINED_DRAW_BUFFERS_AND_PIXEL_LOCAL_STORAGE_PLANES_WEBGL'),
+            blocks: read(gl, 'MAX_VERTEX_UNIFORM_BLOCKS', 'MAX_FRAGMENT_UNIFORM_BLOCKS', 'MAX_COMBINED_UNIFORM_BLOCKS'),
+        };
+        const linked = (...sources) => {
+            const program = gl.createProgram();
+            sources.forEach((source, index) => {
+                const shader = gl.createShader(index ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
+                gl.shaderSource(shader, '#version 300 es\\n' + source); gl.compileShader(shader); gl.attachShader(program, shader);
+            });
+            gl.bindAttribLocation(program, 0, 'p'); gl.linkProgram(program);
+            return gl.getProgramParameter(program, gl.LINK_STATUS) && program;
+        };
+        row.culls = !!linked('#extension GL_ANGLE_clip_cull_distance : require\\nin vec2 p; out highp float gl_CullDistance[1]; void main() { gl_CullDistance[0] = 1.; gl_Position = vec4(p, 0., 1.); }',
+                             'precision highp float; out vec4 o; void main() { o = vec4(1.); }');
+        const views = gl.getExtension('OVR_multiview2');
+        row.views = views && [gl.getParameter(views.MAX_VIEWS_OVR), gl.getError()];
+        // Parts of one uniform buffer at each place that the alignment allows, drawn, changed and drawn again.
+        const step = gl.getParameter(gl.UNIFORM_BUFFER_OFFSET_ALIGNMENT), parts = Array.from({length: 20}, (_, index) => index);
+        const shade = linked('in vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }', 'precision highp float; uniform B { vec4 shade; }; out vec4 o; void main() { o = shade; }');
+        const numbers = (first) => parts.map((index) => (first + index) / 255);
+        gl.useProgram(shade); gl.uniformBlockBinding(shade, 0, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, 1, 1);
+        gl.bindBuffer(gl.UNIFORM_BUFFER, block); gl.bufferData(gl.UNIFORM_BUFFER, step * parts.length + 16, gl.DYNAMIC_DRAW);
+        row.parts = [step, after(() => gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, block, step / 2, 16))];
+        for (const first of [1, 101]) {
+            numbers(first).forEach((number, index) => gl.bufferSubData(gl.UNIFORM_BUFFER, index * step, new Float32Array([number])));
+            row.parts.push(parts.map((index) => {
+                const pixel = new Uint8Array(4);
+                gl.bindBufferRange(gl.UNIFORM_BUFFER, 0, block, index * step, 16); gl.drawArrays(gl.TRIANGLES, 0, 3);
+                gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+                return pixel[0];
+            }));
+        }
     }
     return [kind, row];
 }))"""
@@ -176,7 +219,7 @@ def test_a_claimed_card_lists_the_extensions_that_were_measured_on_it(seen, reco
         own, listed = set(measured["webgl1" if kind == "webgl" else kind]["extensions"]), set(row["listed"])
         record[kind] = [sorted(own - listed), sorted(listed - own)]
         # Fingerprint Pro reports a Windows profile without KHR_parallel_shader_compile as tampered with.
-        assert own - listed <= SOFTWARE_LACKS | METAL_LACKS and listed - own <= NEWER, kind
+        assert own - listed <= SOFTWARE_LACKS and listed - own <= NEWER, kind
 
 
 def test_the_textures_of_phones_are_listed_where_the_card_has_them(seen, record):
@@ -235,3 +278,29 @@ def test_the_binding_points_for_uniform_blocks_are_those_of_the_claimed_card(see
     assert (last, beyond) == (0, INVALID_VALUE)
     if card and "apple" in card:
         assert most == 32
+
+
+def test_the_numbers_of_the_graphics_library_are_those_of_the_claimed_system(seen, record):
+    card, answers = seen
+    row = record["numbers"] = {name: answers["webgl2"][name] for name in ("library", "culls", "views")}
+    library = row["library"]
+    if card:
+        system = card.split("-")[0]
+        # Each driver of OpenGL has offsets of its own.
+        drivers = ("offsets",) if system == "linux" and sys.platform == "linux" else ()
+        assert {name: value for name, value in library.items() if value and name not in drivers} \
+            == {name: value for name, value in LIBRARY[system].items() if library[name] and name not in drivers}
+        assert row["views"] == (None if system == "macos" else [4, 0])
+    # A Mac refuses a shader that writes cull distances. So does this browser where the computer is a Mac.
+    if library["distances"]:
+        assert row["culls"] == (library["distances"][1] > 0 and sys.platform != "darwin")
+
+
+def test_a_part_of_a_uniform_buffer_starts_where_the_page_may_put_it(seen, record):
+    """Direct3D takes every 256 bytes only, and a claimed Mac says 16 there too (0310)."""
+    card, answers = seen
+    step, half, first, second = record["parts"] = answers["webgl2"]["parts"]
+    assert half == INVALID_VALUE
+    assert first == [*range(1, 21)] and second == [*range(101, 121)]
+    if card and sys.platform == "win32":
+        assert step == {"macos": 16, "linux": 32 if "intel" in card else 4, "windows": 256}[card.split("-")[0]]
