@@ -80,7 +80,6 @@ def load(binary, profile, shared, headed):
 
 def test_a_part_comes_through_the_proxy_once_for_all_profiles(binary, tmp_path, pytestconfig, record):
     shared = tmp_path / "shared"
-    shared.mkdir()
     for name in ("first", "second"):
         record[name] = load(binary, tmp_path / name, shared, pytestconfig.getoption("--headed"))
         assert record[name]["versions"], f"{name}: no {PART} in 3 minutes"

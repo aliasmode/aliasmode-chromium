@@ -425,7 +425,7 @@ Keeps the shaders that the graphics driver compiled for this profile apart from 
 
 Lets the profiles of a computer share what the browser loads for itself: the parts of Chrome that come after the start, such as Widevine and the hyphenation dictionaries, and the updates of extensions. One profile loads a file through its proxy, and the others copy it.
 
-- **Value.** A folder that exists. The browser stores each file there under its SHA-256. It deletes none, so remove old ones yourself.
+- **Value.** A folder, which the browser makes when it is missing. It stores each file there under its SHA-256. It deletes none, so remove old ones yourself.
 - **Default.** None. Without the switch every profile loads its own files, as in stock Chrome: about 40 MB in the first minutes of a new one, and then about 7 MB a day.
 - The browser takes a file only with the right SHA-256 and signature, and loads a damaged one again.
 

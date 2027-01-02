@@ -51,7 +51,7 @@ index 4d598f6..b20ea37 100644
    deltas_enabled_ =
        !std::ranges::contains(switch_values, kSwitchDisableDeltaUpdates);
 diff --git a/components/update_client/crx_cache.cc b/components/update_client/crx_cache.cc
-index 6e83c34..4029cfe 100644
+index 6e83c34..56da015 100644
 --- a/components/update_client/crx_cache.cc
 +++ b/components/update_client/crx_cache.cc
 @@ -12,6 +12,7 @@
@@ -133,7 +133,7 @@ index 6e83c34..4029cfe 100644
 +  // Copied beside the target and renamed, so that nobody reads half a file.
 +  const base::FilePath shared = GetSharedPath(hash);
 +  base::FilePath part;
-+  if (!shared.empty() &&
++  if (!shared.empty() && base::CreateDirectory(shared.DirName()) &&
 +      base::CreateTemporaryFileInDir(shared.DirName(), &part) &&
 +      (!base::CopyFile(dest, part) || !base::Move(part, shared))) {
 +    base::DeleteFile(part);
