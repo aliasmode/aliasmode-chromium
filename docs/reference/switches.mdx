@@ -41,6 +41,7 @@ When the browser refuses a value, it prints `apostate: <reason>` on stderr and e
 | [`--aliasmode-windows-fonts`](#aliasmode-windows-fonts) | folder | none |
 | [`--aliasmode-mac-fonts`](#aliasmode-mac-fonts) | folder | none |
 | [`--aliasmode-shader-cache`](#aliasmode-shader-cache) | name of a folder | none |
+| [`--aliasmode-shared-downloads`](#aliasmode-shared-downloads) | folder | none |
 
 The Python and Node packages refuse a switch that starts with `--fingerprint` and is not in this table, and a switch within two edits of one in it, such as `--fingeprint-platform`. The browser itself ignores an unknown switch, as Chromium does.
 
@@ -417,6 +418,16 @@ Keeps the shaders that the graphics driver compiled for this profile apart from 
 - **Linux.** The switch does nothing. The drivers take a folder from the environment: `MESA_SHADER_CACHE_DIR` for Mesa and `__GL_SHADER_DISK_CACHE_PATH` for NVIDIA.
 - **Default.** None. Without the switch the profiles share the compiled shaders, as in stock Chrome.
 - Only the first start of a profile compiles the shaders of the browser again.
+
+## Downloads of the browser
+
+### `--aliasmode-shared-downloads`
+
+Lets the profiles of a computer share what the browser loads for itself: the parts of Chrome that come after the start, such as Widevine and the hyphenation dictionaries, and the updates of extensions. One profile loads a file through its proxy, and the others copy it.
+
+- **Value.** A folder, which the browser makes when it is missing. It stores each file there under its SHA-256. It deletes none, so remove old ones yourself.
+- **Default.** None. Without the switch every profile loads its own files, as in stock Chrome: about 40 MB in the first minutes of a new one, and then about 7 MB a day.
+- The browser takes a file only with the right SHA-256 and signature, and loads a damaged one again.
 
 ## Precedence
 

@@ -1,0 +1,127 @@
+Subject: [PATCH] net: the parts of Chrome come through the proxy of the profile
+
+Chrome loads some of its parts after the start: Widevine, the hyphenation
+dictionaries, the list of revoked certificates and about 15 others. On Windows
+the system's download service (BITS) fetches all of them, on a Mac its
+counterpart (NSURLSession in the background) those over 10 MB. Neither knows
+`--proxy-server`, so the address of the computer itself asked Google for the
+files that the update check had named to the address of the proxy a second
+before.
+
+macOS serves only one browser of an app at a time. Of several profiles that ran
+side by side, one got its first large part. The others waited for it, and had no
+Widevine and no dictionaries.
+
+Chrome's own network loads the parts now, as it always did on Linux.
+
+`--aliasmode-shared-downloads` names a folder that the profiles of a computer
+share. A part or an extension update that one of them has loaded is a copy for
+the others. They check its signature as after a download. The folder is never
+listed to the update server, which would tell it what other profiles have.
+
+diff --git a/components/component_updater/component_updater_command_line_config_policy.cc b/components/component_updater/component_updater_command_line_config_policy.cc
+index 4d598f6872..b20ea374e9 100644
+--- a/components/component_updater/component_updater_command_line_config_policy.cc
++++ b/components/component_updater/component_updater_command_line_config_policy.cc
+@@ -39,12 +39,6 @@ constexpr char kSwitchDisableDeltaUpdates[] = "disable-delta-updates";
+ // value is in seconds.
+ constexpr char kInitialDelay[] = "initial-delay";
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-// Disables background downloads.
+-constexpr char kSwitchDisableBackgroundDownloads[] =
+-    "disable-background-downloads";
+-#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-
+ // If there is an element of |vec| of the form |test|=.*, returns the right-
+ // hand side of that assignment. Otherwise, returns an empty string.
+ // The right-hand side may contain additional '=' characters, allowing for
+@@ -75,12 +69,8 @@ ComponentUpdaterCommandLineConfigPolicy::
+       cmdline->GetSwitchValueASCII(switches::kComponentUpdater), ",",
+       base::KEEP_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+ 
+-#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+-  background_downloads_enabled_ =
+-      !std::ranges::contains(switch_values, kSwitchDisableBackgroundDownloads);
+-#else
++  // The system's download service knows no --proxy-server.
+   background_downloads_enabled_ = false;
+-#endif
+ 
+   deltas_enabled_ =
+       !std::ranges::contains(switch_values, kSwitchDisableDeltaUpdates);
+diff --git a/components/update_client/crx_cache.cc b/components/update_client/crx_cache.cc
+index b94487e8ad..cbdcee6f4b 100644
+--- a/components/update_client/crx_cache.cc
++++ b/components/update_client/crx_cache.cc
+@@ -13,6 +13,7 @@
+ #include <vector>
+ 
+ #include "base/check.h"
++#include "base/command_line.h"
+ #include "base/files/file_enumerator.h"
+ #include "base/files/file_path.h"
+ #include "base/files/file_util.h"
+@@ -61,6 +62,14 @@ void DeleteExternalFile(const base::FilePath& file) {
+   }
+ }
+ 
++// Where the profiles of this computer share the file, or an empty path.
++base::FilePath GetSharedPath(const std::string& hash) {
++  const base::FilePath folder =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(
++          "aliasmode-shared-downloads");
++  return folder.empty() ? folder : folder.AppendUTF8(hash);
++}
++
+ }  // namespace
+ 
+ // Intended to be used in a base::SequenceBound: functions may block.
+@@ -210,10 +219,15 @@ base::expected<base::FilePath, UnpackerError> CrxCacheImpl::GetByHash(
+   if (!hashes_dict) {
+     return base::unexpected(UnpackerError::kCrxCacheMetadataCorrupted);
+   }
++  const base::FilePath path = cache_root_.AppendUTF8(hash);
+   if (!hashes_dict->contains(hash)) {
+-    return base::unexpected(UnpackerError::kCrxCacheFileNotCached);
++    const base::FilePath shared = GetSharedPath(hash);
++    if (shared.empty() || !VerifyFileHash256(shared, hash) ||
++        !base::CopyFile(shared, path)) {
++      return base::unexpected(UnpackerError::kCrxCacheFileNotCached);
++    }
+   }
+-  return cache_root_.AppendUTF8(hash);
++  return path;
+ }
+ 
+ base::expected<base::FilePath, UnpackerError> CrxCacheImpl::Put(
+@@ -223,6 +237,13 @@ base::expected<base::FilePath, UnpackerError> CrxCacheImpl::Put(
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+   base::FilePath dest = cache_root_.AppendUTF8(hash);
+   if (file == dest) {
++    if (!metadata_.EnsureDict("hashes")->contains(hash)) {
++      // GetByHash() copied it here.
++      RemoveAllInternal(app_id);
++      metadata_.EnsureDict("hashes")->Set(
++          hash, base::DictValue().Set("appid", app_id));
++      PersistMetadata();
++    }
+     return dest;  // Already cached.
+   }
+ 
+@@ -249,6 +270,15 @@ base::expected<base::FilePath, UnpackerError> CrxCacheImpl::Put(
+   data.Set("appid", app_id);
+   metadata_.EnsureDict("hashes")->Set(hash, std::move(data));
+   dirty = true;
++
++  // Copied beside the target and renamed, so that nobody reads half a file.
++  const base::FilePath shared = GetSharedPath(hash);
++  base::FilePath part;
++  if (!shared.empty() && base::CreateDirectory(shared.DirName()) &&
++      base::CreateTemporaryFileInDir(shared.DirName(), &part) &&
++      (!base::CopyFile(dest, part) || !base::Move(part, shared))) {
++    base::DeleteFile(part);
++  }
+   return dest;
+ }
+ 

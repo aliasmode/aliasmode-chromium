@@ -170,3 +170,4 @@ third_party/blink/renderer/platform/audio/cpu/x86/vector_math_avx.cc	*-arm64	pla
 v8/src/codegen/x64/macro-assembler-x64.cc	*-arm64	platform	v8/BUILD.gn:7171 adds it under `else if (v8_current_cpu == "x64")` (line 7165)
 v8/src/compiler/backend/x64/code-generator-x64.cc	*-arm64	platform	v8/BUILD.gn:6208 adds it under `else if (v8_current_cpu == "x64")` (line 6205)
 v8/src/maglev/x64/maglev-ir-x64.cc	*-arm64	platform	v8/BUILD.gn:7034 adds it under `else if (v8_current_cpu == "x64")` (line 7031)
+net/http/http_auth_handler_ntlm_win.cc	linux-*,macos-*	platform	net/BUILD.gn:1636 adds it under `if (is_win)` (line 1615)
