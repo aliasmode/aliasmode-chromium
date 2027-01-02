@@ -202,7 +202,7 @@ def seen(request, pytestconfig, binary, server, tmp_path_factory):
         args += [*harness.switches(harness.Launch(request.param.split("-")[0], "42")), f"--fingerprint-anchor={request.param}"]
         # Vulkan in software has these formats itself. Direct3D has none, and on Linux OpenGL, which needs a window (--headed), lacks ASTC in most
         # drivers.
-        args += ["--use-angle=d3d11-warp"] if sys.platform == "win32" else []
+        args += ["--use-angle=d3d11"] if sys.platform == "win32" else []
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             str(tmp_path_factory.mktemp("textures")), executable_path=path, headless=not pytestconfig.getoption("--headed"), args=args)
