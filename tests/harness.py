@@ -20,7 +20,6 @@ import ctypes
 import json
 import os
 import platform
-import re
 import secrets
 import shutil
 import subprocess
@@ -263,14 +262,14 @@ def decode_profile_payload(value: str) -> bytes:
     return base64.b64decode(value, validate=True)
 
 
-def composed_profile(browser_pid: int) -> dict[str, Any] | None:
-    """The profile a browser composed, from a child's --apostate-profile.
+def composed_profile(root: int) -> dict[str, Any] | None:
+    """The profile that a browser at or below the process *root* composed, from a child's --apostate-profile.
 
     On Linux, zygote children write their process title over the zygote's
     argv, which cuts the switch short. The GPU and network processes keep
     their full command line, so a token that does not decode is skipped.
     """
-    for command in _descendants(_processes(), browser_pid):
+    for command in _descendants(_processes(), root):
         for token in command.split():
             if token.startswith("--apostate-profile="):
                 try:
@@ -279,13 +278,6 @@ def composed_profile(browser_pid: int) -> dict[str, Any] | None:
                     continue
                 return payload.get("device_profile", payload)
     return None
-
-
-def _browser_pid(marker: str) -> int | None:
-    """The newest browser process (no --type) with the argument *marker*, not one that only starts with it."""
-    argument = re.compile(re.escape(marker) + r"(?![^\s\"])")
-    candidates = [pid for pid, _, command in _processes() if argument.search(command) and "--type=" not in command]
-    return max(candidates) if candidates else None
 
 
 def binary_path(explicit: str | None = None) -> str:
@@ -457,22 +449,21 @@ def _run_package(server: ProbeServer, binary: str, launch: Launch, token: str, u
     if not launch.host_mode:
         options["locale"] = launch.locale
         options["timezone"] = launch.timezone
-    marker = f"--fingerprint={launch.seed}" if launch.seed is not None else None
     if launch.user_data_dir:
         context = apostate.launch_persistent_context(launch.user_data_dir, **options)
         page = context.new_page()
         closer = context
-        marker = f"--user-data-dir={launch.user_data_dir}"
     else:
         browser = apostate.launch(**options)
         page = browser.new_page()
         closer = browser
     try:
         page.goto(url)
-        values = server.wait(token, timeout)
-        pid = _browser_pid(marker) if marker else None
-        profile = composed_profile(pid) if pid else None
-        return values, profile
+        # Patchright answers the requests of a page's workers in this thread, so the wait serves it.
+        deadline = time.monotonic() + timeout
+        while token not in server.results and time.monotonic() < deadline:
+            page.wait_for_timeout(100)
+        return server.wait(token, 1), composed_profile(os.getpid())
     finally:
         closer.close()
 
