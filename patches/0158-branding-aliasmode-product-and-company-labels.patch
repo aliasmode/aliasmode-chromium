@@ -4,7 +4,7 @@ Name the native UI and company for AliasMode Chromium. Keep Chromium's
 executable, bundle and framework names so existing build and launch paths
 still work. Web-facing Chrome identity and fingerprint behavior are unchanged.
 
-Based on Chromium 160.0.8195.83 (9f20815edc7d6b56391b1ea1ac2c30ada0b28a6f).
+Based on Chromium 161.0.8219.17 (ba97e9319874a6cba564a27893f3b689a4872421).
 
 diff --git a/chrome/app/chromium_strings.grd b/chrome/app/chromium_strings.grd
 index 6154a831d0..783fe90a91 100644
