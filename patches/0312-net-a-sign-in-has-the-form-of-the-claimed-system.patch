@@ -1,0 +1,716 @@
+Subject: [PATCH] net: a sign-in has the form of the claimed system
+
+A server can ask Chrome for a sign-in by NTLM or Negotiate. On macOS and Linux
+Chrome's own client writes the answer, on Windows a service of the system. So
+the messages have the form of the real system and its values.
+
+With a profile, Chrome's own client writes them on every system, in the form of
+the claimed one. A Windows profile writes the fields that Windows adds, in the
+order of Windows, and a key of its own where the server asks for it. It answers
+Negotiate in the same way, as a Windows computer that belongs to no domain. A
+macOS or Linux profile leaves Negotiate unanswered, as Chrome does there. The
+computer has the name that a new one of the claimed system has. Windows draws
+that name, so it is another one in every profile.
+
+---
+diff --git a/net/BUILD.gn b/net/BUILD.gn
+index 0f1aaa1..a597ba3 100644
+--- a/net/BUILD.gn
++++ b/net/BUILD.gn
+@@ -1640,9 +1640,21 @@ component("net") {
+       "disk_cache/cache_util_win.cc",
+       "disk_cache/simple/simple_util_win.cc",
+       "http/http_auth_handler_ntlm_win.cc",
++      "http/http_auth_ntlm_mechanism.cc",
++      "http/http_auth_ntlm_mechanism.h",
+       "http/http_auth_sspi_win.cc",
+       "http/http_auth_sspi_win.h",
+       "http/url_security_manager_win.cc",
++      "ntlm/ntlm.cc",
++      "ntlm/ntlm.h",
++      "ntlm/ntlm_buffer_reader.cc",
++      "ntlm/ntlm_buffer_reader.h",
++      "ntlm/ntlm_buffer_writer.cc",
++      "ntlm/ntlm_buffer_writer.h",
++      "ntlm/ntlm_client.cc",
++      "ntlm/ntlm_client.h",
++      "ntlm/ntlm_constants.cc",
++      "ntlm/ntlm_constants.h",
+       "proxy_resolution/win/dhcp_pac_file_adapter_fetcher_win.cc",
+       "proxy_resolution/win/dhcp_pac_file_adapter_fetcher_win.h",
+       "proxy_resolution/win/dhcp_pac_file_fetcher_win.cc",
+diff --git a/net/http/http_auth_handler_factory.cc b/net/http/http_auth_handler_factory.cc
+index af613ad..199e3cb 100644
+--- a/net/http/http_auth_handler_factory.cc
++++ b/net/http/http_auth_handler_factory.cc
+@@ -10,6 +10,7 @@
+ #include <set>
+ #include <string_view>
+ 
++#include "base/apostate/profile.h"
+ #include "base/memory/ptr_util.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/strings/string_util.h"
+@@ -193,6 +194,17 @@ HttpAuthHandlerRegistryFactory::Create(
+ #endif
+   registry_factory->RegisterSchemeFactory(kNegotiateAuthScheme,
+                                           std::move(negotiate_factory));
++
++  // The system's own service stays out of a profile. Windows without a domain
++  // answers with NTLM. Elsewhere Chrome answers no site.
++  if (const base::apostate::Profile* profile = base::apostate::Profile::Get()) {
++    std::unique_ptr<HttpAuthHandlerFactory> factory;
++    if (profile->ua_platform() == "Windows") {
++      factory = std::make_unique<HttpAuthHandlerNTLM::Factory>();
++    }
++    registry_factory->RegisterSchemeFactory(kNegotiateAuthScheme,
++                                            std::move(factory));
++  }
+ #endif  // BUILDFLAG(USE_KERBEROS)
+ 
+   if (prefs) {
+diff --git a/net/http/http_auth_handler_ntlm.cc b/net/http/http_auth_handler_ntlm.cc
+index d4d731a..b08a3a8 100644
+--- a/net/http/http_auth_handler_ntlm.cc
++++ b/net/http/http_auth_handler_ntlm.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "net/base/url_util.h"
+ #include "net/cert/x509_util.h"
++#include "net/http/http_auth_challenge_tokenizer.h"
+ #include "net/http/http_auth_scheme.h"
+ #include "net/ssl/ssl_info.h"
+ 
+@@ -19,8 +20,10 @@ bool HttpAuthHandlerNTLM::Init(
+     HttpAuthChallengeTokenizer* tok,
+     const SSLInfo& ssl_info,
+     const NetworkAnonymizationKey& network_anonymization_key) {
+-  auth_scheme_ = HttpAuth::AUTH_SCHEME_NTLM;
+-  score_ = 3;
++  const bool negotiate = tok->auth_scheme() == kNegotiateAuthScheme;
++  auth_scheme_ =
++      negotiate ? HttpAuth::AUTH_SCHEME_NEGOTIATE : HttpAuth::AUTH_SCHEME_NTLM;
++  score_ = negotiate ? 4 : 3;
+   properties_ = ENCRYPTS_IDENTITY | IS_CONNECTION_BASED;
+ 
+   if (ssl_info.is_valid())
+diff --git a/net/http/http_auth_handler_ntlm.h b/net/http/http_auth_handler_ntlm.h
+index 5c362da..3d6f849 100644
+--- a/net/http/http_auth_handler_ntlm.h
++++ b/net/http/http_auth_handler_ntlm.h
+@@ -120,7 +120,7 @@ class NET_EXPORT_PRIVATE HttpAuthHandlerNTLM : public HttpAuthHandler {
+   static std::string CreateSPN(const url::SchemeHostPort& scheme_host_port);
+ 
+ #if defined(NTLM_SSPI)
+-  HttpAuthSSPI mechanism_;
++  std::unique_ptr<HttpAuthMechanism> mechanism_;
+   raw_ptr<const HttpAuthPreferences> http_auth_preferences_;
+ #elif defined(NTLM_PORTABLE)
+   HttpAuthNtlmMechanism mechanism_;
+diff --git a/net/http/http_auth_handler_ntlm_win.cc b/net/http/http_auth_handler_ntlm_win.cc
+index 48d9c40..6777a10 100644
+--- a/net/http/http_auth_handler_ntlm_win.cc
++++ b/net/http/http_auth_handler_ntlm_win.cc
+@@ -9,10 +9,12 @@
+ 
+ #include "net/http/http_auth_handler_ntlm.h"
+ 
++#include "base/apostate/profile.h"
+ #include "base/strings/string_util.h"
+ #include "net/base/net_errors.h"
+ #include "net/dns/host_resolver.h"
+ #include "net/http/http_auth.h"
++#include "net/http/http_auth_ntlm_mechanism.h"
+ #include "net/http/http_auth_preferences.h"
+ #include "net/http/http_auth_sspi_win.h"
+ 
+@@ -46,27 +48,37 @@ int HttpAuthHandlerNTLM::Factory::CreateAuthHandler(
+ HttpAuthHandlerNTLM::HttpAuthHandlerNTLM(
+     scoped_refptr<SSPILibrary> sspi_library,
+     const HttpAuthPreferences* http_auth_preferences)
+-    : mechanism_(std::move(sspi_library), HttpAuth::AUTH_SCHEME_NTLM),
+-      http_auth_preferences_(http_auth_preferences) {}
++    : http_auth_preferences_(http_auth_preferences) {
++  if (base::apostate::Profile::Get()) {
++    mechanism_ = std::make_unique<HttpAuthNtlmMechanism>(http_auth_preferences);
++  } else {
++    mechanism_ = std::make_unique<HttpAuthSSPI>(std::move(sspi_library),
++                                                HttpAuth::AUTH_SCHEME_NTLM);
++  }
++}
+ 
+ int HttpAuthHandlerNTLM::GenerateAuthTokenImpl(
+     const AuthCredentials* credentials,
+     const HttpRequestInfo* request,
+     CompletionOnceCallback callback,
+     std::string* auth_token) {
+-  return mechanism_.GenerateAuthToken(credentials, CreateSPN(scheme_host_port_),
+-                                      channel_bindings_, auth_token, net_log(),
+-                                      std::move(callback));
++  return mechanism_->GenerateAuthToken(
++      credentials, CreateSPN(scheme_host_port_), channel_bindings_, auth_token,
++      net_log(), std::move(callback));
+ }
+ 
+ HttpAuthHandlerNTLM::~HttpAuthHandlerNTLM() = default;
+ 
+ // Require identity on first pass instead of second.
+ bool HttpAuthHandlerNTLM::NeedsIdentity() {
+-  return mechanism_.NeedsIdentity();
++  return mechanism_->NeedsIdentity();
+ }
+ 
+ bool HttpAuthHandlerNTLM::AllowsDefaultCredentials() {
++  // They are the account of this computer.
++  if (base::apostate::Profile::Get()) {
++    return false;
++  }
+   if (target_ == HttpAuth::AUTH_PROXY)
+     return true;
+   if (!http_auth_preferences_)
+@@ -76,7 +88,7 @@ bool HttpAuthHandlerNTLM::AllowsDefaultCredentials() {
+ 
+ HttpAuth::AuthorizationResult HttpAuthHandlerNTLM::ParseChallenge(
+     HttpAuthChallengeTokenizer* tok) {
+-  return mechanism_.ParseChallenge(tok);
++  return mechanism_->ParseChallenge(tok);
+ }
+ 
+ }  // namespace net
+diff --git a/net/http/http_auth_ntlm_mechanism.cc b/net/http/http_auth_ntlm_mechanism.cc
+index 31ab460..53f441e 100644
+--- a/net/http/http_auth_ntlm_mechanism.cc
++++ b/net/http/http_auth_ntlm_mechanism.cc
+@@ -4,26 +4,54 @@
+ 
+ #include "net/http/http_auth_ntlm_mechanism.h"
+ 
++#include <array>
++#include <optional>
+ #include <string_view>
+ 
++#include "base/apostate/profile.h"
+ #include "base/base64.h"
+ #include "base/containers/span.h"
++#include "base/hash/hash.h"
+ #include "base/logging.h"
+ #include "base/rand_util.h"
+ #include "base/strings/strcat.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/time/time.h"
++#include "build/build_config.h"
+ #include "net/base/net_errors.h"
+ #include "net/base/network_interfaces.h"
+ #include "net/http/http_auth_challenge_tokenizer.h"
+ #include "net/http/http_auth_multi_round_parse.h"
+ #include "net/http/http_auth_preferences.h"
+ #include "net/http/http_auth_scheme.h"
++#include "net/ntlm/ntlm_buffer_writer.h"
+ 
+ namespace net {
+ 
+ namespace {
+ 
++// The release of Windows that the profile claims, as
++// Sec-CH-UA-Platform-Version counts it, or nothing for another system.
++std::optional<int> GetClaimedWindows() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || profile->ua_platform() != "Windows") {
++    return std::nullopt;
++  }
++  const std::string version = profile->ua_platform_version().value_or("");
++  int release = 0;
++  base::StringToInt(std::string_view(version).substr(0, version.find('.')),
++                    &release);
++  return release;
++}
++
++// Windows 11 24H2.
++constexpr int kCurrentWindows = 19;
++
+ uint64_t GetMSTime() {
++  // A current Windows writes no time of its own.
++  if (GetClaimedWindows() >= kCurrentWindows) {
++    return 0;
++  }
+   return base::Time::Now().since_origin().InMicroseconds() * 10;
+ }
+ 
+@@ -31,6 +59,64 @@ void GenerateRandom(base::span<uint8_t> output) {
+   base::RandBytes(output);
+ }
+ 
++// The name that a computer of the claimed system has until somebody changes it.
++std::string GetClaimedHostName() {
++  const base::apostate::Profile* profile = base::apostate::Profile::Get();
++  if (!profile || !profile->ua_platform()) {
++    return GetHostName();
++  }
++  if (*profile->ua_platform() == "macOS") {
++    return "MacBook-Pro.local";
++  }
++  if (*profile->ua_platform() != "Windows") {
++    return "ubuntu";
++  }
++  constexpr std::string_view kCharacters =
++      "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
++  std::string name = "DESKTOP-";
++  for (int i = 0; i < 7; ++i) {
++    name += kCharacters[base::PersistentHash(
++                            base::StrCat({"host name ", base::NumberToString(i),
++                                          " ", profile->source_id()})) %
++                        kCharacters.size()];
++  }
++  return name;
++}
++
++// What a Windows profile adds to its messages, as measured on Windows 11 25H2
++// and Windows Server 2022. See [MS-NLMP] 2.2.2.2 and 2.2.2.10.
++std::optional<ntlm::WindowsFields> GetWindowsFields() {
++  const std::optional<int> release = GetClaimedWindows();
++  if (!release) {
++    return std::nullopt;
++  }
++  // Older releases get no updates at home, so they lack the change of November
++  // 2026 that asks for a signature and a key of its own.
++  const bool is_current = *release >= kCurrentWindows;
++  // The file that writes the messages keeps the build of the last full release.
++  const uint16_t build = is_current ? 26100 : *release >= 13 ? 22621 : 19041;
++
++  // Windows draws a number for the computer at its start. The current versions
++  // send 32 more bytes that mean nothing and stay the same too.
++  static const std::array<uint8_t, 64> ids = [] {
++    std::array<uint8_t, 64> bytes;
++    base::RandBytes(bytes);
++    return bytes;
++  }();
++  const uint32_t host_len = is_current ? 80 : 48;
++  ntlm::NtlmBufferWriter host(host_len);
++  // The size, zero, and the rights of a program that a person started.
++  CHECK(host.WriteUInt32(host_len) && host.WriteUInt32(0) &&
++        host.WriteUInt32(1) && host.WriteUInt32(0x2000) &&
++        host.WriteBytes(base::span(ids).first(host_len - 16)));
++  return ntlm::WindowsFields{
++      .flags = static_cast<ntlm::NegotiateFlags>(is_current ? 0xe2088297
++                                                            : 0xa2088207),
++      .version = {10, 0, static_cast<uint8_t>(build & 0xff),
++                  static_cast<uint8_t>(build >> 8), 0, 0, 0, 15},
++      .single_host = host.Pass()};
++}
++
+ // static
+ HttpAuthNtlmMechanism::GetMSTimeProc g_get_ms_time_proc = GetMSTime;
+ 
+@@ -39,7 +125,7 @@ HttpAuthNtlmMechanism::GenerateRandomProc g_generate_random_proc =
+     GenerateRandom;
+ 
+ // static
+-HttpAuthNtlmMechanism::HostNameProc g_host_name_proc = GetHostName;
++HttpAuthNtlmMechanism::HostNameProc g_host_name_proc = GetClaimedHostName;
+ 
+ template <typename T>
+ T SwapOut(T* target, T source) {
+@@ -48,7 +134,8 @@ T SwapOut(T* target, T source) {
+   return t;
+ }
+ 
+-int SetAuthTokenFromBinaryToken(std::string* auth_token,
++int SetAuthTokenFromBinaryToken(HttpAuth::Scheme scheme,
++                                std::string* auth_token,
+                                 const std::vector<uint8_t>& next_token) {
+   if (next_token.empty())
+     return ERR_UNEXPECTED;
+@@ -56,7 +143,9 @@ int SetAuthTokenFromBinaryToken(std::string* auth_token,
+   std::string encode_output = base::Base64Encode(std::string_view(
+       reinterpret_cast<const char*>(next_token.data()), next_token.size()));
+ 
+-  *auth_token = base::StrCat({"NTLM ", encode_output});
++  *auth_token = base::StrCat(
++      {scheme == HttpAuth::AUTH_SCHEME_NEGOTIATE ? "Negotiate " : "NTLM ",
++       encode_output});
+   return OK;
+ }
+ 
+@@ -79,9 +168,16 @@ HttpAuthNtlmMechanism::ScopedProcSetter::~ScopedProcSetter() {
+ 
+ HttpAuthNtlmMechanism::HttpAuthNtlmMechanism(
+     const HttpAuthPreferences* http_auth_preferences)
+-    : ntlm_client_(ntlm::NtlmFeatures(
+-          http_auth_preferences ? http_auth_preferences->NtlmV2Enabled()
+-                                : true)) {}
++    : ntlm_client_(
++#if BUILDFLAG(IS_WIN)
++          ntlm::NtlmFeatures(true),
++#else
++          ntlm::NtlmFeatures(http_auth_preferences
++                                 ? http_auth_preferences->NtlmV2Enabled()
++                                 : true),
++#endif
++          GetWindowsFields()) {
++}
+ 
+ HttpAuthNtlmMechanism::~HttpAuthNtlmMechanism() = default;
+ 
+@@ -102,13 +198,17 @@ bool HttpAuthNtlmMechanism::AllowsExplicitCredentials() const {
+ 
+ HttpAuth::AuthorizationResult HttpAuthNtlmMechanism::ParseChallenge(
+     HttpAuthChallengeTokenizer* tok) {
+-  if (!first_token_sent_)
+-    return ParseFirstRoundChallenge(HttpAuth::Scheme::AUTH_SCHEME_NTLM, tok);
++  if (!first_token_sent_) {
++    scheme_ = tok->auth_scheme() == kNegotiateAuthScheme
++                  ? HttpAuth::AUTH_SCHEME_NEGOTIATE
++                  : HttpAuth::AUTH_SCHEME_NTLM;
++    return ParseFirstRoundChallenge(scheme_, tok);
++  }
+ 
+   challenge_token_.clear();
+   std::string encoded_token;
+-  return ParseLaterRoundChallenge(HttpAuth::Scheme::AUTH_SCHEME_NTLM, tok,
+-                                  &encoded_token, &challenge_token_);
++  return ParseLaterRoundChallenge(scheme_, tok, &encoded_token,
++                                  &challenge_token_);
+ }
+ 
+ int HttpAuthNtlmMechanism::GenerateAuthToken(
+@@ -127,7 +227,7 @@ int HttpAuthNtlmMechanism::GenerateAuthToken(
+     if (first_token_sent_)
+       return ERR_UNEXPECTED;
+     first_token_sent_ = true;
+-    return SetAuthTokenFromBinaryToken(auth_token,
++    return SetAuthTokenFromBinaryToken(scheme_, auth_token,
+                                        ntlm_client_.GetNegotiateMessage());
+   }
+ 
+@@ -157,7 +257,7 @@ int HttpAuthNtlmMechanism::GenerateAuthToken(
+       g_get_ms_time_proc(), client_challenge,
+       base::as_byte_span(challenge_token_));
+ 
+-  return SetAuthTokenFromBinaryToken(auth_token, next_token);
++  return SetAuthTokenFromBinaryToken(scheme_, auth_token, next_token);
+ }
+ 
+ void HttpAuthNtlmMechanism::SetDelegation(
+diff --git a/net/http/http_auth_ntlm_mechanism.h b/net/http/http_auth_ntlm_mechanism.h
+index 2bee1a7..191281d 100644
+--- a/net/http/http_auth_ntlm_mechanism.h
++++ b/net/http/http_auth_ntlm_mechanism.h
+@@ -71,6 +71,9 @@ class NET_EXPORT_PRIVATE HttpAuthNtlmMechanism : public HttpAuthMechanism {
+  private:
+   ntlm::NtlmClient ntlm_client_;
+ 
++  // A Windows profile answers Negotiate with the same messages.
++  HttpAuth::Scheme scheme_ = HttpAuth::AUTH_SCHEME_NTLM;
++
+   // Decoded authentication token that the server returned as part of an NTLM
+   // challenge.
+   std::string challenge_token_;
+diff --git a/net/ntlm/ntlm_client.cc b/net/ntlm/ntlm_client.cc
+index 0788507..d0ffdf1 100644
+--- a/net/ntlm/ntlm_client.cc
++++ b/net/ntlm/ntlm_client.cc
+@@ -7,17 +7,20 @@
+ #include <string.h>
+ 
+ #include <algorithm>
++#include <utility>
+ 
+ #include "base/check_op.h"
+ #include "base/compiler_specific.h"
+ #include "base/containers/span.h"
+ #include "base/logging.h"
+ #include "base/numerics/safe_math.h"
++#include "base/rand_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "net/ntlm/ntlm.h"
+ #include "net/ntlm/ntlm_buffer_reader.h"
+ #include "net/ntlm/ntlm_buffer_writer.h"
+ #include "net/ntlm/ntlm_constants.h"
++#include "third_party/boringssl/src/include/openssl/rc4.h"
+ 
+ namespace net::ntlm {
+ 
+@@ -157,8 +160,11 @@ bool ComputeSecurityBuffer(uint32_t* offset,
+ 
+ }  // namespace
+ 
+-NtlmClient::NtlmClient(NtlmFeatures features)
+-    : features_(features), negotiate_flags_(kNegotiateMessageFlags) {
++NtlmClient::NtlmClient(NtlmFeatures features,
++                       std::optional<WindowsFields> windows)
++    : features_(features),
++      windows_(std::move(windows)),
++      negotiate_flags_(windows_ ? windows_->flags : kNegotiateMessageFlags) {
+   // Just generate the negotiate message once and hold on to it. It never
+   // changes and in NTLMv2 it's used as an input to the Message Integrity
+   // Check (MIC) in the Authenticate message.
+@@ -172,13 +178,16 @@ std::vector<uint8_t> NtlmClient::GetNegotiateMessage() const {
+ }
+ 
+ void NtlmClient::GenerateNegotiateMessage() {
+-  NtlmBufferWriter writer(kNegotiateMessageLen);
+-  bool result =
+-      writer.WriteMessageHeader(MessageType::kNegotiate) &&
+-      writer.WriteFlags(negotiate_flags_) &&
+-      writer.WriteSecurityBuffer(SecurityBuffer(kNegotiateMessageLen, 0)) &&
+-      writer.WriteSecurityBuffer(SecurityBuffer(kNegotiateMessageLen, 0)) &&
+-      writer.IsEndOfBuffer();
++  // Windows gives the two empty names the offset 0, and its version.
++  const SecurityBuffer no_name(windows_ ? 0 : kNegotiateMessageLen, 0);
++  NtlmBufferWriter writer(kNegotiateMessageLen +
++                          (windows_ ? kVersionFieldLen : 0));
++  bool result = writer.WriteMessageHeader(MessageType::kNegotiate) &&
++                writer.WriteFlags(negotiate_flags_) &&
++                writer.WriteSecurityBuffer(no_name) &&
++                writer.WriteSecurityBuffer(no_name) &&
++                (!windows_ || writer.WriteBytes(windows_->version)) &&
++                writer.IsEndOfBuffer();
+ 
+   DCHECK(result);
+ 
+@@ -231,9 +240,30 @@ std::vector<uint8_t> NtlmClient::GenerateAuthenticateMessage(
+       return {};
+     }
+ 
++    bool tells_of_mic = IsMicEnabled();
++    if (windows_) {
++      // Windows 11 refuses a server without these two.
++      constexpr NegotiateFlags kNeeded =
++          NegotiateFlags::kTargetInfo |
++          NegotiateFlags::kExtendedSessionSecurity;
++      if ((challenge_flags & kNeeded) != kNeeded) {
++        return {};
++      }
++      // It sends a MIC to every server, and tells so to those that sent the
++      // time.
++      tells_of_mic = std::ranges::contains(av_pairs, TargetInfoAvId::kTimestamp,
++                                           &AvPair::avid);
++      if (tells_of_mic &&
++          !std::ranges::contains(av_pairs, TargetInfoAvId::kFlags,
++                                 &AvPair::avid)) {
++        av_pairs.push_back(AvPair(TargetInfoAvId::kFlags, sizeof(uint32_t)));
++      }
++      av_pairs.emplace_back(TargetInfoAvId::kSingleHost, windows_->single_host);
++    }
++
+     uint64_t timestamp;
+     updated_target_info =
+-        GenerateUpdatedTargetInfo(IsMicEnabled(), IsEpaEnabled(),
++        GenerateUpdatedTargetInfo(tells_of_mic, IsEpaEnabled(),
+                                   channel_bindings, spn, av_pairs, &timestamp);
+ 
+     std::ranges::fill(base::span(lm_response), 0);
+@@ -263,6 +293,25 @@ std::vector<uint8_t> NtlmClient::GenerateAuthenticateMessage(
+   // Always use extended session security even if the server tries to downgrade.
+   NegotiateFlags authenticate_flags = (challenge_flags & negotiate_flags_) |
+                                       NegotiateFlags::kExtendedSessionSecurity;
++  if (windows_) {
++    authenticate_flags = authenticate_flags |
++                         (negotiate_flags_ & NegotiateFlags::kSign) |
++                         NegotiateFlags::kTargetInfo | NegotiateFlags::kVersion;
++  }
++
++  // The key that signs the messages is then a new one, and goes to the server
++  // encrypted with the old one.
++  std::vector<uint8_t> session_key;
++  if (IsNtlmV2() && (authenticate_flags & NegotiateFlags::kKeyExchange) ==
++                        NegotiateFlags::kKeyExchange) {
++    std::array<uint8_t, kSessionKeyLenV2> new_key;
++    base::RandBytes(new_key);
++    session_key.resize(kSessionKeyLenV2);
++    RC4_KEY cipher;
++    RC4_set_key(&cipher, kSessionKeyLenV2, v2_session_key);
++    RC4(&cipher, kSessionKeyLenV2, new_key.data(), session_key.data());
++    base::span(v2_session_key).copy_from(new_key);
++  }
+ 
+   // Calculate all the payload lengths and offsets.
+   bool is_unicode = (authenticate_flags & NegotiateFlags::kUnicode) ==
+@@ -277,9 +326,10 @@ std::vector<uint8_t> NtlmClient::GenerateAuthenticateMessage(
+   size_t authenticate_message_len;
+ 
+   if (!CalculatePayloadLayout(is_unicode, domain, username, hostname,
+-                              updated_target_info.size(), &lm_info, &ntlm_info,
+-                              &domain_info, &username_info, &hostname_info,
+-                              &session_key_info, &authenticate_message_len)) {
++                              updated_target_info.size(), session_key.size(),
++                              &lm_info, &ntlm_info, &domain_info,
++                              &username_info, &hostname_info, &session_key_info,
++                              &authenticate_message_len)) {
+     return {};
+   }
+ 
+@@ -298,15 +348,24 @@ std::vector<uint8_t> NtlmClient::GenerateAuthenticateMessage(
+     // Version is never supported so it is filled with zeros. MIC is a hash
+     // calculated over all 3 messages while the MIC is set to zeros then
+     // backfilled at the end if the MIC feature is enabled.
+-    writer_result = authenticate_writer.WriteZeros(kVersionFieldLen) &&
+-                    authenticate_writer.WriteZeros(kMicLenV2);
++    writer_result =
++        (windows_ ? authenticate_writer.WriteBytes(windows_->version)
++                  : authenticate_writer.WriteZeros(kVersionFieldLen)) &&
++        authenticate_writer.WriteZeros(kMicLenV2);
+ 
+     DCHECK(writer_result);
+   }
+ 
+   // Verify the location in the payload buffer.
+   DCHECK(authenticate_writer.GetCursor() == GetAuthenticateHeaderLength());
+-  DCHECK(GetAuthenticateHeaderLength() == lm_info.offset);
++  DCHECK(GetAuthenticateHeaderLength() ==
++         (windows_ ? domain_info : lm_info).offset);
++
++  if (windows_) {
++    writer_result = WriteStringPayloads(&authenticate_writer, is_unicode,
++                                        domain, username, hostname);
++    DCHECK(writer_result);
++  }
+ 
+   if (IsNtlmV2()) {
+     // Write the response payloads for V2.
+@@ -322,10 +381,13 @@ std::vector<uint8_t> NtlmClient::GenerateAuthenticateMessage(
+   }
+ 
+   DCHECK(writer_result);
+-  DCHECK_EQ(authenticate_writer.GetCursor(), domain_info.offset);
++  DCHECK_EQ(authenticate_writer.GetCursor(),
++            (windows_ ? session_key_info : domain_info).offset);
+ 
+-  writer_result = WriteStringPayloads(&authenticate_writer, is_unicode, domain,
+-                                      username, hostname);
++  writer_result = windows_
++                      ? authenticate_writer.WriteBytes(session_key)
++                      : WriteStringPayloads(&authenticate_writer, is_unicode,
++                                            domain, username, hostname);
+   DCHECK(writer_result);
+   DCHECK(authenticate_writer.IsEndOfBuffer());
+   DCHECK_EQ(authenticate_message_len, authenticate_writer.GetLength());
+@@ -352,6 +414,7 @@ bool NtlmClient::CalculatePayloadLayout(
+     const std::u16string& username,
+     const std::string& hostname,
+     size_t updated_target_info_len,
++    size_t session_key_len,
+     SecurityBuffer* lm_info,
+     SecurityBuffer* ntlm_info,
+     SecurityBuffer* domain_info,
+@@ -360,6 +423,25 @@ bool NtlmClient::CalculatePayloadLayout(
+     SecurityBuffer* session_key_info,
+     size_t* authenticate_message_len) const {
+   uint32_t offset = GetAuthenticateHeaderLength();
++  if (windows_) {
++    // The names come first and the key last.
++    const bool fits =
++        ComputeSecurityBuffer(
++            &offset, GetStringPayloadLength(domain, is_unicode), domain_info) &&
++        ComputeSecurityBuffer(&offset,
++                              GetStringPayloadLength(username, is_unicode),
++                              username_info) &&
++        ComputeSecurityBuffer(&offset,
++                              GetStringPayloadLength(hostname, is_unicode),
++                              hostname_info) &&
++        ComputeSecurityBuffer(&offset, kResponseLenV1, lm_info) &&
++        ComputeSecurityBuffer(&offset,
++                              GetNtlmResponseLength(updated_target_info_len),
++                              ntlm_info) &&
++        ComputeSecurityBuffer(&offset, session_key_len, session_key_info);
++    *authenticate_message_len = offset;
++    return fits;
++  }
+   if (!ComputeSecurityBuffer(&offset, 0, session_key_info) ||
+       !ComputeSecurityBuffer(&offset, kResponseLenV1, lm_info) ||
+       !ComputeSecurityBuffer(
+diff --git a/net/ntlm/ntlm_client.h b/net/ntlm/ntlm_client.h
+index 09a9dcf..09d38ab 100644
+--- a/net/ntlm/ntlm_client.h
++++ b/net/ntlm/ntlm_client.h
+@@ -18,6 +18,7 @@
+ #include <stdint.h>
+ 
+ #include <memory>
++#include <optional>
+ #include <string>
+ 
+ #include "base/check.h"
+@@ -28,9 +29,8 @@
+ namespace net::ntlm {
+ 
+ // Provides an implementation of an NTLMv1 or NTLMv2 Client with support
+-// for MIC and EPA [1]. This implementation does not support the key exchange,
+-// signing or sealing feature as the NTLMSSP_NEGOTIATE_KEY_EXCH flag is never
+-// negotiated.
++// for MIC and EPA [1]. This implementation does not support the signing or
++// sealing feature. It exchanges a key only with `WindowsFields`.
+ //
+ // [1] -
+ // https://support.microsoft.com/en-us/help/968389/extended-protection-for-authentication
+@@ -38,8 +38,10 @@ class NET_EXPORT_PRIVATE NtlmClient {
+  public:
+   // Pass feature flags to enable/disable NTLMv2 and additional NTLMv2
+   // features such as Extended Protection for Authentication (EPA) and Message
+-  // Integrity Check (MIC).
+-  explicit NtlmClient(NtlmFeatures features);
++  // Integrity Check (MIC). With `windows`, the messages have the form of
++  // Windows' own client.
++  explicit NtlmClient(NtlmFeatures features,
++                      std::optional<WindowsFields> windows = std::nullopt);
+ 
+   NtlmClient(const NtlmClient&) = delete;
+   NtlmClient& operator=(const NtlmClient&) = delete;
+@@ -131,6 +133,7 @@ class NET_EXPORT_PRIVATE NtlmClient {
+                               const std::u16string& username,
+                               const std::string& hostname,
+                               size_t updated_target_info_len,
++                              size_t session_key_len,
+                               SecurityBuffer* lm_info,
+                               SecurityBuffer* ntlm_info,
+                               SecurityBuffer* domain_info,
+@@ -150,6 +153,7 @@ class NET_EXPORT_PRIVATE NtlmClient {
+   void GenerateNegotiateMessage();
+ 
+   const NtlmFeatures features_;
++  const std::optional<WindowsFields> windows_;
+   NegotiateFlags negotiate_flags_;
+   std::vector<uint8_t> negotiate_message_;
+ };
+diff --git a/net/ntlm/ntlm_constants.h b/net/ntlm/ntlm_constants.h
+index 6eddb5a..b61c769 100644
+--- a/net/ntlm/ntlm_constants.h
++++ b/net/ntlm/ntlm_constants.h
+@@ -60,10 +60,13 @@ enum class NegotiateFlags : uint32_t {
+   kUnicode = 0x01,
+   kOem = 0x02,
+   kRequestTarget = 0x04,
++  kSign = 0x10,
+   kNtlm = 0x200,
+   kAlwaysSign = 0x8000,
+   kExtendedSessionSecurity = 0x80000,
+   kTargetInfo = 0x800000,
++  kVersion = 0x2000000,
++  kKeyExchange = 0x40000000,
+ };
+ 
+ constexpr NegotiateFlags operator|(NegotiateFlags lhs, NegotiateFlags rhs) {
+@@ -87,6 +90,7 @@ enum class TargetInfoAvId : uint16_t {
+   kDomainName = 0x00002,
+   kFlags = 0x0006,
+   kTimestamp = 0x0007,
++  kSingleHost = 0x0008,
+   kTargetName = 0x0009,
+   kChannelBindings = 0x000A,
+ };
+@@ -185,6 +189,15 @@ static constexpr NegotiateFlags kNegotiateMessageFlags =
+     NegotiateFlags::kRequestTarget | NegotiateFlags::kNtlm |
+     NegotiateFlags::kAlwaysSign | NegotiateFlags::kExtendedSessionSecurity;
+ 
++// What the messages of Windows' own client hold in addition.
++struct WindowsFields {
++  // Takes the place of `kNegotiateMessageFlags`.
++  NegotiateFlags flags;
++  std::array<uint8_t, kVersionFieldLen> version;
++  // The value of the `TargetInfoAvId::kSingleHost` pair.
++  std::vector<uint8_t> single_host;
++};
++
+ }  // namespace net::ntlm
+ 
+ #endif  // NET_NTLM_NTLM_CONSTANTS_H_
