@@ -89,6 +89,8 @@ third_party/blink/renderer/platform/fonts/windows_fonts.cc	windows-*	platform	pa
 third_party/blink/renderer/platform/text/locale_icu.cc	macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:2004 takes it out under `if (is_mac)` (line 1998)
 third_party/blink/renderer/platform/text/locale_mac.mm	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1814 adds it under `if (is_mac)` (line 1801)
 third_party/blink/renderer/platform/text/locale_win.cc	linux-*,macos-*	platform	third_party/blink/renderer/platform/BUILD.gn:1853 adds it under `if (is_win)` (line 1843)
+third_party/blink/renderer/platform/text/apple/hyphenation_apple.cc	windows-*,linux-*	platform	patches/0306-text-a-profile-hyphenates-like-the-claimed-system.patch leaves it under `if (is_mac)` in third_party/blink/renderer/platform/BUILD.gn
+third_party/blink/renderer/platform/theme/web_theme_engine_mac.cc	windows-*,linux-*	platform	third_party/blink/renderer/platform/BUILD.gn:1815 adds it under `if (is_mac)` (line 1801)
 skia/ext/windows_font_collection.cc	windows-*	platform	patches/0227-fonts-the-fonts-of-windows-in-a-folder.patch adds it to skia/BUILD.gn under `if (is_linux || is_mac)`
 
 # ---------------------------------------------------------------------- ffmpeg
