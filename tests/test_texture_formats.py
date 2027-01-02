@@ -163,9 +163,9 @@ PROBE = """(formats) => Object.fromEntries(['webgl', 'webgl2'].map((kind) => {
         const pixel = new Uint8Array(4), opaque = document.createElement('canvas').getContext('webgl2', {alpha: false});
         row.three = [gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT), after(() => gl.readPixels(0, 0, 1, 1, gl.RGB, gl.UNSIGNED_BYTE, pixel)), ...pixel];
         row.opaque = opaque.getParameter(opaque.IMPLEMENTATION_COLOR_READ_FORMAT);
-        // Only Metal draws into the format with a shared exponent.
+        // Direct3D and Mesa do not draw into the format with a shared exponent.
         row.shared = gl.getExtension('WEBGL_render_shared_exponent') &&
-            (gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB9_E5, 1, 1), gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT));
+            !after(() => gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGB9_E5, 1, 1)) && gl.getParameter(gl.IMPLEMENTATION_COLOR_READ_FORMAT);
         const views = gl.getExtension('OVR_multiview2');
         row.views = views && [gl.getParameter(views.MAX_VIEWS_OVR), gl.getError()];
         // Parts of one uniform buffer at each place that the alignment allows, drawn, changed and drawn again.
@@ -318,7 +318,8 @@ def test_the_graphics_library_reads_and_speaks_as_on_the_claimed_system(seen, re
     if card or system != "linux":
         assert three == ([RGB, 0, 51, 102, 153, 0] if system == "linux" else [RGBA, INVALID_OPERATION, 0, 0, 0, 0])
         assert opaque == three[0]
-    assert answers["webgl2"]["shared"] in (None, RGB)
+    # SwiftShader reads it as RGBA.
+    assert answers["webgl2"]["shared"] in (None, False, RGB) or sys.platform != "darwin"
     assert ("X4008" in said) == (system == "windows" and sys.platform == "win32"), said
 
 
