@@ -1,0 +1,86 @@
+Subject: [PATCH] gl: a draw beyond a buffer answers as on the claimed system
+
+A page may ask for more vertices than its buffers hold. Direct3D 11 and the
+OpenGL drivers of Linux read zeros there, draw, and report nothing. Metal cannot
+promise that, so ANGLE looks itself and refuses the draw with INVALID_OPERATION.
+A profile of another system had the answer of this computer.
+
+A claimed Mac now has that check everywhere. Where this computer needs the check
+and the claimed card does not, the draw is still left out, without the error.
+
+---
+diff --git a/third_party/angle/src/libANGLE/Context.cpp b/third_party/angle/src/libANGLE/Context.cpp
+index 92860a50ea..efbc43b45b 100644
+--- a/third_party/angle/src/libANGLE/Context.cpp
++++ b/third_party/angle/src/libANGLE/Context.cpp
+@@ -5234,6 +5234,17 @@ void Context::updateCaps()
+         mSupportedExtensions.robustBufferAccessBehaviorKHR && mState.hasRobustAccess();
+     mBufferAccessValidationEnabled = mRequiresRobustBehavior && !contextSupportsRobustAccess;
+ 
++    // AliasMode (0314): a claimed Mac checks as its library does, and so does an AMD card with
++    // Mesa (disableRobustBufferAccessBehavior). What this computer must check stays checked for
++    // every claim.
++    int64_t vendor = 0;
++    if (mWebGLContext && GetProfileIntegerCap("APOSTATE_SHADER_TEXT_VENDOR", &vendor))
++    {
++        const bool claimedChecks = vendor == 0x106B || vendor == 0x11002;
++        mBufferAccessErrorHidden = !claimedChecks;
++        mBufferAccessValidationEnabled |= claimedChecks;
++    }
++
+     if (caps->maxValidatedElementIndex > 0)
+     {
+         // Re-evaluate after robustness/extension changes, before rebuilding the
+diff --git a/third_party/angle/src/libANGLE/Context.h b/third_party/angle/src/libANGLE/Context.h
+index b84b23fc9d..bb79ae562d 100644
+--- a/third_party/angle/src/libANGLE/Context.h
++++ b/third_party/angle/src/libANGLE/Context.h
+@@ -874,6 +874,9 @@ class Context final : public egl::LabeledObject, angle::NonCopyable, public angl
+ 
+     bool isBufferAccessValidationEnabled() const { return mBufferAccessValidationEnabled; }
+ 
++    // AliasMode (0314): the claimed card reads zeros beyond a buffer and reports nothing.
++    bool isBufferAccessErrorHidden() const { return mBufferAccessErrorHidden; }
++
+     const angle::FrontendFeatures &getFrontendFeatures() const;
+ 
+     angle::FrameCapture *getFrameCapture() const { return mFrameCapture.get(); }
+@@ -1163,6 +1166,7 @@ class Context final : public egl::LabeledObject, angle::NonCopyable, public angl
+     const bool mWebGLContext;
+     const bool mHardenedContext;
+     bool mBufferAccessValidationEnabled;
++    bool mBufferAccessErrorHidden = false;
+     bool mRequiresRobustBehavior;
+     const bool mExtensionsEnabled;
+     MemoryProgramCache *mMemoryProgramCache;
+diff --git a/third_party/angle/src/libANGLE/validationES.cpp b/third_party/angle/src/libANGLE/validationES.cpp
+index bc224945e3..abc381bb71 100644
+--- a/third_party/angle/src/libANGLE/validationES.cpp
++++ b/third_party/angle/src/libANGLE/validationES.cpp
+@@ -8671,6 +8671,10 @@ bool ValidateSampleMaskiBase(const PrivateState &state,
+ 
+ void RecordDrawAttribsError(const Context *context, angle::EntryPoint entryPoint)
+ {
++    if (context->isBufferAccessErrorHidden())
++    {
++        return;
++    }
+     // An overflow can happen when adding the offset. Check against a special constant.
+     if (context->getNonInstancedVertexElementLimit() == VertexAttribute::kIntegerOverflow ||
+         context->getInstancedVertexElementLimit() == VertexAttribute::kIntegerOverflow)
+diff --git a/third_party/angle/src/libANGLE/validationES.h b/third_party/angle/src/libANGLE/validationES.h
+index d5f2a1cd88..0b027be041 100644
+--- a/third_party/angle/src/libANGLE/validationES.h
++++ b/third_party/angle/src/libANGLE/validationES.h
+@@ -1176,7 +1176,10 @@ ANGLE_INLINE bool ValidateDrawElementsCommon(const Context *context,
+             // always return an error if possible here.
+             if (static_cast<GLint64>(indexRange.end()) >= context->getCaps().maxElementIndex)
+             {
+-                ANGLE_VALIDATION_ERROR(GL_INVALID_OPERATION, err::kExceedsMaxElement);
++                if (!context->isBufferAccessErrorHidden())
++                {
++                    ANGLE_VALIDATION_ERROR(GL_INVALID_OPERATION, err::kExceedsMaxElement);
++                }
+                 return false;
+             }
+ 
